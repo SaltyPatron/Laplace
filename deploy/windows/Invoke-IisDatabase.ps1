@@ -76,10 +76,27 @@ function Query([string]$Sql,[string]$Name='postgres'){
     if($LASTEXITCODE){throw ($result -join "`n")}
     ($result -join "`n").Trim()
 }
-function Get-SubstrateExtensionDirectory {
+function Get-SubstrateExtensionDirectories {
+    $dirs=[Collections.Generic.List[string]]::new()
+    $pgRoot=if($env:LAPLACE_PG_DIR){$env:LAPLACE_PG_DIR}elseif($psql){Split-Path -Parent (Split-Path -Parent $psql)}else{''}
+    if($pgRoot){
+        $pgExt=Join-Path $pgRoot 'share/extension'
+        if(Test-Path -LiteralPath $pgExt -PathType Container){$dirs.Add([IO.Path]::GetFullPath($pgExt))}
+    }
     $deployRoot=if($env:LAPLACE_DEPLOY){$env:LAPLACE_DEPLOY}elseif($env:LAPLACE_DATA_ROOT){Join-Path $env:LAPLACE_DATA_ROOT 'deploy'}else{''}
-    if(-not $deployRoot){return ''}
-    Join-Path $deployRoot 'share/extension'
+    if($deployRoot){
+        $depExt=Join-Path $deployRoot 'share/extension'
+        if(Test-Path -LiteralPath $depExt -PathType Container){
+            $full=[IO.Path]::GetFullPath($depExt)
+            if(-not ($dirs | Where-Object { $_ -ieq $full })){$dirs.Add($full)}
+        }
+    }
+    ,$dirs
+}
+function Get-SubstrateExtensionDirectory {
+    $dirs=Get-SubstrateExtensionDirectories
+    if($dirs.Count -gt 0){return $dirs[0]}
+    ''
 }
 $tempTransitionScripts=[Collections.Generic.List[string]]::new()
 function Clear-TemporaryTransitionScripts {
@@ -93,20 +110,28 @@ function Clear-TemporaryTransitionScripts {
 function PrepareInPlaceExtensionUpdates {
     if($Database -ne 'substrate' -or $Operation -notin 'migrate','repair'){return}
     if((Query "SELECT count(*) FROM pg_database WHERE datname='$selected';") -ne '1'){return}
-    $extDir=Get-SubstrateExtensionDirectory
-    if(-not $extDir -or -not (Test-Path -LiteralPath $extDir -PathType Container)){return}
-    Get-ChildItem -LiteralPath $extDir -Filter 'laplace*--*--*.sql' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    $extDirs=Get-SubstrateExtensionDirectories
+    if($extDirs.Count -eq 0){return}
+    foreach($extDir in $extDirs){
+        Get-ChildItem -LiteralPath $extDir -Filter 'laplace*--*--*.sql' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    }
     foreach($ext in @('laplace')){
         $installed=Query "SELECT extversion FROM pg_extension WHERE extname='$ext';" $selected
         $avail=Query "SELECT default_version FROM pg_available_extensions WHERE name='$ext';" $selected
         if(-not $installed -or -not $avail -or $installed -ceq $avail){continue}
-        $reconcile=Join-Path $extDir "$ext.reconcile.sql"
-        $verify=Join-Path $extDir "$ext.verify-storage.sql"
-        if((Test-Path -LiteralPath $reconcile -PathType Leaf) -and (Test-Path -LiteralPath $verify -PathType Leaf)){
+        $reconcile=$null; $verify=$null
+        foreach($extDir in $extDirs){
+            $r=Join-Path $extDir "$ext.reconcile.sql"
+            $v=Join-Path $extDir "$ext.verify-storage.sql"
+            if((Test-Path -LiteralPath $r -PathType Leaf) -and (Test-Path -LiteralPath $v -PathType Leaf)){$reconcile=$r; $verify=$v; break}
+        }
+        if($reconcile -and $verify){
             if((Query ([IO.File]::ReadAllText($verify)) $selected) -ceq 'ok'){
-                $transition=Join-Path $extDir "$ext--$installed--$avail.sql"
-                Copy-Item -LiteralPath $reconcile -Destination $transition -Force
-                $tempTransitionScripts.Add($transition)
+                foreach($extDir in $extDirs){
+                    $transition=Join-Path $extDir "$ext--$installed--$avail.sql"
+                    Copy-Item -LiteralPath $reconcile -Destination $transition -Force
+                    $tempTransitionScripts.Add($transition)
+                }
             }
         }
     }
