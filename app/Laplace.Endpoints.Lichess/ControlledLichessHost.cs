@@ -194,6 +194,7 @@ internal sealed class LichessController : BackgroundService
                             {
                                 UciEngineException => ex.Message,
                                 Npgsql.PostgresException pg => $"PostgresException ({pg.SqlState}): {pg.MessageText}",
+                                InvalidOperationException ioe when SafeDiagnosticMessage(ioe.Message) => $"InvalidOperationException: {ioe.Message}",
                                 _ => $"{ex.GetType().Name}: profile initialization failed; inspect the controller journal.",
                             };
                             failure = $"{detail} Retrying in {wait.TotalSeconds:0}s.";
@@ -234,6 +235,14 @@ internal sealed class LichessController : BackgroundService
         catch (Exception ex) { log.LogWarning(ex, "Failed to dispose the Lichess worker after activation failed"); }
         bot = null; activeProfile = null; activeSelection = null;
     }
+
+    private static bool SafeDiagnosticMessage(string? message) =>
+        !string.IsNullOrWhiteSpace(message)
+        && message.Length <= 240
+        && !message.Contains("password", StringComparison.OrdinalIgnoreCase)
+        && !message.Contains("token", StringComparison.OrdinalIgnoreCase)
+        && !message.Contains("secret", StringComparison.OrdinalIgnoreCase)
+        && !message.Contains("host=", StringComparison.OrdinalIgnoreCase);
 
     public override void Dispose() { ownership.Dispose(); changes.Dispose(); base.Dispose(); }
 }

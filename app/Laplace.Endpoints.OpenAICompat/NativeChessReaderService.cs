@@ -55,6 +55,12 @@ internal sealed class NativeChessReaderService : IDisposable
             using var doc = JsonDocument.Parse(text);
             return doc.RootElement.Clone();
         }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Native chess reader timed out on {Path} after 45s", path);
+            if (TryGetExternalEndpoint() is null) StopChild();
+            throw new SubstrateUnavailableException("The native chess reader timed out on this query.", ex);
+        }
         catch (HttpRequestException ex)
         {
             _logger.LogWarning(ex, "Native chess reader transport failed on {Path}", path);

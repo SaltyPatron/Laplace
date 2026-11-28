@@ -273,6 +273,11 @@ def install(c, source, enrollment_path):
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chown(state, account.pw_uid, account.pw_gid)
     state.chmod(0o700)
+    for subdir in ('games', 'work'):
+        sub = state / subdir
+        sub.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chown(sub, account.pw_uid, account.pw_gid)
+        sub.chmod(0o700)
     private = directory / 'agent'
     private.mkdir(exist_ok=True, mode=0o700)
     private.chmod(0o700)
@@ -320,7 +325,16 @@ def install(c, source, enrollment_path):
     for argument in c.get('command', []):
         if not re.fullmatch(r'/[a-zA-Z0-9_./-]+', argument):
             raise ValueError('Runtime command must contain absolute executable/file paths.')
-    environment = ''.join('Environment=' + j(k + '=' + v) + '\n' for k, v in c['environment'].items())
+    effective_env = dict(c['environment'])
+    effective_env.setdefault('LAPLACE_CHESS_GAMES', str(state / 'games'))
+    effective_env.setdefault('LAPLACE_WORK', str(state / 'work'))
+    effective_env.setdefault('LAPLACE_INSTALL_PREFIX', '/opt/laplace')
+    effective_env.setdefault('LAPLACE_TIER0', '/opt/laplace/share/laplace/tier0.bin')
+    effective_env.setdefault('LAPLACE_HIGHWAY', '/opt/laplace/share/laplace/highway.bin')
+    effective_env.setdefault('LAPLACE_CHESS', '/opt/laplace/share/laplace/tier0.chess')
+    effective_env.setdefault('LAPLACE_RECIPES', '/opt/laplace/share/laplace/recipes')
+    effective_env.setdefault('LAPLACE_MANIFEST', '/opt/laplace/share/laplace/manifest')
+    environment = ''.join('Environment=' + j(k + '=' + v) + '\n' for k, v in effective_env.items())
     files = ''.join('EnvironmentFile=' + p + '\n' for p in c.get('environment_files', []))
     unit = f'[Unit]\nDescription=Laplace monorepo Lichess profile controller\nRequires={credentials}\nAfter={credentials}\n[Service]\nUser={c["user"]}\nGroup={c["user"]}\nUMask=0077\nWorkingDirectory={state}\n{environment}{files}ExecStart=' + ' '.join(c.get('command', []))
     unit += f'\nRestart=on-failure\nRestartSec=5\nTimeoutStopSec=40\nNoNewPrivileges=true\nProtectSystem=strict\nProtectHome=true\nReadWritePaths={state}\n[Install]\nWantedBy=multi-user.target\n'
