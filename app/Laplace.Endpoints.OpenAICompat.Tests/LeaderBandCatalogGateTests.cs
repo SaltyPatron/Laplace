@@ -33,8 +33,8 @@ public sealed class LeaderBandCatalogGateTests
         int start = catalog.IndexOf("[\"leaders.native_named\"]", StringComparison.Ordinal);
         int end = catalog.IndexOf("\n        [\"", start + 1, StringComparison.Ordinal);
         string named = end < 0 ? catalog[start..] : catalog[start..end];
-        Assert.Contains("FROM public.consensus", named);
-        Assert.Contains("public.laplace_confidence", named);
+        Assert.Contains("public.laplace_leaderboard(", named);
+        Assert.DoesNotContain("laplace_claims_each", named);
         Assert.DoesNotContain("BandLeadersNamedAsync(", Read("app/Laplace.Endpoints.OpenAICompat/SubstrateClient.Matchup.cs"));
         Assert.DoesNotContain("FROM converse.relation_bands()", named);
         Assert.DoesNotContain("JOIN converse.relation_bands()", named);

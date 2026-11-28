@@ -77,11 +77,58 @@ internal sealed partial class SubstrateClient
         try
         {
             await using var conn = await _dataSource.OpenConnectionAsync(ct);
+            if (discover)
+            {
+                var browseRows = await NpgsqlBrowseReads.BrowseEntitiesAsync(
+                    conn,
+                    tiers: null,
+                    maskBits: null,
+                    prefix: query,
+                    limit: limit,
+                    offset: offset,
+                    maxText: 160,
+                    ct: ct,
+                    onError: TranslateReadError);
+                clock.Stop();
+
+                static decimal? FiniteDecimal(double? value) =>
+                    value is double d && double.IsFinite(d) ? Convert.ToDecimal(d) : null;
+
+                var hits = browseRows.Select(r => new ExploreBrowseHit(
+                    r.IdHex,
+                    r.Label,
+                    r.Tier,
+                    r.Type,
+                    r.MatchKind is "exact" or "case_variant" or "constituent" ? r.IdHex : rootHex,
+                    r.MatchKind,
+                    FiniteDecimal(r.Rating),
+                    FiniteDecimal(r.Deviation),
+                    FiniteDecimal(r.Confidence),
+                    r.Matches)).ToList();
+
+                long totalCount = browseRows.Count == 0 ? 0 : browseRows[0].TotalCount;
+                return new ExploreBrowseResponse(
+                    Object: "laplace.explore.browse",
+                    Query: query,
+                    Hits: hits,
+                    Receipt: new ExploreBrowseReceipt(
+                        QueryRootIdHex: rootHex,
+                        QueryMemberIdsHex: normalizedMemberHex,
+                        CandidateNames: totalCount,
+                        CandidateCapacity: candidateCapacity,
+                        CandidateTruncated: candidateCapacity > 0 && totalCount >= candidateCapacity,
+                        MatchedEntities: totalCount,
+                        Returned: hits.Count,
+                        Offset: offset,
+                        Limit: limit,
+                        ElapsedUs: Math.Max(0, clock.ElapsedTicks * 1_000_000L / Stopwatch.Frequency)));
+            }
+
             var rows = await NpgsqlBrowseReads.NamedEntitiesAsync(
                 conn, members, root, variantRoots, discover, offset, limit, candidateCapacity, ct, TranslateReadError);
             clock.Stop();
 
-            var hits = rows.Select(static r => new ExploreBrowseHit(
+            var directHits = rows.Select(static r => new ExploreBrowseHit(
                 r.IdHex,
                 r.Label,
                 r.Tier,
@@ -97,7 +144,7 @@ internal sealed partial class SubstrateClient
             return new ExploreBrowseResponse(
                 Object: "laplace.explore.browse",
                 Query: query,
-                Hits: hits,
+                Hits: directHits,
                 Receipt: new ExploreBrowseReceipt(
                     QueryRootIdHex: rootHex,
                     QueryMemberIdsHex: normalizedMemberHex,
@@ -105,7 +152,7 @@ internal sealed partial class SubstrateClient
                     CandidateCapacity: candidateCapacity,
                     CandidateTruncated: rows.Count != 0 && first.CandidateTruncated,
                     MatchedEntities: rows.Count == 0 ? 0 : first.MatchedEntities,
-                    Returned: hits.Count,
+                    Returned: directHits.Count,
                     Offset: offset,
                     Limit: limit,
                     ElapsedUs: Math.Max(0, clock.ElapsedTicks * 1_000_000L / Stopwatch.Frequency)));

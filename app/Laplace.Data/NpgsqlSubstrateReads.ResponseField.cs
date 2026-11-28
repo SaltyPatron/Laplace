@@ -78,137 +78,64 @@ public static partial class NpgsqlSubstrateReads
             return Task.FromResult<IReadOnlyList<ResponseFieldRow>>(Array.Empty<ResponseFieldRow>());
 
         const string sql = """
-            WITH occs AS MATERIALIZED (
-                SELECT ord::int AS occ_idx, public.blake3_from_bytea(raw_id) AS id, raw_id
-                FROM unnest($1::bytea[]) WITH ORDINALITY AS u(raw_id, ord)
-            ),
-            r1 AS MATERIALIZED (
-                SELECT 1 AS rnd,
-                       c.occ,
-                       o.id AS anchor_id,
-                       c.entity, c.route, c.rating, c.deviation, c.volatility,
-                       c.via, c.rel, c.tier, c.distance, c.vertices,
-                       ARRAY[c.occ] AS origins,
-                       CASE WHEN c.via IS NULL THEN ARRAY[]::public.blake3[] ELSE ARRAY[c.via] END AS binding_claims
-                FROM public.laplace_couple(
-                    ARRAY(SELECT id FROM occs ORDER BY occ_idx),
-                    greatest(8, $2)::bigint,
-                    '{}'::public.blake3[],
-                    CASE WHEN $3 > 0 THEN 2::smallint ELSE 0::smallint END,
-                    0.0,
-                    greatest(8, $2 + $3)) c
-                LEFT JOIN occs o ON o.occ_idx = c.occ
-            ),
-            r2_seeds AS MATERIALIZED (
-                SELECT row_number() OVER (ORDER BY min(occ), entity)::int AS seed_idx,
-                       entity AS seed_id,
-                       array_agg(DISTINCT occ ORDER BY occ) AS seed_origins,
-                       array_agg(DISTINCT via) FILTER (WHERE via IS NOT NULL) AS seed_bindings
-                FROM r1
-                WHERE route = 0
-                  AND entity <> ALL(ARRAY(SELECT id FROM occs))
-                GROUP BY entity
-            ),
-            r2 AS MATERIALIZED (
-                SELECT 2 AS rnd,
-                       s.seed_origins[1] AS occ,
-                       s.seed_id AS anchor_id,
-                       c.entity, c.route, c.rating, c.deviation, c.volatility,
-                       c.via, c.rel, c.tier, c.distance, c.vertices,
-                       s.seed_origins AS origins,
-                       coalesce(s.seed_bindings, ARRAY[]::public.blake3[]) || CASE WHEN c.via IS NULL THEN ARRAY[]::public.blake3[] ELSE ARRAY[c.via] END AS binding_claims
-                FROM r2_seeds s
-                JOIN public.laplace_couple(
-                    ARRAY(SELECT seed_id FROM r2_seeds ORDER BY seed_idx),
-                    greatest(12, $2)::bigint,
-                    '{}'::public.blake3[],
-                    0::smallint,
-                    0.0,
-                    greatest(128, $2 * 8)) c ON c.occ = s.seed_idx
-                WHERE c.route = 0
-            ),
-            coupled AS MATERIALIZED (
-                SELECT * FROM r1
-                UNION ALL
-                SELECT * FROM r2
-            ),
-            entity_origins AS MATERIALIZED (
-                SELECT entity, array_agg(DISTINCT orig ORDER BY orig) AS all_origins
-                FROM coupled, unnest(origins) AS orig
-                GROUP BY entity
-            ),
-            st AS MATERIALIZED (
-                SELECT s.claim, s.matches
-                FROM public.laplace_standings(ARRAY(SELECT DISTINCT via FROM coupled WHERE via IS NOT NULL)) s
-            )
-            SELECT c.rnd,
-                   c.occ,
-                   CASE WHEN c.anchor_id IS NULL THEN NULL ELSE public.blake3_send(c.anchor_id) END,
-                   CASE WHEN c.anchor_id IS NULL THEN NULL ELSE public.laplace_label_text(public.blake3_send(c.anchor_id), false) END,
-                   public.blake3_send(c.entity),
-                   coalesce(public.laplace_label_text(public.blake3_send(c.entity), false), encode(public.blake3_send(c.entity), 'hex')),
-                   c.route,
-                   CASE WHEN c.via IS NULL THEN NULL ELSE public.blake3_send(c.via) END,
-                   CASE WHEN c.rel IS NULL THEN NULL ELSE public.blake3_send(c.rel) END,
-                   CASE WHEN c.rel IS NULL THEN NULL ELSE coalesce(public.laplace_label_text(public.blake3_send(c.rel), false), encode(public.blake3_send(c.rel), 'hex')) END,
-                   c.rating, c.deviation, c.volatility,
-                   st.matches,
-                   st.matches,
-                   c.tier,
-                   c.distance,
-                   CASE WHEN c.vertices IS NOT NULL AND cardinality(c.vertices) >= 1 THEN (c.vertices[1] = c.anchor_id) ELSE NULL END,
-                   c.origins,
-                   ARRAY(
-                       SELECT DISTINCT t_orig
-                       FROM (
-                           SELECT o.occ_idx AS t_orig
-                           FROM occs o
-                           WHERE NOT (o.occ_idx = ANY(c.origins))
-                             AND (o.id = c.entity OR (c.vertices IS NOT NULL AND o.id = ANY(c.vertices)))
-                           UNION
-                           SELECT eo_orig AS t_orig
-                           FROM entity_origins eo, unnest(eo.all_origins) AS eo_orig
-                           WHERE eo.entity = c.entity
-                             AND NOT (eo_orig = ANY(c.origins))
-                       ) tgt
-                       ORDER BY t_orig
-                   ),
-                   ARRAY(SELECT public.blake3_send(b) FROM unnest(c.binding_claims) AS b WHERE b IS NOT NULL),
-                   c.origins,
-                   true,
-                   c.origins
-            FROM coupled c
-            LEFT JOIN st ON st.claim = c.via
+            SELECT rf.round,
+                   rf.occ,
+                   rf.source,
+                   rf.source_label,
+                   rf.target,
+                   coalesce(rf.target_label, encode(rf.target, 'hex')),
+                   rf.route,
+                   rf.claim,
+                   rf.relation,
+                   rf.relation_label,
+                   rf.rating,
+                   rf.deviation,
+                   rf.volatility,
+                   rf.matches,
+                   rf.witnesses,
+                   rf.tier,
+                   rf.distance,
+                   rf.outbound,
+                   rf.origins,
+                   rf.targets,
+                   rf.binding_claims
+            FROM public.laplace_response_field($1::bytea[], $2::int4, $3::int4, $4::int4, $5::int4) rf
             """;
 
         return NpgsqlRead.ReadRowsAsync(connection, sql,
-            static r => new ResponseFieldRow(
-                r.GetInt32(0), r.GetInt32(1),
-                r.IsDBNull(2) ? null : r.GetFieldValue<byte[]>(2),
-                r.IsDBNull(3) ? null : r.GetString(3),
-                r.GetFieldValue<byte[]>(4), r.GetString(5), r.GetInt16(6),
-                r.IsDBNull(7) ? null : r.GetFieldValue<byte[]>(7),
-                r.IsDBNull(8) ? null : r.GetFieldValue<byte[]>(8),
-                r.IsDBNull(9) ? null : r.GetString(9),
-                r.IsDBNull(10) ? null : r.GetDouble(10),
-                r.IsDBNull(11) ? null : r.GetDouble(11),
-                r.IsDBNull(12) ? null : r.GetDouble(12),
-                r.IsDBNull(13) ? null : r.GetInt64(13),
-                r.IsDBNull(14) ? null : r.GetInt64(14),
-                r.GetInt16(15),
-                r.IsDBNull(16) ? null : r.GetDouble(16),
-                r.IsDBNull(17) ? null : r.GetBoolean(17),
-                r.GetFieldValue<int[]>(18),
-                r.GetFieldValue<int[]>(19),
-                r.GetFieldValue<byte[][]>(20),
-                r.GetFieldValue<int[]>(21),
-                r.GetBoolean(22),
-                r.GetFieldValue<int[]>(23)),
+            static r =>
+            {
+                var origins = r.GetFieldValue<int[]>(18);
+                return new ResponseFieldRow(
+                    r.GetInt32(0), r.GetInt32(1),
+                    r.IsDBNull(2) ? null : r.GetFieldValue<byte[]>(2),
+                    r.IsDBNull(3) ? null : r.GetString(3),
+                    r.GetFieldValue<byte[]>(4), r.GetString(5), r.GetInt16(6),
+                    r.IsDBNull(7) ? null : r.GetFieldValue<byte[]>(7),
+                    r.IsDBNull(8) ? null : r.GetFieldValue<byte[]>(8),
+                    r.IsDBNull(9) ? null : r.GetString(9),
+                    r.IsDBNull(10) ? null : r.GetDouble(10),
+                    r.IsDBNull(11) ? null : r.GetDouble(11),
+                    r.IsDBNull(12) ? null : r.GetDouble(12),
+                    r.IsDBNull(13) ? null : r.GetInt64(13),
+                    r.IsDBNull(14) ? null : r.GetInt64(14),
+                    r.GetInt16(15),
+                    r.IsDBNull(16) ? null : r.GetDouble(16),
+                    r.IsDBNull(17) ? null : r.GetBoolean(17),
+                    origins,
+                    r.GetFieldValue<int[]>(19),
+                    r.GetFieldValue<byte[][]>(20),
+                    origins,
+                    true,
+                    origins);
+            },
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = occurrences.ToArray() });
-                p.AddWithValue(lexical ? 24 : Math.Max(1, fanout));
-                p.AddWithValue(lexical ? 0 : Math.Max(0, nearest));
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = lexical ? 24 : Math.Max(1, fanout) });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = 2 });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = lexical ? 0 : Math.Max(0, nearest) });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = 0 });
             }, ct: ct, label: lexical ? "lexicon_field" : "response_field");
     }
 }

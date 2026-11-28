@@ -7,11 +7,25 @@ namespace Laplace.Data;
 
 /// <summary>
 /// Indexed entity, case-variant, holder, and consensus leaderboard queries over
+/// <c>public.laplace_browse_entities</c>, <c>public.laplace_leaderboard</c>,
 /// <c>public.consensus</c>, <c>public.laplace_holders_with_standings</c>,
 /// <c>public.laplace_entities</c>, <c>public.laplace_constituents</c>, and <c>public.laplace_labels</c>.
 /// </summary>
 public static class NpgsqlBrowseReads
 {
+    public readonly record struct BrowseEntityRow(
+        string IdHex,
+        string Label,
+        short Tier,
+        string Type,
+        long Mask,
+        string MatchKind,
+        double? Rating,
+        double? Deviation,
+        double? Confidence,
+        long Matches,
+        long TotalCount);
+
     public readonly record struct NamedEntityRow(
         string IdHex,
         string Label,
@@ -44,6 +58,67 @@ public static class NpgsqlBrowseReads
         string Sort,
         short? Tier,
         long ElapsedUs);
+
+    public static Task<IReadOnlyList<BrowseEntityRow>> BrowseEntitiesAsync(
+        NpgsqlConnection conn,
+        short[]? tiers,
+        int[]? maskBits,
+        string? prefix,
+        int limit,
+        int offset,
+        int maxText = 160,
+        CancellationToken ct = default,
+        NpgsqlRead.ErrorTranslator? onError = null)
+    {
+        if (limit < 0)
+            throw new ArgumentOutOfRangeException(nameof(limit), "limit must be non-negative.");
+        if (offset < 0)
+            throw new ArgumentOutOfRangeException(nameof(offset), "offset must be non-negative.");
+        if (maxText < 0)
+            throw new ArgumentOutOfRangeException(nameof(maxText), "maxText must be non-negative.");
+
+        const string sql = """
+            SELECT encode(id, 'hex'),
+                   coalesce(label, encode(id, 'hex')),
+                   tier,
+                   mask,
+                   match_kind,
+                   rating,
+                   deviation,
+                   confidence,
+                   matches,
+                   total_count
+            FROM public.laplace_browse_entities($1::smallint[], $2::int4[], $3::text, $4::int4, $5::int4, $6::int4)
+            """;
+
+        return NpgsqlRead.ReadRowsAsync(conn, sql,
+            static r =>
+            {
+                short tier = r.GetInt16(2);
+                string kind = tier switch { 0 => "unicode", 1 => "word", _ => "composition" };
+                return new BrowseEntityRow(
+                    IdHex: r.GetString(0),
+                    Label: r.GetString(1),
+                    Tier: tier,
+                    Type: kind,
+                    Mask: r.GetInt64(3),
+                    MatchKind: r.GetString(4),
+                    Rating: r.IsDBNull(5) ? null : r.GetDouble(5),
+                    Deviation: r.IsDBNull(6) ? null : r.GetDouble(6),
+                    Confidence: r.IsDBNull(7) ? null : r.GetDouble(7),
+                    Matches: r.GetInt64(8),
+                    TotalCount: r.GetInt64(9));
+            },
+            p =>
+            {
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Smallint, Value = (object?)tiers ?? DBNull.Value });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Integer, Value = (object?)maskBits ?? DBNull.Value });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = string.IsNullOrEmpty(prefix) ? DBNull.Value : prefix });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = limit });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = offset });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = maxText });
+            }, ct: ct, label: "browse_entities", onError: onError);
+    }
 
     public static Task<IReadOnlyList<NamedEntityRow>> NamedEntitiesAsync(
         NpgsqlConnection conn, byte[][] memberIds, byte[] exactRootId,
@@ -245,44 +320,20 @@ public static class NpgsqlBrowseReads
         if (normalizedSort == "confidence" && tier is null)
         {
             const string fastSql = """
-                WITH tops AS MATERIALIZED (
-                    SELECT c.claim,
-                           public.laplace_confidence(c.rating, c.deviation, 2::double precision) AS confidence,
-                           c.rating,
-                           c.deviation,
-                           c.matches
-                    FROM public.consensus c
-                    WHERE c.matches > 0
-                    ORDER BY public.laplace_confidence(c.rating, c.deviation, 2::double precision) DESC, c.matches DESC, c.claim
-                    OFFSET $1 LIMIT $2
-                ),
-                ents AS MATERIALIZED (
-                    SELECT id, tier
-                    FROM public.laplace_entities(ARRAY(SELECT claim FROM tops))
-                )
-                SELECT encode(public.blake3_send(t.claim), 'hex'),
-                       coalesce(public.laplace_label_text(public.blake3_send(t.claim), true), encode(public.blake3_send(t.claim), 'hex')),
-                       coalesce(e.tier, 0)::smallint,
-                       t.confidence,
-                       t.rating,
-                       t.deviation,
-                       t.matches,
-                       coalesce((
-                           SELECT jsonb_agg(jsonb_build_object(
-                               'id', encode(public.blake3_send(tc.child), 'hex'),
-                               'label', coalesce(public.laplace_label_text(public.blake3_send(tc.child), true), encode(public.blake3_send(tc.child), 'hex')),
-                               'run', tc.run_length
-                           ) ORDER BY tc.ordinal)::text
-                           FROM public.laplace_constituents(ARRAY[t.claim]) tc
-                       ), '[]')
-                FROM tops t
-                LEFT JOIN ents e ON e.id = t.claim
-                ORDER BY t.confidence DESC, t.matches DESC, t.claim
+                SELECT encode(id, 'hex'),
+                       coalesce(label, encode(id, 'hex')),
+                       tier,
+                       confidence,
+                       rating,
+                       deviation,
+                       matches,
+                       parts_json
+                FROM public.laplace_leaderboard(NULL::int4[], $2::int4, $1::int4, 1::bigint, 160)
                 """;
             rows = await NpgsqlRead.ReadRowsAsync(conn, fastSql, MapLeaderboardRow, p =>
             {
-                p.AddWithValue(offset);
-                p.AddWithValue(limit);
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = offset });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = limit });
             }, ct: ct, label: "leaderboard_standing", onError: onError).ConfigureAwait(false);
         }
         else
