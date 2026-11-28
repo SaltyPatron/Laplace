@@ -151,124 +151,146 @@ public static partial class NpgsqlSubstrateReads
         };
     }
 
+    private static readonly string[] DefinitionRelations =
+    [
+        "definition",
+        "definition of the synset",
+        "standard definition of the synset in the ILI",
+        "English definition",
+        "synset gloss",
+        "skos:definition",
+    ];
+
+    private static readonly string[] HypernymRelations =
+    [
+        "hypernym",
+        "instance_hypernym",
+        "subclass of",
+        "instance of",
+        "IS_A",
+    ];
+
+    private static readonly string[] IsADstBridgeRelations =
+    [
+        "definition",
+        "definition of the synset",
+        "standard definition of the synset in the ILI",
+        "English definition",
+        "synset gloss",
+        "skos:definition",
+        "hypernym",
+        "instance_hypernym",
+        "hyponym",
+        "instance_hyponym",
+        "subclass of",
+        "instance of",
+        "IS_A",
+        "lexical sense",
+        "sense",
+        "reference",
+    ];
+
+    private static readonly string[] DefaultReasonBridgeRelations =
+    [
+        "hypernym",
+        "hyponym",
+        "instance_hypernym",
+        "instance_hyponym",
+        "subclass of",
+        "instance of",
+        "IS_A",
+        "synonym",
+        "antonym",
+        "similar",
+        "also",
+    ];
+
     private static Task<IReadOnlyList<ConverseReplyRow>> RecallDefineAsync(
         NpgsqlDataSource dataSource, byte[] topic, string? lang, byte[][]? contextIds,
         CancellationToken ct, NpgsqlRead.ErrorTranslator? onError)
     {
+        if (lang is null && contextIds is null)
+        {
+            const string fastSql = """
+                SELECT reply, eff_mu, witnesses
+                FROM (
+                    SELECT DISTINCT ON (r.target_label)
+                           r.target_label AS reply,
+                           r.confidence::numeric AS eff_mu,
+                           r.matches AS witnesses
+                    FROM public.laplace_lexical_resolve($1::bytea, $2::text[], 80, 0) r
+                    WHERE r.target_label IS NOT NULL AND r.target_label <> ''
+                    ORDER BY r.target_label, r.confidence DESC NULLS LAST, r.matches DESC, r.hop ASC
+                ) dedup
+                ORDER BY eff_mu DESC NULLS LAST, witnesses DESC NULLS LAST
+                LIMIT 40
+                """;
+            return NpgsqlRead.ReadRowsAsync(dataSource, fastSql, MapConverseReply,
+                p =>
+                {
+                    p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = topic });
+                    p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text, Value = DefinitionRelations });
+                }, ct: ct, label: "recall_intent_define", onError: onError);
+        }
+
         const string sql = """
-            WITH lang_codes AS MATERIALIZED (
-                SELECT public.laplace_text_id($2) AS id
-                WHERE $2 IS NOT NULL
+            WITH resolved AS MATERIALIZED (
+                SELECT r.hop,
+                       r.subject,
+                       r.target,
+                       r.via_claim,
+                       coalesce(r.target_label, encode(r.target, 'hex')) AS reply,
+                       r.confidence::numeric AS eff_mu,
+                       r.matches AS witnesses
+                FROM public.laplace_lexical_resolve($1::bytea, $2::text[], 80, 0) r
+                WHERE coalesce(r.target_label, '') <> ''
+            ),
+            lang_codes AS MATERIALIZED (
+                SELECT public.laplace_text_id($3) AS id
+                WHERE $3 IS NOT NULL
                 UNION
-                SELECT CASE WHEN pts[1] = public.laplace_text_id($2) THEN pts[cardinality(pts)] ELSE pts[1] END
+                SELECT CASE WHEN pts[1] = public.laplace_text_id($3) THEN pts[cardinality(pts)] ELSE pts[1] END
                 FROM public.laplace_claims_each(
-                    ARRAY[public.laplace_text_id($2)], 16::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 3::smallint,
+                    ARRAY[public.laplace_text_id($3)], 16::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 3::smallint,
                     ARRAY[public.laplace_text_id('Part1'), public.laplace_text_id('Part2b'), public.laplace_text_id('Part2t')]) c,
                      LATERAL (SELECT public.laplace_parts(c.path) AS pts) p
-                WHERE $2 IS NOT NULL AND cardinality(pts) = 3
-            ),
-            def_rels AS MATERIALIZED (
-                SELECT ARRAY[
-                    public.laplace_text_id('definition'),
-                    public.laplace_text_id('definition of the synset'),
-                    public.laplace_text_id('standard definition of the synset in the ILI'),
-                    public.laplace_text_id('English definition'),
-                    public.laplace_text_id('synset gloss'),
-                    public.laplace_text_id('skos:definition')
-                ] AS rels
+                WHERE $3 IS NOT NULL AND cardinality(pts) = 3
             ),
             ctx_coupled AS MATERIALIZED (
                 SELECT c.entity, count(*)::double precision AS hits
                 FROM public.laplace_couple(
-                    ARRAY(SELECT public.blake3_from_bytea(x) FROM unnest(coalesce($3::bytea[], ARRAY[]::bytea[])) AS u(x)),
+                    ARRAY(SELECT public.blake3_from_bytea(x) FROM unnest(coalesce($4::bytea[], ARRAY[]::bytea[])) AS u(x)),
                     32::bigint, '{}'::public.blake3[], 0::smallint, 0.0, 64) c
-                WHERE $3 IS NOT NULL AND cardinality($3) > 0
+                WHERE $4 IS NOT NULL AND cardinality($4) > 0
                 GROUP BY c.entity
             ),
-            topic_senses AS MATERIALIZED (
-                SELECT p.pts[cardinality(p.pts)] AS sense_id,
-                       public.laplace_confidence(c.rating, c.deviation, 2::double precision) AS conf,
-                       c.matches
-                FROM public.laplace_claims_each(
-                    ARRAY[public.blake3_from_bytea($1)], 48::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint,
-                    ARRAY[public.laplace_text_id('lexical sense')]) c,
-                     LATERAL (SELECT public.laplace_parts(c.path) AS pts) p
-                WHERE cardinality(p.pts) = 3
-            ),
-            filtered_senses AS MATERIALIZED (
-                SELECT ts.sense_id,
-                       CASE WHEN sp.spts IS NOT NULL AND cardinality(sp.spts) >= 3 THEN sp.spts[cardinality(sp.spts)] END AS direct_synset_id,
-                       ts.conf, ts.matches
-                FROM topic_senses ts
-                LEFT JOIN public.laplace_physicalities(ARRAY(SELECT sense_id FROM topic_senses)) ph
-                  ON ph.entity = ts.sense_id
-                LEFT JOIN LATERAL (SELECT public.laplace_parts(ph.path) AS spts) sp ON true
-                WHERE $2 IS NULL OR (sp.spts IS NOT NULL AND cardinality(sp.spts) >= 2 AND sp.spts[2] = ANY(ARRAY(SELECT id FROM lang_codes)))
-            ),
-            synset_refs AS MATERIALIZED (
-                SELECT fs.direct_synset_id AS synset_id,
-                       fs.sense_id AS via_sense,
-                       fs.conf, fs.matches
-                FROM filtered_senses fs
-                WHERE fs.direct_synset_id IS NOT NULL
-                UNION ALL
-                SELECT p.pts[cardinality(p.pts)] AS synset_id,
-                       fs.sense_id AS via_sense,
-                       fs.conf, fs.matches
-                FROM filtered_senses fs,
-                     public.laplace_claims_each(
-                         ARRAY[fs.sense_id], 8::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint,
-                         ARRAY[public.laplace_text_id('reference')]) c,
-                     LATERAL (SELECT public.laplace_parts(c.path) AS pts) p
-                WHERE cardinality(p.pts) = 3
-                UNION ALL
-                SELECT p.pts[1] AS synset_id,
-                       NULL::public.blake3 AS via_sense,
-                       public.laplace_confidence(c.rating, c.deviation, 2::double precision) AS conf,
-                       c.matches
-                FROM public.laplace_claims_each(
-                    ARRAY[public.blake3_from_bytea($1)], 16::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 2::smallint,
-                    NULL, 2::bigint) c,
-                     LATERAL (SELECT public.laplace_parts(c.path) AS pts) p
-                WHERE $2 IS NULL AND cardinality(p.pts) = 2
-            ),
-            direct_defs AS (
-                SELECT coalesce(public.laplace_label_text(public.blake3_send(p.pts[cardinality(p.pts)]), false),
-                                encode(public.blake3_send(p.pts[cardinality(p.pts)]), 'hex')) AS reply,
-                       public.laplace_confidence(c.rating, c.deviation, 2::double precision)::numeric AS eff_mu,
-                       c.matches AS witnesses,
-                       0.0::double precision AS boost
-                FROM def_rels dr,
-                     public.laplace_claims_each(
-                         ARRAY[public.blake3_from_bytea($1)], 24::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint,
-                         dr.rels) c,
-                     LATERAL (SELECT public.laplace_parts(c.path) AS pts) p
-                WHERE cardinality(p.pts) = 3
-            ),
-            synset_defs AS (
-                SELECT coalesce(public.laplace_label_text(public.blake3_send(p.pts[cardinality(p.pts)]), false),
-                                encode(public.blake3_send(p.pts[cardinality(p.pts)]), 'hex')) AS reply,
-                       public.laplace_confidence(c.rating, c.deviation, 2::double precision)::numeric AS eff_mu,
-                       c.matches AS witnesses,
+            filtered AS (
+                SELECT r.reply,
+                       r.eff_mu,
+                       r.witnesses,
                        coalesce(cx1.hits, 0.0) + coalesce(cx2.hits, 0.0) AS boost
-                FROM def_rels dr
-                CROSS JOIN synset_refs sr
-                CROSS JOIN LATERAL public.laplace_claims_each(
-                         ARRAY[sr.synset_id], 8::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint,
-                         dr.rels) c
-                CROSS JOIN LATERAL (SELECT public.laplace_parts(c.path) AS pts) p
-                LEFT JOIN ctx_coupled cx1 ON cx1.entity = sr.synset_id
-                LEFT JOIN ctx_coupled cx2 ON cx2.entity = sr.via_sense
-                WHERE cardinality(p.pts) = 3
+                FROM resolved r
+                LEFT JOIN ctx_coupled cx1 ON cx1.entity = public.blake3_from_bytea(r.subject)
+                LEFT JOIN ctx_coupled cx2 ON cx2.entity = public.blake3_from_bytea(r.target)
+                WHERE $3 IS NULL
+                   OR r.hop = 1
+                   OR (
+                       r.via_claim IS NOT NULL
+                       AND EXISTS (
+                           SELECT 1
+                           FROM public.laplace_physicalities(ARRAY[public.blake3_from_bytea(r.via_claim)]) vc
+                           CROSS JOIN LATERAL (SELECT public.laplace_parts(vc.path) AS vpts) vp
+                           CROSS JOIN LATERAL unnest(ARRAY[vp.vpts[1], vp.vpts[cardinality(vp.vpts)]]) AS cand(sid)
+                           JOIN public.laplace_physicalities(ARRAY[cand.sid]) sp ON sp.entity = cand.sid
+                           CROSS JOIN LATERAL (SELECT public.laplace_parts(sp.path) AS spts) spp
+                           WHERE cardinality(spp.spts) >= 2
+                             AND spp.spts[2] = ANY(ARRAY(SELECT id FROM lang_codes))
+                       )
+                   )
             ),
             combined AS (
                 SELECT DISTINCT ON (reply) reply, eff_mu, witnesses, boost
-                FROM (
-                    SELECT * FROM direct_defs
-                    UNION ALL
-                    SELECT * FROM synset_defs
-                ) all_defs
-                WHERE reply IS NOT NULL AND reply <> ''
+                FROM filtered
                 ORDER BY reply, boost DESC, eff_mu DESC NULLS LAST, witnesses DESC NULLS LAST
             )
             SELECT reply, eff_mu, witnesses
@@ -280,6 +302,7 @@ public static partial class NpgsqlSubstrateReads
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = topic });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text, Value = DefinitionRelations });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)lang ?? DBNull.Value });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = (object?)contextIds ?? DBNull.Value });
             }, ct: ct, label: "recall_intent_define", onError: onError);
@@ -291,62 +314,49 @@ public static partial class NpgsqlSubstrateReads
     {
         const string sql = """
             WITH lang_codes AS MATERIALIZED (
-                SELECT public.laplace_text_id($2) AS id
-                WHERE $2 IS NOT NULL
+                SELECT public.laplace_text_id($3) AS id
+                WHERE $3 IS NOT NULL
                 UNION
-                SELECT CASE WHEN pts[1] = public.laplace_text_id($2) THEN pts[cardinality(pts)] ELSE pts[1] END
+                SELECT CASE WHEN pts[1] = public.laplace_text_id($3) THEN pts[cardinality(pts)] ELSE pts[1] END
                 FROM public.laplace_claims_each(
-                    ARRAY[public.laplace_text_id($2)], 16::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 3::smallint,
+                    ARRAY[public.laplace_text_id($3)], 16::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 3::smallint,
                     ARRAY[public.laplace_text_id('Part1'), public.laplace_text_id('Part2b'), public.laplace_text_id('Part2t')]) c,
                      LATERAL (SELECT public.laplace_parts(c.path) AS pts) p
-                WHERE $2 IS NOT NULL AND cardinality(pts) = 3
+                WHERE $3 IS NOT NULL AND cardinality(pts) = 3
             ),
             ctx_coupled AS MATERIALIZED (
                 SELECT c.entity, count(*)::double precision AS hits
                 FROM public.laplace_couple(
-                    ARRAY(SELECT public.blake3_from_bytea(x) FROM unnest(coalesce($3::bytea[], ARRAY[]::bytea[])) AS u(x)),
+                    ARRAY(SELECT public.blake3_from_bytea(x) FROM unnest(coalesce($4::bytea[], ARRAY[]::bytea[])) AS u(x)),
                     32::bigint, '{}'::public.blake3[], 0::smallint, 0.0, 64) c
-                WHERE $3 IS NOT NULL AND cardinality($3) > 0
+                WHERE $4 IS NOT NULL AND cardinality($4) > 0
                 GROUP BY c.entity
             ),
-            senses AS MATERIALIZED (
-                SELECT p.pts[cardinality(p.pts)] AS sense_id,
-                       CASE WHEN sp.spts IS NOT NULL AND cardinality(sp.spts) >= 3 THEN sp.spts[cardinality(sp.spts)] END AS direct_synset_id
-                FROM public.laplace_claims_each(
-                    ARRAY[public.blake3_from_bytea($1)], 24::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint,
-                    ARRAY[public.laplace_text_id('lexical sense')]) c
-                CROSS JOIN LATERAL (SELECT public.laplace_parts(c.path) AS pts) p
-                LEFT JOIN public.laplace_physicalities(ARRAY[p.pts[cardinality(p.pts)]]) ph ON ph.entity = p.pts[cardinality(p.pts)]
-                LEFT JOIN LATERAL (SELECT public.laplace_parts(ph.path) AS spts) sp ON true
-                WHERE cardinality(p.pts) = 3
-                  AND ($2 IS NULL OR (sp.spts IS NOT NULL AND cardinality(sp.spts) >= 2 AND sp.spts[2] = ANY(ARRAY(SELECT id FROM lang_codes))))
-            ),
-            synsets AS MATERIALIZED (
-                SELECT s.direct_synset_id AS synset_id
-                FROM senses s
-                WHERE s.direct_synset_id IS NOT NULL
-                UNION
-                SELECT p.pts[cardinality(p.pts)] AS synset_id
-                FROM senses s,
-                     public.laplace_claims_each(
-                         ARRAY[s.sense_id], 4::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint,
-                         ARRAY[public.laplace_text_id('reference')]) c,
-                     LATERAL (SELECT public.laplace_parts(c.path) AS pts) p
-                WHERE cardinality(p.pts) = 3
-            ),
             defs AS (
-                SELECT coalesce(public.laplace_label_text(public.blake3_send(p.pts[cardinality(p.pts)]), false),
-                                encode(public.blake3_send(p.pts[cardinality(p.pts)]), 'hex')) AS reply,
-                       public.laplace_confidence(c.rating, c.deviation, 2::double precision)::numeric AS eff_mu,
-                       c.matches AS witnesses,
+                SELECT coalesce(r.target_label, encode(r.target, 'hex')) AS reply,
+                       r.confidence::numeric AS eff_mu,
+                       r.matches AS witnesses,
                        1.0::double precision + coalesce(cx.hits, 0.0) AS boost
-                FROM synsets sy
-                JOIN LATERAL public.laplace_claims_each(
-                    ARRAY[sy.synset_id], 4::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint,
-                    ARRAY[public.laplace_text_id('definition'), public.laplace_text_id('definition of the synset'), public.laplace_text_id('standard definition of the synset in the ILI'), public.laplace_text_id('synset gloss'), public.laplace_text_id('skos:definition')]) c ON true
-                CROSS JOIN LATERAL (SELECT public.laplace_parts(c.path) AS pts) p
-                LEFT JOIN ctx_coupled cx ON cx.entity = sy.synset_id
-                WHERE cardinality(p.pts) = 3
+                FROM public.laplace_lexical_resolve($1::bytea, $2::text[], 40, 0) r
+                LEFT JOIN ctx_coupled cx ON cx.entity = public.blake3_from_bytea(r.subject)
+                WHERE coalesce(r.target_label, '') <> ''
+                  AND (
+                      $3 IS NULL
+                      OR r.hop = 1
+                      OR (
+                          r.via_claim IS NOT NULL
+                          AND EXISTS (
+                              SELECT 1
+                              FROM public.laplace_physicalities(ARRAY[public.blake3_from_bytea(r.via_claim)]) vc
+                              CROSS JOIN LATERAL (SELECT public.laplace_parts(vc.path) AS vpts) vp
+                              CROSS JOIN LATERAL unnest(ARRAY[vp.vpts[1], vp.vpts[cardinality(vp.vpts)]]) AS cand(sid)
+                              JOIN public.laplace_physicalities(ARRAY[cand.sid]) sp ON sp.entity = cand.sid
+                              CROSS JOIN LATERAL (SELECT public.laplace_parts(sp.path) AS spts) spp
+                              WHERE cardinality(spp.spts) >= 2
+                                AND spp.spts[2] = ANY(ARRAY(SELECT id FROM lang_codes))
+                          )
+                      )
+                  )
             ),
             direct AS (
                 SELECT CASE
@@ -385,6 +395,7 @@ public static partial class NpgsqlSubstrateReads
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = topic });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text, Value = DefinitionRelations });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)lang ?? DBNull.Value });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = (object?)contextIds ?? DBNull.Value });
             }, ct: ct, label: "recall_intent_describe", onError: onError);
@@ -394,17 +405,93 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlDataSource dataSource, byte[] topic, string? lang, byte[][]? contextIds,
         CancellationToken ct, NpgsqlRead.ErrorTranslator? onError)
     {
+        if (lang is null && contextIds is null)
+        {
+            const string fastSql = """
+                SELECT coalesce(
+                           CASE WHEN t.child_label ~ '^i[0-9]+$' THEN (
+                               SELECT string_agg(DISTINCT m.lbl, ', ')
+                               FROM (
+                                   SELECT coalesce(public.laplace_label_text(public.blake3_send(mp.pts[1]), false), '') AS lbl
+                                   FROM public.laplace_claims_each(
+                                       ARRAY[public.blake3_from_bytea(t.child)], 8::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 2::smallint,
+                                       ARRAY[public.laplace_text_id('synset containing lemma')]) mc,
+                                        LATERAL (SELECT public.laplace_parts(mc.path) AS pts) mp
+                                   WHERE cardinality(mp.pts) = 3
+                               ) m
+                               WHERE m.lbl <> '' AND length(m.lbl) <= 64
+                           ) END,
+                           t.child_label,
+                           encode(t.child, 'hex')
+                       ) AS reply,
+                       t.confidence::numeric AS eff_mu,
+                       t.matches AS witnesses
+                FROM public.laplace_taxonomy_tree($1::bytea, $2::text[], ARRAY[]::text[], 3, 41, 160) t
+                WHERE t.direction = 'up'
+                ORDER BY t.depth ASC, t.confidence DESC NULLS LAST, t.matches DESC
+                LIMIT 40
+                """;
+            return NpgsqlRead.ReadRowsAsync(dataSource, fastSql, MapConverseReply,
+                p =>
+                {
+                    p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = topic });
+                    p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text, Value = HypernymRelations });
+                }, ct: ct, label: "recall_intent_what_is", onError: onError);
+        }
+
+        if (lang is null)
+        {
+            const string ctxSql = """
+                WITH ctx_coupled AS MATERIALIZED (
+                    SELECT c.entity, count(*)::double precision AS hits
+                    FROM public.laplace_couple(
+                        ARRAY(SELECT public.blake3_from_bytea(x) FROM unnest($3::bytea[]) AS u(x)),
+                        32::bigint, '{}'::public.blake3[], 0::smallint, 0.0, 64) c
+                    GROUP BY c.entity
+                )
+                SELECT coalesce(
+                           CASE WHEN t.child_label ~ '^i[0-9]+$' THEN (
+                               SELECT string_agg(DISTINCT m.lbl, ', ')
+                               FROM (
+                                   SELECT coalesce(public.laplace_label_text(public.blake3_send(mp.pts[1]), false), '') AS lbl
+                                   FROM public.laplace_claims_each(
+                                       ARRAY[public.blake3_from_bytea(t.child)], 8::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 2::smallint,
+                                       ARRAY[public.laplace_text_id('synset containing lemma')]) mc,
+                                        LATERAL (SELECT public.laplace_parts(mc.path) AS pts) mp
+                                   WHERE cardinality(mp.pts) = 3
+                               ) m
+                               WHERE m.lbl <> '' AND length(m.lbl) <= 64
+                           ) END,
+                           t.child_label,
+                           encode(t.child, 'hex')
+                       ) AS reply,
+                       t.confidence::numeric AS eff_mu,
+                       t.matches AS witnesses
+                FROM public.laplace_taxonomy_tree($1::bytea, $2::text[], ARRAY[]::text[], 3, 41, 160) t
+                LEFT JOIN ctx_coupled cx ON cx.entity = public.blake3_from_bytea(t.child)
+                WHERE t.direction = 'up'
+                ORDER BY t.depth ASC, coalesce(cx.hits, 0.0) DESC, t.confidence DESC NULLS LAST, t.matches DESC
+                LIMIT 40
+                """;
+            return NpgsqlRead.ReadRowsAsync(dataSource, ctxSql, MapConverseReply,
+                p =>
+                {
+                    p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = topic });
+                    p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text, Value = HypernymRelations });
+                    p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = contextIds! });
+                }, ct: ct, label: "recall_intent_what_is", onError: onError);
+        }
+
         const string sql = """
             WITH lang_codes AS MATERIALIZED (
                 SELECT public.laplace_text_id($2) AS id
-                WHERE $2 IS NOT NULL
                 UNION
                 SELECT CASE WHEN pts[1] = public.laplace_text_id($2) THEN pts[cardinality(pts)] ELSE pts[1] END
                 FROM public.laplace_claims_each(
                     ARRAY[public.laplace_text_id($2)], 16::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 3::smallint,
                     ARRAY[public.laplace_text_id('Part1'), public.laplace_text_id('Part2b'), public.laplace_text_id('Part2t')]) c,
                      LATERAL (SELECT public.laplace_parts(c.path) AS pts) p
-                WHERE $2 IS NOT NULL AND cardinality(pts) = 3
+                WHERE cardinality(pts) = 3
             ),
             ctx_coupled AS MATERIALIZED (
                 SELECT c.entity, count(*)::double precision AS hits
@@ -413,15 +500,6 @@ public static partial class NpgsqlSubstrateReads
                     32::bigint, '{}'::public.blake3[], 0::smallint, 0.0, 64) c
                 WHERE $3 IS NOT NULL AND cardinality($3) > 0
                 GROUP BY c.entity
-            ),
-            hypernym_rels AS MATERIALIZED (
-                SELECT ARRAY[
-                    public.laplace_text_id('hypernym'),
-                    public.laplace_text_id('instance_hypernym'),
-                    public.laplace_text_id('subclass of'),
-                    public.laplace_text_id('instance of'),
-                    public.laplace_text_id('IS_A')
-                ] AS rels
             ),
             senses AS MATERIALIZED (
                 SELECT p.pts[cardinality(p.pts)] AS sense_id,
@@ -433,14 +511,12 @@ public static partial class NpgsqlSubstrateReads
                 LEFT JOIN public.laplace_physicalities(ARRAY[p.pts[cardinality(p.pts)]]) ph ON ph.entity = p.pts[cardinality(p.pts)]
                 LEFT JOIN LATERAL (SELECT public.laplace_parts(ph.path) AS spts) sp ON true
                 WHERE cardinality(p.pts) = 3
-                  AND ($2 IS NULL OR (sp.spts IS NOT NULL AND cardinality(sp.spts) >= 2 AND sp.spts[2] = ANY(ARRAY(SELECT id FROM lang_codes))))
+                  AND sp.spts IS NOT NULL AND cardinality(sp.spts) >= 2 AND sp.spts[2] = ANY(ARRAY(SELECT id FROM lang_codes))
             ),
             synsets AS MATERIALIZED (
                 SELECT public.blake3_from_bytea($1) AS root_id
                 UNION
-                SELECT s.direct_synset_id
-                FROM senses s
-                WHERE s.direct_synset_id IS NOT NULL
+                SELECT s.direct_synset_id FROM senses s WHERE s.direct_synset_id IS NOT NULL
                 UNION
                 SELECT p.pts[cardinality(p.pts)]
                 FROM senses s,
@@ -450,71 +526,40 @@ public static partial class NpgsqlSubstrateReads
                      LATERAL (SELECT public.laplace_parts(c.path) AS pts) p
                 WHERE cardinality(p.pts) = 3
                 LIMIT 12
-            ),
-            parents AS MATERIALIZED (
-                SELECT ch.entity,
-                       min(ch.depth) AS min_depth,
-                       max(public.laplace_confidence(ch.rating, ch.deviation, 2::double precision)) AS eff_mu,
-                       max(ch.matches) AS witnesses
-                FROM hypernym_rels h,
-                     public.laplace_chains(
-                         ARRAY(SELECT root_id FROM synsets),
-                         ARRAY[h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5],
-                               h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5],
-                               h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5],
-                               h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5],
-                               h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5],
-                               h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5]],
-                         ARRAY[1,1,1,1,1, 2,2,2,2,2, 2,2,2,2,2, 3,3,3,3,3, 3,3,3,3,3, 3,3,3,3,3],
-                         ARRAY[0,0,0,0,0, 0,0,0,0,0, 1,1,1,1,1, 0,0,0,0,0, 1,1,1,1,1, 2,2,2,2,2],
-                         ARRAY[false,false,false,false,false,
-                               false,false,false,false,false, false,false,false,false,false,
-                               false,false,false,false,false, false,false,false,false,false, false,false,false,false,false],
-                         8192::bigint) ch
-                WHERE ch.entity <> ALL(ARRAY(SELECT root_id FROM synsets))
-                GROUP BY ch.entity
-            ),
-            readable AS (
-                SELECT pr.entity,
-                       pr.min_depth,
-                       pr.eff_mu,
-                       pr.witnesses,
-                       coalesce(cx.hits, 0.0) AS boost,
-                       (
-                           SELECT string_agg(m.lbl, ', ')
-                           FROM (
-                               SELECT DISTINCT coalesce(public.laplace_label_text(public.blake3_send(mp.pts[2]), false), '') AS lbl
-                               FROM public.laplace_claims_each(
-                                   ARRAY[pr.entity], 12::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint,
-                                   NULL, 2::bigint) mc,
-                                    LATERAL (SELECT public.laplace_parts(mc.path) AS pts) mp
-                               WHERE cardinality(mp.pts) = 2
-                           ) m
-                           WHERE m.lbl <> ''
-                             AND m.lbl !~ '^i[0-9]+$'
-                             AND m.lbl !~ '^(noun|verb|adj|adv)\.[a-z_]+$'
-                             AND m.lbl !~ '^(NOUN|VERB|ADJ|ADV|PROPN|PRON|DET|ADP|CONJ|SCONJ|CCONJ|NUM|PART|INTJ|AUX|SYM|PUNCT|X)$'
-                             AND m.lbl !~ '^I hold "'
-                             AND length(m.lbl) <= 64
-                       ) AS member_label,
-                       coalesce(public.laplace_label_text(public.blake3_send(pr.entity), false),
-                                encode(public.blake3_send(pr.entity), 'hex')) AS raw_label
-                FROM parents pr
-                LEFT JOIN ctx_coupled cx ON cx.entity = pr.entity
             )
-            SELECT coalesce(nullif(member_label, ''), raw_label) AS reply,
-                   eff_mu::numeric,
-                   witnesses
-            FROM readable
-            ORDER BY min_depth ASC, boost DESC, eff_mu DESC NULLS LAST, witnesses DESC
+            SELECT coalesce(
+                       CASE WHEN t.child_label ~ '^i[0-9]+$' THEN (
+                           SELECT string_agg(DISTINCT m.lbl, ', ')
+                           FROM (
+                               SELECT coalesce(public.laplace_label_text(public.blake3_send(mp.pts[1]), false), '') AS lbl
+                               FROM public.laplace_claims_each(
+                                   ARRAY[public.blake3_from_bytea(t.child)], 8::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 2::smallint,
+                                   ARRAY[public.laplace_text_id('synset containing lemma')]) mc,
+                                    LATERAL (SELECT public.laplace_parts(mc.path) AS pts) mp
+                               WHERE cardinality(mp.pts) = 3
+                           ) m
+                           WHERE m.lbl <> '' AND length(m.lbl) <= 64
+                       ) END,
+                       t.child_label,
+                       encode(t.child, 'hex')
+                   ) AS reply,
+                   max(t.confidence)::numeric AS eff_mu,
+                   max(t.matches) AS witnesses
+            FROM synsets sy
+            CROSS JOIN LATERAL public.laplace_taxonomy_tree(public.blake3_send(sy.root_id), $4::text[], ARRAY[]::text[], 3, 25, 160) t
+            LEFT JOIN ctx_coupled cx ON cx.entity = public.blake3_from_bytea(t.child)
+            WHERE t.direction = 'up'
+            GROUP BY t.child, t.child_label
+            ORDER BY min(t.depth) ASC, max(coalesce(cx.hits, 0.0)) DESC, max(t.confidence) DESC NULLS LAST, max(t.matches) DESC
             LIMIT 40
             """;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql, MapConverseReply,
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = topic });
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)lang ?? DBNull.Value });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = lang });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = (object?)contextIds ?? DBNull.Value });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text, Value = HypernymRelations });
             }, ct: ct, label: "recall_intent_what_is", onError: onError);
     }
 
@@ -523,127 +568,80 @@ public static partial class NpgsqlSubstrateReads
         CancellationToken ct, NpgsqlRead.ErrorTranslator? onError)
     {
         const string sql = """
-            WITH hypernym_rels AS MATERIALIZED (
-                SELECT ARRAY[
-                    public.laplace_text_id('hypernym'),
-                    public.laplace_text_id('instance_hypernym'),
-                    public.laplace_text_id('subclass of'),
-                    public.laplace_text_id('instance of'),
-                    public.laplace_text_id('IS_A')
-                ] AS rels
+            WITH RECURSIVE
+            dst_lex AS MATERIALIZED (
+                SELECT r.subject, r.target, r.relation_label
+                FROM public.laplace_lexical_resolve($2::bytea, $4::text[], 64, 0) r
             ),
-            src_senses AS MATERIALIZED (
-                SELECT ps.pts[cardinality(ps.pts)] AS sense_id
-                FROM public.laplace_claims_each(
-                    ARRAY[public.blake3_from_bytea($1)], 16::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint,
-                    ARRAY[public.laplace_text_id('lexical sense')]) cs,
-                     LATERAL (SELECT public.laplace_parts(cs.path) AS pts) ps
-                WHERE cardinality(ps.pts) = 3
-            ),
-            src_synsets AS MATERIALIZED (
-                SELECT public.blake3_from_bytea($1) AS id
+            dst_nodes AS MATERIALIZED (
+                SELECT $2::bytea AS id
                 UNION
-                SELECT sp.spts[cardinality(sp.spts)]
-                FROM src_senses s
-                JOIN public.laplace_physicalities(ARRAY(SELECT sense_id FROM src_senses)) ph ON ph.entity = s.sense_id
-                CROSS JOIN LATERAL (SELECT public.laplace_parts(ph.path) AS spts) sp
-                WHERE cardinality(sp.spts) >= 3
+                SELECT subject FROM dst_lex
                 UNION
-                SELECT pr.pts[cardinality(pr.pts)]
-                FROM src_senses s,
-                     public.laplace_claims_each(
-                         ARRAY[s.sense_id], 4::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint,
-                         ARRAY[public.laplace_text_id('reference')]) cr,
-                     LATERAL (SELECT public.laplace_parts(cr.path) AS pts) pr
-                WHERE cardinality(pr.pts) = 3
-                LIMIT 10
+                SELECT target FROM dst_lex WHERE relation_label IN ('lexical sense', 'sense', 'reference')
             ),
-            dst_senses AS MATERIALIZED (
-                SELECT ps.pts[cardinality(ps.pts)] AS sense_id
-                FROM public.laplace_claims_each(
-                    ARRAY[public.blake3_from_bytea($2)], 16::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint,
-                    ARRAY[public.laplace_text_id('lexical sense')]) cs,
-                     LATERAL (SELECT public.laplace_parts(cs.path) AS pts) ps
-                WHERE cardinality(ps.pts) = 3
-            ),
-            dst_synsets AS MATERIALIZED (
-                SELECT public.blake3_from_bytea($2) AS id
-                UNION
-                SELECT sp.spts[cardinality(sp.spts)]
-                FROM dst_senses s
-                JOIN public.laplace_physicalities(ARRAY(SELECT sense_id FROM dst_senses)) ph ON ph.entity = s.sense_id
-                CROSS JOIN LATERAL (SELECT public.laplace_parts(ph.path) AS spts) sp
-                WHERE cardinality(sp.spts) >= 3
-                UNION
-                SELECT pr.pts[cardinality(pr.pts)]
-                FROM dst_senses s,
-                     public.laplace_claims_each(
-                         ARRAY[s.sense_id], 4::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint,
-                         ARRAY[public.laplace_text_id('reference')]) cr,
-                     LATERAL (SELECT public.laplace_parts(cr.path) AS pts) pr
-                WHERE cardinality(pr.pts) = 3
-                LIMIT 16
-            ),
-            chains AS MATERIALIZED (
-                SELECT ch.root, ch.program, ch.path, ch.depth, ch.entity,
-                       public.laplace_confidence(ch.rating, ch.deviation, 2::double precision) AS conf,
-                       ch.matches
-                FROM hypernym_rels h,
-                     public.laplace_chains(
-                         ARRAY(SELECT id FROM src_synsets),
-                         ARRAY[h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5],
-                               h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5],
-                               h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5],
-                               h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5],
-                               h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5],
-                               h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5],
-                               h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5],
-                               h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5],
-                               h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5],
-                               h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5],
-                               h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5],
-                               h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5],
-                               h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5],
-                               h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5],
-                               h.rels[1], h.rels[2], h.rels[3], h.rels[4], h.rels[5]],
-                         ARRAY[1,1,1,1,1, 2,2,2,2,2, 2,2,2,2,2,
-                               3,3,3,3,3, 3,3,3,3,3, 3,3,3,3,3,
-                               4,4,4,4,4, 4,4,4,4,4, 4,4,4,4,4, 4,4,4,4,4,
-                               5,5,5,5,5, 5,5,5,5,5, 5,5,5,5,5, 5,5,5,5,5, 5,5,5,5,5],
-                         ARRAY[0,0,0,0,0, 0,0,0,0,0, 1,1,1,1,1,
-                               0,0,0,0,0, 1,1,1,1,1, 2,2,2,2,2,
-                               0,0,0,0,0, 1,1,1,1,1, 2,2,2,2,2, 3,3,3,3,3,
-                               0,0,0,0,0, 1,1,1,1,1, 2,2,2,2,2, 3,3,3,3,3, 4,4,4,4,4],
-                         ARRAY[false,false,false,false,false,
-                               false,false,false,false,false, false,false,false,false,false,
-                               false,false,false,false,false, false,false,false,false,false, false,false,false,false,false,
-                               false,false,false,false,false, false,false,false,false,false, false,false,false,false,false, false,false,false,false,false,
-                               false,false,false,false,false, false,false,false,false,false, false,false,false,false,false, false,false,false,false,false, false,false,false,false,false],
-                         8192::bigint) ch
-            ),
-            hit_paths AS (
-                SELECT DISTINCT path
-                FROM chains
-                WHERE entity = ANY(ARRAY(SELECT id FROM dst_synsets))
-            ),
-            numbered_roots AS (
-                SELECT row_number() OVER () AS idx, id FROM src_synsets
-            ),
-            formatted AS (
-                SELECT coalesce(public.laplace_label_text(public.blake3_send(nr.id), false), encode(public.blake3_send(nr.id), 'hex'))
+            direct_hits AS (
+                SELECT coalesce(r.subject_label, encode(r.subject, 'hex'))
                        || ' -> ' ||
-                       string_agg(
-                           coalesce(public.laplace_label_text(public.blake3_send(c.entity), false), encode(public.blake3_send(c.entity), 'hex')),
-                           ' -> ' ORDER BY c.depth) AS chain_text,
-                       min(c.conf)::numeric AS eff_mu,
-                       min(c.matches)::bigint AS witnesses
-                FROM hit_paths hp
-                JOIN chains c ON c.path = hp.path
-                LEFT JOIN numbered_roots nr ON nr.idx = c.root
-                GROUP BY hp.path, nr.id
+                       coalesce(r.target_label, encode(r.target, 'hex')) AS chain_text,
+                       r.confidence::numeric AS eff_mu,
+                       r.matches::bigint AS witnesses
+                FROM public.laplace_lexical_resolve($1::bytea, $3::text[], 64, 0) r
+                WHERE r.target IN (SELECT id FROM dst_nodes)
+            ),
+            tree AS MATERIALIZED (
+                SELECT t.direction, t.depth, t.parent, t.child,
+                       coalesce(
+                           CASE WHEN t.child_label ~ '^i[0-9]+$' THEN (
+                               SELECT string_agg(DISTINCT m.lbl, ', ')
+                               FROM (
+                                   SELECT coalesce(public.laplace_label_text(public.blake3_send(mp.pts[1]), false), '') AS lbl
+                                   FROM public.laplace_claims_each(
+                                       ARRAY[public.blake3_from_bytea(t.child)], 8::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 2::smallint,
+                                       ARRAY[public.laplace_text_id('synset containing lemma')]) mc,
+                                        LATERAL (SELECT public.laplace_parts(mc.path) AS pts) mp
+                                   WHERE cardinality(mp.pts) = 3
+                               ) m
+                               WHERE m.lbl <> '' AND length(m.lbl) <= 64
+                           ) END,
+                           t.child_label,
+                           encode(t.child, 'hex')
+                       ) AS label,
+                       t.confidence, t.matches
+                FROM public.laplace_taxonomy_tree($1::bytea, $3::text[], ARRAY[]::text[], 5, 256, 160) t
+            ),
+            walk AS (
+                SELECT t.child AS hit_id,
+                       t.depth,
+                       t.parent,
+                       t.label AS chain_text,
+                       t.confidence AS min_conf,
+                       t.matches AS min_matches
+                FROM tree t
+                WHERE t.direction = 'up'
+                  AND t.child IN (SELECT id FROM dst_nodes)
+                UNION ALL
+                SELECT w.hit_id,
+                       p.depth,
+                       p.parent,
+                       p.label || ' -> ' || w.chain_text,
+                       CASE WHEN p.direction = 'self' THEN w.min_conf ELSE least(w.min_conf, p.confidence) END,
+                       CASE WHEN p.direction = 'self' THEN w.min_matches ELSE least(w.min_matches, p.matches) END
+                FROM walk w
+                JOIN tree p ON p.child = w.parent
+                           AND ((w.depth = 1 AND p.direction = 'self')
+                                OR (w.depth > 1 AND p.direction = 'up' AND p.depth = w.depth - 1))
+            ),
+            combined AS (
+                SELECT chain_text, min_conf::numeric AS eff_mu, min_matches::bigint AS witnesses
+                FROM walk
+                WHERE depth = 0
+                UNION ALL
+                SELECT chain_text, eff_mu, witnesses
+                FROM direct_hits
             )
             SELECT DISTINCT ON (chain_text) chain_text, eff_mu, witnesses
-            FROM formatted
+            FROM combined
             ORDER BY chain_text, eff_mu DESC NULLS LAST, witnesses DESC
             LIMIT 20
             """;
@@ -652,6 +650,8 @@ public static partial class NpgsqlSubstrateReads
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = topic });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = topic2 });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text, Value = HypernymRelations });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text, Value = IsADstBridgeRelations });
             }, ct: ct, label: "recall_intent_is_a", onError: onError);
     }
 
@@ -659,9 +659,42 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlDataSource dataSource, byte[] topic, byte[]? topic2, string relationType,
         string? lang, byte[][]? contextIds, CancellationToken ct, NpgsqlRead.ErrorTranslator? onError)
     {
+        if (lang is null && contextIds is null)
+        {
+            const string fastSql = """
+                SELECT reply, eff_mu, witnesses
+                FROM (
+                    SELECT DISTINCT ON (coalesce(r.target_label, encode(r.target, 'hex')))
+                           coalesce(r.target_label, encode(r.target, 'hex')) AS reply,
+                           r.confidence::numeric AS eff_mu,
+                           r.matches AS witnesses
+                    FROM public.laplace_lexical_resolve($1::bytea, ARRAY[$3::text], 80, 0) r
+                    WHERE ($2::bytea IS NULL OR r.target = $2::bytea)
+                    ORDER BY coalesce(r.target_label, encode(r.target, 'hex')),
+                             r.confidence DESC NULLS LAST, r.matches DESC, r.hop ASC
+                ) dedup
+                ORDER BY eff_mu DESC NULLS LAST, witnesses DESC NULLS LAST
+                LIMIT 40
+                """;
+            return NpgsqlRead.ReadRowsAsync(dataSource, fastSql, MapConverseReply,
+                p =>
+                {
+                    p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = topic });
+                    p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = (object?)topic2 ?? DBNull.Value });
+                    p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = relationType });
+                }, ct: ct, label: "recall_intent_related", onError: onError);
+        }
+
         const string sql = """
-            WITH rel AS MATERIALIZED (
-                SELECT coalesce(public.laplace_text_id($3), public.blake3_from_bytea(public.laplace_resolve_ref($3))) AS rel_id
+            WITH resolved AS MATERIALIZED (
+                SELECT r.hop,
+                       r.target,
+                       r.via_claim,
+                       coalesce(r.target_label, encode(r.target, 'hex')) AS reply,
+                       r.confidence::numeric AS eff_mu,
+                       r.matches AS witnesses
+                FROM public.laplace_lexical_resolve($1::bytea, ARRAY[$3::text], 80, 0) r
+                WHERE ($2::bytea IS NULL OR r.target = $2::bytea)
             ),
             lang_codes AS MATERIALIZED (
                 SELECT public.laplace_text_id($4) AS id
@@ -682,62 +715,31 @@ public static partial class NpgsqlSubstrateReads
                 WHERE $5 IS NOT NULL AND cardinality($5) > 0
                 GROUP BY c.entity
             ),
-            senses AS MATERIALIZED (
-                SELECT p.pts[cardinality(p.pts)] AS sense_id,
-                       CASE WHEN sp.spts IS NOT NULL AND cardinality(sp.spts) >= 3 THEN sp.spts[cardinality(sp.spts)] END AS direct_synset_id
-                FROM public.laplace_claims_each(
-                    ARRAY[public.blake3_from_bytea($1)], 24::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint,
-                    ARRAY[public.laplace_text_id('lexical sense')]) c
-                CROSS JOIN LATERAL (SELECT public.laplace_parts(c.path) AS pts) p
-                LEFT JOIN public.laplace_physicalities(ARRAY[p.pts[cardinality(p.pts)]]) ph ON ph.entity = p.pts[cardinality(p.pts)]
-                LEFT JOIN LATERAL (SELECT public.laplace_parts(ph.path) AS spts) sp ON true
-                WHERE cardinality(p.pts) = 3
-                  AND ($4 IS NULL OR (sp.spts IS NOT NULL AND cardinality(sp.spts) >= 2 AND sp.spts[2] = ANY(ARRAY(SELECT id FROM lang_codes))))
-            ),
-            seeds AS MATERIALIZED (
-                SELECT public.blake3_from_bytea($1) AS id
-                UNION
-                SELECT sense_id FROM senses
-                UNION
-                SELECT direct_synset_id FROM senses WHERE direct_synset_id IS NOT NULL
-                UNION
-                SELECT p.pts[cardinality(p.pts)]
-                FROM senses s,
-                     public.laplace_claims_each(
-                         ARRAY[s.sense_id], 4::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint,
-                         ARRAY[public.laplace_text_id('reference')]) c,
-                     LATERAL (SELECT public.laplace_parts(c.path) AS pts) p
-                WHERE cardinality(p.pts) = 3
-            ),
-            matched AS (
-                SELECT p.pts,
-                       public.laplace_confidence(c.rating, c.deviation, 2::double precision)::numeric AS eff_mu,
-                       c.matches AS witnesses
-                FROM rel r,
-                     public.laplace_claims_each(
-                         ARRAY(SELECT id FROM seeds),
-                         48::bigint,
-                         ARRAY[public.laplace_bank_bit('kind','claim')],
-                         '{}'::public.blake3[],
-                         1::smallint,
-                         ARRAY[r.rel_id],
-                         0::bigint,
-                         CASE WHEN $2 IS NULL THEN NULL ELSE ARRAY[public.blake3_from_bytea($2)] END) c,
-                     LATERAL (SELECT public.laplace_parts(c.path) AS pts) p
-                WHERE cardinality(p.pts) >= 2
-            ),
-            labeled AS (
-                SELECT m.pts[cardinality(m.pts)] AS obj_id,
-                       coalesce(public.laplace_label_text(public.blake3_send(m.pts[cardinality(m.pts)]), false),
-                                encode(public.blake3_send(m.pts[cardinality(m.pts)]), 'hex')) AS reply,
-                       m.eff_mu,
-                       m.witnesses,
+            filtered AS (
+                SELECT r.reply,
+                       r.eff_mu,
+                       r.witnesses,
                        coalesce(cx.hits, 0.0) AS boost
-                FROM matched m
-                LEFT JOIN ctx_coupled cx ON cx.entity = m.pts[cardinality(m.pts)]
+                FROM resolved r
+                LEFT JOIN ctx_coupled cx ON cx.entity = public.blake3_from_bytea(r.target)
+                WHERE $4 IS NULL
+                   OR r.hop = 1
+                   OR (
+                       r.via_claim IS NOT NULL
+                       AND EXISTS (
+                           SELECT 1
+                           FROM public.laplace_physicalities(ARRAY[public.blake3_from_bytea(r.via_claim)]) vc
+                           CROSS JOIN LATERAL (SELECT public.laplace_parts(vc.path) AS vpts) vp
+                           CROSS JOIN LATERAL unnest(ARRAY[vp.vpts[1], vp.vpts[cardinality(vp.vpts)]]) AS cand(sid)
+                           JOIN public.laplace_physicalities(ARRAY[cand.sid]) sp ON sp.entity = cand.sid
+                           CROSS JOIN LATERAL (SELECT public.laplace_parts(sp.path) AS spts) spp
+                           WHERE cardinality(spp.spts) >= 2
+                             AND spp.spts[2] = ANY(ARRAY(SELECT id FROM lang_codes))
+                       )
+                   )
             )
             SELECT DISTINCT ON (reply) reply, eff_mu, witnesses
-            FROM labeled
+            FROM filtered
             ORDER BY reply, boost DESC, eff_mu DESC NULLS LAST, witnesses DESC
             LIMIT 40
             """;
@@ -756,90 +758,61 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlDataSource dataSource, byte[] topic, byte[] topic2, string? relationType,
         CancellationToken ct, NpgsqlRead.ErrorTranslator? onError)
     {
+        string[] bridgeRels = string.IsNullOrWhiteSpace(relationType)
+            ? DefaultReasonBridgeRelations
+            : [relationType];
+        string[] resolveRels = string.IsNullOrWhiteSpace(relationType)
+            ? IsADstBridgeRelations
+            : [.. IsADstBridgeRelations.Append(relationType).Distinct(StringComparer.Ordinal)];
+
         const string sql = """
-            WITH mid AS MATERIALIZED (
-                SELECT CASE WHEN $3 IS NULL OR $3 = '' THEN NULL ELSE ARRAY[public.laplace_text_id($3)] END AS rels
+            WITH src_lex AS MATERIALIZED (
+                SELECT r.subject, r.subject_label, r.relation_label, r.target, r.target_label,
+                       r.confidence, r.matches
+                FROM public.laplace_lexical_resolve($1::bytea, $5::text[], 48, 0) r
             ),
-            src_senses AS MATERIALIZED (
-                SELECT ps.pts[cardinality(ps.pts)] AS sense_id
-                FROM public.laplace_claims_each(
-                    ARRAY[public.blake3_from_bytea($1)], 16::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint,
-                    ARRAY[public.laplace_text_id('lexical sense')]) cs
-                CROSS JOIN LATERAL (SELECT public.laplace_parts(cs.path) AS pts) ps
-                WHERE cardinality(ps.pts) = 3
+            dst_lex AS MATERIALIZED (
+                SELECT r.subject, r.relation_label, r.target
+                FROM public.laplace_lexical_resolve($2::bytea, $5::text[], 48, 0) r
             ),
             src_synsets AS MATERIALIZED (
                 SELECT public.blake3_from_bytea($1) AS id
                 UNION
                 (
-                    SELECT sp.spts[cardinality(sp.spts)]
-                    FROM src_senses s
-                    JOIN public.laplace_physicalities(ARRAY(SELECT sense_id FROM src_senses)) ph ON ph.entity = s.sense_id
-                    CROSS JOIN LATERAL (SELECT public.laplace_parts(ph.path) AS spts) sp
-                    WHERE cardinality(sp.spts) >= 3
+                    SELECT public.blake3_from_bytea(subject) FROM src_lex
                     UNION
-                    SELECT pr.pts[cardinality(pr.pts)]
-                    FROM src_senses s
-                    CROSS JOIN LATERAL public.laplace_claims_each(
-                        ARRAY[s.sense_id], 2::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint,
-                        ARRAY[public.laplace_text_id('reference')]) cr
-                    CROSS JOIN LATERAL (SELECT public.laplace_parts(cr.path) AS pts) pr
-                    WHERE cardinality(pr.pts) = 3
+                    SELECT public.blake3_from_bytea(target) FROM src_lex WHERE relation_label IN ('lexical sense', 'sense', 'reference')
                     LIMIT 15
                 )
-            ),
-            dst_senses AS MATERIALIZED (
-                SELECT ps.pts[cardinality(ps.pts)] AS sense_id
-                FROM public.laplace_claims_each(
-                    ARRAY[public.blake3_from_bytea($2)], 16::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint,
-                    ARRAY[public.laplace_text_id('lexical sense')]) cs
-                CROSS JOIN LATERAL (SELECT public.laplace_parts(cs.path) AS pts) ps
-                WHERE cardinality(ps.pts) = 3
             ),
             dst_synsets AS MATERIALIZED (
                 SELECT public.blake3_from_bytea($2) AS id
                 UNION
                 (
-                    SELECT sp.spts[cardinality(sp.spts)]
-                    FROM dst_senses s
-                    JOIN public.laplace_physicalities(ARRAY(SELECT sense_id FROM dst_senses)) ph ON ph.entity = s.sense_id
-                    CROSS JOIN LATERAL (SELECT public.laplace_parts(ph.path) AS spts) sp
-                    WHERE cardinality(sp.spts) >= 3
+                    SELECT public.blake3_from_bytea(subject) FROM dst_lex
                     UNION
-                    SELECT pr.pts[cardinality(pr.pts)]
-                    FROM dst_senses s
-                    CROSS JOIN LATERAL public.laplace_claims_each(
-                        ARRAY[s.sense_id], 2::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint,
-                        ARRAY[public.laplace_text_id('reference')]) cr
-                    CROSS JOIN LATERAL (SELECT public.laplace_parts(cr.path) AS pts) pr
-                    WHERE cardinality(pr.pts) = 3
+                    SELECT public.blake3_from_bytea(target) FROM dst_lex WHERE relation_label IN ('lexical sense', 'sense', 'reference')
                     LIMIT 15
                 )
             ),
-            pulled_direct AS MATERIALIZED (
-                SELECT p.chain, p.rating, p.deviation, p.claim, p.cost
-                FROM mid m
-                CROSS JOIN LATERAL public.laplace_pull(
-                    ARRAY(SELECT id FROM src_synsets),
-                    ARRAY(SELECT id FROM dst_synsets),
-                    4, 64::bigint, 512::bigint, m.rels) p
-                WHERE p.goal AND p.claim IS NOT NULL
+            direct_lex AS (
+                SELECT coalesce(s.subject_label, encode(s.subject, 'hex'))
+                       || ' -> ' ||
+                       coalesce(s.target_label, encode(s.target, 'hex')) AS chain_text,
+                       s.confidence::numeric AS eff_mu,
+                       s.matches::bigint AS witnesses,
+                       (1.0 - coalesce(s.confidence, 0.5))::double precision AS cost
+                FROM src_lex s
+                WHERE public.blake3_from_bytea(s.target) IN (SELECT id FROM dst_synsets)
+                  AND ($3 IS NULL OR $3 = '' OR s.relation_label = $3)
             ),
-            bridge_rels AS MATERIALIZED (
-                SELECT CASE
-                           WHEN $3 IS NOT NULL AND $3 <> '' THEN ARRAY[public.laplace_text_id($3)]
-                           ELSE ARRAY[
-                               public.laplace_text_id('hypernym'),
-                               public.laplace_text_id('hyponym'),
-                               public.laplace_text_id('instance_hypernym'),
-                               public.laplace_text_id('similar'),
-                               public.laplace_text_id('also')
-                           ]
-                       END AS rels
+            bridge_ids AS MATERIALIZED (
+                SELECT ARRAY(SELECT public.laplace_text_id(r) FROM unnest($4::text[]) AS r) AS rels,
+                       CASE WHEN $3 IS NULL OR $3 = '' THEN NULL ELSE ARRAY[public.laplace_text_id($3)] END AS direct_rels
             ),
             pull_fwd AS MATERIALIZED (
-                SELECT p.id, p.chain, p.rating, p.deviation, p.claim, p.cost
-                FROM bridge_rels br
+                SELECT p.id, p.chain, p.rating, p.deviation, p.claim, p.cost, p.goal
+                FROM bridge_ids br
                 CROSS JOIN LATERAL public.laplace_pull(
                     ARRAY(SELECT id FROM src_synsets),
                     ARRAY(SELECT id FROM dst_synsets),
@@ -848,14 +821,22 @@ public static partial class NpgsqlSubstrateReads
             ),
             pull_bwd AS MATERIALIZED (
                 SELECT p.id, p.chain, p.rating, p.deviation, p.claim, p.cost
-                FROM bridge_rels br
+                FROM bridge_ids br
                 CROSS JOIN LATERAL public.laplace_pull(
                     ARRAY(SELECT id FROM dst_synsets),
                     ARRAY(SELECT id FROM src_synsets),
                     5, 32::bigint, 512::bigint, br.rels) p
                 WHERE p.claim IS NOT NULL
             ),
-            pulled_meet AS MATERIALIZED (
+            pulled AS MATERIALIZED (
+                SELECT p.chain, p.rating, p.deviation, p.claim, p.cost
+                FROM bridge_ids br
+                CROSS JOIN LATERAL public.laplace_pull(
+                    ARRAY(SELECT id FROM src_synsets),
+                    ARRAY(SELECT id FROM dst_synsets),
+                    4, 64::bigint, 512::bigint, br.direct_rels) p
+                WHERE p.goal AND p.claim IS NOT NULL
+                UNION ALL
                 SELECT (
                            p1.chain || ARRAY(
                                SELECT p2.chain[i]
@@ -864,29 +845,20 @@ public static partial class NpgsqlSubstrateReads
                                ORDER BY i DESC
                            )
                        ) AS chain,
-                       CASE
-                           WHEN coalesce(p1.rating, 1500.0) <= coalesce(p2.rating, 1500.0) THEN p1.rating
-                           ELSE p2.rating
-                       END AS rating,
-                       CASE
-                           WHEN coalesce(p1.rating, 1500.0) <= coalesce(p2.rating, 1500.0) THEN p1.deviation
-                           ELSE p2.deviation
-                       END AS deviation,
-                       p1.claim AS claim,
+                       CASE WHEN coalesce(p1.rating, 1500.0) <= coalesce(p2.rating, 1500.0) THEN p1.rating ELSE p2.rating END AS rating,
+                       CASE WHEN coalesce(p1.rating, 1500.0) <= coalesce(p2.rating, 1500.0) THEN p1.deviation ELSE p2.deviation END AS deviation,
+                       p1.claim,
                        p1.cost + p2.cost AS cost
                 FROM pull_fwd p1
                 JOIN pull_bwd p2 ON p1.id = p2.id
-            ),
-            pulled AS MATERIALIZED (
-                SELECT chain, rating, deviation, claim, cost FROM pulled_direct
-                UNION ALL
-                SELECT chain, rating, deviation, claim, cost FROM pulled_meet
             ),
             standings AS MATERIALIZED (
                 SELECT s.claim, s.matches
                 FROM public.laplace_standings(ARRAY(SELECT DISTINCT claim FROM pulled WHERE claim IS NOT NULL)) s
             ),
             rendered AS (
+                SELECT chain_text, eff_mu, witnesses, cost FROM direct_lex
+                UNION ALL
                 SELECT array_to_string(ARRAY(
                            SELECT coalesce(public.laplace_label_text(public.blake3_send(x), false), encode(public.blake3_send(x), 'hex'))
                            FROM unnest(coalesce(p.chain, ARRAY[]::public.blake3[])) AS x
@@ -914,6 +886,8 @@ public static partial class NpgsqlSubstrateReads
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = topic });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = topic2 });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)relationType ?? DBNull.Value });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text, Value = bridgeRels });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text, Value = resolveRels });
             }, ct: ct, label: "recall_intent_reason", onError: onError);
     }
 
