@@ -61,9 +61,10 @@ internal static class QueryEndpoints
 
         // The home preview has a fixed server-owned shape. Query-string inputs
         // cannot expand its band set or page size.
-        app.MapGet("/v1/query/leaders/home", async (ISubstrateClient substrate, CancellationToken ct) =>
+        app.MapGet("/v1/query/leaders/home", async (HttpRequest request, string? lang, ISubstrateClient substrate, CancellationToken ct) =>
         {
-            var leaders = await substrate.LeadersAsync([1, 2, 4, 5], 5, ct);
+            var preferredLang = OperatorLanguage.Resolve(request, lang)?.Code;
+            var leaders = await substrate.LeadersAsync([1, 2, 4, 5], 5, preferredLang, ct);
             return Results.Json(new LeadersResponse("list", leaders));
         })
         .RequireRateLimiting("public-query")
@@ -71,7 +72,7 @@ internal static class QueryEndpoints
         .Produces<LeadersResponse>();
 
         // Top consensus edges per salience band, labeled; ungated and rate-limited.
-        app.MapGet("/v1/query/leaders", async (string? bands, int? limit, ISubstrateClient substrate, CancellationToken ct) =>
+        app.MapGet("/v1/query/leaders", async (HttpRequest request, string? bands, int? limit, string? lang, ISubstrateClient substrate, CancellationToken ct) =>
         {
             // An anonymous read, so the per-band limit is bounded server-side.
             if (limit is < 1 or > 20)
@@ -90,7 +91,8 @@ internal static class QueryEndpoints
                 return EndpointJson.BadRequest("invalid_request_error", "Query parameter 'bands' must name bands 0-5.");
             var bandIds = bandList.ToArray();
             var per = limit ?? 5;
-            var leaders = await substrate.LeadersAsync(bandIds, per, ct);
+            var preferredLang = OperatorLanguage.Resolve(request, lang)?.Code;
+            var leaders = await substrate.LeadersAsync(bandIds, per, preferredLang, ct);
             return Results.Json(new LeadersResponse("list", leaders));
         })
         .RequireRateLimiting("public-query")

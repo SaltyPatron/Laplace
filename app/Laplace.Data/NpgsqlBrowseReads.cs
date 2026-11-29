@@ -303,9 +303,14 @@ public static class NpgsqlBrowseReads
         }).ToArray();
     }
 
+    public static Task<LeaderboardPage> LeaderboardAsync(
+        NpgsqlConnection conn, int offset, int limit, string sort, short? tier,
+        CancellationToken ct, NpgsqlRead.ErrorTranslator? onError = null) =>
+        LeaderboardAsync(conn, offset, limit, sort, tier, preferredLang: null, ct, onError);
+
     public static async Task<LeaderboardPage> LeaderboardAsync(
         NpgsqlConnection conn, int offset, int limit, string sort, short? tier,
-        CancellationToken ct, NpgsqlRead.ErrorTranslator? onError = null)
+        string? preferredLang, CancellationToken ct, NpgsqlRead.ErrorTranslator? onError = null)
     {
         offset = Math.Max(0, offset);
         limit = Math.Clamp(limit, 1, 200);
@@ -328,12 +333,13 @@ public static class NpgsqlBrowseReads
                        deviation,
                        matches,
                        parts_json
-                FROM public.laplace_leaderboard(NULL::int4[], $2::int4, $1::int4, 1::bigint, 160)
+                FROM public.laplace_leaderboard(NULL::int4[], $2::int4, $1::int4, 1::bigint, 160, $3::text)
                 """;
             rows = await NpgsqlRead.ReadRowsAsync(conn, fastSql, MapLeaderboardRow, p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = offset });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = limit });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = string.IsNullOrWhiteSpace(preferredLang) ? DBNull.Value : preferredLang.Trim() });
             }, ct: ct, label: "leaderboard_standing", onError: onError).ConfigureAwait(false);
         }
         else

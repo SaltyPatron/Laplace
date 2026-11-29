@@ -15,6 +15,10 @@ internal readonly record struct OperatorLanguage(string Code, byte[] Id, string 
         if (LanguageReference.ResolveCode(explicitLanguage) is { } requested)
             return FromCode(requested, "request");
 
+        if (request.Headers.TryGetValue("X-Laplace-Language", out var headerLang)
+            && LanguageReference.ResolveCode(headerLang.ToString()) is { } clientLang)
+            return FromCode(clientLang, "client-language");
+
         foreach (var candidate in AcceptLanguageCandidates(request.Headers.AcceptLanguage.ToString()))
             if (LanguageReference.ResolveCode(candidate) is { } accepted)
                 return FromCode(accepted, "accept-language");

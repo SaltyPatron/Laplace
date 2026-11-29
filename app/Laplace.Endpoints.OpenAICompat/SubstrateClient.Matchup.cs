@@ -13,10 +13,14 @@ namespace Laplace.Endpoints.OpenAICompat;
 internal sealed partial class SubstrateClient
 {
     /// <summary>Top consensus edges per salience band, fully labeled.</summary>
-    public async Task<IReadOnlyList<BandLeaders>> LeadersAsync(int[] bands, int perBand, CancellationToken ct)
+    public Task<IReadOnlyList<BandLeaders>> LeadersAsync(int[] bands, int perBand, CancellationToken ct) =>
+        LeadersAsync(bands, perBand, null, ct);
+
+    /// <summary>Top consensus edges per salience band, fully labeled in the preferred language.</summary>
+    public async Task<IReadOnlyList<BandLeaders>> LeadersAsync(int[] bands, int perBand, string? preferredLang, CancellationToken ct)
     {
         var claims = await NpgsqlSubstrateReads.ClaimLeadersNamedAsync(
-            _dataSource, bands, perBand, ct, TranslateSubstrateError).ConfigureAwait(false);
+            _dataSource, bands, perBand, preferredLang, ct, TranslateSubstrateError).ConfigureAwait(false);
         return claims.GroupBy(r => new { r.Band, r.BandName }).OrderBy(g => g.Key.Band)
             .Select(g => new BandLeaders(g.Key.Band, g.Key.BandName, [],
                 [.. g.Where(r => r.ClaimId is not null).Select(r => new ClaimLeaderRow(r.ClaimId!,
@@ -57,13 +61,20 @@ internal sealed partial class SubstrateClient
 
     public Task<ResponseFieldResponse?> ResponseFieldAsync(
         string xRef, string yRef, int fanout, int nearest, CancellationToken ct)
-        => ReadComparisonAsync(xRef, yRef, fanout, nearest, false, ct);
+        => ReadComparisonAsync(xRef, yRef, fanout, nearest, false, null, ct);
+
+    public Task<ResponseFieldResponse?> ResponseFieldAsync(
+        string xRef, string yRef, int fanout, int nearest, string? preferredLang, CancellationToken ct)
+        => ReadComparisonAsync(xRef, yRef, fanout, nearest, false, preferredLang, ct);
 
     public Task<ResponseFieldResponse?> LexiconAsync(string xRef, string? yRef, CancellationToken ct)
-        => ReadComparisonAsync(xRef, yRef, 0, 0, true, ct);
+        => ReadComparisonAsync(xRef, yRef, 0, 0, true, null, ct);
+
+    public Task<ResponseFieldResponse?> LexiconAsync(string xRef, string? yRef, string? preferredLang, CancellationToken ct)
+        => ReadComparisonAsync(xRef, yRef, 0, 0, true, preferredLang, ct);
 
     private async Task<ResponseFieldResponse?> ReadComparisonAsync(
-        string xRef, string? yRef, int fanout, int nearest, bool lexical, CancellationToken ct)
+        string xRef, string? yRef, int fanout, int nearest, bool lexical, string? preferredLang, CancellationToken ct)
     {
         var roots = await ResolveTopicsAsync(yRef is null ? [xRef] : [xRef,yRef], ct).ConfigureAwait(false);
         if (roots.Any(root => root is null)) return null;
@@ -71,8 +82,8 @@ internal sealed partial class SubstrateClient
         await using var snapshot = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct).ConfigureAwait(false);
         var occurrences = roots.Select(root => root!.Value.Id).ToArray();
         var rows = lexical
-            ? await NpgsqlSubstrateReads.LexiconFieldAsync(connection, occurrences, ct).ConfigureAwait(false)
-            : await NpgsqlSubstrateReads.ResponseFieldAsync(connection, occurrences, fanout, nearest, ct).ConfigureAwait(false);
+            ? await NpgsqlSubstrateReads.LexiconFieldAsync(connection, occurrences, ct, preferredLang).ConfigureAwait(false)
+            : await NpgsqlSubstrateReads.ResponseFieldAsync(connection, occurrences, fanout, nearest, ct, preferredLang).ConfigureAwait(false);
         // These are query criteria over recorded predicate content. No corpus
         // name, corpus identity, or corpus-specific traversal is selected here.
         var relations = await NpgsqlSubstrateReads.LexiconRelationsAsync(connection,
@@ -86,9 +97,10 @@ internal sealed partial class SubstrateClient
         return ProjectLexiconField(rows,relations,lexical,fanout,nearest,roots.Count==1,unresolved,occurrences);
     }
 
-    private static async Task<ResponseFieldResponse> ReadLexiconEntryAsync(global::Npgsql.NpgsqlConnection connection,byte[] id,CancellationToken ct)
+    private static async Task<ResponseFieldResponse> ReadLexiconEntryAsync(
+        global::Npgsql.NpgsqlConnection connection, byte[] id, string? preferredLang, CancellationToken ct)
     {
-        var rows=await NpgsqlSubstrateReads.LexiconFieldAsync(connection,[id],ct).ConfigureAwait(false);
+        var rows=await NpgsqlSubstrateReads.LexiconFieldAsync(connection,[id],ct,preferredLang).ConfigureAwait(false);
         var relations=await NpgsqlSubstrateReads.LexiconRelationsAsync(connection,
             rows.Where(row=>row.Relation is not null).Select(row=>row.Relation!).DistinctBy(value=>Convert.ToHexStringLower(value)).ToArray(),
             ["definition","definitions","definition of the synset","synset gloss","skos:definition","short definition","gloss","example","examples","example sentence"],ct).ConfigureAwait(false);

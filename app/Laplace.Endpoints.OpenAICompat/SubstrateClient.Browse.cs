@@ -163,18 +163,27 @@ internal sealed partial class SubstrateClient
         }
     }
 
+    public Task<ExploreLeaderboardResponse> ExploreLeaderboardAsync(
+        int offset,
+        int limit,
+        string sort,
+        short? tier,
+        CancellationToken ct) =>
+        ExploreLeaderboardAsync(offset, limit, sort, tier, null, ct);
+
     public async Task<ExploreLeaderboardResponse> ExploreLeaderboardAsync(
         int offset,
         int limit,
         string sort,
         short? tier,
+        string? preferredLang,
         CancellationToken ct)
     {
         try
         {
             await using var conn = await _dataSource.OpenConnectionAsync(ct);
             var page = await NpgsqlBrowseReads.LeaderboardAsync(
-                conn, offset, limit, sort, tier, ct, TranslateReadError);
+                conn, offset, limit, sort, tier, preferredLang, ct, TranslateReadError);
             var hits = page.Rows.Select(static r => new ExploreLeaderboardHit(
                 r.IdHex,
                 r.Label,

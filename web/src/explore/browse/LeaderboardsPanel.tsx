@@ -57,6 +57,15 @@ export function LeaderboardsPanel({
   const counts = catalog.data?.counts ?? [];
   const populatedBands = bands.filter((b) => b.consensus_rows > 0);
   const consensus = catalog.data?.consensus;
+  const SUMMARY_METRICS: Record<string, string> = {
+    entities: 'Entities',
+    attestations: 'Attestations',
+    consensus: 'Consensus claims',
+    registered_witness_rows: 'Registered sources',
+  };
+  const summaryCounts = counts
+    .filter((c) => Object.prototype.hasOwnProperty.call(SUMMARY_METRICS, c.metric))
+    .map((c) => ({ key: c.metric, label: SUMMARY_METRICS[c.metric], value: c.value }));
 
   const leaderRows = (leaders.data?.bands ?? []).flatMap((band) =>
     (band.rows as LeaderRowExtended[]).map((row, idx) => ({
@@ -74,39 +83,29 @@ export function LeaderboardsPanel({
   );
 
   return (
-    <section aria-label="4-table consensus and witness leaderboards" className={styles.leaderboardsSection}>
-      <Panel title="4-table substrate & consensus leaderboards">
-        <ReadStatus label="4-table substrate inventory" resource={catalog} />
+    <section aria-label="Consensus leaderboards" className={styles.leaderboardsSection}>
+      <Panel title="Recorded knowledge & consensus leaderboards">
+        <ReadStatus label="Knowledge inventory" resource={catalog} />
         {catalog.data && (
           <div className={styles.leaderStats}>
-            {counts.map((c) => (
+            {summaryCounts.map((c) => (
               <StatCard
-                key={c.metric}
-                label={c.metric}
+                key={c.key}
+                label={c.label}
                 value={c.value != null ? Number(c.value).toLocaleString() : '—'}
               />
             ))}
             {consensus && (
               <>
-                <StatCard
-                  label="consensus rows"
-                  value={Number(consensus.consensusRows ?? 0).toLocaleString()}
-                />
                 {consensus.avgWitnesses != null && (
                   <StatCard
-                    label="avg witnesses / claim"
+                    label="Avg sources / claim"
                     value={Number(consensus.avgWitnesses).toFixed(2)}
-                  />
-                )}
-                {consensus.maxWitnesses != null && (
-                  <StatCard
-                    label="max witnesses"
-                    value={Number(consensus.maxWitnesses).toLocaleString()}
                   />
                 )}
                 {catalog.data.multi_source_entity_count != null && (
                   <StatCard
-                    label="multi-source entities"
+                    label="Multi-source entities"
                     value={Number(catalog.data.multi_source_entity_count).toLocaleString()}
                   />
                 )}
@@ -151,7 +150,7 @@ export function LeaderboardsPanel({
             >
               <option value="standing">Glicko-2 conservative standing (idx)</option>
               <option value="rating">Raw rating (mu)</option>
-              <option value="matches">Witness count</option>
+              <option value="matches">Observation count</option>
             </Select>
           </label>
           <div className={styles.boardPager}>
@@ -186,7 +185,7 @@ export function LeaderboardsPanel({
                   <Th>Tier</Th>
                   <Th>Confidence</Th>
                   <Th>Rating ± RD</Th>
-                  <Th>Witnesses</Th>
+                  <Th>Observations</Th>
                 </tr>
               </thead>
               <tbody>

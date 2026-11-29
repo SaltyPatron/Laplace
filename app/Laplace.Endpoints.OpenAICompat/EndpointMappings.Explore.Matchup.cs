@@ -158,14 +158,15 @@ internal static partial class ExploreEndpoints
         .Produces<ErrorResponse>(StatusCodes.Status404NotFound)
         .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
 
-        app.MapGet("/v1/explore/lexicon", async (string? x, string? y,
+        app.MapGet("/v1/explore/lexicon", async (string? x, string? y, string? lang,
             HttpRequest request, ISubstrateClient substrate, IBillingOrchestrator billing, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(x))
                 return EndpointJson.BadRequest("invalid_request_error", "Query parameter 'x' is required.");
+            var preferredLang = OperatorLanguage.Resolve(request, lang)?.Code;
             return await RunGatedExploreAsync(request, billing, "inspect", ct, async gateQuote =>
             {
-                var response = await substrate.LexiconAsync(x.Trim(), string.IsNullOrWhiteSpace(y) ? null : y.Trim(), ct);
+                var response = await substrate.LexiconAsync(x.Trim(), string.IsNullOrWhiteSpace(y) ? null : y.Trim(), preferredLang, ct);
                 if (response is null)
                     return EndpointJson.NotFound("topic_not_witnessed", "One of the topics resolves to nothing witnessed.");
                 if (gateQuote is not null) await billing.MarkConsumedAndRecordAsync(gateQuote, ct);
@@ -175,7 +176,7 @@ internal static partial class ExploreEndpoints
 
         // The response field is an inspection of all Native coupling routes. It
         // remains separate from the fast cards and the direct-claim summary.
-        app.MapGet("/v1/explore/response-field", async (string? x, string? y, int? fanout, int? nearest,
+        app.MapGet("/v1/explore/response-field", async (string? x, string? y, int? fanout, int? nearest, string? lang,
             HttpRequest request, ISubstrateClient substrate, IBillingOrchestrator billing, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(x) || string.IsNullOrWhiteSpace(y))
@@ -183,9 +184,10 @@ internal static partial class ExploreEndpoints
             int selectedFanout = fanout ?? 512, selectedNearest = nearest ?? 16;
             if (selectedFanout is < 1 or > 4096 || selectedNearest is < 0 or > 256)
                 return EndpointJson.BadRequest("invalid_request_error", "fanout must be 1–4096; nearest must be 0–256.");
+            var preferredLang = OperatorLanguage.Resolve(request, lang)?.Code;
             return await RunGatedExploreAsync(request, billing, "inspect", ct, async gateQuote =>
             {
-                var response = await substrate.ResponseFieldAsync(x.Trim(), y.Trim(), selectedFanout, selectedNearest, ct);
+                var response = await substrate.ResponseFieldAsync(x.Trim(), y.Trim(), selectedFanout, selectedNearest, preferredLang, ct);
                 if (response is null)
                     return EndpointJson.NotFound("topic_not_witnessed", "One of the topics resolves to nothing witnessed.");
                 if (gateQuote is not null) await billing.MarkConsumedAndRecordAsync(gateQuote, ct);

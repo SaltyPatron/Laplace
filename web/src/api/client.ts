@@ -48,6 +48,8 @@ export class ApiError extends Error {
 
 export function laplaceHeaders(opts: ApiOptions): Record<string, string> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-Laplace-Request': '1' };
+  const browserLang = typeof navigator !== 'undefined' ? navigator.language?.trim() : '';
+  if (browserLang) headers['X-Laplace-Language'] = browserLang;
   if (opts.tenant) headers['X-Laplace-Tenant'] = opts.tenant;
   if (browserWorkspace) headers['X-Laplace-Workspace'] = opts.tenant ?? browserWorkspace;
   if (opts.quoteId) headers['X-Laplace-Quote-Id'] = opts.quoteId;

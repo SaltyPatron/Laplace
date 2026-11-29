@@ -45,6 +45,8 @@ internal interface ISubstrateClient
     Task<IReadOnlyList<SourceRosterRow>> SourceRosterAsync(byte[] sourceId, int limit, CancellationToken ct);
 
     Task<IReadOnlyList<BandLeaders>> LeadersAsync(int[] bands, int perBand, CancellationToken ct);
+    Task<IReadOnlyList<BandLeaders>> LeadersAsync(int[] bands, int perBand, string? preferredLang, CancellationToken ct) =>
+        LeadersAsync(bands, perBand, ct);
 
     Task<EntityRecordResponse?> EntityRecordAsync(string idHex, CancellationToken ct);
 
@@ -53,7 +55,11 @@ internal interface ISubstrateClient
     Task<MatchupVerdictResponse?> MatchupVerdictAsync(string xRef, string yRef, CancellationToken ct);
 
     Task<ResponseFieldResponse?> ResponseFieldAsync(string xRef, string yRef, int fanout, int nearest, CancellationToken ct);
+    Task<ResponseFieldResponse?> ResponseFieldAsync(string xRef, string yRef, int fanout, int nearest, string? preferredLang, CancellationToken ct) =>
+        ResponseFieldAsync(xRef, yRef, fanout, nearest, ct);
     Task<ResponseFieldResponse?> LexiconAsync(string xRef, string? yRef, CancellationToken ct);
+    Task<ResponseFieldResponse?> LexiconAsync(string xRef, string? yRef, string? preferredLang, CancellationToken ct) =>
+        LexiconAsync(xRef, yRef, ct);
 
     Task<IReadOnlyList<CompletionRow>> CompletionsAsync(string prompt, int limit, CancellationToken ct);
 
@@ -131,10 +137,23 @@ internal interface ISubstrateClient
             ElapsedUs: 0,
             Hits: Array.Empty<ExploreLeaderboardHit>()));
 
+    Task<ExploreLeaderboardResponse> ExploreLeaderboardAsync(
+        int offset,
+        int limit,
+        string sort,
+        short? tier,
+        string? preferredLang,
+        CancellationToken ct) =>
+        ExploreLeaderboardAsync(offset, limit, sort, tier, ct);
+
     Task<ExploreEntityPreviewResponse?> ExploreEntityPreviewAsync(string idHex, CancellationToken ct);
 
     Task<ExploreEntityResponse?> ExploreEntityAsync(
         string idHex, int consensusLimit, int evidenceLimit, CancellationToken ct);
+
+    Task<ExploreEntityResponse?> ExploreEntityAsync(
+        string idHex, int consensusLimit, int evidenceLimit, string? preferredLang, CancellationToken ct) =>
+        ExploreEntityAsync(idHex, consensusLimit, evidenceLimit, ct);
 
     Task<IReadOnlyList<ExploreAnchorNeighborRow>> ExploreAnchorNeighborsAsync(
         ExploreAnchor anchor, int geodesicK, int frechetK, double frechetMax, CancellationToken ct);

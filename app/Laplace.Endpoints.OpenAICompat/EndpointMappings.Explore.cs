@@ -81,19 +81,23 @@ internal static partial class ExploreEndpoints
         .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
 
         app.MapGet("/v1/explore/leaderboard", async (
+            HttpRequest request,
             int? offset,
             int? limit,
             string? sort,
             short? tier,
+            string? lang,
             ISubstrateClient substrate,
             CancellationToken ct) =>
         {
             var normalizedSort = string.IsNullOrWhiteSpace(sort) ? "standing" : sort.Trim().ToLowerInvariant();
+            var preferredLang = OperatorLanguage.Resolve(request, lang)?.Code;
             var page = await substrate.ExploreLeaderboardAsync(
                 Math.Max(0, offset ?? 0),
                 Math.Clamp(limit ?? 25, 1, 200),
                 normalizedSort,
                 tier,
+                preferredLang,
                 ct);
             return Results.Json(page);
         })
@@ -189,16 +193,19 @@ internal static partial class ExploreEndpoints
             string idHex,
             int? consensus_limit,
             int? evidence_limit,
+            string? lang,
             ISubstrateClient substrate,
             IBillingOrchestrator billing,
             CancellationToken ct) =>
         {
+            var preferredLang = OperatorLanguage.Resolve(request, lang)?.Code;
             return await RunGatedExploreAsync(request, billing, "inspect", ct, async gateQuote =>
             {
                 var entity = await substrate.ExploreEntityAsync(
                     idHex,
                     consensus_limit ?? 80,
                     evidence_limit ?? 40,
+                    preferredLang,
                     ct);
                 if (entity is null)
                     return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");

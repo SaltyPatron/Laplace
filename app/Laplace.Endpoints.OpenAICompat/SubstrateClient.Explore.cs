@@ -247,8 +247,12 @@ internal sealed partial class SubstrateClient
         }
     }
 
+    public Task<ExploreEntityResponse?> ExploreEntityAsync(
+        string idHex, int consensusLimit, int evidenceLimit, CancellationToken ct) =>
+        ExploreEntityAsync(idHex, consensusLimit, evidenceLimit, null, ct);
+
     public async Task<ExploreEntityResponse?> ExploreEntityAsync(
-        string idHex, int consensusLimit, int evidenceLimit, CancellationToken ct)
+        string idHex, int consensusLimit, int evidenceLimit, string? preferredLang, CancellationToken ct)
     {
         var id = TryParseIdHex(idHex);
         if (id is null) return null;
@@ -274,7 +278,7 @@ internal sealed partial class SubstrateClient
             var consensusOut = await ReadConsensusAsync(conn, id, "out", consensusLimit, ct);
             var consensusIn = await ReadConsensusAsync(conn, id, "in", consensusLimit, ct);
             var senses = await ReadSensesAsync(conn, id, ct);
-            var lexicon = await ReadLexiconEntryAsync(conn,id,ct);
+            var lexicon = await ReadLexiconEntryAsync(conn, id, preferredLang, ct);
             var constituents = await ReadConstituentsAsync(conn, id, ct);
             var packed = await ReadPackedVerticesAsync(conn, id, ct);
             var realized = await ReadRealizedVerticesAsync(conn, id, ct);

@@ -64,15 +64,17 @@ public static partial class NpgsqlSubstrateReads
 
     public static Task<IReadOnlyList<ResponseFieldRow>> ResponseFieldAsync(
         NpgsqlConnection connection, IReadOnlyList<byte[]> occurrences, int fanout, int nearest,
-        CancellationToken ct = default) => ReadFieldAsync(connection, occurrences, fanout, nearest, false, ct);
+        CancellationToken ct = default, string? preferredLang = null) =>
+        ReadFieldAsync(connection, occurrences, fanout, nearest, false, preferredLang, ct);
 
     public static Task<IReadOnlyList<ResponseFieldRow>> LexiconFieldAsync(
         NpgsqlConnection connection, IReadOnlyList<byte[]> occurrences,
-        CancellationToken ct = default) => ReadFieldAsync(connection, occurrences, 0, 0, true, ct);
+        CancellationToken ct = default, string? preferredLang = null) =>
+        ReadFieldAsync(connection, occurrences, 0, 0, true, preferredLang, ct);
 
     private static Task<IReadOnlyList<ResponseFieldRow>> ReadFieldAsync(
         NpgsqlConnection connection, IReadOnlyList<byte[]> occurrences, int fanout, int nearest,
-        bool lexical, CancellationToken ct)
+        bool lexical, string? preferredLang, CancellationToken ct)
     {
         if (occurrences.Count == 0)
             return Task.FromResult<IReadOnlyList<ResponseFieldRow>>(Array.Empty<ResponseFieldRow>());
@@ -99,7 +101,7 @@ public static partial class NpgsqlSubstrateReads
                    rf.origins,
                    rf.targets,
                    rf.binding_claims
-            FROM public.laplace_response_field($1::bytea[], $2::int4, $3::int4, $4::int4, $5::int4) rf
+            FROM public.laplace_response_field($1::bytea[], $2::int4, $3::int4, $4::int4, $5::int4, $6::text) rf
             """;
 
         return NpgsqlRead.ReadRowsAsync(connection, sql,
@@ -136,6 +138,7 @@ public static partial class NpgsqlSubstrateReads
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = 2 });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = lexical ? 0 : Math.Max(0, nearest) });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = 0 });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)preferredLang ?? DBNull.Value });
             }, ct: ct, label: lexical ? "lexicon_field" : "response_field");
     }
 }

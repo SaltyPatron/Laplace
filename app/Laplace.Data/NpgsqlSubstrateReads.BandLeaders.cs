@@ -12,6 +12,11 @@ public static partial class NpgsqlSubstrateReads
 
     public static Task<IReadOnlyList<NamedClaimLeaderRow>> ClaimLeadersNamedAsync(
         NpgsqlDataSource dataSource, int[] bands, int perBand, CancellationToken ct,
+        NpgsqlRead.ErrorTranslator? onError = null) =>
+        ClaimLeadersNamedAsync(dataSource, bands, perBand, null, ct, onError);
+
+    public static Task<IReadOnlyList<NamedClaimLeaderRow>> ClaimLeadersNamedAsync(
+        NpgsqlDataSource dataSource, int[] bands, int perBand, string? preferredLang, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         if (bands is null || bands.Length == 0)
@@ -36,6 +41,7 @@ public static partial class NpgsqlSubstrateReads
             {
                 p.Add("bands", NpgsqlDbType.Array | NpgsqlDbType.Integer).Value = bands;
                 p.Add("per", NpgsqlDbType.Integer).Value = perBand;
+                p.Add("lang", NpgsqlDbType.Text).Value = string.IsNullOrWhiteSpace(preferredLang) ? DBNull.Value : preferredLang.Trim();
             }, ct: ct, onError: onError);
     }
 }
