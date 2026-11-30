@@ -286,15 +286,36 @@ try {
         recreate { Migrate $(if($Database -eq 'application'){'app-nuke'}else{'nuke'}) }
     }
     if($Operation -ne 'status' -and $Database -eq 'substrate'){
+        # Prefer the installed modular release's prepared perf-caches so IIS
+        # substrate migration never clobbers laplace.highway (or other caches)
+        # back to a stale legacy deploy\share\highway.bin.
         $deployRoot=if($env:LAPLACE_DEPLOY){$env:LAPLACE_DEPLOY}else{Join-Path $env:LAPLACE_DATA_ROOT 'deploy'}
         $deployShareDir=Join-Path $deployRoot 'share'
+        $modularInst=$null
+        $modularInstPath=Join-Path $env:LAPLACE_DATA_ROOT 'clients\laplace\installation.json'
+        if(Test-Path -LiteralPath $modularInstPath -PathType Leaf){
+            try { $modularInst=Get-Content -LiteralPath $modularInstPath -Raw | ConvertFrom-Json } catch { $modularInst=$null }
+        }
+        $pickCache={
+            param([string]$preferred,[string]$fallback)
+            if($preferred -and (Test-Path -LiteralPath $preferred -PathType Leaf)){ return $preferred }
+            if($fallback -and (Test-Path -LiteralPath $fallback -PathType Leaf)){ return $fallback }
+            return $null
+        }
+        $modProp={
+            param($obj,[string]$name)
+            if($null -ne $obj -and $obj.PSObject.Properties.Name -contains $name){ return [string]$obj.$name }
+            return $null
+        }
+        $modRelease=& $modProp $modularInst 'release'
+        $modChess=if($modRelease){ Join-Path $modRelease 'share\prepared\tier0.chess' }else{ $null }
         foreach($cacheSetting in @(
-            @{Name='laplace.tier0';File=(Join-Path $deployShareDir 'tier0.bin')},
-            @{Name='laplace.flags';File=(Join-Path $deployShareDir 'tier0.flags')},
-            @{Name='laplace.highway';File=(Join-Path $deployShareDir 'highway.bin')},
-            @{Name='laplace.chess';File=(Join-Path $deployShareDir 'tier0.chess')}
+            @{Name='laplace.tier0';File=(& $pickCache (& $modProp $modularInst 'tier0') (Join-Path $deployShareDir 'tier0.bin'))},
+            @{Name='laplace.flags';File=(& $pickCache (& $modProp $modularInst 'flags') (Join-Path $deployShareDir 'tier0.flags'))},
+            @{Name='laplace.highway';File=(& $pickCache (& $modProp $modularInst 'highway') (Join-Path $deployShareDir 'highway.bin'))},
+            @{Name='laplace.chess';File=(& $pickCache $modChess (Join-Path $deployShareDir 'tier0.chess'))}
         )){
-            if(Test-Path -LiteralPath $cacheSetting.File -PathType Leaf){
+            if($cacheSetting.File){
                 $normalizedPath=$cacheSetting.File.Replace('\','/').Replace("'","''")
                 $null=Query "ALTER DATABASE `"$selected`" SET $($cacheSetting.Name) = '$normalizedPath';" 'postgres'
             }
