@@ -61,8 +61,6 @@ jobs:
           echo "$home" >> "$GITHUB_PATH"
       - name: Verify web artifact reuse inputs and qualification
         run: python3 scripts/test-web-artifact.py
-      - name: Verify Windows component declarations
-        run: python3 scripts/test-windows-components.py
       # Operations owns the cross-repository component/storage qualification in
       # deployment-contracts.yml, against an immutable application revision.
       # Windows-kernel CMD lock/ACL checks run locally on HART-DESKTOP; zero GitHub-hosted runners.
