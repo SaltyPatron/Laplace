@@ -269,6 +269,10 @@ jobs:
   deploy:
     name: Deploy to ${{ inputs.target }}
     if: inputs.operation == 'deploy' && inputs.target != 'cloud'
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
     uses: ./.github/workflows/laplace.yml
     with:
       promote: ${{ inputs.target == 'production' }}
@@ -277,6 +281,10 @@ jobs:
   qualify-cloud:
     name: Explicit isolated cloud qualification
     if: inputs.operation == 'qualify-cloud'
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
     uses: ./.github/workflows/laplace.yml
     with:
       promote: false
