@@ -120,10 +120,16 @@ export function StorageProofView() {
   const orderedNodes = useMemo(() => {
     if (!proof) return [];
     return proof.nodes.slice().sort((a, b) => {
-      const da = depthOf(a, byOrdinal);
-      const db = depthOf(b, byOrdinal);
-      const depthOrder = direction === 'trunk' ? da - db : db - da;
-      if (depthOrder !== 0) return depthOrder;
+      if (direction === 'leaf') {
+        if (a.tier !== b.tier) return a.tier - b.tier;
+        const da = depthOf(a, byOrdinal);
+        const db = depthOf(b, byOrdinal);
+        if (da !== db) return db - da;
+      } else {
+        const da = depthOf(a, byOrdinal);
+        const db = depthOf(b, byOrdinal);
+        if (da !== db) return da - db;
+      }
       if (a.text_offset !== b.text_offset) return a.text_offset - b.text_offset;
       return a.ordinal - b.ordinal;
     });

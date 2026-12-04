@@ -25,7 +25,7 @@ export const NAV: NavItem[] = [
     children: [
       { id: 'search', label: 'Search', path: '/explore', owns: ['/explore', '/query', '/topic', '/explore/entity', '/explore/notfound', '/explore/resolve'] },
       { id: 'sources', label: 'Sources', path: '/explore/sources', owns: ['/explore/sources', '/explore/warehouse', '/explore/source', '/explore/stage'] },
-      { id: 'highway', label: 'Identifiers', path: '/explore/highway', owns: ['/explore/highway'] },
+      { id: 'highway', label: 'Highway', path: '/explore/highway', owns: ['/explore/highway'] },
     ],
   },
   {
@@ -72,8 +72,8 @@ export const NAV: NavItem[] = [
     description: 'Players, games, and playing against Laplace.',
     owns: ['/chess', '/play', '/lab'],
     children: [
-      { id: 'players', label: 'Players', path: '/chess', owns: ['/chess', '/chess/players'] },
-      { id: 'games', label: 'Laplace games', path: '/chess/laplace', owns: ['/chess/laplace', '/chess/games'] },
+      { id: 'players', label: 'Players', path: '/chess', owns: ['/chess', '/chess/players', '/chess/games'] },
+      { id: 'games', label: 'Laplace games', path: '/chess/laplace', owns: ['/chess/laplace'] },
       { id: 'play', label: 'Play', path: '/play', owns: ['/play'] },
       { id: 'lab', label: 'Lab', path: '/lab', owns: ['/lab'] },
     ],

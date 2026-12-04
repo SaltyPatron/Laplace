@@ -161,6 +161,9 @@ export function GlomeScene({
   });
 
   useEffect(() => {
+    lastView.current = '';
+    setHover(null);
+    setLabelled((prev) => (prev.some((i) => i >= nodes.length) ? prev.filter((i) => i < nodes.length) : prev));
     invalidate();
     return () => {
       instanceMesh.geometry.dispose();
@@ -169,7 +172,7 @@ export function GlomeScene({
         : [instanceMesh.material];
       for (const material of materials) material.dispose();
     };
-  }, [instanceMesh, invalidate]);
+  }, [instanceMesh, nodes.length, invalidate]);
 
   return (
     <>
@@ -208,11 +211,16 @@ export function GlomeScene({
           opacity={0.85}
         />
       ) : null}
-      {labelled.map((i) => (
-        <Html key={nodes[i].id} position={positions[i]} zIndexRange={[2, 0]}>
-          <span className={styles.pointLabel}>{readableGlomeLabel(nodes[i].label, nodes[i].id)}</span>
-        </Html>
-      ))}
+      {labelled.map((i) => {
+        const node = nodes[i];
+        const pos = positions[i];
+        if (!node || !pos) return null;
+        return (
+          <Html key={node.id} position={pos} zIndexRange={[2, 0]}>
+            <span className={styles.pointLabel}>{readableGlomeLabel(node.label, node.id)}</span>
+          </Html>
+        );
+      })}
       {([
         [[1, 0, 0], '+X'], [[-1, 0, 0], '−X'],
         [[0, 1, 0], '+Y'], [[0, -1, 0], '−Y'],

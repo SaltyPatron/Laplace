@@ -26,8 +26,14 @@ export function HighwayLanding() {
       .catch((e) => setHighwayError(e instanceof Error ? e.message : String(e)));
   }, []);
 
-  const rowsFor = (band?: number) =>
-    band == null ? null : bands?.find((b) => b.band === band)?.consensus_rows ?? null;
+  const bandFor = (band?: number) =>
+    band == null ? null : bands?.find((b) => b.band === band) ?? null;
+  const sharedBands = new Set(
+    HIGHWAY_LAYERS
+      .map((l) => l.band)
+      .filter((b): b is number => b != null)
+      .filter((b, i, arr) => arr.indexOf(b) !== i),
+  );
 
   return (
     <div className={styles.page}>
@@ -71,7 +77,9 @@ export function HighwayLanding() {
         </thead>
         <tbody>
           {HIGHWAY_LAYERS.map((l) => {
-            const rows = rowsFor(l.band);
+            const bandInfo = bandFor(l.band);
+            const rows = bandInfo?.consensus_rows ?? null;
+            const shared = l.band != null && sharedBands.has(l.band);
             return (
               <tr key={l.slug}>
                 <th scope="row" className={styles.divCell}>
@@ -89,6 +97,7 @@ export function HighwayLanding() {
                     : error ? '—'
                     : bands == null ? '…'
                     : rows == null ? '—'
+                    : shared && bandInfo ? `${rows.toLocaleString()} (${bandInfo.name} band)`
                     : rows.toLocaleString()}
                 </td>
                 <td>

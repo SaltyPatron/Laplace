@@ -101,7 +101,11 @@ export interface StorageProofPackedVertexRow {
   child_label: string;
   child_tier: number;
   run_length: number;
-  flags: number;
+  /** Laplace-Native lp_vertex: what the vertex is within the path (LP_SAID_*), how a claim was said, its place. */
+  said: number;
+  outcome: number;
+  position: number;
+  spare: number;
 }
 export interface StorageProofRealizedVertexRow {
   ordinal: number;

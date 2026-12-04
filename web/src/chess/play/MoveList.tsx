@@ -41,7 +41,7 @@ export function MoveList({
 
   return (
     <>
-      <Panel title={<>Moves {history.length > 0 && <Muted>({history.length} plies)</Muted>}</>}>
+      <Panel title={<>Moves {history.length > 0 && <Muted>({history.length} {history.length === 1 ? 'ply' : 'plies'})</Muted>}</>}>
         {history.length === 0 ? (
           <Muted>Drag or click a piece on the board, or click Bot move to start.</Muted>
         ) : (
@@ -108,7 +108,7 @@ export function MoveList({
                 >
                   <span className={styles.dot} style={{ background: `hsl(${goodHue(m.effMu)} 70% 50%)` }} />
                   <span className={styles.uci}>{san(m.uci)}</span>
-                  <span className={styles.mu}>{formatSubstrateMoveDelta(m.effMu)}</span>
+                  <span className={styles.mu}>{m.rated ? formatSubstrateMoveDelta(m.effMu) : 'prior'}</span>
                   {searchPickUci === m.uci && (
                     <Tooltip>
                       <TooltipTrigger asChild>

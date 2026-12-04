@@ -198,21 +198,23 @@ internal sealed partial class SubstrateClient
             .DistinctBy(row => Hex(row.Via))
             .Select(row =>
             {
+                bool dualMember = row.Anchor is not null && row.Relation is not null && row.Anchor.AsSpan().SequenceEqual(row.Relation);
                 var metadata=byRelation[Hex(row.Relation)!];
                 var from=row.Outbound==true?(row.AnchorLabel!,Hex(row.Anchor)):(row.Label,Hex(row.Entity));
                 var to=row.Outbound==true?(row.Label,Hex(row.Entity)):(row.AnchorLabel!,Hex(row.Anchor));
-                if(metadata.Canonical is not null && metadata.Inverse)(from,to)=(to,from);
-                return new LexiconConnection(ReadableRelation(metadata.Canonical??row.RelationLabel!),
+                if(!dualMember && metadata.Canonical is not null && metadata.Inverse)(from,to)=(to,from);
+                return new LexiconConnection(dualMember ? "member" : ReadableRelation(metadata.Canonical??row.RelationLabel!),
                     Hex(row.Via)!,from.Item1,to.Item1,row.Witnesses,from.Item2,to.Item2);
             }).ToArray();
         return new(lexical ? "lexicon" : "response.field", 2, fanout, nearest, rows.Select(row =>
         {
             if (row.Route == 0 && row.Via is null)
                 throw new InvalidDataException("A Native relation response has no bound claim identity.");
+            bool dualMember = row.Route == 0 && row.Anchor is not null && row.Relation is not null && row.Anchor.AsSpan().SequenceEqual(row.Relation);
             return new ResponseFieldEntry(row.Round, row.Occurrence, Hex(row.Anchor), row.AnchorLabel,
                 Hex(row.Entity)!, row.Label,
                 row.Route switch { 0 => "relation", 1 => "containment", 2 => "shape", _ => throw new InvalidDataException("Unknown Native coupling route.") },
-                Hex(row.Via), Hex(row.Relation), row.RelationLabel, row.Rating, row.Deviation, row.Volatility,
+                Hex(row.Via), dualMember ? null : Hex(row.Relation), dualMember ? "member" : row.RelationLabel, row.Rating, row.Deviation, row.Volatility,
                 row.Matches, row.Witnesses, row.Distance, row.Outbound);
         }).ToArray(),readings,connections);
     }

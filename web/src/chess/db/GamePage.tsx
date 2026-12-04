@@ -87,7 +87,7 @@ export function GamePage({ selectedId, embedded = false }: { selectedId?: string
                 <Stack gap={2}>
                   <p className={styles.note}>
                     <OpeningName opening={openings.data.deepest} />{' '}
-                    <Muted>the deepest named line this game follows ({openings.data.deepest.plies} plies)</Muted>
+                    <Muted>the deepest named line this game follows ({openings.data.deepest.plies} {openings.data.deepest.plies === 1 ? 'ply' : 'plies'})</Muted>
                   </p>
                   <Muted>
                     {leaves == null

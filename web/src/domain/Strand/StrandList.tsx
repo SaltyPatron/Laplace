@@ -20,11 +20,17 @@ export const relationWords = (relation: string) => isUnnamedRelation(relation)
   : relation.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('_', ' ').toLowerCase();
 export const kindLabel = (kind: string) => KIND_LABEL[kind] ?? relationWords(relationOf(kind as Strand['kind']) ?? kind);
 
-/** Consensus as a bar: 1500 is neutral; the bar shows how far the conservative standing sits from it. */
+/** Consensus as a bar: 0.5 (or 1500 on Glicko scale) is neutral; the bar shows conservative standing. */
 export function StandingMeter({ strength, state }: { strength: number | null; state: StrandState }) {
   if (strength == null || state === 'structural') return null;
-  const ratio = Math.max(0, Math.min(1, (strength - 800) / (2200 - 800)));
-  return <span className={styles.meter} data-state={state} title={`Conservative standing ${strength.toFixed(0)} (neutral 1500)`}>
+  const isProb = strength >= 0 && strength <= 1.5;
+  const ratio = isProb
+    ? Math.max(0, Math.min(1, strength))
+    : Math.max(0, Math.min(1, (strength - 800) / (2200 - 800)));
+  const title = isProb
+    ? `Conservative confidence ${(strength * 100).toFixed(1)}% (neutral 50%)`
+    : `Conservative standing ${strength.toFixed(0)} (neutral 1500)`;
+  return <span className={styles.meter} data-state={state} title={title}>
     <span className={styles.meterFill} style={{ inlineSize: `${(ratio * 100).toFixed(1)}%` }} />
   </span>;
 }
@@ -41,7 +47,9 @@ function StrandRow({ strand, side, highlight }: { strand: Strand; side: 'to' | '
     </div>
     <div className={styles.side}>
       {strand.kind === 'contained-in' && strand.spiders[0] && (
-        <span className={styles.muted} data-source={strand.spiders[0].witness.id}>{strand.spiders[0].witness.label}</span>
+        /^[0-9a-f]{32}$/i.test(strand.spiders[0].witness.id)
+          ? <EntityChip id={strand.spiders[0].witness.id} label={strand.spiders[0].witness.label} />
+          : <span className={styles.muted} data-source={strand.spiders[0].witness.id}>{strand.spiders[0].witness.label}</span>
       )}
       {STATE_LABEL[strand.state] && <span className={styles.state} data-state={strand.state}>{STATE_LABEL[strand.state]}</span>}
       <StandingMeter strength={strand.strength} state={strand.state} />

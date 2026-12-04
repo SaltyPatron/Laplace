@@ -349,7 +349,10 @@ public sealed record StorageProofPackedVertexRow(
     [property: JsonPropertyName("child_label")] string ChildLabel,
     [property: JsonPropertyName("child_tier")] byte ChildTier,
     [property: JsonPropertyName("run_length")] int RunLength,
-    [property: JsonPropertyName("flags")] long Flags);
+    [property: JsonPropertyName("said")] int Said,
+    [property: JsonPropertyName("outcome")] int Outcome,
+    [property: JsonPropertyName("position")] int Position,
+    [property: JsonPropertyName("spare")] uint Spare);
 
 public sealed record StorageProofRealizedVertexRow(
     [property: JsonPropertyName("ordinal")] int Ordinal,

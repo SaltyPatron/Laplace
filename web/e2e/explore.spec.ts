@@ -273,16 +273,16 @@ test('Storage Proof selects the emitted root and renders its exact packed compos
               {
                 vertex: 1, logical_ordinal: 1,
                 x: 1.0000000000000002, y: 1.0000000000000004,
-                z: 1.0000000000000007, m: 1.0000000000000009,
+                z: 1.0000000000000007, m: 1,
                 child_id_hex: aId, child_label: 'a', child_tier: 0,
-                run_length: 1, flags: 97,
+                run_length: 1, said: 0, outcome: 0, position: 0, spare: 0,
               },
               {
                 vertex: 2, logical_ordinal: 2,
                 x: 1.000000000000001, y: 1.0000000000000013,
-                z: 1.0000000000000016, m: 1.0000000000000018,
+                z: 1.0000000000000016, m: 1,
                 child_id_hex: bId, child_label: 'a', child_tier: 0,
-                run_length: 1, flags: 97,
+                run_length: 1, said: 0, outcome: 0, position: 0, spare: 0,
               },
             ],
             realized_vertices: [

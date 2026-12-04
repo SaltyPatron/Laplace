@@ -1,15 +1,19 @@
+import { Link } from 'react-router-dom';
 import { Muted, ReadStatus, useReadResource } from '@ui';
 import { gameOpeningsBatch, mostSpecific, positionOpenings, type OpeningLine } from './api';
 import styles from './Openings.module.css';
 
-/** One named opening: ECO, name and its length in plies. */
+const plyText = (n: number) => `${n} ${n === 1 ? 'ply' : 'plies'}`;
+
+/** One named opening: ECO, name and its length in plies; links to its recorded line entity when present. */
 export function OpeningName({ opening }: { opening: OpeningLine }) {
-  return (
+  const inner = (
     <span className={styles.name}>
       <abbr className={styles.eco} title="Encyclopaedia of Chess Openings code">{opening.eco}</abbr>
       <span>{opening.name}</span>
     </span>
   );
+  return opening.line ? <Link to={`/explore/entity/${opening.line}`}>{inner}</Link> : inner;
 }
 
 /**
@@ -22,11 +26,11 @@ export function OpeningList({ openings, emptyText }: { openings: OpeningLine[]; 
   const broader = openings.slice(0, -1).reverse();
   return (
     <div className={styles.list}>
-      <p className={styles.primary}><OpeningName opening={specific} /> <Muted>{specific.plies} plies</Muted></p>
+      <p className={styles.primary}><OpeningName opening={specific} /> <Muted>{plyText(specific.plies)}</Muted></p>
       {broader.length > 0 && (
         <ul className={styles.broader} aria-label="Broader openings containing this position">
           {broader.map((opening) => (
-            <li key={opening.line}><OpeningName opening={opening} /> <Muted>{opening.plies} plies</Muted></li>
+            <li key={opening.line}><OpeningName opening={opening} /> <Muted>{plyText(opening.plies)}</Muted></li>
           ))}
         </ul>
       )}
@@ -70,7 +74,9 @@ export function PositionOpenings({ fen }: { fen: string }) {
         <>
           <OpeningList openings={read.data.openings} emptyText="No named opening contains this position." />
           <Muted className={styles.games}>
-            {read.data.games === 0 ? 'No recorded game reached it.' : `Reached in ${read.data.games.toLocaleString()} recorded ${read.data.games === 1 ? 'game' : 'games'}.`}
+            {read.data.games === 0
+              ? 'No recorded line or game reached this position.'
+              : `Reached in ${read.data.games.toLocaleString()} recorded ${read.data.games === 1 ? 'line' : 'lines'} (opening book & games).`}
           </Muted>
         </>
       )}

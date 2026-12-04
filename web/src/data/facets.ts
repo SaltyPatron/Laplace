@@ -15,14 +15,23 @@ export class FacetUnavailable extends Error {
   constructor(public readonly facet: FacetName) { super(`The ${facet} read is not available on this host yet.`); }
 }
 
-const NEUTRAL = 1500;
+const NEUTRAL_RATING = 1500;
+const NEUTRAL_CONFIDENCE = 0.5;
 const ref = (id: string, label: string, tier = 0, kind?: string | null): EntityRef => ({ id: id.toLowerCase(), label: label || id.slice(0, 8), tier, kind: kind ?? undefined });
 
-/** Folded standing → state. Conservative standing above neutral confirms; no witnesses means nothing folded. */
-function stateOf(effMu: number | null | undefined, witnesses: number | null | undefined): StrandState {
+/** Normalize either Glicko conservative rating (1500 neutral) or lp_confidence probability (0.5 neutral) to (0, 1). */
+function toConfidence(value: number | null | undefined): number | null {
+  if (value == null || !Number.isFinite(value)) return null;
+  if (value >= 0 && value <= 1.5) return Math.max(0, Math.min(1, value));
+  return 1 / (1 + Math.pow(10, (NEUTRAL_RATING - value) / 400));
+}
+
+/** Folded standing → state. Conservative standing above neutral (1500 or p > 0.5) confirms; no witnesses means nothing folded. */
+function stateOf(standingOrMu: number | null | undefined, witnesses: number | null | undefined): StrandState {
   if (!witnesses) return 'prior';
-  if (effMu == null) return 'thin';
-  return effMu > NEUTRAL ? 'confirmed' : 'thin';
+  if (standingOrMu == null) return 'thin';
+  const threshold = standingOrMu <= 1.5 ? NEUTRAL_CONFIDENCE : NEUTRAL_RATING;
+  return standingOrMu > threshold ? 'confirmed' : 'thin';
 }
 
 function query(q: FacetQuery = {}) {
@@ -57,7 +66,9 @@ function entity(id: string, opts: ApiOptions) {
   const key = id.toLowerCase();
   let read = entityReads.get(key);
   if (!read) {
-    read = exploreEntity(key, opts).then((r) => r.entity);
+    // Strip caller-owned AbortSignal so cancelling one pane never aborts a shared entity read.
+    const { signal: _signal, ...shared } = opts;
+    read = exploreEntity(key, shared).then((r) => r.entity);
     read.catch(() => entityReads.delete(key));
     entityReads.set(key, read);
     if (entityReads.size > 64) entityReads.delete(entityReads.keys().next().value!);
@@ -127,8 +138,9 @@ async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptio
       const [e, read] = await Promise.all([entity(id, opts), exploreContainers(id, 1, limit, opts, offset)]);
       const from = ref(e.id_hex, e.label, e.tier ?? 0, e.type);
       const items = read.containers.containers.map<Strand>((c) => {
-        const sourceId = c.source_id_hex || 'recorded-source';
-        const sourceLabel = c.source_label || 'Recorded corpus';
+        const spiders: Spider[] = c.source_id_hex
+          ? [{ witness: ref(c.source_id_hex, c.source_label || c.source_id_hex.slice(0, 8)), trust: '—', count: 1 }]
+          : [];
         return {
           from,
           to: ref(c.entity_id_hex, c.entity_label, c.tier, c.type),
@@ -136,7 +148,7 @@ async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptio
           strength: null,
           uncertainty: null,
           state: 'structural',
-          spiders: [{ witness: ref(sourceId, sourceLabel), trust: '—', count: 1 }],
+          spiders,
         };
       });
       const total = read.containers.total_count ?? null;
@@ -190,12 +202,10 @@ async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptio
           from,
           to: ref(targetId, reading.text),
           kind: `attested:${relationKind}`,
-          strength: reading.standing,
+          strength: toConfidence(reading.standing),
           uncertainty: null,
           state: stateOf(reading.standing, reading.witnesses),
-          spiders: reading.witnesses
-            ? [{ witness: ref(targetId, reading.via), trust: '—', count: reading.witnesses }]
-            : [],
+          spiders: [],
         };
       });
 
@@ -226,7 +236,7 @@ async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptio
           from: out ? from : other,
           to: out ? other : from,
           kind: `attested:${r.type}`,
-          strength: r.eff_mu,
+          strength: toConfidence(r.eff_mu),
           uncertainty: null,
           state: stateOf(r.eff_mu, r.witnesses),
           spiders: out ? spidersFor(e.evidence, r.type, r.entity_id_hex) : [],

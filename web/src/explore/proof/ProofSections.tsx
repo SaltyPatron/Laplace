@@ -77,7 +77,7 @@ export function ProofLaws() {
           <span className={styles.lawStep}>01 · open Tier-0 law · finite Unicode ROM</span>
           <strong>Tier 0 has no terminal rank; Unicode is one finite observed window</strong>
           <p>
-            The current v4 ROM materializes the selected Unicode generation: every
+            The current v5 ROM materializes the selected Unicode generation: every
             codepoint&apos;s content ID, DUCET/UCA order, 4-D S³ coordinate, 128-bit Hilbert
             key, and segmentation properties. The underlying rank/address law is open
             (`n ∈ ℕ`); 1,114,112 is this Unicode window, not Tier-0 capacity. DUCET order
@@ -117,12 +117,13 @@ export function ProofLaws() {
           <strong>Same content converges; order and identity survive composition</strong>
           <p>
             Equal canonical content converges on the same Merkle identity and subtree.
-            The physicality trajectory stores each child identity plus logical position,
-            run length, tier/atom metadata, and flags in four 53-bit float payload slots.
+            The physicality trajectory stores each child identity in X/Y/Z mantissa bits
+            (43 + 43 + 42 bits, plus 28 spare bits) and vertex metadata (run30, said3,
+            outcome2, position18) in an integer-valued M slot.
             Repetition reuses canonical structure and RLE compresses repeated constituents
             without changing the logical expanded sequence.
           </p>
-          <code>vertex = pack(child.id, ordinal, run_length, flags) → 4 × 53 bits</code>
+          <code>vertex = pack(child.id[127:0], spare28, M(run30 | said3 | outcome2 | pos18))</code>
         </article>
 
         <article className={styles.lawCard}>
@@ -205,6 +206,17 @@ export function SelectedAddressPanel({
               <Link to={`/explore/entity/${selected.id_hex}`}>open persisted entity →</Link>
             ) : null}
           </div>
+          {preview && preview.preview_facts.length > 0 ? (
+            <div className={styles.romWitness}>
+              <strong>Recorded meanings in substrate</strong>
+              {preview.preview_facts.map((f, idx) => (
+                <div key={`${f.type}:${idx}`}>
+                  <span>{f.type} · {f.witnesses} {f.witnesses === 1 ? 'game' : 'games'}</span>
+                  <code>{f.fact}</code>
+                </div>
+              ))}
+            </div>
+          ) : null}
           <div className={styles.romWitness}>
             <div>
               <span>App mmap</span>

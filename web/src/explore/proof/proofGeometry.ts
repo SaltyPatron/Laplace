@@ -39,6 +39,24 @@ export function carrierCoordinate(value: number): number {
   return Number(slot) / Number(TWO_POW_53_MINUS_1) * 2 - 1;
 }
 
+/**
+ * A path vertex's M is an integer-valued double (Laplace-Native laplace.h, lp_m_full): its 53 exact bits are
+ * run (30) | said (3) << 30 | outcome (2) << 33 | position (18) << 35. Unlike X/Y/Z it has no fixed exponent,
+ * so its bits are the integer, not the mantissa.
+ */
+export function metadataLane(value: number): CarrierLane {
+  const buffer = new ArrayBuffer(8);
+  const view = new DataView(buffer);
+  view.setFloat64(0, value, false);
+  const raw = view.getBigUint64(0, false);
+  const slot = Number.isInteger(value) && value >= 1 ? BigInt(value) : 1n;
+  return {
+    slot,
+    bits: slot.toString(2).padStart(53, '0'),
+    rawHex: raw.toString(16).padStart(16, '0'),
+  };
+}
+
 export function packedToCarrierNode(row: StorageProofPackedVertexRow, maxOrd: number): GlomeNode {
   return {
     id: `${row.child_id_hex}-carrier-${row.vertex}`,
@@ -46,7 +64,7 @@ export function packedToCarrierNode(row: StorageProofPackedVertexRow, maxOrd: nu
     x: carrierCoordinate(row.x),
     y: carrierCoordinate(row.y),
     z: carrierCoordinate(row.z),
-    m: carrierCoordinate(row.m),
+    m: Number(metadataLane(row.m).slot) / Number(TWO_POW_53_MINUS_1) * 2 - 1,
     radius: 1,
     ordinal: row.logical_ordinal,
     runLength: row.run_length,

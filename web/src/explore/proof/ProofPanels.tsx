@@ -4,24 +4,26 @@ import { Range, UnstyledButton } from '@ui';
 
 import type { StorageProofPackedVertexRow } from '../types';
 import { GlomeCanvas } from '../glome/GlomeCanvas';
-import { NO_TRAJECTORY, carrierLane, compactId, distributionNodes, type CarrierLane } from './proofGeometry';
+import { NO_TRAJECTORY, carrierLane, compactId, distributionNodes, metadataLane, type CarrierLane } from './proofGeometry';
 import styles from './StorageProofView.module.css';
 
 function BitLane({
   axis,
   lane,
   segments,
+  encoding = 'fixed exponent −2 · 52 mantissa bits',
 }: {
   axis: string;
   lane: CarrierLane;
   segments: { label: string; bits: string }[];
+  encoding?: string;
 }) {
   return (
     <div className={styles.bitLane}>
       <div className={styles.bitLaneHead}>
         <strong>{axis}</strong>
         <code>float64 0x{lane.rawHex}</code>
-        <span>fixed exponent · 53 payload bits</span>
+        <span>{encoding}</span>
       </div>
       <div className={styles.bitSegments}>
         {segments.map((segment) => (
@@ -47,7 +49,7 @@ export function BitPackingPanel({ row }: { row: StorageProofPackedVertexRow | nu
   const x = carrierLane(row.x);
   const y = carrierLane(row.y);
   const z = carrierLane(row.z);
-  const m = carrierLane(row.m);
+  const m = metadataLane(row.m);
 
   return (
     <div className={styles.bitPacking}>
@@ -65,26 +67,34 @@ export function BitPackingPanel({ row }: { row: StorageProofPackedVertexRow | nu
           <strong>{row.run_length.toLocaleString()}</strong>
         </div>
         <div>
-          <span>Flags</span>
-          <code>0x{Math.trunc(row.flags).toString(16)}</code>
+          <span>Said · outcome · position</span>
+          <code>{row.said ?? 0} · {row.outcome ?? 0} · {row.position ?? 0}</code>
+        </div>
+        <div>
+          <span>Spare bits</span>
+          <code>0x{(row.spare ?? 0).toString(16)}</code>
         </div>
       </div>
 
+      {/* Canonical layout (Laplace-Native geometry.c, laplace.h): the 128-bit ID is 43 + 43 + 42 bits of the X, Y
+          and Z mantissas, the 9 + 9 + 10 bits above them are the vertex's spare bits; M is integer metadata. */}
       <BitLane axis="X" lane={x} segments={[
-        { label: 'entity_id.lo [52:0]', bits: x.bits },
+        { label: 'spare [8:0]', bits: x.bits.slice(1, 10) },
+        { label: 'id [42:0]', bits: x.bits.slice(10) },
       ]} />
       <BitLane axis="Y" lane={y} segments={[
-        { label: 'entity_id.hi [41:0]', bits: y.bits.slice(0, 42) },
-        { label: 'entity_id.lo [63:53]', bits: y.bits.slice(42) },
+        { label: 'spare [17:9]', bits: y.bits.slice(1, 10) },
+        { label: 'id [85:43]', bits: y.bits.slice(10) },
       ]} />
       <BitLane axis="Z" lane={z} segments={[
-        { label: 'flags [30:0]', bits: z.bits.slice(0, 31) },
-        { label: 'entity_id.hi [63:42]', bits: z.bits.slice(31) },
+        { label: 'spare [27:18]', bits: z.bits.slice(1, 11) },
+        { label: 'id [127:86]', bits: z.bits.slice(11) },
       ]} />
-      <BitLane axis="M" lane={m} segments={[
-        { label: 'flags [51:31]', bits: m.bits.slice(0, 21) },
-        { label: 'run_length [15:0]', bits: m.bits.slice(21, 37) },
-        { label: 'ordinal [15:0]', bits: m.bits.slice(37) },
+      <BitLane axis="M" lane={m} encoding="integer-valued · 53 exact bits" segments={[
+        { label: 'position [17:0]', bits: m.bits.slice(0, 18) },
+        { label: 'outcome [1:0]', bits: m.bits.slice(18, 20) },
+        { label: 'said [2:0]', bits: m.bits.slice(20, 23) },
+        { label: 'run [29:0]', bits: m.bits.slice(23) },
       ]} />
     </div>
   );

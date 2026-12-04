@@ -147,13 +147,18 @@ export function WalkPanel() {
             <>
               <Muted>
                 {emitted.length > 0
-                  ? `Chose ${emitted.length} ${emitted.length === 1 ? 'word' : 'words'}: ${emitted.map((s) => s.entity || '(unrealised)').join(' ')}. Chosen words are also drawn on the Web and Placement views.`
-                  : 'Routed but chose no words.'}
+                  ? `Emitted ${emitted.length} ${emitted.length === 1 ? 'entity' : 'entities'}: ${emitted.map((s) => s.entity || '(unrealised)').join(' ')}`
+                  : 'Routed through candidates without emitting an answer.'}
               </Muted>
               <ol className={styles.trace}>
                 {trace.map((s, i) => (
                   <li key={`${s.step}-${s.routing_round}-${s.event}-${i}`}>
-                    <strong>{s.event === 'emit' ? 'Chose' : 'Considered'} {s.entity || 'an unrealised entity'}</strong>
+                    <strong>
+                      {s.event === 'emit' ? 'Chose ' : 'Considered '}
+                      {s.entity_id_hex && /^[0-9a-f]{32}$/i.test(s.entity_id_hex)
+                        ? <Link to={`/explore/entity/${s.entity_id_hex}`}>{s.entity || s.entity_id_hex}</Link>
+                        : (s.entity || 'an unrealised entity')}
+                    </strong>
                     <span className={styles.detail}>
                       {[
                         `step ${s.step}${s.routing_round ? `, round ${s.routing_round + 1}` : ''}`,

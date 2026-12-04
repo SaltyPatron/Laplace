@@ -34,7 +34,10 @@ function FacetBody({ id, lens }: { id: string; lens: FacetLens }) {
   if (read.error instanceof FacetUnavailable) return <p className={styles.note}>This view needs a backend read that is not deployed yet.</p>;
   if (read.error instanceof PaymentRequiredError) return <GatePrompt serviceId="inspect" label="Reading this view uses the inspection service." onReady={() => void read.reload()} />;
   if (read.error) return <ErrorText requestId={requestIdOf(read.error)}>{plainMessage(read.error)} <UnstyledButton className={styles.link} onClick={() => void read.reload()}>Try again</UnstyledButton></ErrorText>;
-  if (!read.data) return <LoadingText>Reading…</LoadingText>;
+  if (!read.data) {
+    if (read.status === 'cancelled') return <p className={styles.note}>Read stopped. <UnstyledButton className={styles.link} onClick={() => void read.reload()}>Read again</UnstyledButton></p>;
+    return <LoadingText>Reading…</LoadingText>;
+  }
   const facet = read.data;
   const hasPaging = prevCursors.length > 0 || facet.cursor != null;
   return <>
@@ -97,18 +100,20 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
       Tier {identity.data.ref.tier}{identity.data.ref.kind ? ` · ${identity.data.ref.kind}` : ''}{identity.data.size ? ` · ${identity.data.size} parts` : ''}
     </p>}
     {identity.data && !identity.data.exists && <p className={styles.note} role="status">
-      This address is not recorded as present. The reference is kept, but calculating an identity does not establish recorded knowledge.
+      This address is not recorded in the substrate yet (computed composition only). Calculating an identity does not establish recorded knowledge.
     </p>}
     {identity.error && !(identity.error instanceof PaymentRequiredError) && <ErrorText requestId={requestIdOf(identity.error)}>{plainMessage(identity.error)}</ErrorText>}
-    <TabList aria-label="Views of this subject" className={styles.tabs}>
-      {lenses.map((l) => <Tab key={l.id} id={`${tabsId}-${l.id}`} selected={l.id === current.id}
-        aria-controls={`${tabsId}-panel`} className={styles.tab} onClick={() => choose(l.id)} title={l.question}>{l.label}</Tab>)}
-    </TabList>
-    <section role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${current.id}`} aria-label={current.label} className={styles.panel}>
-      <p className={styles.question}>{current.question}</p>
-      {current.kind === 'facet'
-        ? <FacetBody key={`${id}-${current.id}`} id={id} lens={current} />
-        : <VisualBody key={`${id}-${current.id}`} id={id} lens={current} />}
-    </section>
+    {(!identity.data || identity.data.exists) && <>
+      <TabList aria-label="Views of this subject" className={styles.tabs}>
+        {lenses.map((l) => <Tab key={l.id} id={`${tabsId}-${l.id}`} selected={l.id === current.id}
+          aria-controls={`${tabsId}-panel`} className={styles.tab} onClick={() => choose(l.id)} title={l.question}>{l.label}</Tab>)}
+      </TabList>
+      <section role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${current.id}`} aria-label={current.label} className={styles.panel}>
+        <p className={styles.question}>{current.question}</p>
+        {current.kind === 'facet'
+          ? <FacetBody key={`${id}-${current.id}`} id={id} lens={current} />
+          : <VisualBody key={`${id}-${current.id}`} id={id} lens={current} />}
+      </section>
+    </>}
   </div>;
 }

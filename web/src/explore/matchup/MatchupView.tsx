@@ -18,19 +18,19 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
   const routeX = useRouteText('/explore/matchup/:x/:y', 'x');
   const routeY = useRouteText('/explore/matchup/:x/:y', 'y');
   const [params, setParams] = useSearchParams();
-  const x = selectedId ?? routeX;
-  const y = embedded ? params.get('other') ?? '' : routeY;
+  const queryX = params.get('x') ?? '';
+  const queryY = params.get('y') ?? '';
+  const x = selectedId ?? (routeX || queryX);
+  const y = embedded ? params.get('other') ?? '' : (routeY || queryY);
   const nav = useNavigate();
   const { tenant, quoteId } = useAppStore();
 
-  const queryX = params.get('x') ?? '';
-  const queryY = params.get('y') ?? '';
-  const [xInput, setXInput] = useState(x || queryX);
-  const [yInput, setYInput] = useState(y || queryY);
+  const [xInput, setXInput] = useState(x);
+  const [yInput, setYInput] = useState(y);
   useEffect(() => {
-    setXInput(x || queryX);
-    setYInput(y || queryY);
-  }, [x, y, queryX, queryY]);
+    setXInput(x);
+    setYInput(y);
+  }, [x, y]);
 
   const [data, setData] = useState<Matchup | null>(null);
   const [responseField, setResponseField] = useState<ResponseField | null>(null);
@@ -162,8 +162,8 @@ function Connections({ field, error }: { field: ResponseField | null; error: str
   const connections = field.connections ?? [];
   const relations = [...new Set(connections.map(row => row.relation))];
   return <div className={styles.verdict}>
-    {relations.length ? <><Muted>Witnessed relationships between readings</Muted>{relations.map(relation =>
-      <span key={relation} className={styles.verdictText}>{relation}</span>)}
+    {relations.length ? <><Muted>Witnessed relationships between readings</Muted><div className={styles.verdictPills}>{relations.map(relation =>
+      <span key={relation} className={styles.verdictText}>{relation}</span>)}</div>
       <details><summary>Source evidence</summary>{connections.map(row => <p key={row.claim_id}>
         {row.from} — {row.relation} — {row.to}{' '}
         <RouterLink to={`/explore/entity/${row.claim_id}`}>Recorded claim{row.witnesses != null && <> · {row.witnesses} {row.witnesses === 1 ? 'witness' : 'witnesses'}</>}</RouterLink>
@@ -207,7 +207,7 @@ function ResponseFieldView({ field, error }: { field: ResponseField | null; erro
             )}
             {row.claim_id && (
               <details>
-                <summary>Claim standing{row.witnesses != null && <> · {row.witnesses} sources</>}{row.usage != null && <> · {row.usage} observations</>}</summary>
+                <summary>Claim standing{row.witnesses != null && <> · {row.witnesses} {row.witnesses === 1 ? 'source' : 'sources'}</>}{row.usage != null && <> · {row.usage} {row.usage === 1 ? 'observation' : 'observations'}</>}</summary>
                 <RouterLink to={`/explore/entity/${row.claim_id}`}>Recorded claim</RouterLink>{' '}
                 · rating {row.rating?.toFixed(2)} · deviation {row.deviation?.toFixed(2)} · volatility {row.volatility?.toFixed(6)}
               </details>

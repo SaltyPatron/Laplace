@@ -218,15 +218,13 @@ internal sealed class ExploreDecomposeService
 
             if (node.Tier != 0 && node.ChildCount > 0)
             {
-                var children = new List<(TierNodeView Node, string Label, ulong Flags)>((int)node.ChildCount);
+                var children = new List<(TierNodeView Node, string Label)>((int)node.ChildCount);
                 for (uint ci = 0; ci < node.ChildCount; ci++)
                 {
                     var childIndex = tree.CollapseIndex(node.FirstChildIdx + ci);
                     var child = tree.GetNode(childIndex);
                     var childLabel = Label(child);
-                    var childFlags = Trajectory.VertexFlags(
-                        child.Tier, hasAtom: child.Tier == 0, atom: child.Atom);
-                    children.Add((child, childLabel, childFlags));
+                    children.Add((child, childLabel));
 
                     double cx, cy, cz, cm;
                     unsafe
@@ -245,47 +243,7 @@ internal sealed class ExploreDecomposeService
                         Radius: Math.Sqrt(cx * cx + cy * cy + cz * cz + cm * cm)));
                 }
 
-                var ids = children.Select(static child => child.Node.Id).ToArray();
-                var flags = children.Select(static child => child.Flags).ToArray();
-                var trajectory = Trajectory.Build(ids, flags);
-
-                var vertex = 0;
-                var childPosition = 0;
-                while (childPosition < children.Count)
-                {
-                    var exemplar = children[childPosition];
-                    var run = 1;
-                    while (childPosition + run < children.Count
-                           && children[childPosition + run].Node.Id == exemplar.Node.Id
-                           && children[childPosition + run].Flags == exemplar.Flags)
-                        run++;
-
-                    var emittedInRun = 0;
-                    while (emittedInRun < run)
-                    {
-                        var chunk = Math.Min(run - emittedInRun, ushort.MaxValue);
-                        var offset = checked(vertex * 4);
-                        packed.Add(new StorageProofPackedVertexRow(
-                            Vertex: vertex + 1,
-                            LogicalOrdinal: childPosition + emittedInRun + 1,
-                            X: trajectory[offset],
-                            Y: trajectory[offset + 1],
-                            Z: trajectory[offset + 2],
-                            M: trajectory[offset + 3],
-                            ChildIdHex: Convert.ToHexStringLower(exemplar.Node.Id.ToBytes()),
-                            ChildLabel: exemplar.Label,
-                            ChildTier: exemplar.Node.Tier,
-                            RunLength: chunk,
-                            Flags: unchecked((long)exemplar.Flags)));
-                        emittedInRun += chunk;
-                        vertex++;
-                    }
-
-                    childPosition += run;
-                }
-
-                if (vertex * 4 != trajectory.Length)
-                    throw new InvalidOperationException("Storage proof RLE metadata diverged from native trajectory output.");
+                packed.AddRange(NativePackedVertices(children));
             }
 
             uint? ducetRank = null;
@@ -527,5 +485,67 @@ internal sealed class ExploreDecomposeService
         outCoord[3] = r.CoordM;
         *outHb = r.Hilbert;
         return 0;
+    }
+
+    /// <summary>
+    /// The node's constituent path exactly as ingestion stores it: Laplace-Native writes the EWKB (lp_ewkb_path) and
+    /// reads its vertices back (lp_path_vertices), so every carrier double and every M field shown is the canonical
+    /// layout (ID in the X/Y/Z mantissas, M = run30 | said3 | outcome2 | position18), never a managed re-packing.
+    /// </summary>
+    private static unsafe List<StorageProofPackedVertexRow> NativePackedVertices(
+        IReadOnlyList<(TierNodeView Node, string Label)> children)
+    {
+        var ids = new Laplace.Native.lp_id[children.Count];
+        for (int i = 0; i < children.Count; i++) ids[i] = children[i].Node.Id.ToNative();
+        var labels = new Dictionary<Hash128, (string Label, byte Tier)>();
+        foreach (var child in children) labels.TryAdd(child.Node.Id, (child.Label, child.Node.Tier));
+
+        fixed (Laplace.Native.lp_id* idp = ids)
+        {
+            nuint need = Laplace.Native.LaplaceNative.lp_ewkb_path(idp, (nuint)ids.Length, null, 0);
+            if (need == 0) throw new InvalidOperationException("Laplace-Native wrote no path for the node's constituents.");
+            var ewkb = new byte[(int)need];
+            fixed (byte* ep = ewkb)
+            {
+                if (Laplace.Native.LaplaceNative.lp_ewkb_path(idp, (nuint)ids.Length, ep, need) != need)
+                    throw new InvalidOperationException("Laplace-Native path size changed between sizing and writing.");
+                byte* raw;
+                nuint nv = Laplace.Native.LaplaceNative.lp_ewkb_vertices(ep, need, &raw);
+                if (nv == 0) throw new InvalidOperationException("Laplace-Native could not read back the path it wrote.");
+                var vertices = new Laplace.Native.lp_vertex[(int)nv];
+                fixed (Laplace.Native.lp_vertex* vp = vertices)
+                {
+                    if (Laplace.Native.LaplaceNative.lp_path_vertices(ep, need, vp, nv) != nv)
+                        throw new InvalidOperationException("Laplace-Native vertex decode disagrees with the path's vertex count.");
+                }
+
+                var rows = new List<StorageProofPackedVertexRow>((int)nv);
+                int ordinal = 1;
+                for (int v = 0; v < (int)nv; v++)
+                {
+                    double* xyzm = (double*)(raw + v * 32);
+                    var vertex = vertices[v];
+                    var id = Hash128.FromNative(vertex.id);
+                    if (!labels.TryGetValue(id, out var child))
+                        throw new InvalidOperationException("Laplace-Native path holds a vertex that is no constituent of the node.");
+                    rows.Add(new StorageProofPackedVertexRow(
+                        Vertex: v + 1,
+                        LogicalOrdinal: ordinal,
+                        X: xyzm[0], Y: xyzm[1], Z: xyzm[2], M: xyzm[3],
+                        ChildIdHex: Convert.ToHexStringLower(id.ToBytes()),
+                        ChildLabel: child.Label,
+                        ChildTier: child.Tier,
+                        RunLength: checked((int)vertex.run),
+                        Said: (int)vertex.said,
+                        Outcome: (int)vertex.outcome,
+                        Position: (int)vertex.position,
+                        Spare: vertex.spare));
+                    ordinal += checked((int)vertex.run);
+                }
+                if (ordinal - 1 != children.Count)
+                    throw new InvalidOperationException("Laplace-Native path runs do not expand to the node's constituents.");
+                return rows;
+            }
+        }
     }
 }

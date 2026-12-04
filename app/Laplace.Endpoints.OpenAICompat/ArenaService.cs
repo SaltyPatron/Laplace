@@ -1299,34 +1299,8 @@ internal sealed class ArenaService
         raw.AddRange(ExtractEntityWitnessSources(entityA, Array.Empty<MeshLink>()));
         raw.AddRange(ExtractEntityWitnessSources(entityB, Array.Empty<MeshLink>()));
 
-        foreach (var b in bridges)
-        {
-            double fisher = b.EffMu > 0 ? b.EffMu : 1.0;
-            double weight = Math.Max(1.0, fisher * Math.Log2(b.Witnesses + 2.0));
-            raw.Add(new RawWitnessSource(
-                WitnessId: b.ClaimIdA ?? b.BridgeId,
-                Label: b.BridgeLabel,
-                Trust: 0.65,
-                FisherInfo: fisher,
-                Games: (ulong)Math.Max(1L, b.Witnesses),
-                Weight: weight));
-        }
-
-        if (raw.Count == 0 && matchup is not null)
-        {
-            foreach (var f in matchup.X.TopFacts.Concat(matchup.Y.TopFacts))
-            {
-                double fisher = (double)Math.Max(1m, f.EffMu);
-                raw.Add(new RawWitnessSource(
-                    WitnessId: DeterministicLabelIdHex($"{f.Type}:{f.Fact}"),
-                    Label: $"{f.Type}: {f.Fact}",
-                    Trust: 0.6,
-                    FisherInfo: fisher,
-                    Games: (ulong)Math.Max(1L, f.Witnesses),
-                    Weight: Math.Max(1.0, fisher)));
-            }
-        }
-
+        // Only real witness trunks (turn attribution or attested source trunks on entityA/entityB)
+        // participate in Fisher share_bp; bridge targets (ADJ, GB, US) and claim edges are content, never witnesses.
         return NormalizeShares(raw);
     }
 
@@ -1342,22 +1316,21 @@ internal sealed class ArenaService
         ExploreEntityResponse? entity,
         IReadOnlyList<MeshLink> links)
     {
+        _ = links;
         var raw = new List<RawWitnessSource>();
         if (entity?.Evidence is { Count: > 0 } evidence)
         {
             foreach (var item in evidence)
             {
+                if (string.IsNullOrWhiteSpace(item.SourceId) || !Hash128.TryParseHex(item.SourceId, out _))
+                    continue;
+                string srcId = item.SourceId.ToLowerInvariant();
                 string srcLabel = !string.IsNullOrWhiteSpace(item.SourceLabel)
                     ? item.SourceLabel.Trim()
-                    : !string.IsNullOrWhiteSpace(item.ObjectLabel)
-                        ? item.ObjectLabel.Trim()
-                        : item.ObjectId;
-                string srcId = !string.IsNullOrWhiteSpace(item.SourceId) && Hash128.TryParseHex(item.SourceId, out _)
-                    ? item.SourceId.ToLowerInvariant()
-                    : DeterministicLabelIdHex(srcLabel);
+                    : srcId;
 
                 double trust = item.Trust is { } t && double.IsFinite(t) ? Math.Clamp(t, 0.05, 1.0) : 0.6;
-                double fisher = item.EffMu > 0 ? (double)item.EffMu : 100.0;
+                double fisher = item.EffMu > 0 ? (double)item.EffMu : 0.1;
                 ulong games = (ulong)Math.Max(1.0, item.Games ?? (double)(item.WitnessCount ?? 1L));
                 raw.Add(new RawWitnessSource(
                     WitnessId: srcId,
@@ -1366,38 +1339,6 @@ internal sealed class ArenaService
                     FisherInfo: fisher,
                     Games: games,
                     Weight: Math.Max(1e-6, fisher * trust * Math.Log2(games + 2.0))));
-            }
-        }
-
-        if (raw.Count == 0 && entity?.ConsensusOut is { Count: > 0 } outEdges)
-        {
-            foreach (var edge in outEdges)
-            {
-                double fisher = edge.EffMu > 0 ? (double)edge.EffMu : 100.0;
-                ulong games = (ulong)Math.Max(1L, edge.Witnesses);
-                raw.Add(new RawWitnessSource(
-                    WitnessId: edge.EntityIdHex.ToLowerInvariant(),
-                    Label: $"{edge.Type} → {edge.EntityLabel}",
-                    Trust: 0.6,
-                    FisherInfo: fisher,
-                    Games: games,
-                    Weight: Math.Max(1e-6, fisher * Math.Log2(games + 2.0))));
-            }
-        }
-
-        if (raw.Count == 0 && links.Count > 0)
-        {
-            foreach (var link in links)
-            {
-                double fisher = (double)Math.Max(1m, link.EffMu ?? 100m);
-                ulong games = (ulong)Math.Max(1L, link.Witnesses);
-                raw.Add(new RawWitnessSource(
-                    WitnessId: link.Id.ToLowerInvariant(),
-                    Label: link.Label,
-                    Trust: 0.6,
-                    FisherInfo: fisher,
-                    Games: games,
-                    Weight: Math.Max(1e-6, fisher * Math.Log2(games + 2.0))));
             }
         }
 
