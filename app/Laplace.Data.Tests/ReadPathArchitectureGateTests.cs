@@ -37,6 +37,8 @@ public sealed class ReadPathArchitectureGateTests
             "realize.",
             "lexical.",
             "inspection.",
+            "e.tier IS NOT NULL",
+            "laplace_segments($1 || ' ')",
         ];
 
         foreach (var file in Directory.EnumerateFiles(dataDir, "*.cs", SearchOption.AllDirectories))

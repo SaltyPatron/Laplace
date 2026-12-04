@@ -26,13 +26,11 @@ public sealed class ExploreDisplayLiveTests
             await conn.OpenAsync();
             await using var cmd = new NpgsqlCommand(
                 """
-                SELECT encode(a.subject_id, 'hex')
-                FROM laplace.attestations a
-                JOIN laplace.consensus c ON c.subject_id = a.subject_id
-                WHERE a.type_id = laplace.relation_type_id('HAS_DEFINITION')
-                  AND c.type_id = laplace.relation_type_id('IS_TYPED_AS')
-                  AND c.object_id IN (laplace.entity_type_id('CILI_Concept'), laplace.entity_type_id('CILI_Instance'))
-                ORDER BY a.subject_id
+                SELECT encode(public.blake3_send((public.laplace_parts(ph.path))[1]), 'hex')
+                FROM public.physicality ph
+                JOIN public.consensus c ON c.claim = ph.entity
+                WHERE ph.path @> ARRAY[public.laplace_text_id('definition')]
+                  AND public.laplace_text((public.laplace_parts(ph.path))[1]) ~ '^i[0-9]+$'
                 LIMIT 1
                 """, conn);
             idHex = await cmd.ExecuteScalarAsync() as string;

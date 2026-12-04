@@ -370,37 +370,49 @@ public sealed partial class SubstrateTools : IMcpTools
     {
         string prompt = Req(args, "prompt");
         var wordIds = System.Text.RegularExpressions.Regex.Matches(prompt, @"\p{L}+")
-            .Select(static m => m.Value)
+            .SelectMany(static m =>
+            {
+                var exact = m.Value;
+                var lower = exact.ToLowerInvariant();
+                return string.Equals(exact, lower, StringComparison.Ordinal)
+                    ? new[] { exact }
+                    : new[] { exact, lower };
+            })
             .Distinct(StringComparer.Ordinal)
-            .Take(32)
+            .Take(48)
             .Select(static w => Hash128.Text(w).ToBytes())
             .ToArray();
 
         if (wordIds.Length > 0)
         {
             const string sql = """
-                WITH q AS (
+                WITH q AS MATERIALIZED (
                     SELECT public.blake3_from_bytea(x) AS wid
                     FROM unnest($1::bytea[]) AS x
                 ),
-                holders AS (
+                holders AS MATERIALIZED (
                     SELECT h.entity, h.path
-                    FROM public.laplace_holders(ARRAY(SELECT wid FROM q), '{}'::public.blake3[], false, -1::smallint, 64::bigint, 1::smallint) h
+                    FROM public.laplace_holders(ARRAY(SELECT wid FROM q), '{}'::public.blake3[], true, -1::smallint, 512::bigint, 3::smallint) h
                     WHERE NOT h.hub AND h.path IS NOT NULL
                 ),
-                parts AS (
+                parts AS MATERIALIZED (
                     SELECT public.laplace_parts(h.path) AS p
                     FROM holders h
                 ),
-                lang_hits AS (
-                    SELECT public.laplace_label_text(public.blake3_send(p[2]), true) AS lang_tag
+                lang_ids AS (
+                    SELECT p[2] AS lid
                     FROM parts
                     WHERE cardinality(p) = 3
-                      AND public.laplace_label_text(public.blake3_send(p[2]), true) ~ '^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$'
+                      AND p[1] IN (SELECT wid FROM q)
+                ),
+                lang_hits AS (
+                    SELECT public.laplace_label_text(public.blake3_send(lid), true) AS lang_tag
+                    FROM lang_ids
                 )
                 SELECT lang_tag, count(*)::int AS score
                 FROM lang_hits
                 WHERE lang_tag IS NOT NULL
+                  AND lang_tag ~ '^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$'
                 GROUP BY lang_tag
                 ORDER BY score DESC, lang_tag ASC
                 LIMIT 10
@@ -503,9 +515,19 @@ public sealed partial class SubstrateTools : IMcpTools
 
         int depth = Math.Clamp(Int(args, "depth", 4), 1, 12);
         int limit = Math.Clamp(Int(args, "limit", 24), 1, 100);
+        string dir = (Opt(args, "dir") ?? "up").Trim().ToLowerInvariant();
+        if (dir is not ("up" or "child" or "down" or "both"))
+            return ($"taxonomy 'dir' must be 'up', 'child', 'down', or 'both' (got '{dir}')", true);
+
         var rows = NpgsqlSubstrateReads.TaxonomyTreeAsync(_dbReadOnly, id, depth, limit, default)
             .GetAwaiter().GetResult();
-        return JsonRows(rows.Select(r => new JsonObject
+        var filtered = dir switch
+        {
+            "up" => rows.Where(r => r.Dir is "self" or "up"),
+            "child" or "down" => rows.Where(r => r.Dir is "self" or "down"),
+            _ => rows.AsEnumerable(),
+        };
+        return JsonRows(filtered.Select(r => new JsonObject
         {
             ["dir"] = r.Dir,
             ["ord"] = r.Ord,

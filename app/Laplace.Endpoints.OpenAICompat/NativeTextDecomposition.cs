@@ -57,13 +57,6 @@ internal static class NativeTextDecomposition
         double cm = root.Coord[3];
         double radius = Math.Sqrt(cx * cx + cy * cy + cz * cz + cm * cm);
 
-        var nodeCoords = new Dictionary<Hash128, (double X, double Y, double Z, double M)>(tree.NodeCount);
-        for (uint i = 0; i < tree.NodeCount; i++)
-        {
-            var n = tree.GetNode(i);
-            nodeCoords.TryAdd(n.Id, (n.Coord[0], n.Coord[1], n.Coord[2], n.Coord[3]));
-        }
-
         // Native UAX #29 segments: keep word segments holding a letter or digit
         // (tier is bottom-up composition depth and does not select words; see TextDecomposer.WordSegments).
         var allSegments = TextDecomposer.WordSegments(utf8);
@@ -77,35 +70,38 @@ internal static class NativeTextDecomposition
         if (wordSegments.Count == 0 && allSegments.Length > 0)
             wordSegments.AddRange(allSegments);
 
+        // Directed Tier-0 codepoint 4D curve: preserves character order so anagrams ("cat" vs "act")
+        // have distinct trajectories even though their word centroids are identical.
+        var atoms = new List<(uint Off, double X, double Y, double Z, double M)>(Math.Min(tree.NodeCount, MaxFrechetPoints));
+        for (uint i = 0; i < tree.NodeCount; i++)
+        {
+            var n = tree.GetNode(i);
+            if (n.Tier != EntityTiers.Codepoint) continue;
+            atoms.Add((n.TextRangeOff, n.Coord[0], n.Coord[1], n.Coord[2], n.Coord[3]));
+        }
+        atoms.Sort(static (a, b) => a.Off.CompareTo(b.Off));
+        int atomCount = Math.Min(atoms.Count, MaxFrechetPoints);
+        var trajectory = new double[atomCount * 4];
+        for (int i = 0; i < atomCount; i++)
+        {
+            trajectory[i * 4] = atoms[i].X;
+            trajectory[i * 4 + 1] = atoms[i].Y;
+            trajectory[i * 4 + 2] = atoms[i].Z;
+            trajectory[i * 4 + 3] = atoms[i].M;
+        }
+
         if (wordSegments.Count == 0)
         {
-            var atoms = new List<(uint Off, double X, double Y, double Z, double M)>();
-            for (uint i = 0; i < tree.NodeCount; i++)
-            {
-                var n = tree.GetNode(i);
-                if (n.Tier != EntityTiers.Codepoint) continue;
-                atoms.Add((n.TextRangeOff, n.Coord[0], n.Coord[1], n.Coord[2], n.Coord[3]));
-            }
-            atoms.Sort(static (a, b) => a.Off.CompareTo(b.Off));
-            var trajAtoms = new double[atoms.Count * 4];
-            for (int i = 0; i < atoms.Count; i++)
-            {
-                trajAtoms[i * 4] = atoms[i].X;
-                trajAtoms[i * 4 + 1] = atoms[i].Y;
-                trajAtoms[i * 4 + 2] = atoms[i].Z;
-                trajAtoms[i * 4 + 3] = atoms[i].M;
-            }
             return new Trace(
                 root.Id,
                 Convert.ToHexStringLower(root.Id.ToBytes()),
                 cx, cy, cz, cm,
                 radius,
-                trajAtoms,
+                trajectory,
                 Array.Empty<Hash128>(),
                 new Dictionary<Hash128, int>());
         }
 
-        var trajectory = new double[wordSegments.Count * 4];
         var orderedWordIds = new List<Hash128>(wordSegments.Count);
         var counts = new Dictionary<Hash128, int>(wordSegments.Count);
         for (int i = 0; i < wordSegments.Count; i++)
@@ -113,13 +109,6 @@ internal static class NativeTextDecomposition
             var id = wordSegments[i].Id;
             orderedWordIds.Add(id);
             counts[id] = counts.TryGetValue(id, out var prev) ? prev + 1 : 1;
-            if (nodeCoords.TryGetValue(id, out var pt))
-            {
-                trajectory[i * 4] = pt.X;
-                trajectory[i * 4 + 1] = pt.Y;
-                trajectory[i * 4 + 2] = pt.Z;
-                trajectory[i * 4 + 3] = pt.M;
-            }
         }
 
         return new Trace(

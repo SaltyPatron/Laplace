@@ -188,6 +188,21 @@ internal sealed partial class SubstrateClient
         int rc = Math4d.ComputeSparseEigenmap(rows, cols, weights, ordered.Length, dimensions, projected);
         if (rc != 0) return null;
 
+        // Gauge-lock spectral coordinates onto deterministic S^3/B^4 entity coordinates via proper Procrustes (det R = +1)
+        // so adding/removing one neighbor never flips or rotates the Explorer layout arbitrarily.
+        var anchors = new double[checked(ordered.Length * dimensions)];
+        for (var i = 0; i < ordered.Length; i++)
+        {
+            var lbl = ordered[i].Label;
+            if (string.IsNullOrWhiteSpace(lbl)) continue;
+            using var tree = TextDecomposer.Run(System.Text.Encoding.UTF8.GetBytes(lbl));
+            if (tree.NodeCount == 0) continue;
+            var root = tree.GetNode(tree.NaturalUnitIndex());
+            for (var d = 0; d < dimensions; d++)
+                anchors[i * dimensions + d] = root.Coord[d];
+        }
+        _ = Math4d.AlignToAnchors(projected, anchors, ordered.Length, dimensions);
+
         var result = new Dictionary<string, (double X, double Y, double Z)>(
             ordered.Length, StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < ordered.Length; i++)

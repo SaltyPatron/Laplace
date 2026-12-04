@@ -143,17 +143,17 @@ public static class NpgsqlBrowseReads
                   AND public.blake3_from_bytea(v.raw_id) <> ei.id
             ),
             direct AS (
-                SELECT e.id, e.tier, $2::bytea AS matched_raw, 'exact'::text AS match_kind,
+                SELECT e.id, coalesce(e.tier, 0::smallint) AS tier, $2::bytea AS matched_raw, 'exact'::text AS match_kind,
                        c.rating::numeric, c.deviation::numeric,
                        public.laplace_confidence(c.rating, c.deviation, 2::double precision)::numeric AS eff_mu,
                        c.matches AS witnesses,
                        1e6::double precision AS sal_score
                 FROM public.laplace_entities(ARRAY[(SELECT id FROM exact_id)]) e
                 LEFT JOIN public.consensus c ON c.claim = e.id
-                WHERE e.tier IS NOT NULL
+                WHERE e.id IS NOT NULL
             ),
             variants AS (
-                SELECT e.id, e.tier, vi.raw_id AS matched_raw, 'case_variant'::text AS match_kind,
+                SELECT e.id, coalesce(e.tier, 0::smallint) AS tier, vi.raw_id AS matched_raw, 'case_variant'::text AS match_kind,
                        c.rating::numeric, c.deviation::numeric,
                        public.laplace_confidence(c.rating, c.deviation, 2::double precision)::numeric AS eff_mu,
                        c.matches AS witnesses,
@@ -161,7 +161,7 @@ public static class NpgsqlBrowseReads
                 FROM variant_ids vi
                 JOIN LATERAL public.laplace_entities(ARRAY[vi.id]) e ON e.id = vi.id
                 LEFT JOIN public.consensus c ON c.claim = e.id
-                WHERE $7::boolean AND e.tier IS NOT NULL
+                WHERE $7::boolean AND e.id IS NOT NULL
             ),
             all_lookup AS (
                 SELECT ARRAY(
@@ -180,7 +180,7 @@ public static class NpgsqlBrowseReads
                 SELECT coalesce(max(salience), 0::double precision) AS max_sal FROM sal
             ),
             constituents AS MATERIALIZED (
-                SELECT e.id, e.tier, public.blake3_send(e.id) AS matched_raw,
+                SELECT e.id, coalesce(e.tier, 0::smallint) AS tier, public.blake3_send(e.id) AS matched_raw,
                        'constituent'::text AS match_kind,
                        c.rating::numeric, c.deviation::numeric,
                        public.laplace_confidence(c.rating, c.deviation, 2::double precision)::numeric AS eff_mu,
@@ -192,7 +192,7 @@ public static class NpgsqlBrowseReads
                 LEFT JOIN sal sc ON sc.id = u.id
                 LEFT JOIN public.consensus c ON c.claim = e.id
                 WHERE cardinality(al.ids) > 1
-                  AND e.tier IS NOT NULL
+                  AND e.id IS NOT NULL
                   AND e.id <> (SELECT id FROM exact_id)
                   AND NOT EXISTS (SELECT 1 FROM variant_ids vi WHERE vi.id = e.id)
             ),

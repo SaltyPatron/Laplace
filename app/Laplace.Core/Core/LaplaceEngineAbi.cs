@@ -514,10 +514,10 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime
         }
 
         string baseDir = AppContext.BaseDirectory;
-        string highwayCandidate = Path.Combine(baseDir, "share", "laplace", "highway.bin");
+        string highwayCandidate = Path.Combine(baseDir, "share", "laplace", "tier0.highway");
         if (!File.Exists(highwayCandidate))
         {
-            string altHighway = Path.Combine(baseDir, "share", "laplace", "tier0.highway");
+            string altHighway = Path.Combine(baseDir, "share", "laplace", "highway.bin");
             if (File.Exists(altHighway)) highwayCandidate = altHighway;
         }
         (string EnvName, string Candidate, bool IsDir)[] entries =
@@ -834,11 +834,35 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime
         }
     }
 
+    private const int NativeTurnStackBytes = 4 * 1024 * 1024;
+
     public Task<EngineTurnResponse> TurnAsync(EngineTurnRequest request, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         ct.ThrowIfCancellationRequested();
-        return Task.Run(() => Turn(request), ct);
+        var tcs = new TaskCompletionSource<EngineTurnResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                tcs.TrySetResult(Turn(request));
+            }
+            catch (OperationCanceledException oce)
+            {
+                tcs.TrySetCanceled(oce.CancellationToken);
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetException(ex);
+            }
+        }, NativeTurnStackBytes)
+        {
+            IsBackground = true,
+            Name = "laplace-engine-turn",
+        };
+        thread.Start();
+        return tcs.Task;
     }
 
     public EngineChessResponse ChessPlay(EngineChessRequest request)

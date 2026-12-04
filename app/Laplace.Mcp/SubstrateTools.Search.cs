@@ -34,7 +34,9 @@ public sealed partial class SubstrateTools
 
     private static readonly HashSet<string> SkippedDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".git", ".vs", "bin", "obj", "node_modules", "dist", "target", "packages", "work", "artifacts",
+        ".git", ".vs", ".vscode", ".idea", ".pytest_cache", "__pycache__", ".venv", "venv",
+        "bin", "obj", "node_modules", "dist", "target", "packages", "work", "artifacts",
+        "Laplace-Refactor",
     };
 
     private (string, bool) Ask(JsonObject? args)
@@ -280,10 +282,10 @@ public sealed partial class SubstrateTools
             return ("rerank requires non-empty 'documents' array", true);
 
         int topN = Math.Clamp(Int(args, "top_n", docsArray.Count), 1, docsArray.Count);
-        var qTraj = ExtractTrajectory(query, out var qOrderedIds, out _);
+        var qTraj = ExtractTrajectory(query, out var qOrderedIds, out _, out var qSegTraj);
         int qCount = qOrderedIds.Count;
 
-        var scored = new List<(int Index, string Document, double Overlap, double FrechetDistance, double Score)>();
+        var rawCandidates = new List<(int Index, string Document, double Overlap, double FrechetDistance, double BaseScore, double[] Centroid)>();
         for (int i = 0; i < docsArray.Count; i++)
         {
             var item = docsArray[i];
@@ -294,15 +296,17 @@ public sealed partial class SubstrateTools
                     : string.Empty;
             if (string.IsNullOrEmpty(doc))
             {
-                scored.Add((i, doc, 0.0, double.PositiveInfinity, 0.0));
+                rawCandidates.Add((i, doc, 0.0, double.PositiveInfinity, 0.0, new double[4]));
                 continue;
             }
             if (string.Equals(query, doc, StringComparison.Ordinal))
             {
-                scored.Add((i, doc, 1.0, 0.0, 2.0));
+                var exactTraj = ExtractTrajectory(doc, out _, out _, out _);
+                var exactCen = ComputeCurveSummary4d(exactTraj);
+                rawCandidates.Add((i, doc, 1.0, 0.0, 2.0, exactCen));
                 continue;
             }
-            var dTraj = ExtractTrajectory(doc, out _, out var dTokens);
+            var dTraj = ExtractTrajectory(doc, out _, out var dTokens, out var dSegTraj);
             int matchedQueryTokens = 0;
             for (int qi = 0; qi < qCount; qi++)
             {
@@ -311,16 +315,45 @@ public sealed partial class SubstrateTools
             }
 
             double coverage = qCount > 0 ? (double)matchedQueryTokens / qCount : 0.0;
-            double frechet = Math4d.SubTrajectoryFrechet(qTraj, dTraj);
+            double cpFrechet = Math4d.SubTrajectoryFrechet(qTraj, dTraj);
+            double segFrechet = (qSegTraj.Length >= 8 && dSegTraj.Length >= 8)
+                ? Math4d.SubTrajectoryFrechet(qSegTraj, dSegTraj)
+                : cpFrechet;
+            double frechet = (qSegTraj.Length >= 8 && dSegTraj.Length >= 8)
+                ? 0.5 * (segFrechet + cpFrechet)
+                : cpFrechet;
             double proximity = double.IsFinite(frechet) ? 1.0 / (1.0 + Math.Max(0.0, frechet)) : 0.0;
             double score = matchedQueryTokens > 0 ? coverage + proximity : 0.20 * proximity;
-            scored.Add((i, doc, coverage, frechet, score));
+            rawCandidates.Add((i, doc, coverage, frechet, score, ComputeCurveSummary4d(dTraj)));
+        }
+
+        // Order by primary relevance, then measure Gram-Schmidt orthogonal novelty across 4D curve moments so duplicate
+        // phrasings of the same statement do not crowd out distinct novel evidence on ties.
+        var preOrdered = rawCandidates
+            .OrderByDescending(x => x.Overlap)
+            .ThenBy(x => double.IsFinite(x.FrechetDistance) ? x.FrechetDistance : double.MaxValue)
+            .ThenByDescending(x => x.BaseScore)
+            .ThenBy(x => x.Index)
+            .ToArray();
+
+        var vecs = new double[preOrdered.Length * 4];
+        var novelty = new double[preOrdered.Length];
+        for (int i = 0; i < preOrdered.Length; i++)
+            preOrdered[i].Centroid.CopyTo(vecs, i * 4);
+        Math4d.GramSchmidtNovelty(vecs, preOrdered.Length, 4, novelty);
+
+        var scored = new List<(int Index, string Document, double Overlap, double FrechetDistance, double Novelty, double Score)>(preOrdered.Length);
+        for (int i = 0; i < preOrdered.Length; i++)
+        {
+            var c = preOrdered[i];
+            scored.Add((c.Index, c.Document, c.Overlap, c.FrechetDistance, novelty[i], c.BaseScore));
         }
 
         return JsonRows(scored
             .OrderByDescending(x => x.Overlap)
             .ThenBy(x => double.IsFinite(x.FrechetDistance) ? x.FrechetDistance : double.MaxValue)
             .ThenByDescending(x => x.Score)
+            .ThenByDescending(x => x.Novelty)
             .ThenBy(x => x.Index)
             .Take(topN)
             .Select(x => new JsonObject
@@ -514,19 +547,24 @@ public sealed partial class SubstrateTools
         if (!Directory.Exists(root))
             throw new DirectoryNotFoundException($"Workspace directory not found: '{root}'.");
 
+        var enumOpts = new EnumerationOptions
+        {
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+        };
         var files = new List<string>();
         var stack = new Stack<string>();
         stack.Push(Path.GetFullPath(root));
         while (stack.Count > 0)
         {
             var dir = stack.Pop();
-            foreach (var sub in Directory.EnumerateDirectories(dir))
+            foreach (var sub in Directory.EnumerateDirectories(dir, "*", enumOpts))
             {
                 var name = Path.GetFileName(sub);
-                if (!SkippedDirectories.Contains(name))
+                if (!string.IsNullOrEmpty(name) && !name.StartsWith('.') && !SkippedDirectories.Contains(name))
                     stack.Push(sub);
             }
-            foreach (var file in Directory.EnumerateFiles(dir))
+            foreach (var file in Directory.EnumerateFiles(dir, "*", enumOpts))
             {
                 var ext = Path.GetExtension(file);
                 if (IndexedExtensions.Contains(ext))
@@ -606,117 +644,106 @@ public sealed partial class SubstrateTools
         }
     }
 
-    private static List<string> ExtractSubTokens(string text)
+    private static double[] ComputeCurveSummary4d(double[] traj)
     {
-        var list = new List<string>(32);
-        var sb = new StringBuilder();
-        for (int i = 0; i < text.Length; i++)
-        {
-            char c = text[i];
-            if (char.IsLetterOrDigit(c))
-            {
-                if (i > 0 && char.IsUpper(c) && sb.Length > 0
-                    && (char.IsLower(text[i - 1]) || (i + 1 < text.Length && char.IsLower(text[i + 1]))))
-                {
-                    list.Add(sb.ToString());
-                    sb.Clear();
-                }
-                sb.Append(c);
-            }
-            else if (sb.Length > 0)
-            {
-                list.Add(sb.ToString());
-                sb.Clear();
-            }
-        }
-        if (sb.Length > 0)
-            list.Add(sb.ToString());
-        return list;
+        var summary = new double[4];
+        int n = traj.Length / 4;
+        if (n <= 0) return summary;
+        for (int i = 0; i < n; i++)
+            for (int d = 0; d < 4; d++)
+                summary[d] += traj[i * 4 + d];
+        double inv = 1.0 / n;
+        for (int d = 0; d < 4; d++)
+            summary[d] *= inv;
+        return summary;
     }
 
     private static double[] ExtractTrajectory(string text, out List<Hash128> orderedIds, out HashSet<Hash128> tokens)
+        => ExtractTrajectory(text, out orderedIds, out tokens, out _);
+
+    private static double[] ExtractTrajectory(string text, out List<Hash128> orderedIds, out HashSet<Hash128> tokens, out double[] segCoords)
     {
         orderedIds = [];
         tokens = [];
+        segCoords = [];
         if (string.IsNullOrWhiteSpace(text)) return [];
 
-        const int MaxVertices = 80;
-        var subTokens = ExtractSubTokens(text);
-        if (subTokens.Count > 0)
-        {
-            int vertCount = Math.Min(subTokens.Count, MaxVertices);
-            var coords = new double[vertCount * 4];
-            orderedIds = new List<Hash128>(vertCount);
-            for (int i = 0; i < subTokens.Count; i++)
-            {
-                using var sub = TextDecomposer.Run(Encoding.UTF8.GetBytes(subTokens[i]));
-                var node = sub.GetNode(sub.NaturalUnitIndex());
-                tokens.Add(node.Id);
-                if (i < vertCount)
-                {
-                    orderedIds.Add(node.Id);
-                    unsafe
-                    {
-                        coords[i * 4 + 0] = node.Coord[0];
-                        coords[i * 4 + 1] = node.Coord[1];
-                        coords[i * 4 + 2] = node.Coord[2];
-                        coords[i * 4 + 3] = node.Coord[3];
-                    }
-                }
-            }
-            return coords;
-        }
-
+        const int MaxCodepoints = 128;
         byte[] utf8 = Encoding.UTF8.GetBytes(text);
+
         var segments = TextDecomposer.WordSegments(utf8);
         if (segments.Length > 0)
         {
-            int vertCount = Math.Min(segments.Length, MaxVertices);
-            var coords = new double[vertCount * 4];
-            orderedIds = new List<Hash128>(vertCount);
+            orderedIds = new List<Hash128>(segments.Length);
+            var segPts = new List<double>(segments.Length * 4);
             for (int i = 0; i < segments.Length; i++)
             {
-                tokens.Add(segments[i].Id);
-                if (i < vertCount)
-                {
-                    orderedIds.Add(segments[i].Id);
-                    string word = Encoding.UTF8.GetString(utf8, segments[i].Offset, segments[i].Length);
-                    using var sub = TextDecomposer.Run(Encoding.UTF8.GetBytes(word));
-                    var node = sub.GetNode(sub.NaturalUnitIndex());
-                    unsafe
-                    {
-                        coords[i * 4 + 0] = node.Coord[0];
-                        coords[i * 4 + 1] = node.Coord[1];
-                        coords[i * 4 + 2] = node.Coord[2];
-                        coords[i * 4 + 3] = node.Coord[3];
-                    }
-                }
+                var seg = segments[i];
+                if (seg.Length <= 0) continue;
+                string surface = Encoding.UTF8.GetString(utf8, seg.Offset, seg.Length);
+                if (string.IsNullOrWhiteSpace(surface)) continue;
+                tokens.Add(seg.Id);
+                orderedIds.Add(seg.Id);
+                byte[] sbytes = Encoding.UTF8.GetBytes(surface);
+                using var stree = TextDecomposer.Run(sbytes);
+                var sroot = stree.GetNode(stree.NaturalUnitIndex());
+                unsafe { segPts.Add(sroot.Coord[0]); segPts.Add(sroot.Coord[1]); segPts.Add(sroot.Coord[2]); segPts.Add(sroot.Coord[3]); }
+            }
+            segCoords = segPts.ToArray();
+        }
+
+        // Directed Tier-0 codepoint 4D curve: preserves exact character order so anagrams ("cat" vs "act")
+        // have strictly distinct trajectories even when word centroids coincide.
+        using var tree = TextDecomposer.Run(utf8);
+        var atoms = new List<(uint Off, double X, double Y, double Z, double M)>(Math.Min(utf8.Length, MaxCodepoints));
+        for (uint i = 0; i < tree.NodeCount; i++)
+        {
+            var n = tree.GetNode(i);
+            if (n.Tier != 0) continue;
+            unsafe { atoms.Add((n.TextRangeOff, n.Coord[0], n.Coord[1], n.Coord[2], n.Coord[3])); }
+        }
+        if (atoms.Count > 0)
+        {
+            atoms.Sort(static (a, b) => a.Off.CompareTo(b.Off));
+            int nPts = Math.Min(atoms.Count, MaxCodepoints);
+            var coords = new double[nPts * 4];
+            for (int i = 0; i < nPts; i++)
+            {
+                coords[i * 4 + 0] = atoms[i].X;
+                coords[i * 4 + 1] = atoms[i].Y;
+                coords[i * 4 + 2] = atoms[i].Z;
+                coords[i * 4 + 3] = atoms[i].M;
+            }
+            if (orderedIds.Count == 0)
+            {
+                var root = tree.GetNode(tree.NaturalUnitIndex());
+                tokens.Add(root.Id);
+                orderedIds.Add(root.Id);
             }
             return coords;
         }
 
-        using var tree = TextDecomposer.Run(utf8);
-        var root = tree.GetNode(tree.NaturalUnitIndex());
-        tokens.Add(root.Id);
-        orderedIds.Add(root.Id);
-        unsafe { return [root.Coord[0], root.Coord[1], root.Coord[2], root.Coord[3]]; }
+        var fallbackRoot = tree.GetNode(tree.NaturalUnitIndex());
+        if (orderedIds.Count == 0)
+        {
+            tokens.Add(fallbackRoot.Id);
+            orderedIds.Add(fallbackRoot.Id);
+        }
+        unsafe { return [fallbackRoot.Coord[0], fallbackRoot.Coord[1], fallbackRoot.Coord[2], fallbackRoot.Coord[3]]; }
     }
 
     private static HashSet<Hash128> ExtractWordHashes(string text)
     {
         var tokens = new HashSet<Hash128>();
         if (string.IsNullOrWhiteSpace(text)) return tokens;
-        var subTokens = ExtractSubTokens(text);
-        if (subTokens.Count > 0)
-        {
-            foreach (var tok in subTokens)
-                if (TextDecomposer.ContentRootId(tok) is { } id)
-                    tokens.Add(id);
-            return tokens;
-        }
         byte[] utf8 = Encoding.UTF8.GetBytes(text);
         foreach (var seg in TextDecomposer.WordSegments(utf8))
-            tokens.Add(seg.Id);
+        {
+            if (seg.Length <= 0) continue;
+            string surface = Encoding.UTF8.GetString(utf8, seg.Offset, seg.Length);
+            if (!string.IsNullOrWhiteSpace(surface))
+                tokens.Add(seg.Id);
+        }
         return tokens;
     }
 

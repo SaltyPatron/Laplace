@@ -66,7 +66,7 @@ public static partial class NpgsqlSubstrateReads
                 SELECT tp.ord, e.id
                 FROM token_parts tp
                 JOIN public.laplace_entities(ARRAY(SELECT id FROM token_parts)) e
-                  ON e.id = tp.id AND e.tier IS NOT NULL
+                  ON e.id = tp.id
                 ORDER BY tp.ord
             ),
             root_phys AS MATERIALIZED (

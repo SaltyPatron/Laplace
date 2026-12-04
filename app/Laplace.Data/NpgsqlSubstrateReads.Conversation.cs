@@ -945,6 +945,17 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlDataSource dataSource, byte[] topic, byte[][]? contextIds,
         CancellationToken ct, NpgsqlRead.ErrorTranslator? onError)
     {
+        if (contextIds is null || contextIds.Length == 0)
+        {
+            const string directSql = """
+                SELECT w.reply, w.times::numeric, w.paths
+                FROM public.laplace_walk_continuations($1::bytea, 40, 0, 1.0, 64, NULL) w
+                """;
+            return NpgsqlRead.ReadRowsAsync(dataSource, directSql, MapConverseReply,
+                p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = topic }),
+                ct: ct, label: "recall_intent_complete", onError: onError);
+        }
+
         const string sql = """
             WITH phys AS MATERIALIZED (
                 SELECT public.laplace_parts(ph.path) AS pts
@@ -954,7 +965,7 @@ public static partial class NpgsqlSubstrateReads
             seq AS MATERIALIZED (
                 SELECT ARRAY(
                     SELECT public.blake3_from_bytea(x)
-                    FROM unnest(coalesce($2::bytea[], ARRAY[]::bytea[])) AS u(x)
+                    FROM unnest($2::bytea[]) AS u(x)
                     WHERE x IS NOT NULL
                 ) || coalesce(
                     (SELECT CASE WHEN cardinality(pts) > 0 THEN pts ELSE ARRAY[public.blake3_from_bytea($1)] END FROM phys),
@@ -973,7 +984,7 @@ public static partial class NpgsqlSubstrateReads
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = topic });
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = (object?)contextIds ?? DBNull.Value });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = contextIds });
             }, ct: ct, label: "recall_intent_complete", onError: onError);
     }
 
@@ -985,30 +996,12 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            WITH tid AS (
-                SELECT public.laplace_text_id($1) AS id
-            ),
-            phys AS (
-                SELECT ph.path
-                FROM tid t
-                LEFT JOIN LATERAL public.laplace_physicalities(ARRAY[t.id]) ph ON t.id IS NOT NULL
-            ),
-            parts AS (
-                SELECT coalesce(
-                    public.laplace_parts(p.path),
-                    CASE WHEN t.id IS NOT NULL THEN ARRAY[t.id] ELSE ARRAY[]::public.blake3[] END
-                ) AS ids
-                FROM tid t
-                LEFT JOIN phys p ON true
-            )
-            SELECT encode(public.blake3_send(f.next), 'hex'),
+            SELECT encode(c.id, 'hex'),
                    repeat('0', 32),
-                   coalesce(f.times, 0)::numeric,
-                   coalesce(f.paths, 0)::bigint,
-                   coalesce(public.laplace_label_text(public.blake3_send(f.next), false), encode(public.blake3_send(f.next), 'hex'))
-            FROM parts, public.laplace_forward(parts.ids, 32::bigint) f
-            ORDER BY f.paths DESC NULLS LAST, f.times DESC NULLS LAST
-            LIMIT greatest(0, $2)
+                   c.total_times::numeric,
+                   c.total_paths,
+                   c.label
+            FROM public.laplace_completions($1::text, $2::int4) c
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new CompletionRow(r.GetString(0), r.GetString(1), r.GetDecimal(2), r.GetInt64(3), r.GetString(4)),
@@ -1425,38 +1418,8 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            WITH phys AS MATERIALIZED (
-                SELECT public.laplace_parts(ph.path) AS pts
-                FROM public.laplace_physicalities(ARRAY[public.blake3_from_bytea($1)]) ph
-                LIMIT 1
-            ),
-            parts AS MATERIALIZED (
-                SELECT coalesce(
-                    (SELECT CASE
-                        WHEN cardinality(pts) = 0 THEN ARRAY[public.blake3_from_bytea($1)]
-                        WHEN $3 > 0 AND cardinality(pts) > $3 THEN pts[(cardinality(pts) - $3 + 1):cardinality(pts)]
-                        ELSE pts
-                    END FROM phys),
-                    ARRAY[public.blake3_from_bytea($1)]
-                ) AS ids
-            ),
-            fwd AS MATERIALIZED (
-                SELECT f.next, f.times, f.paths
-                FROM parts p,
-                     public.laplace_forward_suffix(p.ids, greatest(1, $5)::bigint) f
-            ),
-            mx AS MATERIALIZED (
-                SELECT max(times) AS max_t FROM fwd
-            )
-            SELECT coalesce(public.laplace_label_text(public.blake3_send(f.next), false), encode(public.blake3_send(f.next), 'hex')),
-                   f.times::numeric,
-                   f.paths
-            FROM fwd f, mx
-            WHERE mx.max_t IS NULL OR f.times >= mx.max_t * (1.0 - least(1.0, greatest(0.0, $4)))
-            ORDER BY f.paths DESC NULLS LAST,
-                     f.times DESC NULLS LAST,
-                     CASE WHEN $6 IS NULL THEN 0 ELSE hashtextextended(encode(public.blake3_send(f.next), 'hex'), $6) END
-            LIMIT greatest(1, $2)
+            SELECT w.reply, w.times::numeric, w.paths
+            FROM public.laplace_walk_continuations($1::bytea, $2::int4, $3::int4, $4::float8, $5::int4, $6::int8) w
             """;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql, MapConverseReply,
             p =>

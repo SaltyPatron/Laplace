@@ -91,7 +91,7 @@ public static partial class NpgsqlSubstrateReads
                        e.id,
                        coalesce(public.laplace_label_text(t.id_raw, false), coalesce($2, encode(t.id_raw, 'hex'))) AS label,
                        CASE WHEN $2 IS NULL THEN 'id' ELSE 'surface' END AS ref_kind,
-                       (e.tier IS NOT NULL OR public.laplace_codepoint(public.blake3_from_bytea(t.id_raw)) >= 0) AS exists_flag
+                       (e.id IS NOT NULL OR public.laplace_codepoint(public.blake3_from_bytea(t.id_raw)) >= 0) AS exists_flag
                 FROM target t
                 LEFT JOIN public.laplace_entities(ARRAY[public.blake3_from_bytea(t.id_raw)]) e ON true
             )
@@ -174,7 +174,7 @@ public static partial class NpgsqlSubstrateReads
             present AS MATERIALIZED (
                 SELECT e.id, e.ordinal
                 FROM public.laplace_entities(ARRAY(SELECT id FROM inputs)) e
-                WHERE e.tier IS NOT NULL
+                WHERE e.id IS NOT NULL
             )
             SELECT inp.s,
                    encode(public.blake3_send(inp.id), 'hex'),
@@ -480,17 +480,45 @@ public static partial class NpgsqlSubstrateReads
                 UNION ALL
                 SELECT id FROM terms_ids WHERE id IS NOT NULL
             ),
-            coupled AS MATERIALIZED (
-                SELECT row_number() OVER (
-                    ORDER BY public.laplace_confidence(c.rating, c.deviation, 2::double precision) DESC NULLS LAST
-                ) AS ord,
-                c.rel, c.entity, c.via,
-                public.laplace_confidence(c.rating, c.deviation, 2)::numeric AS eff_mu
+            seed_ord AS MATERIALIZED (
+                SELECT row_number() OVER (ORDER BY id) AS idx, id
+                FROM (SELECT DISTINCT id FROM seed_ids) d
+            ),
+            coupled_raw AS MATERIALIZED (
+                SELECT c.rel, c.entity, c.via,
+                       public.laplace_confidence(c.rating, c.deviation, 2)::numeric AS eff_mu
                 FROM public.laplace_couple(
-                    ARRAY(SELECT DISTINCT id FROM seed_ids),
-                    greatest(8, $2)::bigint,
+                    ARRAY(SELECT id FROM seed_ord ORDER BY idx),
+                    greatest(4096, $2 * 128)::bigint,
                     '{}'::public.blake3[], 0::smallint, 0.0, greatest(1, $2)) c
                 WHERE $3 AND $2 > 0
+            ),
+            fallback_claims AS MATERIALIZED (
+                SELECT CASE WHEN cardinality(pts) >= 3 THEN pts[2] ELSE public.laplace_text_id('related') END AS rel,
+                       CASE WHEN pts[1] = so.id THEN pts[cardinality(pts)] ELSE pts[1] END AS entity,
+                       c.entity AS via,
+                       public.laplace_confidence(c.rating, c.deviation, 2)::numeric AS eff_mu
+                FROM public.laplace_claims_each(
+                    ARRAY(SELECT id FROM seed_ord ORDER BY idx),
+                    greatest(16, $2 * 4)::bigint,
+                    ARRAY[public.laplace_bank_bit('kind','claim')],
+                    '{}'::public.blake3[],
+                    0::smallint) c
+                JOIN seed_ord so ON so.idx = c.i,
+                LATERAL (SELECT public.laplace_parts(c.path) AS pts) p
+                WHERE $3 AND $2 > 0
+                  AND NOT EXISTS (SELECT 1 FROM coupled_raw)
+                  AND cardinality(pts) >= 2
+            ),
+            coupled AS MATERIALIZED (
+                SELECT row_number() OVER (ORDER BY eff_mu DESC NULLS LAST) AS ord,
+                       rel, entity, via, eff_mu
+                FROM (
+                    SELECT rel, entity, via, eff_mu FROM coupled_raw
+                    UNION ALL
+                    SELECT rel, entity, via, eff_mu FROM fallback_claims
+                ) combined
+                LIMIT greatest(0, $2)
             ),
             standings AS MATERIALIZED (
                 SELECT s.claim, s.matches

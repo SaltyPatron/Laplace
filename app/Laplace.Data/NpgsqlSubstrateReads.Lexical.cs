@@ -47,22 +47,7 @@ public static partial class NpgsqlSubstrateReads
             SELECT t.direction,
                    t.depth,
                    encode(t.child, 'hex'),
-                   coalesce(
-                       CASE WHEN t.child_label ~ '^i[0-9]+$' THEN (
-                           SELECT string_agg(DISTINCT m.lbl, ', ')
-                           FROM (
-                               SELECT coalesce(public.laplace_label_text(public.blake3_send(mp.pts[1]), false), '') AS lbl
-                               FROM public.laplace_claims_each(
-                                   ARRAY[public.blake3_from_bytea(t.child)], 8::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 2::smallint,
-                                   ARRAY[public.laplace_text_id('synset containing lemma')]) mc,
-                                    LATERAL (SELECT public.laplace_parts(mc.path) AS pts) mp
-                               WHERE cardinality(mp.pts) = 3
-                           ) m
-                           WHERE m.lbl <> '' AND length(m.lbl) <= 64
-                       ) END,
-                       t.child_label,
-                       encode(t.child, 'hex')
-                   ),
+                   coalesce(t.child_label, encode(t.child, 'hex')),
                    t.confidence::numeric
             FROM public.laplace_taxonomy_tree($1::bytea, $2::text[], $3::text[], $4::int4, $5::int4, $6::int4) t
             """;
@@ -236,34 +221,12 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            WITH resolved AS MATERIALIZED (
-                SELECT DISTINCT ON (CASE WHEN r.hop = 2 THEN r.subject ELSE r.claim END)
-                       encode(coalesce(r.via_claim, r.subject), 'hex') AS sense_id_hex,
-                       encode(r.subject, 'hex') AS synset_id_hex,
-                       coalesce(r.target_label, encode(r.target, 'hex')) AS synset_label,
-                       r.confidence::numeric AS eff_mu,
-                       r.matches AS witnesses
-                FROM public.laplace_lexical_resolve($1::bytea, $2::text[], 48, 0) r
-                ORDER BY CASE WHEN r.hop = 2 THEN r.subject ELSE r.claim END,
-                         r.confidence DESC NULLS LAST, r.matches DESC, r.hop ASC
-            ),
-            fallback AS (
-                SELECT encode(r.subject, 'hex') AS sense_id_hex,
-                       encode(r.target, 'hex') AS synset_id_hex,
-                       coalesce(r.target_label, encode(r.target, 'hex')) AS synset_label,
-                       r.confidence::numeric AS eff_mu,
-                       r.matches AS witnesses
-                FROM public.laplace_lexical_resolve($1::bytea, NULL::text[], 12, 0) r
-                WHERE NOT EXISTS (SELECT 1 FROM resolved)
-            )
-            SELECT sense_id_hex, synset_id_hex, synset_label, eff_mu, witnesses
-            FROM (
-                SELECT * FROM resolved
-                UNION ALL
-                SELECT * FROM fallback
-            ) picked
-            ORDER BY eff_mu DESC NULLS LAST, witnesses DESC
-            LIMIT 12
+            SELECT encode(s.sense, 'hex'),
+                   encode(s.synset, 'hex'),
+                   s.synset_label,
+                   s.confidence::numeric,
+                   s.witnesses
+            FROM public.laplace_lexical_senses($1::bytea, $2::text[], 12) s
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new MatchupSenseRow(r.GetString(0), r.GetString(1), r.GetString(2), r.GetDecimal(3), r.GetInt64(4)),
@@ -282,59 +245,11 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            WITH anchor AS MATERIALIZED (
-                SELECT coalesce(
-                    public.blake3_from_bytea(public.laplace_resolve_ref($1)),
-                    public.laplace_text_id($1)
-                ) AS tid
-            ),
-            src_senses AS MATERIALIZED (
-                SELECT sp.pts[1] AS src_lemma,
-                       sp.pts[2] AS src_lang,
-                       sp.pts[3] AS ili
-                FROM anchor a,
-                     public.laplace_claims_each(
-                         ARRAY[a.tid], 64::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint,
-                         ARRAY[public.laplace_text_id('lexical sense')]) c,
-                     LATERAL (SELECT public.laplace_parts(c.path) AS cp) cp,
-                     public.laplace_physicalities(ARRAY[cp.cp[cardinality(cp.cp)]]) ph,
-                     LATERAL (SELECT public.laplace_parts(ph.path) AS pts) sp
-                WHERE a.tid IS NOT NULL
-                  AND cardinality(cp.cp) = 3
-                  AND cardinality(sp.pts) = 3
-            ),
-            ili_list AS MATERIALIZED (
-                SELECT ARRAY(SELECT DISTINCT ili FROM src_senses WHERE ili IS NOT NULL) AS ids
-            ),
-            holders AS MATERIALIZED (
-                SELECT h.entity, h.path, h.rating, h.deviation, h.matches
-                FROM ili_list il,
-                     public.laplace_holders_with_standings(il.ids, '{}'::public.blake3[], true, -1::smallint, 512::bigint, 3::smallint) h
-                WHERE cardinality(il.ids) > 0 AND NOT h.hub AND h.path IS NOT NULL
-            ),
-            tgt_senses AS (
-                SELECT tp.pts[1] AS tgt_lemma,
-                       tp.pts[2] AS tgt_lang,
-                       coalesce(public.laplace_confidence(h.rating, h.deviation, 2::double precision), 0.5)::numeric AS eff_mu,
-                       coalesce(h.matches, 1)::bigint AS witnesses
-                FROM holders h,
-                     LATERAL (SELECT public.laplace_parts(h.path) AS pts) tp
-                JOIN src_senses ss ON ss.ili = tp.pts[3] AND tp.pts[2] <> ss.src_lang
-                WHERE cardinality(tp.pts) = 3
-            ),
-            resolved AS (
-                SELECT public.laplace_label_text(public.blake3_send(tgt_lemma), true) AS translation,
-                       public.laplace_label_text(public.blake3_send(tgt_lang), true) AS language,
-                       eff_mu,
-                       witnesses
-                FROM tgt_senses
-            )
-            SELECT DISTINCT ON (translation, language) translation, language, eff_mu, witnesses
-            FROM resolved
-            WHERE translation IS NOT NULL AND translation <> ''
-              AND language IS NOT NULL AND language <> ''
-            ORDER BY translation, language, eff_mu DESC NULLS LAST, witnesses DESC
-            LIMIT greatest(0, $2)
+            SELECT t.translation,
+                   t.language,
+                   t.confidence::numeric,
+                   t.witnesses
+            FROM public.laplace_lexical_translations($1::text, $2::int4) t
             """;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new TranslationRow(r.GetString(0), r.GetString(1), r.IsDBNull(2) ? 0.5m : r.GetDecimal(2), r.GetInt64(3)),

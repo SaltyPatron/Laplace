@@ -123,12 +123,10 @@ public static unsafe class Math4d
         int m = query.Length / 4;
         int n = target.Length / 4;
         if (m == 0 || n == 0) return double.PositiveInfinity;
+        if (m == 1 && n == 1) return Distance(query, target);
 
-        double fullDist = Frechet(query, target);
-        if (fullDist <= 1e-9 || (m == 1 && n == 1))
-            return fullDist;
-
-        double best = fullDist;
+        double best = Frechet(query, target);
+        if (best <= 1e-12) return best;
         if (n >= m)
         {
             int maxExtra = Math.Min(n - m, 2);
@@ -147,66 +145,10 @@ public static unsafe class Math4d
             for (int start = 0; start <= m - n; start++)
             {
                 var win = query.Slice(start * 4, n * 4);
-                double d = Frechet(target, win) + 0.55 * (1.0 - (double)n / m);
+                double d = Frechet(target, win);
                 if (d < best) best = d;
             }
         }
-
-        if (m >= 2 && n >= 2)
-        {
-            const double MatchThreshold = 0.25;
-            Span<double> pCore = m <= 128 ? stackalloc double[m * 4] : new double[m * 4];
-            Span<double> qCore = n <= 128 ? stackalloc double[n * 4] : new double[n * 4];
-            int mc = 0;
-            for (int i = 0; i < m; i++)
-            {
-                var pSlice = query.Slice(i * 4, 4);
-                for (int j = 0; j < n; j++)
-                {
-                    if (Distance(pSlice, target.Slice(j * 4, 4)) <= MatchThreshold)
-                    {
-                        pSlice.CopyTo(pCore.Slice(mc * 4, 4));
-                        mc++;
-                        break;
-                    }
-                }
-            }
-
-            if (mc >= 2)
-            {
-                int nc = 0;
-                for (int j = 0; j < n; j++)
-                {
-                    var qSlice = target.Slice(j * 4, 4);
-                    for (int i = 0; i < m; i++)
-                    {
-                        if (Distance(query.Slice(i * 4, 4), qSlice) <= MatchThreshold)
-                        {
-                            qSlice.CopyTo(qCore.Slice(nc * 4, 4));
-                            nc++;
-                            break;
-                        }
-                    }
-                }
-
-                if (nc >= 2)
-                {
-                    var pCoreSpan = pCore[..(mc * 4)];
-                    var qCoreSpan = qCore[..(nc * 4)];
-                    uint coreSkip = (uint)Math.Min(Math.Abs(nc - mc), 8);
-                    double coreFrechet = coreSkip > 0
-                        ? FrechetOutliers(pCoreSpan, qCoreSpan, coreSkip)
-                        : Frechet(pCoreSpan, qCoreSpan);
-                    double coreHausdorff = Hausdorff(pCoreSpan, qCoreSpan);
-                    double coreShape = Math.Min(coreFrechet, coreHausdorff + 0.12);
-                    double coveragePenalty = 0.55 * (1.0 - (double)mc / m);
-                    double coreDist = coreShape + coveragePenalty;
-                    if (coreDist < best)
-                        best = coreDist;
-                }
-            }
-        }
-
         return best;
     }
 
@@ -241,5 +183,94 @@ public static unsafe class Math4d
         fixed (double* pY = outputCoords)
         fixed (double* pL = lambda)
             return LaplaceNative.lp_eigenmap(pW, (nuint)nodeCount, (nuint)dimensions, pY, pL);
+    }
+
+    /// <summary>
+    /// Gauge-locks an arbitrary spectral coordinate matrix <paramref name="coords"/> (n x d) onto canonical
+    /// S^3/B^4 <paramref name="anchors"/> (n x d) via proper Orthogonal Procrustes (det R = +1).
+    /// </summary>
+    public static bool AlignToAnchors(Span<double> coords, ReadOnlySpan<double> anchors, int nodeCount, int dimensions)
+    {
+        if (nodeCount < dimensions || dimensions <= 0 || dimensions > 4)
+            return false;
+        if (coords.Length < checked(nodeCount * dimensions) || anchors.Length < checked(nodeCount * dimensions))
+            return false;
+
+        Span<double> rot = stackalloc double[dimensions * dimensions];
+        double scale = 1.0;
+        int rc;
+        fixed (double* pA = coords)
+        fixed (double* pB = anchors)
+        fixed (double* pR = rot)
+            rc = LaplaceNative.lp_procrustes(pA, pB, (nuint)nodeCount, (nuint)dimensions, pR, &scale);
+        if (rc != 0 || !double.IsFinite(scale) || scale <= 0.0)
+            return false;
+
+        Span<double> rowTmp = stackalloc double[dimensions];
+        for (int i = 0; i < nodeCount; i++)
+        {
+            for (int d = 0; d < dimensions; d++)
+            {
+                double sum = 0.0;
+                for (int k = 0; k < dimensions; k++)
+                    sum += coords[i * dimensions + k] * rot[k * dimensions + d];
+                rowTmp[d] = scale * sum;
+            }
+            for (int d = 0; d < dimensions; d++)
+                coords[i * dimensions + d] = rowTmp[d];
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Computes iterative orthogonal residual norms ||v_i^perp||_2 over ordered candidate vectors (count x dim)
+    /// backed by Householder QR (<c>lp_gram_schmidt</c>).
+    /// </summary>
+    public static void GramSchmidtNovelty(ReadOnlySpan<double> vectors, int count, int dim, Span<double> residuals)
+    {
+        if (count <= 0 || dim <= 0 || vectors.Length < checked(count * dim) || residuals.Length < count)
+            return;
+
+        var basis = new double[checked(dim * dim)];
+        var work = new double[checked(dim * dim)];
+        Span<double> rvec = dim <= 64 ? stackalloc double[dim] : new double[dim];
+        int rank = 0;
+
+        for (int i = 0; i < count; i++)
+        {
+            vectors.Slice(i * dim, dim).CopyTo(rvec);
+            for (int j = 0; j < rank; j++)
+            {
+                double dot = 0.0;
+                int bOff = j * dim;
+                for (int d = 0; d < dim; d++) dot += basis[bOff + d] * rvec[d];
+                for (int d = 0; d < dim; d++) rvec[d] -= dot * basis[bOff + d];
+            }
+            double norm2 = 0.0;
+            for (int d = 0; d < dim; d++) norm2 += rvec[d] * rvec[d];
+            double resid = Math.Sqrt(norm2);
+            if (resid > 1e-12 && rank < dim)
+            {
+                rvec.CopyTo(basis.AsSpan(rank * dim, dim));
+                Array.Copy(basis, work, (rank + 1) * dim);
+                int rc;
+                fixed (double* pW = work)
+                    rc = LaplaceNative.lp_gram_schmidt(pW, (nuint)(rank + 1), (nuint)dim);
+                if (rc == 0)
+                {
+                    Array.Copy(work, basis, (rank + 1) * dim);
+                    rank++;
+                }
+                else
+                {
+                    resid = 0.0;
+                }
+            }
+            else if (resid <= 1e-12)
+            {
+                resid = 0.0;
+            }
+            residuals[i] = resid;
+        }
     }
 }

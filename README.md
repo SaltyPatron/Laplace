@@ -1,3 +1,3 @@
 # Laplace
 
-Documentation: [Laplace-Wiki](https://github.com/SaltyPatron/Laplace-Wiki/tree/main/Repositories/Laplace).
+Documentation: [Laplace-Wiki — Architecture](https://github.com/SaltyPatron/Laplace-Wiki/blob/main/Architecture.md).

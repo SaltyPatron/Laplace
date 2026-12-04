@@ -41,6 +41,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Laplace.Endpoints.OpenAICompat.Tests" />
+    <EmbeddedResource Include="..\..\scripts\win\witness-manifest.json" LogicalName="witness-manifest.json" />
   </ItemGroup>
 
   <ItemGroup>
