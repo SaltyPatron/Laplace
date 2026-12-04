@@ -197,9 +197,24 @@ function Test-IisNativeClosure([string]$Path) {
         }
     }
 }
+function Test-IisGrammarClosure([string]$Path) {
+    # Recipes read pgn, code and tables through run-time tree-sitter grammars; an Engine shipped without them
+    # fails every such ingest (chess import, uploads), so each Engine-carrying component must hold the same bundle.
+    foreach($name in 'libtree-sitter-pgn.dll','libtree-sitter-xml.dll','libtree-sitter-lp_words.dll','libtree-sitter-lp_tsv.dll') {
+        $expected=$null
+        foreach($component in @('','cli','uci')) {
+            $file=Join-Path (Join-Path $Path $component) ('grammars/'+$name)
+            if(-not(Test-Path -LiteralPath $file -PathType Leaf)){throw "Incomplete IIS grammar bundle: $file"}
+            $digest=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+            if($expected -and $digest -ne $expected){throw "Grammar differs between application components: $name ($component)"}
+            $expected=$digest
+        }
+    }
+}
 function Test-IisPackage([string]$Path) {
     Test-IisCacheClosure $Path
     Test-IisNativeClosure $Path
+    Test-IisGrammarClosure $Path
     foreach($file in 'migrations/Laplace.Migrations.dll','migrations/Laplace.Migrations.deps.json','migrations/Laplace.Migrations.runtimeconfig.json') {
         if(-not(Test-Path -LiteralPath (Join-Path $Path $file) -PathType Leaf)){throw "Incomplete IIS migration runtime: $file"}
     }

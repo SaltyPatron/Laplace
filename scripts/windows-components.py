@@ -121,12 +121,25 @@ def managed_inputs(root: Path, name: str, native: Path, sdk: str) -> dict:
             continue
         payload.append((relative, digest(path) if path.is_file() else None))
     libraries = {}
+    engine_root = Path(os.environ.get("LAPLACE_BUILD") or native.parent.parent) / "Laplace-Engine" / "icx-release"
     for relative in ("laplace_engine_abi.dll", "laplace.exe"):
         candidate = native / relative
+        if not candidate.is_file():
+            candidate = engine_root / relative
         libraries[relative] = digest(candidate) if candidate.is_file() else None
     native_root = Path(os.environ.get("LAPLACE_BUILD") or native.parent.parent) / "Laplace-Native" / "icx-release"
     native_dll = native_root / "laplace.dll"
     libraries["laplace.dll"] = digest(native_dll) if native_dll.is_file() else None
+    # The Engine's run-time tree-sitter grammars ship beside it (Directory.Build.targets); a changed or newly
+    # available grammar bundle must invalidate the published component, never reuse one built without it.
+    for grammars in (native / "grammars", engine_root / "grammars",
+                     Path(os.environ["LAPLACE_GRAMMARS"]) if os.environ.get("LAPLACE_GRAMMARS") else None):
+        if grammars and (grammars / "libtree-sitter-pgn.dll").is_file():
+            for grammar in sorted(grammars.glob("*.dll")):
+                libraries["grammars/" + grammar.name] = digest(grammar)
+            break
+    else:
+        libraries["grammars"] = None
     dependency_roots = []
     runtime_patterns = {
         "LAPLACE_ONEAPI": ("mkl/latest/bin/mkl_*.dll", "compiler/latest/bin/libmmd.dll",

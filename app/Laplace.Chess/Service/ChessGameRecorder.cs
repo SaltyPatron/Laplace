@@ -289,9 +289,14 @@ public sealed class ChessGameRecorder
         return null;
     }
 
+    /// <summary>
+    /// What the Engine said, bounded: its first lines carry the cause (a grammar that did not load, a recipe that did
+    /// not parse) and its last lines the consequence, so a long report keeps both rather than only its tail.
+    /// </summary>
     private static string Tail(MemoryStream error)
     {
         string said = Encoding.UTF8.GetString(error.ToArray()).Trim();
-        return said.Length <= 2000 ? said : said[^2000..];
+        if (said.Length <= 2000) return said;
+        return said[..1200] + "\n…\n" + said[^800..];
     }
 }

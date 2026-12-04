@@ -4,6 +4,7 @@ param([Parameter(Mandatory)][string]$Published,[Parameter(Mandatory)][string]$De
 . "$PSScriptRoot/iis-runtime.ps1"
 if(-not(Test-Path -LiteralPath (Join-Path $Published 'uci/laplace-uci.exe') -PathType Leaf)){throw 'The application publication must include its UCI runtime. Use Build-IisPackage.ps1.'}
 Test-IisNativeClosure $Published
+Test-IisGrammarClosure $Published
 foreach($component in @('','cli','uci')) {
     & "$PSScriptRoot/Test-NativeSqlCatalog.ps1" -Library (Join-Path (Join-Path $Published $component) 'laplace_engine_abi.dll')
 }

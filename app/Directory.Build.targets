@@ -40,8 +40,11 @@
       <_EngineLatest Include="$(LaplacePackagesRoot)\laplace-engine\*\bin\laplace_engine_abi.dll" />
       <_EngineLocal Include="$(LAPLACE_ENGINE_BUILD)\laplace_engine_abi.dll"
                     Condition="Exists('$(LAPLACE_ENGINE_BUILD)\laplace_engine_abi.dll')" />
+      <_EngineLocalIcx Include="$(LAPLACE_BUILD)\Laplace-Engine\icx-release\laplace_engine_abi.dll"
+                       Condition="Exists('$(LAPLACE_BUILD)\Laplace-Engine\icx-release\laplace_engine_abi.dll')" />
       <_EngineCandidate Include="@(_EngineExplicit)" />
       <_EngineCandidate Include="@(_EngineLocal)" Condition="'@(_EngineCandidate)' == ''" />
+      <_EngineCandidate Include="@(_EngineLocalIcx)" Condition="'@(_EngineCandidate)' == ''" />
       <_EngineCandidate Include="@(_EnginePinned)" Condition="'@(_EngineCandidate)' == ''" />
       <_EngineCandidate Include="@(_EngineLatest)" Condition="'@(_EngineCandidate)' == ''" />
     </ItemGroup>
@@ -105,8 +108,17 @@
       <_RecipesSourceDir Condition="'$(_RecipesSourceDir)' == '' And Exists('$(LaplaceRepoRoot)/../Laplace-Engine/recipes')">$([System.IO.Path]::GetFullPath('$(LaplaceRepoRoot)/../Laplace-Engine/recipes'))</_RecipesSourceDir>
     </PropertyGroup>
 
-    <ItemGroup Condition="'$(OS)' == 'Windows_NT' And '$(_ResolvedEngineBinDir)' != '' And Exists('$(_ResolvedEngineBinDir)\grammars')">
-      <_WindowsGrammarFile Include="$(_ResolvedEngineBinDir)\grammars\*.dll" />
+    <!-- Recipes load tree-sitter grammars at run time (Engine LAPLACE_GRAMMARS). A published runtime carrying the Engine
+         without them cannot read a pgn, a code file or a table, so a resolved Engine with no grammar bundle is an error. -->
+    <PropertyGroup Condition="'$(OS)' == 'Windows_NT'">
+      <_WindowsGrammarDir Condition="'$(_ResolvedEngineBinDir)' != '' And Exists('$(_ResolvedEngineBinDir)\grammars\libtree-sitter-pgn.dll')">$(_ResolvedEngineBinDir)\grammars</_WindowsGrammarDir>
+      <_WindowsGrammarDir Condition="'$(_WindowsGrammarDir)' == '' And '$(_ResolvedEnginePackageDir)' != '' And Exists('$(_ResolvedEnginePackageDir)\share\grammars\libtree-sitter-pgn.dll')">$(_ResolvedEnginePackageDir)\share\grammars</_WindowsGrammarDir>
+      <_WindowsGrammarDir Condition="'$(_WindowsGrammarDir)' == '' And '$(LAPLACE_GRAMMARS)' != '' And Exists('$(LAPLACE_GRAMMARS)\libtree-sitter-pgn.dll')">$(LAPLACE_GRAMMARS)</_WindowsGrammarDir>
+    </PropertyGroup>
+    <Error Condition="'$(OS)' == 'Windows_NT' And '$(_ResolvedEngineBinDir)' != '' And '$(_WindowsGrammarDir)' == ''"
+           Text="The Engine at $(_ResolvedEngineBinDir) resolved without its tree-sitter grammar bundle (looked in $(_ResolvedEngineBinDir)\grammars, $(_ResolvedEnginePackageDir)\share\grammars and LAPLACE_GRAMMARS='$(LAPLACE_GRAMMARS)'). A runtime without grammars cannot ingest pgn, code or table files." />
+    <ItemGroup Condition="'$(OS)' == 'Windows_NT' And '$(_WindowsGrammarDir)' != ''">
+      <_WindowsGrammarFile Include="$(_WindowsGrammarDir)\*.dll" />
     </ItemGroup>
 
     <ItemGroup Condition="'$(OS)' == 'Windows_NT'">
@@ -123,7 +135,10 @@
     <PropertyGroup Condition="'$(OS)' != 'Windows_NT'">
       <_LinuxGrammarDir Condition="'$(_ResolvedEnginePackageDir)' != '' And Exists('$(_ResolvedEnginePackageDir)/lib/grammars')">$(_ResolvedEnginePackageDir)/lib/grammars</_LinuxGrammarDir>
       <_LinuxGrammarDir Condition="'$(_LinuxGrammarDir)' == '' And '$(_ResolvedEnginePackageDir)' != '' And Exists('$(_ResolvedEnginePackageDir)/bin/grammars')">$(_ResolvedEnginePackageDir)/bin/grammars</_LinuxGrammarDir>
+      <_LinuxGrammarDir Condition="'$(_LinuxGrammarDir)' == '' And '$(LAPLACE_GRAMMARS)' != '' And Exists('$(LAPLACE_GRAMMARS)')">$(LAPLACE_GRAMMARS)</_LinuxGrammarDir>
     </PropertyGroup>
+    <Error Condition="'$(OS)' != 'Windows_NT' And '$(_ResolvedEnginePackageDir)' != '' And '$(_LinuxGrammarDir)' == ''"
+           Text="The Engine package $(_ResolvedEnginePackageDir) resolved without its tree-sitter grammar bundle (lib/grammars, bin/grammars or LAPLACE_GRAMMARS). A runtime without grammars cannot ingest pgn, code or table files." />
     <ItemGroup Condition="'$(OS)' != 'Windows_NT' And '$(_LinuxGrammarDir)' != ''">
       <_LinuxGrammarFile Include="$(_LinuxGrammarDir)/*.so*" />
     </ItemGroup>
@@ -146,6 +161,7 @@
       <_LaplacePerfcacheFile Include="$(_PerfcacheCandidate)/tier0.bin" Condition="Exists('$(_PerfcacheCandidate)/tier0.bin')" />
       <_LaplacePerfcacheFile Include="$(_PerfcacheCandidate)/tier0.flags" Condition="Exists('$(_PerfcacheCandidate)/tier0.flags')" />
       <_LaplacePerfcacheFile Include="$(_PerfcacheCandidate)/tier0.flags.layout" Condition="Exists('$(_PerfcacheCandidate)/tier0.flags.layout')" />
+      <_LaplacePerfcacheFile Include="$(_PerfcacheCandidate)/tier0.highway" Condition="Exists('$(_PerfcacheCandidate)/tier0.highway')" />
       <_LaplacePerfcacheFile Include="$(_PerfcacheCandidate)/highway.bin" Condition="Exists('$(_PerfcacheCandidate)/highway.bin')" />
       <_LaplacePerfcacheFile Include="$(_PerfcacheCandidate)/tier0.chess" Condition="Exists('$(_PerfcacheCandidate)/tier0.chess')" />
     </ItemGroup>
