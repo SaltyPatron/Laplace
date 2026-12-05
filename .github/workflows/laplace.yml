@@ -19,6 +19,16 @@ run-name: "Deliver — ${{ github.event_name == 'push' && 'production' || inputs
 # Windows-only deployment controls are qualified by windows-operations.yml.
 
 on:
+  workflow_dispatch:
+    inputs:
+      promote:
+        description: "Promote the verified staging package to hart-prod"
+        type: boolean
+        default: true
+      qualify_cloud:
+        description: "Explicitly start hart-cloud for isolated build/runtime qualification"
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       promote:
@@ -110,6 +120,7 @@ jobs:
       LAPLACE_RECIPE_ENGINE_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-Engine
       LAPLACE_POSTGRES_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-postgres
       LAPLACE_MCP_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-MCP
+      LAPLACE_UCI_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-UCI
     steps:
       - name: Check out the exact revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -120,11 +131,21 @@ jobs:
       - name: Prepare exact candidate while retaining verified build inputs
         run: bash scripts/ci/prepare-checkout.sh
 
+      - name: Resolve the component revisions staging verified (Laplace-Operations components.lock.tsv)
+        id: lock
+        env:
+          GH_TOKEN: ${{ secrets.LAPLACE_CHECKOUT }}
+        run: |
+          set -euo pipefail
+          gh api -H 'Accept: application/vnd.github.raw' repos/SaltyPatron/Laplace-Operations/contents/components.lock.tsv \
+            | awk -F'\t' '!/^#/ && NF == 3 { print $1 "=" $3 }' | tee -a "$GITHUB_OUTPUT"
+          for k in native postgres engine mcp; do grep -q "^$k=" "$GITHUB_OUTPUT" || { echo "::error::components.lock.tsv has no $k"; exit 1; }; done
+
       - name: Check out canonical Native
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: SaltyPatron/Laplace-Native
-          ref: main
+          ref: ${{ steps.lock.outputs.native }}
           path: .ci-dependencies/Laplace-Native
           token: ${{ secrets.LAPLACE_CHECKOUT }}
           persist-credentials: false
@@ -132,7 +153,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: SaltyPatron/Laplace-postgres
-          ref: main
+          ref: ${{ steps.lock.outputs.postgres }}
           path: .ci-dependencies/Laplace-postgres
           token: ${{ secrets.LAPLACE_CHECKOUT }}
           persist-credentials: false
@@ -140,7 +161,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: SaltyPatron/Laplace-Engine
-          ref: main
+          ref: ${{ steps.lock.outputs.engine }}
           path: .ci-dependencies/Laplace-Engine
           token: ${{ secrets.LAPLACE_CHECKOUT }}
           persist-credentials: false
@@ -148,8 +169,16 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: SaltyPatron/Laplace-MCP
-          ref: main
+          ref: ${{ steps.lock.outputs.mcp }}
           path: .ci-dependencies/Laplace-MCP
+          token: ${{ secrets.LAPLACE_CHECKOUT }}
+          persist-credentials: false
+      - name: Check out Laplace-UCI (connector)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: SaltyPatron/Laplace-UCI
+          ref: main
+          path: .ci-dependencies/Laplace-UCI
           token: ${{ secrets.LAPLACE_CHECKOUT }}
           persist-credentials: false
 
@@ -406,6 +435,7 @@ jobs:
       LAPLACE_RECIPE_ENGINE_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-Engine
       LAPLACE_POSTGRES_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-postgres
       LAPLACE_MCP_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-MCP
+      LAPLACE_UCI_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-UCI
     steps:
       - name: Check out the exact revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -416,11 +446,21 @@ jobs:
       - name: Prepare exact candidate while retaining verified build inputs
         run: bash scripts/ci/prepare-checkout.sh
 
+      - name: Resolve the component revisions staging verified (Laplace-Operations components.lock.tsv)
+        id: lock
+        env:
+          GH_TOKEN: ${{ secrets.LAPLACE_CHECKOUT }}
+        run: |
+          set -euo pipefail
+          gh api -H 'Accept: application/vnd.github.raw' repos/SaltyPatron/Laplace-Operations/contents/components.lock.tsv \
+            | awk -F'\t' '!/^#/ && NF == 3 { print $1 "=" $3 }' | tee -a "$GITHUB_OUTPUT"
+          for k in native postgres engine mcp; do grep -q "^$k=" "$GITHUB_OUTPUT" || { echo "::error::components.lock.tsv has no $k"; exit 1; }; done
+
       - name: Check out canonical Native
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: SaltyPatron/Laplace-Native
-          ref: main
+          ref: ${{ steps.lock.outputs.native }}
           path: .ci-dependencies/Laplace-Native
           token: ${{ secrets.LAPLACE_CHECKOUT }}
           persist-credentials: false
@@ -428,7 +468,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: SaltyPatron/Laplace-postgres
-          ref: main
+          ref: ${{ steps.lock.outputs.postgres }}
           path: .ci-dependencies/Laplace-postgres
           token: ${{ secrets.LAPLACE_CHECKOUT }}
           persist-credentials: false
@@ -436,7 +476,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: SaltyPatron/Laplace-Engine
-          ref: main
+          ref: ${{ steps.lock.outputs.engine }}
           path: .ci-dependencies/Laplace-Engine
           token: ${{ secrets.LAPLACE_CHECKOUT }}
           persist-credentials: false
@@ -444,8 +484,16 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: SaltyPatron/Laplace-MCP
-          ref: main
+          ref: ${{ steps.lock.outputs.mcp }}
           path: .ci-dependencies/Laplace-MCP
+          token: ${{ secrets.LAPLACE_CHECKOUT }}
+          persist-credentials: false
+      - name: Check out Laplace-UCI (connector)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: SaltyPatron/Laplace-UCI
+          ref: main
+          path: .ci-dependencies/Laplace-UCI
           token: ${{ secrets.LAPLACE_CHECKOUT }}
           persist-credentials: false
 
@@ -531,6 +579,7 @@ jobs:
       LAPLACE_RECIPE_ENGINE_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-Engine
       LAPLACE_POSTGRES_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-postgres
       LAPLACE_MCP_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-MCP
+      LAPLACE_UCI_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-UCI
     steps:
       - name: Check out the exact revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -627,6 +676,13 @@ jobs:
 
       - name: Receive, migrate application database, publish, restart
         run: deploy/linux/site.sh receive migrate_app publish restart
+
+      - name: Publish the UCI connector on hart-prod
+        run: |
+          set -euo pipefail
+          c="${LAPLACE_APP_DIR:-/opt/laplace/app}/uci-connector"
+          [[ -x "$c/laplace-uci-connect" ]] || { echo "::error::the release carries no UCI connector"; exit 1; }
+          python3 "$c/setup.py" --publish "$c/installations/hart-prod.json" --source "$c" --revision "$(cat "$c/revision.txt")"
 
       - name: Read back
         run: deploy/linux/site.sh smoke

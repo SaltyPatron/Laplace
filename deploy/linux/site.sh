@@ -599,6 +599,14 @@ phase_app() {
     cp -fL "$f" "$stage/app/lichess-runtime/"
   done
   [[ -x "$stage/app/uci/laplace-uci" && -f "$stage/app/lichess-runtime/Laplace.Endpoints.Lichess.dll" ]] || fail "chess runtimes not staged"
+  # The UCI connector (Laplace-UCI) travels with the release; production publishes it from the installed app.
+  local uci_source="${LAPLACE_UCI_SOURCE:-$LAPLACE_DEPSRC/Laplace-UCI}"
+  [[ -f "$uci_source/src/Laplace.Uci/Laplace.Uci.csproj" ]] || fail "Laplace-UCI source is missing at $uci_source (LAPLACE_UCI_SOURCE)"
+  dotnet_app publish "$uci_source/src/Laplace.Uci/Laplace.Uci.csproj" -c Release -r linux-x64 --self-contained false -o "$stage/app/uci-connector" -v minimal --nologo
+  cp "$uci_source/setup.py" "$stage/app/uci-connector/"
+  mkdir -p "$stage/app/uci-connector/installations" && cp "$uci_source/installations/"*.json "$stage/app/uci-connector/installations/"
+  git -c "safe.directory=$uci_source" -C "$uci_source" rev-parse HEAD > "$stage/app/uci-connector/revision.txt"
+  [[ -x "$stage/app/uci-connector/laplace-uci-connect" ]] || fail "UCI connector not staged"
   # Both API and MCP launch the same installed CLI. A serving host must not
   # depend on a runner checkout or an old in-repository build directory.
   dotnet_app publish "$ROOT/app/Laplace.Cli/Laplace.Cli.csproj" -c Release --no-self-contained -o "$stage/app/cli" -v minimal --nologo
