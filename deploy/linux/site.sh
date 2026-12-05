@@ -227,6 +227,18 @@ phase_build() {
       "LAPLACE_CONNINFO=") 8>&-
   printf '%s\n' "$native_pkg" > "$SITE_BUILD/.native-package"
   printf '%s\n' "$engine_pkg" > "$SITE_BUILD/.engine-package"
+  # The native chess/substrate reader (lpm) the API proxies; every serving host gets it in the bundle.
+  local mcp_source="${LAPLACE_MCP_SOURCE:-$LAPLACE_DEPSRC/Laplace-MCP}" mcp_pkg
+  [[ -f "$mcp_source/CMakeLists.txt" ]] || fail "Laplace-MCP source is missing at $mcp_source (LAPLACE_MCP_SOURCE)"
+  mcp_pkg=$(LAPLACE_SRC="$LAPLACE_DEPSRC" \
+    LAPLACE_BUILD="${LAPLACE_BUILD:-/repos/build}" \
+    LAPLACE_ICU_DIR="${LAPLACE_ICU_DIR:-${LAPLACE_DEPS:-/repos/deps}/icu78}" \
+    LAPLACE_PG_DIR="$LAPLACE_PG_PREFIX" \
+    bash "$operations_source/package.sh" laplace-mcp "$mcp_source" \
+      "LaplaceNative_DIR=$native_pkg/lib/cmake/LaplaceNative" \
+      "LaplaceEngine_DIR=$engine_pkg/lib/cmake/LaplaceEngine") 8>&-
+  [[ -x "$mcp_pkg/bin/lpm" ]] || fail "Laplace-MCP package has no bin/lpm: $mcp_pkg"
+  printf '%s\n' "$mcp_pkg" > "$SITE_BUILD/.mcp-package"
 
   if [[ ! -s "$SITE_BUILD/share/laplace/tier0.chess" ]] || ! env -u LAPLACE_CHESS \
     LD_LIBRARY_PATH="$native_pkg/lib:${LD_LIBRARY_PATH:-}" \
@@ -604,6 +616,12 @@ phase_app() {
     done
   done
   install -m 0775 "$LAPLACE_INSTALL_PREFIX/bin/laplace" "$stage/app/cli/laplace"
+  # lpm beside the API (ResolveLpmBinary: <app>/bin/lpm; release root <app> holds share/laplace).
+  local mcp_pkg
+  mcp_pkg=$(<"$SITE_BUILD/.mcp-package")
+  install -D -m 0775 "$mcp_pkg/bin/lpm" "$stage/app/bin/lpm"
+  for f in "$mcp_pkg"/lib/*.so*; do [[ -e "$f" ]] && cp -fL "$f" "$stage/app/"; done
+  ( cd "$stage/app" && LD_LIBRARY_PATH="$stage/app" ldd bin/lpm | grep -q 'not found' ) && fail "staged lpm has unresolved libraries"
   mkdir -p "$stage/app/cli/grammars"
   cp -fL "$LAPLACE_INSTALL_PREFIX/lib/grammars/"*.so* "$stage/app/cli/grammars/"
   for component in . cli mcp-runtime; do
