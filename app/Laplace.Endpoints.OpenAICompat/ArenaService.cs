@@ -662,7 +662,7 @@ internal sealed class ArenaService
 
         try
         {
-            return await _turns.TurnAsync(req, "standard", 1_000_000, null, ct).ConfigureAwait(false);
+            return await _turns.TurnAsync(req, "standard", 8_000_000, null, ct).ConfigureAwait(false);
         }
         catch (InvalidOperationException ex)
         {

@@ -125,18 +125,28 @@ internal static class EnvelopeBudgetPolicy
 
     private static lp_envelope PresetEnvelope(int preset)
     {
+        ulong minWall = preset switch
+        {
+            PresetFast => 1_000_000UL,
+            PresetDeep => 20_000_000UL,
+            PresetUnlimited => 0UL,
+            _ => 8_000_000UL,
+        };
         try
         {
-            return LaplaceNative.lp_envelope_preset(preset);
+            var env = LaplaceNative.lp_envelope_preset(preset);
+            if (minWall > 0 && env.max_wall_us > 0 && env.max_wall_us < minWall)
+                env.max_wall_us = minWall;
+            return env;
         }
         catch (DllNotFoundException)
         {
             return preset switch
             {
-                PresetFast => new lp_envelope { max_wall_us = 150_000, max_db_probes = 16, max_rows_scanned = 8_192, max_bytes_alloc = 16UL << 20, max_hops = 2, max_tokens_out = 128, preset = PresetFast },
-                PresetDeep => new lp_envelope { max_wall_us = 5_000_000, max_db_probes = 256, max_rows_scanned = 262_144, max_bytes_alloc = 256UL << 20, max_hops = 6, max_tokens_out = 2048, preset = PresetDeep },
+                PresetFast => new lp_envelope { max_wall_us = 1_000_000, max_db_probes = 16, max_rows_scanned = 8_192, max_bytes_alloc = 16UL << 20, max_hops = 2, max_tokens_out = 128, preset = PresetFast },
+                PresetDeep => new lp_envelope { max_wall_us = 20_000_000, max_db_probes = 256, max_rows_scanned = 262_144, max_bytes_alloc = 256UL << 20, max_hops = 6, max_tokens_out = 2048, preset = PresetDeep },
                 PresetUnlimited => new lp_envelope { max_wall_us = 0, max_db_probes = 0, max_rows_scanned = 0, max_bytes_alloc = 0, max_hops = 16, max_tokens_out = 0, preset = PresetUnlimited },
-                _ => new lp_envelope { max_wall_us = 1_000_000, max_db_probes = 64, max_rows_scanned = 65_536, max_bytes_alloc = 64UL << 20, max_hops = 4, max_tokens_out = 512, preset = PresetStandard },
+                _ => new lp_envelope { max_wall_us = 8_000_000, max_db_probes = 64, max_rows_scanned = 65_536, max_bytes_alloc = 64UL << 20, max_hops = 4, max_tokens_out = 512, preset = PresetStandard },
             };
         }
     }
