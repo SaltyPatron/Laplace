@@ -354,7 +354,7 @@ internal sealed class BillingOrchestrator : IBillingOrchestrator
 
     public async Task<QuoteExecutionGate> EnsureExecutableAsync(string quoteId, string tenant, string serviceId, CancellationToken ct)
     {
-        if (_options.Bypass)
+        if (_options.Bypass && string.IsNullOrWhiteSpace(quoteId))
             return new QuoteExecutionGate(true, "bypass", "Billing bypass active (local endpoint).", null);
 
         // No quote presented: a subscriber's monthly plan credits cover flat
