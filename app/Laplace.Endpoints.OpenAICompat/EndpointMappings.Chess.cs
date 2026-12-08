@@ -154,7 +154,7 @@ internal static class ChessEndpoints
                     new { kind = "tactics", label = "Tactics solve rate", @default = new { depth = "6" } },
                     new { kind = "review", label = "PGN review triage", @default = new { depth = "4", maxGames = "10" } },
                     new { kind = "cutechess", label = "Laplace vs Stockfish", @default = new { rounds = "10", st = "1", elo = "2000", depth = "0", concurrency = "1", ingest = "true", conductor = "fastchess", affinity = "", stockfishThreads = "", stockfishHashMb = "", stockfishNumaPolicy = "", stockfishSyzygyPath = "" } },
-                    new { kind = "lichess-fetch", label = "Ingest player games", @default = new { site = "chesscom", all = "true", max = "1000", ingest = "true" } },
+                    new { kind = "player-games-fetch", label = "Ingest player games", @default = new { site = "chesscom", all = "true", max = "1000", ingest = "true" } },
                     new { kind = "player-profile", label = "Acquire and associate player profiles", @default = new { site = "chesscom", ingest = "true" } },
                     new { kind = "fide-search", label = "Search FIDE players", @default = new { limit = "25" } },
                     new { kind = "fide-profile", label = "Import one FIDE profile", @default = new { } },
@@ -484,7 +484,7 @@ internal static class ChessEndpoints
     }
 
     internal static bool RequiresIngestAuthority(ChessLabJobKind kind) => kind is
-        ChessLabJobKind.LichessFetch
+        ChessLabJobKind.PlayerGamesFetch
         or ChessLabJobKind.PlayerProfile
         or ChessLabJobKind.FideProfile
         or ChessLabJobKind.FideRoster;
@@ -565,7 +565,8 @@ internal static class ChessEndpoints
         "review" => (parsed = ChessLabJobKind.Review) == ChessLabJobKind.Review,
         "cutechess" => (parsed = ChessLabJobKind.Cutechess) == ChessLabJobKind.Cutechess,
         "lichess-bot" or "lichessbot" => (parsed = ChessLabJobKind.LichessBot) == ChessLabJobKind.LichessBot,
-        "lichess-fetch" or "lichessfetch" => (parsed = ChessLabJobKind.LichessFetch) == ChessLabJobKind.LichessFetch,
+        "player-games-fetch" or "playergamesfetch" or "lichess-fetch" or "lichessfetch"
+            => (parsed = ChessLabJobKind.PlayerGamesFetch) == ChessLabJobKind.PlayerGamesFetch,
         "player-profile" or "playerprofile" => (parsed = ChessLabJobKind.PlayerProfile) == ChessLabJobKind.PlayerProfile,
         "fide-search" or "fidesearch" => (parsed = ChessLabJobKind.FideSearch) == ChessLabJobKind.FideSearch,
         "fide-profile" or "fideprofile" => (parsed = ChessLabJobKind.FideProfile) == ChessLabJobKind.FideProfile,

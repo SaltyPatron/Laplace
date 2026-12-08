@@ -377,7 +377,8 @@ internal sealed partial class SubstrateClient
                     EntityIdHex: c.ObjectIdHex,
                     EntityLabel: c.ObjectLabel,
                     EffMu: c.EffMu,
-                    Witnesses: c.Witnesses));
+                    Witnesses: c.Witnesses,
+                    ClaimIdHex: c.ClaimIdHex));
             }
         }
         else
@@ -390,7 +391,8 @@ internal sealed partial class SubstrateClient
                     EntityIdHex: c.SubjectIdHex,
                     EntityLabel: c.SubjectLabel,
                     EffMu: c.EffMu,
-                    Witnesses: c.Witnesses));
+                    Witnesses: c.Witnesses,
+                    ClaimIdHex: c.ClaimIdHex));
             }
         }
 
@@ -411,10 +413,10 @@ internal sealed partial class SubstrateClient
         for (var i = 0; i < rows.Count; i++)
         {
             var r = rows[i];
-            rows[i] = new ExploreConsensusRow(
-                r.Direction, r.Type, r.EntityIdHex,
-                DisplayLabel(labels, r.EntityIdHex, r.EntityLabel),
-                r.EffMu, r.Witnesses);
+            rows[i] = r with
+            {
+                EntityLabel = DisplayLabel(labels, r.EntityIdHex, r.EntityLabel),
+            };
         }
 
         var ambiguous = AmbiguousDisplayLabels(

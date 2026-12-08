@@ -198,6 +198,9 @@ internal sealed class CodeModelChatMiddleware(RequestDelegate next)
                 settledRoyalties = await billing.RecordRoyaltiesAsync(gate.Quote, BillingOrchestrator.FromWitnessShares(shares), context.RequestAborted);
 
             var billingReceipt = gate.Quote is null ? null : QuoteGate.MakeReceipt(gate.Quote, settledRoyalties);
+            var baseProof = ForwardProofHelper.FromAbi(result.AbiResult, $"code-{modality}", tenant.TenantId, envRes.PresetName, envRes.EstimatedUs);
+            var hydratedProof = await ForwardProofHelper.HydrateWitnessLabelsAsync(
+                baseProof, context.RequestServices.GetService<ISubstrateClient>(), context.RequestAborted);
             var response = new ChatCompletionResponse(
                 Id: $"chatcmpl-{Guid.NewGuid():N}",
                 Object: "chat.completion",
@@ -210,7 +213,7 @@ internal sealed class CodeModelChatMiddleware(RequestDelegate next)
                     ReplyRows: 1,
                     Laplace: new LaplaceChatMetadata(
                         [new ProvenanceLine(result.Code, null, null)],
-                        ForwardProofHelper.FromAbi(result.AbiResult, $"code-{modality}", tenant.TenantId, envRes.PresetName, envRes.EstimatedUs))));
+                        hydratedProof)));
             await WriteAsync(context, Results.Json(response));
         }
     }

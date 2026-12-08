@@ -56,7 +56,7 @@ export function ChatTranscript({
             </div>
           )}
 
-          {m.role === 'assistant' && !m.streaming && !m.error && m.content && m.provenance.length === 0 && (
+          {m.role === 'assistant' && !m.streaming && !m.error && m.content && m.provenance.length === 0 && !m.forwardProof && (
             <Muted className={styles.noReceipts}>
               no receipt returned for this reply — look the terms up in Evidence →
             </Muted>

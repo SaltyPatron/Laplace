@@ -80,7 +80,8 @@ public sealed record WitnessShareReceipt(
     [property: JsonPropertyName("trust")] double Trust,
     [property: JsonPropertyName("fisher_info")] double FisherInfo,
     [property: JsonPropertyName("games")] ulong Games,
-    [property: JsonPropertyName("share_bp")] int ShareBp);
+    [property: JsonPropertyName("share_bp")] int ShareBp,
+    [property: JsonPropertyName("label"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Label = null);
 
 /// <summary>
 /// The receipt of the turn that produced the response: the Engine's own (<c>laplace_engine_abi</c>),

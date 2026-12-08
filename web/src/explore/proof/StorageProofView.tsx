@@ -26,7 +26,10 @@ export { visibleText };
 
 export function StorageProofView() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const query = searchParams.get('q') ?? '';
+  const queryParam = searchParams.get('q') ?? '';
+  const idParam = searchParams.get('id') ?? '';
+  const [resolvedIdSurface, setResolvedIdSurface] = useState<string>('');
+  const query = queryParam || resolvedIdSurface;
   const [draft, setDraft] = useState(query);
   const [proof, setProof] = useState<StorageProofResponse | null>(null);
   const [selectedOrdinal, setSelectedOrdinal] = useState<number | null>(null);
@@ -37,6 +40,27 @@ export function StorageProofView() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [occupiedRanks, setOccupiedRanks] = useState(250_000);
+
+  useEffect(() => {
+    if (queryParam || !idParam.trim()) {
+      setResolvedIdSurface('');
+      return;
+    }
+    let cancelled = false;
+    const cleanId = idParam.trim().toLowerCase();
+    void explorePreview(cleanId)
+      .then((res) => {
+        if (cancelled) return;
+        const lbl = res.label && res.label.toLowerCase() !== cleanId && !res.label.startsWith('Entity · ')
+          ? res.label
+          : cleanId;
+        setResolvedIdSurface(lbl);
+      })
+      .catch(() => {
+        if (!cancelled) setResolvedIdSurface(cleanId);
+      });
+    return () => { cancelled = true; };
+  }, [queryParam, idParam]);
 
   useEffect(() => {
     setDraft(query);

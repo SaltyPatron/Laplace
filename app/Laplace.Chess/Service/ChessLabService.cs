@@ -214,8 +214,8 @@ public sealed partial class ChessLabService : IChessLabService, IDisposable
                     await ChessLabRunners.RunCutechessAsync(this, slot, ct); return;
                 case ChessLabJobKind.LichessBot:
                     await ChessLabRunners.RunLichessBotAsync(this, slot, ct); return;
-                case ChessLabJobKind.LichessFetch:
-                    await ChessLabRunners.RunLichessFetchAsync(this, slot, ct); return;
+                case ChessLabJobKind.PlayerGamesFetch:
+                    await ChessLabRunners.RunPlayerGamesFetchAsync(this, slot, ct); return;
                 case ChessLabJobKind.PlayerProfile:
                     await ChessLabRunners.RunPlayerProfileAsync(this, slot, ct); return;
                 case ChessLabJobKind.FideSearch:

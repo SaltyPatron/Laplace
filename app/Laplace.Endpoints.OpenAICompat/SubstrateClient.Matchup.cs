@@ -22,11 +22,38 @@ internal sealed partial class SubstrateClient
         var claims = await NpgsqlSubstrateReads.ClaimLeadersNamedAsync(
             _dataSource, bands, perBand, preferredLang, ct, TranslateSubstrateError).ConfigureAwait(false);
         return claims.GroupBy(r => new { r.Band, r.BandName }).OrderBy(g => g.Key.Band)
-            .Select(g => new BandLeaders(g.Key.Band, g.Key.BandName, [],
-                [.. g.Where(r => r.ClaimId is not null).Select(r => new ClaimLeaderRow(r.ClaimId!,
+            .Select(g =>
+            {
+                var claimRows = g.Where(r => r.ClaimId is not null).Select(r => new ClaimLeaderRow(
+                    r.ClaimId!,
                     System.Text.Json.JsonSerializer.Deserialize<ClaimLeaderPart[]>(r.Parts!)
                         ?? throw new InvalidDataException("Claim leaders returned no ordered constituents."),
-                    r.Confidence!.Value, r.Witnesses!.Value, r.Trajectory!))])).ToList();
+                    r.Confidence!.Value,
+                    r.Witnesses!.Value,
+                    r.Trajectory!)).ToArray();
+
+                var edgeRows = claimRows
+                    .Where(static c => c.Parts.Count >= 2)
+                    .Select(static c =>
+                    {
+                        var subj = c.Parts[0];
+                        var obj = c.Parts[^1];
+                        var relLabel = c.Parts.Count >= 3
+                            ? (c.Parts[1].Label ?? c.Parts[1].Id)
+                            : "member";
+                        return new LeaderRow(
+                            SubjectId: subj.Id,
+                            Subject: string.IsNullOrWhiteSpace(subj.Label) ? subj.Id : subj.Label,
+                            Relation: relLabel,
+                            ObjectId: obj.Id,
+                            Object: string.IsNullOrWhiteSpace(obj.Label) ? obj.Id : obj.Label,
+                            EffMu: (decimal)c.Confidence,
+                            Witnesses: c.Witnesses);
+                    })
+                    .ToArray();
+
+                return new BandLeaders(g.Key.Band, g.Key.BandName, edgeRows, claimRows);
+            }).ToList();
     }
 
     /// <summary>

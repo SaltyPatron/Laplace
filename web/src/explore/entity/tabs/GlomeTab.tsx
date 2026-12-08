@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Panel, Range, SegmentedControl, Stack } from '@ui';
+import { Panel, Range, Stack } from '@ui';
 import { GatePrompt } from '../../components/GatePrompt';
 import {
   GlomeCanvas,
@@ -163,26 +163,16 @@ export function GlomeTab({
         </div>
 
         <div className={styles.overlayRow}>
-          <SegmentedControl
-            value={neighborMode}
-            onValueChange={(v) => onNeighborModeChange(v as NeighborMode)}
-            options={['structural', 'semantic']}
-            label="Placement overlay"
-          />
           {!neighborsUnlocked ? (
             <GatePrompt
               serviceId="nn"
-              label="Load structural nearest neighbors on Placement only."
+              label="Load 4-D structural nearest neighbors on Placement."
               receipt={null}
-              onReady={onLoadNeighbors}
+              onReady={() => { onNeighborModeChange('structural'); onLoadNeighbors(); }}
             />
-          ) : neighborMode === 'semantic' ? (
-            <p className={styles.hint}>
-              Semantic mode lists consensus facts; it does not plant points on the glome.
-            </p>
           ) : (
             <p className={styles.hint}>
-              Structural NN overlaid on Placement ({glomeExtraNodes.length} neighbors).
+              Structural 4-D nearest neighbors overlaid on Placement ({glomeExtraNodes.length} neighbors).
             </p>
           )}
         </div>

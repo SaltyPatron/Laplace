@@ -58,6 +58,22 @@ public sealed record ExploreResolveResponse(
     [property: JsonPropertyName("exists")] bool Exists,
     [property: JsonPropertyName("preview_facts")] IReadOnlyList<SalientFactRow> PreviewFacts);
 
+public sealed record ExploreStatementPart(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("label")] string Label,
+    [property: JsonPropertyName("gloss"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Gloss = null,
+    [property: JsonPropertyName("role")] string Role = "part",
+    [property: JsonPropertyName("said")] uint Said = 0,
+    [property: JsonPropertyName("run")] uint Run = 1);
+
+public sealed record ExploreStatementView(
+    [property: JsonPropertyName("parts")] IReadOnlyList<ExploreStatementPart> Parts,
+    [property: JsonPropertyName("rating"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Rating = null,
+    [property: JsonPropertyName("deviation"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Deviation = null,
+    [property: JsonPropertyName("confidence"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Confidence = null,
+    [property: JsonPropertyName("matches")] long Matches = 0,
+    [property: JsonPropertyName("witnesses")] long Witnesses = 0);
+
 public sealed record ExploreEntityPreviewResponse(
     [property: JsonPropertyName("id_hex")] string IdHex,
     [property: JsonPropertyName("label")] string Label,
@@ -65,7 +81,14 @@ public sealed record ExploreEntityPreviewResponse(
     [property: JsonPropertyName("type")] string? Type,
     [property: JsonPropertyName("exists")] bool Exists,
     [property: JsonPropertyName("evidence_count")] long EvidenceCount,
-    [property: JsonPropertyName("preview_facts")] IReadOnlyList<SalientFactRow> PreviewFacts);
+    [property: JsonPropertyName("preview_facts")] IReadOnlyList<SalientFactRow> PreviewFacts,
+    [property: JsonPropertyName("category"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Category = null,
+    [property: JsonPropertyName("highway_list"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HighwayList = null,
+    [property: JsonPropertyName("highway_say"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HighwaySay = null,
+    [property: JsonPropertyName("banks"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? Banks = null,
+    [property: JsonPropertyName("hilbert"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Hilbert = null,
+    [property: JsonPropertyName("entity_mask"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? EntityMask = null,
+    [property: JsonPropertyName("statement"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExploreStatementView? Statement = null);
 
 // A reference whose content id was never witnessed (exists=false). Its coordinate,
 // realized curve, and decomposition are computed from content. `neighbors` carries
@@ -116,7 +139,9 @@ public sealed record ExploreConsensusRow(
     [property: JsonPropertyName("entity_id_hex")] string EntityIdHex,
     [property: JsonPropertyName("entity_label")] string EntityLabel,
     [property: JsonPropertyName("eff_mu")] decimal EffMu,
-    [property: JsonPropertyName("witnesses")] long Witnesses);
+    [property: JsonPropertyName("witnesses")] long Witnesses,
+    [property: JsonPropertyName("claim_id_hex"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ClaimIdHex = null,
+    [property: JsonPropertyName("spiders"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ExploreSpiderRow>? Spiders = null);
 
 public sealed record ExploreSenseRow(
     [property: JsonPropertyName("sense_id_hex")] string SenseIdHex,
@@ -178,7 +203,14 @@ public sealed record ExploreEntityResponse(
     [property: JsonPropertyName("packed_vertices")] IReadOnlyList<ExplorePackedVertexRow> PackedVertices,
     [property: JsonPropertyName("realized_vertices")] IReadOnlyList<ExploreRealizedVertexRow> RealizedVertices,
     [property: JsonPropertyName("evidence")] IReadOnlyList<LabeledEvidenceItem> Evidence,
-    [property: JsonPropertyName("lexicon"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ResponseFieldResponse? Lexicon = null);
+    [property: JsonPropertyName("lexicon"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ResponseFieldResponse? Lexicon = null,
+    [property: JsonPropertyName("category"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Category = null,
+    [property: JsonPropertyName("highway_list"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HighwayList = null,
+    [property: JsonPropertyName("highway_say"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HighwaySay = null,
+    [property: JsonPropertyName("banks"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? Banks = null,
+    [property: JsonPropertyName("hilbert"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Hilbert = null,
+    [property: JsonPropertyName("entity_mask"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? EntityMask = null,
+    [property: JsonPropertyName("statement"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExploreStatementView? Statement = null);
 
 public sealed record ExploreEntityDetailResponse(
     [property: JsonPropertyName("id")] string Id,
@@ -449,3 +481,46 @@ public sealed record ExploreTrainingExportRequest(
     [property: JsonPropertyName("evidence_limit")] int? EvidenceLimit,
     [property: JsonPropertyName("include_members")] bool IncludeMembers,
     [property: JsonPropertyName("include_peers")] bool IncludePeers);
+
+public sealed record ExploreAdjacencyRow(
+    [property: JsonPropertyName("direction")] string Direction,
+    [property: JsonPropertyName("peer_id_hex")] string PeerIdHex,
+    [property: JsonPropertyName("peer_label")] string PeerLabel,
+    [property: JsonPropertyName("occurrences")] long Occurrences,
+    [property: JsonPropertyName("paths")] long Paths);
+
+public sealed record ExploreAdjacencyResponse(
+    [property: JsonPropertyName("id_hex")] string IdHex,
+    [property: JsonPropertyName("items")] IReadOnlyList<ExploreAdjacencyRow> Items);
+
+public sealed record ExploreCooccurrenceRow(
+    [property: JsonPropertyName("peer_id_hex")] string PeerIdHex,
+    [property: JsonPropertyName("peer_label")] string PeerLabel,
+    [property: JsonPropertyName("co_paths")] long CoPaths,
+    [property: JsonPropertyName("salience")] double Salience);
+
+public sealed record ExploreCooccurrenceResponse(
+    [property: JsonPropertyName("id_hex")] string IdHex,
+    [property: JsonPropertyName("items")] IReadOnlyList<ExploreCooccurrenceRow> Items);
+
+public sealed record ExploreHighwayDivisionSummary(
+    [property: JsonPropertyName("division")] string Division,
+    [property: JsonPropertyName("description")] string Description,
+    [property: JsonPropertyName("bank_name"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? BankName,
+    [property: JsonPropertyName("slot_count")] long SlotCount);
+
+public sealed record ExploreHighwayMemberRow(
+    [property: JsonPropertyName("entity_id_hex")] string EntityIdHex,
+    [property: JsonPropertyName("entity_label")] string EntityLabel,
+    [property: JsonPropertyName("present")] bool Present,
+    [property: JsonPropertyName("claim_count")] long ClaimCount);
+
+public sealed record ExploreHighwayResponse(
+    [property: JsonPropertyName("object")] string Object,
+    [property: JsonPropertyName("division"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Division,
+    [property: JsonPropertyName("description"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Description,
+    [property: JsonPropertyName("slot_count")] long SlotCount,
+    [property: JsonPropertyName("offset")] int Offset,
+    [property: JsonPropertyName("limit")] int Limit,
+    [property: JsonPropertyName("divisions")] IReadOnlyList<ExploreHighwayDivisionSummary> Divisions,
+    [property: JsonPropertyName("members")] IReadOnlyList<ExploreHighwayMemberRow> Members);

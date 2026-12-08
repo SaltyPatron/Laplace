@@ -24,6 +24,9 @@ export interface Identity {
   banks: Record<string, string> | null;
   size: number;
   exists: boolean;
+  highwayList?: string | null;
+  highwaySay?: string | null;
+  statement?: import('../explore/types').ExploreStatementView | null;
 }
 
 export type StructuralKind = 'contains' | 'contained-in' | 'precedes' | 'follows' | 'co-occurs';

@@ -100,7 +100,7 @@ try {
   for (const label of ['Look up', 'Compare', 'Explore', 'Ask', 'My data', 'Chess']) {
     await expect(primary.getByRole('link', { name: label, exact: true })).toBeVisible();
   }
-  for (const label of ['Search', 'Sources', 'Identifiers']) await expect(primary.getByRole('link', { name: label, exact: true })).toBeVisible();
+  for (const label of ['Search', 'Sources', 'Highway']) await expect(primary.getByRole('link', { name: label, exact: true })).toBeVisible();
   await expect(primary.getByRole('link', { name: 'Sources', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('navigation', { name: 'Knowledge sections', exact: true })).toHaveCount(0);
   await expect(page.getByRole('navigation', { name: 'Views and operations' })).toHaveCount(0);
@@ -349,7 +349,7 @@ try {
   assert.equal(new URL(page.url()).searchParams.get('epoch'), '2026');
   assert.equal(resolveReads, 0, 'Legacy search entry must not turn a calculated identity into a resolved subject');
   await page.goto(base + `explore/resolve/${unresolvedId}?epoch=2026`);
-  await expect(page.getByText('This address is not recorded as present.', { exact: false })).toBeVisible();
+  await expect(page.getByText('This address is not recorded in the substrate yet', { exact: false })).toBeVisible();
   assert.equal(new URL(page.url()).searchParams.get('selected'), unresolvedId);
   assert.equal(new URL(page.url()).searchParams.get('epoch'), '2026');
   mark('Calculated geometry is explicit; legacy search preserves the whole observation and scope; an unreported direct address is retained without an admission claim');

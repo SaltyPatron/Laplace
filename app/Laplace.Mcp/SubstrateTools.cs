@@ -369,63 +369,14 @@ public sealed partial class SubstrateTools : IMcpTools
     private (string, bool) PromptLanguage(JsonObject? args)
     {
         string prompt = Req(args, "prompt");
-        var wordIds = System.Text.RegularExpressions.Regex.Matches(prompt, @"\p{L}+")
-            .SelectMany(static m =>
-            {
-                var exact = m.Value;
-                var lower = exact.ToLowerInvariant();
-                return string.Equals(exact, lower, StringComparison.Ordinal)
-                    ? new[] { exact }
-                    : new[] { exact, lower };
-            })
-            .Distinct(StringComparer.Ordinal)
-            .Take(48)
-            .Select(static w => Hash128.Text(w).ToBytes())
-            .ToArray();
-
-        if (wordIds.Length > 0)
+        if (!string.IsNullOrWhiteSpace(prompt))
         {
-            const string sql = """
-                WITH q AS MATERIALIZED (
-                    SELECT public.blake3_from_bytea(x) AS wid
-                    FROM unnest($1::bytea[]) AS x
-                ),
-                holders AS MATERIALIZED (
-                    SELECT h.entity, h.path
-                    FROM public.laplace_holders(ARRAY(SELECT wid FROM q), '{}'::public.blake3[], true, -1::smallint, 512::bigint, 3::smallint) h
-                    WHERE NOT h.hub AND h.path IS NOT NULL
-                ),
-                parts AS MATERIALIZED (
-                    SELECT public.laplace_parts(h.path) AS p
-                    FROM holders h
-                ),
-                lang_ids AS (
-                    SELECT p[2] AS lid
-                    FROM parts
-                    WHERE cardinality(p) = 3
-                      AND p[1] IN (SELECT wid FROM q)
-                ),
-                lang_hits AS (
-                    SELECT public.laplace_label_text(public.blake3_send(lid), true) AS lang_tag
-                    FROM lang_ids
-                )
-                SELECT lang_tag, count(*)::int AS score
-                FROM lang_hits
-                WHERE lang_tag IS NOT NULL
-                  AND lang_tag ~ '^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$'
-                GROUP BY lang_tag
-                ORDER BY score DESC, lang_tag ASC
-                LIMIT 10
-                """;
+            const string sql = "SELECT language, score FROM public.laplace_prompt_languages($1::text, 10)";
             try
             {
                 using var conn = _dbReadOnly.OpenConnection();
                 using var cmd = new Npgsql.NpgsqlCommand(sql, conn);
-                cmd.Parameters.Add(new Npgsql.NpgsqlParameter
-                {
-                    NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Bytea,
-                    Value = wordIds
-                });
+                cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, prompt);
                 var rows = new List<JsonObject>();
                 using var r = cmd.ExecuteReader();
                 while (r.Read())

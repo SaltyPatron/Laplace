@@ -115,4 +115,43 @@ public sealed class ReadPathArchitectureGateTests
             Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Fact]
+    public void ManagedLayers_ContainZeroSubstrateWithCtes()
+    {
+        var appDir = Path.Combine(ResolveRepoRoot(), "app");
+        var cteRx = new System.Text.RegularExpressions.Regex(
+            @"\bWITH\s+(?:RECURSIVE\s+)?(?!ORDINALITY\b)[a-zA-Z_][a-zA-Z0-9_]*\s+AS\s*(?:(?:NOT\s+)?MATERIALIZED\s*)?\(");
+
+        string[] zeroCteProjects =
+        [
+            "Laplace.Data",
+            "Laplace.Mcp",
+            "Laplace.Endpoints.OpenAICompat",
+        ];
+
+        foreach (var proj in zeroCteProjects)
+        {
+            var dir = Path.Combine(appDir, proj);
+            Assert.True(Directory.Exists(dir));
+            foreach (var file in Directory.EnumerateFiles(dir, "*.cs", SearchOption.AllDirectories))
+            {
+                var text = File.ReadAllText(file);
+                Assert.False(cteRx.IsMatch(text), $"Forbidden inline SQL WITH CTE found in {file}");
+            }
+        }
+
+        var catalogPath = Path.Combine(appDir, "Laplace.Core", "Core", "SqlCatalog.cs");
+        Assert.True(File.Exists(catalogPath));
+        string[] allowedAdminPrefixes = ["account.", "advisory.", "identity.", "migration.", "owner."];
+        foreach (var line in File.ReadLines(catalogPath))
+        {
+            if (!cteRx.IsMatch(line))
+                continue;
+            var trimmed = line.TrimStart();
+            Assert.True(
+                allowedAdminPrefixes.Any(prefix => trimmed.StartsWith($"[\"{prefix}", StringComparison.Ordinal)),
+                $"Forbidden substrate WITH CTE in SqlCatalog.cs: {trimmed}");
+        }
+    }
 }

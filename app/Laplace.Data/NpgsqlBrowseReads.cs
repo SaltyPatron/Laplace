@@ -1,15 +1,13 @@
 using System.Diagnostics;
-using Laplace.Engine.Core;
 using Npgsql;
 using NpgsqlTypes;
 
 namespace Laplace.Data;
 
 /// <summary>
-/// Indexed entity, case-variant, holder, and consensus leaderboard queries over
-/// <c>public.laplace_browse_entities</c>, <c>public.laplace_leaderboard</c>,
-/// <c>public.consensus</c>, <c>public.laplace_holders_with_standings</c>,
-/// <c>public.laplace_entities</c>, <c>public.laplace_constituents</c>, and <c>public.laplace_labels</c>.
+/// Indexed entity, case-variant, holder, highway division, and consensus leaderboard queries over
+/// <c>public.laplace_browse_entities</c>, <c>public.laplace_named_entities</c>,
+/// <c>public.laplace_leaderboard</c>, and <c>public.laplace_highway_divisions</c>.
 /// </summary>
 public static class NpgsqlBrowseReads
 {
@@ -58,6 +56,16 @@ public static class NpgsqlBrowseReads
         string Sort,
         short? Tier,
         long ElapsedUs);
+
+    public readonly record struct HighwayDivisionRow(
+        string Division,
+        string Description,
+        string? BankName,
+        long SlotCount,
+        string? EntityIdHex,
+        string? EntityLabel,
+        bool Present,
+        long ClaimCount);
 
     public static Task<IReadOnlyList<BrowseEntityRow>> BrowseEntitiesAsync(
         NpgsqlConnection conn,
@@ -126,157 +134,43 @@ public static class NpgsqlBrowseReads
         NpgsqlRead.ErrorTranslator? onError = null) =>
         NamedEntitiesAsync(conn, memberIds, exactRootId, [], discover: true, offset, limit, candidateCapacity, ct, onError);
 
-    public static async Task<IReadOnlyList<NamedEntityRow>> NamedEntitiesAsync(
+    public static Task<IReadOnlyList<NamedEntityRow>> NamedEntitiesAsync(
         NpgsqlConnection conn, byte[][] memberIds, byte[] exactRootId, byte[][] variantRootIds,
         bool discover, int offset, int limit, int candidateCapacity, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            WITH exact_id AS (
-                SELECT public.blake3_from_bytea($2) AS id
-            ),
-            variant_ids AS MATERIALIZED (
-                SELECT DISTINCT v.raw_id, public.blake3_from_bytea(v.raw_id) AS id
-                FROM unnest($3::bytea[]) AS v(raw_id), exact_id ei
-                WHERE $7::boolean
-                  AND v.raw_id IS NOT NULL
-                  AND public.blake3_from_bytea(v.raw_id) <> ei.id
-            ),
-            direct AS (
-                SELECT e.id, coalesce(e.tier, 0::smallint) AS tier, $2::bytea AS matched_raw, 'exact'::text AS match_kind,
-                       c.rating::numeric, c.deviation::numeric,
-                       public.laplace_confidence(c.rating, c.deviation, 2::double precision)::numeric AS eff_mu,
-                       c.matches AS witnesses,
-                       1e6::double precision AS sal_score
-                FROM public.laplace_entities(ARRAY[(SELECT id FROM exact_id)]) e
-                LEFT JOIN public.consensus c ON c.claim = e.id
-                WHERE e.id IS NOT NULL
-            ),
-            variants AS (
-                SELECT e.id, coalesce(e.tier, 0::smallint) AS tier, vi.raw_id AS matched_raw, 'case_variant'::text AS match_kind,
-                       c.rating::numeric, c.deviation::numeric,
-                       public.laplace_confidence(c.rating, c.deviation, 2::double precision)::numeric AS eff_mu,
-                       c.matches AS witnesses,
-                       5e5::double precision AS sal_score
-                FROM variant_ids vi
-                JOIN LATERAL public.laplace_entities(ARRAY[vi.id]) e ON e.id = vi.id
-                LEFT JOIN public.consensus c ON c.claim = e.id
-                WHERE $7::boolean AND e.id IS NOT NULL
-            ),
-            all_lookup AS (
-                SELECT ARRAY(
-                    SELECT public.blake3_from_bytea(m) FROM unnest($1::bytea[]) AS m
-                    UNION
-                    SELECT id FROM variant_ids
-                ) AS ids
-            ),
-            sal AS MATERIALIZED (
-                SELECT s.id, s.salience
-                FROM all_lookup al,
-                     public.laplace_salience(al.ids) s
-                WHERE cardinality(al.ids) > 0
-            ),
-            sal_max AS MATERIALIZED (
-                SELECT coalesce(max(salience), 0::double precision) AS max_sal FROM sal
-            ),
-            constituents AS MATERIALIZED (
-                SELECT e.id, coalesce(e.tier, 0::smallint) AS tier, public.blake3_send(e.id) AS matched_raw,
-                       'constituent'::text AS match_kind,
-                       c.rating::numeric, c.deviation::numeric,
-                       public.laplace_confidence(c.rating, c.deviation, 2::double precision)::numeric AS eff_mu,
-                       c.matches AS witnesses,
-                       coalesce(sc.salience, 0::double precision) AS sal_score
-                FROM all_lookup al
-                CROSS JOIN unnest(al.ids) AS u(id)
-                JOIN public.laplace_entities(ARRAY[u.id]) e ON e.id = u.id
-                LEFT JOIN sal sc ON sc.id = u.id
-                LEFT JOIN public.consensus c ON c.claim = e.id
-                WHERE cardinality(al.ids) > 1
-                  AND e.id IS NOT NULL
-                  AND e.id <> (SELECT id FROM exact_id)
-                  AND NOT EXISTS (SELECT 1 FROM variant_ids vi WHERE vi.id = e.id)
-            ),
-            salient_lookup AS MATERIALIZED (
-                SELECT ARRAY(
-                    SELECT u.id
-                    FROM all_lookup al, unnest(al.ids) AS u(id)
-                    LEFT JOIN sal sc ON sc.id = u.id
-                    CROSS JOIN sal_max sm
-                    WHERE cardinality(al.ids) <= 1
-                       OR sm.max_sal <= 0
-                       OR coalesce(sc.salience, 0::double precision) >= 0.40 * sm.max_sal
-                ) AS ids
-            ),
-            holders AS (
-                SELECT DISTINCT ON (h.entity)
-                       h.entity AS id, h.tier,
-                       coalesce(public.blake3_send(sl.ids[1]), $1[1], $2::bytea) AS matched_raw,
-                       'member'::text AS match_kind,
-                       h.rating::numeric, h.deviation::numeric,
-                       public.laplace_confidence(h.rating, h.deviation, 2::double precision)::numeric AS eff_mu,
-                       h.matches AS witnesses,
-                       coalesce((SELECT sm.max_sal FROM sal_max sm), 0::double precision) AS sal_score
-                FROM salient_lookup sl,
-                     public.laplace_holders_with_standings(
-                         sl.ids,
-                         CASE WHEN $7::boolean THEN '{}'::public.blake3[] ELSE sl.ids END,
-                         $7::boolean,
-                         (-1)::smallint, greatest($6::bigint, 256), 3::smallint) h
-                WHERE cardinality(sl.ids) > 0
-                  AND h.entity <> (SELECT id FROM exact_id)
-                  AND NOT EXISTS (SELECT 1 FROM variant_ids vi WHERE vi.id = h.entity)
-                  AND NOT EXISTS (SELECT 1 FROM constituents ct WHERE ct.id = h.entity)
-                ORDER BY h.entity, h.matches DESC NULLS LAST
-            ),
-            combined AS (
-                SELECT * FROM direct
-                UNION ALL
-                SELECT * FROM variants
-                UNION ALL
-                SELECT * FROM constituents
-                UNION ALL
-                SELECT * FROM holders
-            ),
-            total AS (SELECT count(*)::bigint AS total_cnt FROM combined)
-            SELECT public.blake3_send(c.id), c.tier, c.matched_raw, c.match_kind,
-                   c.rating, c.deviation, c.eff_mu, coalesce(c.witnesses, 0)::bigint,
-                   (SELECT total_cnt FROM total),
-                   ((SELECT total_cnt FROM total) >= $6)::boolean,
-                   (SELECT total_cnt FROM total)
-            FROM combined c
-            ORDER BY (c.match_kind = 'exact') DESC,
-                     (c.match_kind = 'case_variant') DESC,
-                     (c.match_kind = 'constituent') DESC,
-                     c.sal_score DESC,
-                     coalesce(c.eff_mu, -1e9) DESC NULLS LAST,
-                     coalesce(c.witnesses, 0) DESC,
-                     c.tier,
-                     c.id
-            OFFSET $4 LIMIT $5
+            SELECT encode(id, 'hex'),
+                   coalesce(label, encode(id, 'hex')),
+                   tier,
+                   coalesce(category, CASE WHEN tier = 0 THEN 'unicode' WHEN tier = 1 THEN 'word' ELSE 'composition' END),
+                   encode(matched_id, 'hex'),
+                   match_kind,
+                   rating::numeric,
+                   deviation::numeric,
+                   confidence::numeric,
+                   matches,
+                   total_count,
+                   truncated,
+                   total_count
+            FROM public.laplace_named_entities($1::bytea[], $2::bytea, $3::bytea[], $7::boolean, $4::int4, $5::int4, $6::int4, 160)
             """;
 
-        var rows = await NpgsqlRead.ReadRowsAsync(conn, sql,
-            static r =>
-            {
-                short tier = r.GetInt16(1);
-                string kind = tier switch { 0 => "unicode", 1 => "word", _ => "composition" };
-                return (
-                    Id: r.GetFieldValue<byte[]>(0),
-                    Row: new NamedEntityRow(
-                        Convert.ToHexStringLower(r.GetFieldValue<byte[]>(0)),
-                        "",
-                        tier,
-                        kind,
-                        Convert.ToHexStringLower(r.GetFieldValue<byte[]>(2)),
-                        r.GetString(3),
-                        r.IsDBNull(4) ? null : r.GetDecimal(4),
-                        r.IsDBNull(5) ? null : r.GetDecimal(5),
-                        r.IsDBNull(6) ? null : r.GetDecimal(6),
-                        r.GetInt64(7),
-                        r.GetInt64(8),
-                        r.GetBoolean(9),
-                        r.GetInt64(10)));
-            },
+        return NpgsqlRead.ReadRowsAsync(conn, sql,
+            static r => new NamedEntityRow(
+                IdHex: r.GetString(0),
+                Label: r.GetString(1),
+                Tier: r.GetInt16(2),
+                Type: r.GetString(3),
+                MatchedNameIdHex: r.GetString(4),
+                MatchKind: r.GetString(5),
+                Rating: r.IsDBNull(6) ? null : r.GetDecimal(6),
+                Rd: r.IsDBNull(7) ? null : r.GetDecimal(7),
+                EffMu: r.IsDBNull(8) ? null : r.GetDecimal(8),
+                Witnesses: r.GetInt64(9),
+                CandidateNames: r.GetInt64(10),
+                CandidateTruncated: r.GetBoolean(11),
+                MatchedEntities: r.GetInt64(12)),
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = memberIds });
@@ -286,21 +180,7 @@ public static class NpgsqlBrowseReads
                 p.AddWithValue(Math.Max(0, limit));
                 p.AddWithValue(Math.Max(1, candidateCapacity));
                 p.AddWithValue(discover);
-            }, ct: ct, label: "named_entities_search", onError: onError).ConfigureAwait(false);
-        if (rows.Count == 0) return [];
-
-        var labels = await NpgsqlRead.ReadRowsAsync(conn, SqlCatalog.Get("display.labels"),
-            static r => (IdHex: r.GetString(0), Label: r.GetString(1)),
-            p => p.Add("ids", NpgsqlDbType.Array | NpgsqlDbType.Bytea).Value = rows.Select(r => r.Id).ToArray(),
-            timeoutSeconds: 30, ct: ct, label: "named_entity_labels", onError: onError).ConfigureAwait(false);
-
-        var labelMap = new Dictionary<string, string>(labels.Count, StringComparer.OrdinalIgnoreCase);
-        foreach (var l in labels) labelMap.TryAdd(l.IdHex, l.Label);
-
-        return rows.Select(r => r.Row with
-        {
-            Label = labelMap.TryGetValue(r.Row.IdHex, out var text) && !string.IsNullOrEmpty(text) ? text : r.Row.IdHex,
-        }).ToArray();
+            }, ct: ct, label: "named_entities_search", onError: onError);
     }
 
     public static Task<LeaderboardPage> LeaderboardAsync(
@@ -319,127 +199,67 @@ public static class NpgsqlBrowseReads
             "witnesses" or "matches" => "witnesses",
             _ => "confidence"
         };
+        bool sortByMatches = normalizedSort == "witnesses";
 
         var clock = Stopwatch.StartNew();
-        IReadOnlyList<LeaderboardEntryRow> rows;
-        if (normalizedSort == "confidence" && tier is null)
+        const string sql = """
+            SELECT encode(id, 'hex'),
+                   coalesce(label, encode(id, 'hex')),
+                   tier,
+                   confidence,
+                   rating,
+                   deviation,
+                   matches,
+                   coalesce(parts_json, '[]')
+            FROM public.laplace_leaderboard(NULL::int4[], $2::int4, $1::int4, 1::bigint, 160, $3::text, $4::smallint, $5::boolean)
+            """;
+
+        var rows = await NpgsqlRead.ReadRowsAsync(conn, sql, MapLeaderboardRow, p =>
         {
-            const string fastSql = """
-                SELECT encode(id, 'hex'),
-                       coalesce(label, encode(id, 'hex')),
-                       tier,
-                       confidence,
-                       rating,
-                       deviation,
-                       matches,
-                       parts_json
-                FROM public.laplace_leaderboard(NULL::int4[], $2::int4, $1::int4, 1::bigint, 160, $3::text)
-                """;
-            rows = await NpgsqlRead.ReadRowsAsync(conn, fastSql, MapLeaderboardRow, p =>
-            {
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = offset });
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = limit });
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = string.IsNullOrWhiteSpace(preferredLang) ? DBNull.Value : preferredLang.Trim() });
-            }, ct: ct, label: "leaderboard_standing", onError: onError).ConfigureAwait(false);
-        }
-        else
-        {
-            string sql = normalizedSort == "witnesses"
-                ? """
-                  WITH pool AS MATERIALIZED (
-                      SELECT c.claim,
-                             public.laplace_confidence(c.rating, c.deviation, 2::double precision) AS confidence,
-                             c.rating,
-                             c.deviation,
-                             c.matches
-                      FROM public.consensus c
-                      WHERE c.matches > 0
-                      ORDER BY public.laplace_confidence(c.rating, c.deviation, 2::double precision) DESC, c.matches DESC, c.claim
-                      LIMIT greatest(1000, ($1 + $2) * 16)
-                  ),
-                  ents AS MATERIALIZED (
-                      SELECT id, tier
-                      FROM public.laplace_entities(ARRAY(SELECT claim FROM pool))
-                  ),
-                  tops AS MATERIALIZED (
-                      SELECT p.claim, p.confidence, p.rating, p.deviation, p.matches, coalesce(e.tier, 0)::smallint AS tier
-                      FROM pool p
-                      LEFT JOIN ents e ON e.id = p.claim
-                      WHERE ($3::smallint IS NULL OR e.tier = $3::smallint)
-                      ORDER BY p.matches DESC, p.confidence DESC, p.claim
-                      OFFSET $1 LIMIT $2
-                  )
-                  SELECT encode(public.blake3_send(t.claim), 'hex'),
-                         coalesce(public.laplace_label_text(public.blake3_send(t.claim), true), encode(public.blake3_send(t.claim), 'hex')),
-                         t.tier,
-                         t.confidence,
-                         t.rating,
-                         t.deviation,
-                         t.matches,
-                         coalesce((
-                             SELECT jsonb_agg(jsonb_build_object(
-                                 'id', encode(public.blake3_send(tc.child), 'hex'),
-                                 'label', coalesce(public.laplace_label_text(public.blake3_send(tc.child), true), encode(public.blake3_send(tc.child), 'hex')),
-                                 'run', tc.run_length
-                             ) ORDER BY tc.ordinal)::text
-                             FROM public.laplace_constituents(ARRAY[t.claim]) tc
-                         ), '[]')
-                  FROM tops t
-                  ORDER BY t.matches DESC, t.confidence DESC, t.claim
-                  """
-                : """
-                  WITH pool AS MATERIALIZED (
-                      SELECT c.claim,
-                             public.laplace_confidence(c.rating, c.deviation, 2::double precision) AS confidence,
-                             c.rating,
-                             c.deviation,
-                             c.matches
-                      FROM public.consensus c
-                      WHERE c.matches > 0
-                      ORDER BY public.laplace_confidence(c.rating, c.deviation, 2::double precision) DESC, c.matches DESC, c.claim
-                      LIMIT greatest(1000, ($1 + $2) * 16)
-                  ),
-                  ents AS MATERIALIZED (
-                      SELECT id, tier
-                      FROM public.laplace_entities(ARRAY(SELECT claim FROM pool))
-                  ),
-                  tops AS MATERIALIZED (
-                      SELECT p.claim, p.confidence, p.rating, p.deviation, p.matches, coalesce(e.tier, 0)::smallint AS tier
-                      FROM pool p
-                      LEFT JOIN ents e ON e.id = p.claim
-                      WHERE ($3::smallint IS NULL OR e.tier = $3::smallint)
-                      ORDER BY p.confidence DESC, p.matches DESC, p.claim
-                      OFFSET $1 LIMIT $2
-                  )
-                  SELECT encode(public.blake3_send(t.claim), 'hex'),
-                         coalesce(public.laplace_label_text(public.blake3_send(t.claim), true), encode(public.blake3_send(t.claim), 'hex')),
-                         t.tier,
-                         t.confidence,
-                         t.rating,
-                         t.deviation,
-                         t.matches,
-                         coalesce((
-                             SELECT jsonb_agg(jsonb_build_object(
-                                 'id', encode(public.blake3_send(tc.child), 'hex'),
-                                 'label', coalesce(public.laplace_label_text(public.blake3_send(tc.child), true), encode(public.blake3_send(tc.child), 'hex')),
-                                 'run', tc.run_length
-                             ) ORDER BY tc.ordinal)::text
-                             FROM public.laplace_constituents(ARRAY[t.claim]) tc
-                         ), '[]')
-                  FROM tops t
-                  ORDER BY t.confidence DESC, t.matches DESC, t.claim
-                  """;
-            rows = await NpgsqlRead.ReadRowsAsync(conn, sql, MapLeaderboardRow, p =>
-            {
-                p.AddWithValue(offset);
-                p.AddWithValue(limit);
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Smallint, Value = (object?)tier ?? DBNull.Value });
-            }, ct: ct, label: "leaderboard_filtered", onError: onError).ConfigureAwait(false);
-        }
+            p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = offset });
+            p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = limit });
+            p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = string.IsNullOrWhiteSpace(preferredLang) ? DBNull.Value : preferredLang.Trim() });
+            p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Smallint, Value = tier ?? (short)-1 });
+            p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Boolean, Value = sortByMatches });
+        }, ct: ct, label: "leaderboard_standing", onError: onError).ConfigureAwait(false);
 
         clock.Stop();
         return new LeaderboardPage(rows, offset, limit, normalizedSort, tier,
             Math.Max(0, clock.ElapsedTicks * 1_000_000L / Stopwatch.Frequency));
+    }
+
+    public static Task<IReadOnlyList<HighwayDivisionRow>> HighwayDivisionsAsync(
+        NpgsqlDataSource dataSource, string? division, int limit, int offset,
+        CancellationToken ct, NpgsqlRead.ErrorTranslator? onError = null)
+    {
+        const string sql = """
+            SELECT division,
+                   description,
+                   bank_name,
+                   slot_count,
+                   CASE WHEN entity_id IS NULL THEN NULL ELSE encode(entity_id, 'hex') END,
+                   entity_label,
+                   present,
+                   claim_count
+            FROM public.laplace_highway_divisions($1::text, $2::int4, $3::int4, 160)
+            """;
+
+        return NpgsqlRead.ReadRowsAsync(dataSource, sql,
+            static r => new HighwayDivisionRow(
+                Division: r.GetString(0),
+                Description: r.GetString(1),
+                BankName: r.IsDBNull(2) ? null : r.GetString(2),
+                SlotCount: r.GetInt64(3),
+                EntityIdHex: r.IsDBNull(4) ? null : r.GetString(4),
+                EntityLabel: r.IsDBNull(5) ? null : r.GetString(5),
+                Present: r.GetBoolean(6),
+                ClaimCount: r.GetInt64(7)),
+            p =>
+            {
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = string.IsNullOrWhiteSpace(division) ? DBNull.Value : division.Trim() });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = Math.Clamp(limit, 1, 200) });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = Math.Max(0, offset) });
+            }, ct: ct, label: "highway_divisions", onError: onError);
     }
 
     private static LeaderboardEntryRow MapLeaderboardRow(NpgsqlDataReader r) =>

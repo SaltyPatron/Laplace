@@ -14,12 +14,11 @@ public static partial class NpgsqlSubstrateReads
 
     private const string EntityPhysicalitiesSql = """
         SELECT 0::smallint,
-               public.ST_X(e.coord), public.ST_Y(e.coord), public.ST_Z(e.coord), public.ST_M(e.coord),
-               sqrt(public.ST_X(e.coord)*public.ST_X(e.coord) + public.ST_Y(e.coord)*public.ST_Y(e.coord) + public.ST_Z(e.coord)*public.ST_Z(e.coord) + public.ST_M(e.coord)*public.ST_M(e.coord)),
-               coalesce(public.ST_NumPoints(p.path), 1)
-        FROM public.laplace_entities(ARRAY[public.blake3_from_bytea($1)]) e
-        LEFT JOIN public.laplace_physicalities(ARRAY[public.blake3_from_bytea($1)]) p ON p.entity = e.id
-        WHERE e.id IS NOT NULL
+               f.x, f.y, f.z, f.m,
+               f.radius,
+               greatest(coalesce(f.path_len, 1), 1)
+        FROM public.laplace_entity_facets(ARRAY[$1::bytea], 0) f
+        WHERE f.present AND f.x IS NOT NULL
         """;
 
     public static Task<IReadOnlyList<EntityPlacementRow>> EntityPhysicalitiesAsync(
@@ -70,13 +69,13 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            SELECT c.ordinal,
-                   encode(public.blake3_send(c.child), 'hex'),
-                   c.run_length,
-                   c.flags,
-                   coalesce(public.laplace_label_text(public.blake3_send(c.child), false), encode(public.blake3_send(c.child), 'hex'))
-            FROM public.laplace_constituents(ARRAY[public.blake3_from_bytea($1)]) c
-            ORDER BY c.ordinal
+            SELECT ordinal,
+                   encode(child_id, 'hex'),
+                   run_length,
+                   flags,
+                   coalesce(child_label, encode(child_id, 'hex'))
+            FROM public.laplace_trajectory_vertices($1::bytea, 160)
+            ORDER BY ordinal
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new EntityConstituentRow(r.GetInt32(0), r.GetString(1), r.GetInt32(2), r.GetInt64(3), r.GetString(4)),
@@ -93,22 +92,16 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            WITH p AS (
-                SELECT path
-                FROM public.laplace_physicalities(ARRAY[public.blake3_from_bytea($1)])
-                LIMIT 1
-            )
-            SELECT c.ordinal,
-                   coalesce(public.ST_X(public.ST_PointN(p.path, c.ordinal)), 0),
-                   coalesce(public.ST_Y(public.ST_PointN(p.path, c.ordinal)), 0),
-                   coalesce(public.ST_Z(public.ST_PointN(p.path, c.ordinal)), 0),
-                   coalesce(public.ST_M(public.ST_PointN(p.path, c.ordinal)), 0),
-                   encode(public.blake3_send(c.child), 'hex'),
-                   c.run_length,
-                   c.flags
-            FROM public.laplace_constituents(ARRAY[public.blake3_from_bytea($1)]) c
-            LEFT JOIN p ON true
-            ORDER BY c.ordinal
+            SELECT ordinal,
+                   carrier_x,
+                   carrier_y,
+                   carrier_z,
+                   carrier_m,
+                   encode(child_id, 'hex'),
+                   run_length,
+                   flags
+            FROM public.laplace_trajectory_vertices($1::bytea, 0)
+            ORDER BY ordinal
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new PackedTrajectoryVertexRow(
@@ -165,23 +158,16 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            WITH cons AS MATERIALIZED (
-                SELECT c.ordinal, c.child
-                FROM public.laplace_constituents(ARRAY[public.blake3_from_bytea($1)]) c
-                ORDER BY c.ordinal
-            ),
-            coords AS MATERIALIZED (
-                SELECT ec.ordinal, ec.id, ec.x, ec.y, ec.z, ec.m
-                FROM public.laplace_entity_coords(ARRAY(SELECT child FROM cons ORDER BY ordinal)) ec
-            )
-            SELECT cons.ordinal,
-                   coalesce(co.x, 0), coalesce(co.y, 0), coalesce(co.z, 0), coalesce(co.m, 0),
-                   encode(public.blake3_send(cons.child), 'hex'),
-                   coalesce(public.laplace_label_text(public.blake3_send(cons.child), false), encode(public.blake3_send(cons.child), 'hex')),
-                   sqrt(coalesce(co.x*co.x + co.y*co.y + co.z*co.z + co.m*co.m, 0))
-            FROM cons
-            LEFT JOIN coords co ON co.id = cons.child AND co.ordinal = cons.ordinal
-            ORDER BY cons.ordinal
+            SELECT ordinal,
+                   coord_x,
+                   coord_y,
+                   coord_z,
+                   coord_m,
+                   encode(child_id, 'hex'),
+                   coalesce(child_label, encode(child_id, 'hex')),
+                   radius
+            FROM public.laplace_trajectory_vertices($1::bytea, 160)
+            ORDER BY ordinal
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new RealizedTrajectoryVertexRow(

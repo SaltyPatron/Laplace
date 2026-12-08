@@ -34,6 +34,13 @@ const neighbors = { neighbors: { id_hex: DOG, semantic: [], structural: [
   { neighbor: 'dot', geodesic: 0.002, frechet: 0.21, axis: 'all', neighbor_id_hex: id(300) },
   { neighbor: 'dig', geodesic: 0.003, frechet: 0.25, axis: 'all', neighbor_id_hex: id(301) },
 ] } };
+const nextTo = { id_hex: DOG, items: [
+  { peer_id_hex: id(400), peer_label: 'begging', direction: 'precedes', occurrences: 5 },
+  { peer_id_hex: id(401), peer_label: 'barks', direction: 'follows', occurrences: 3 },
+] };
+const occursWith = { id_hex: DOG, items: [
+  { peer_id_hex: id(500), peer_label: 'cat', co_paths: 12 },
+] };
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -45,6 +52,8 @@ await page.route('**/v1/**', (route) => {
   if (p === `/v1/explore/entities/${DOG}`) return route.fulfill({ json: { id: 'x', object: 'explore.entity', created: 0, entity } });
   if (p.endsWith('/containers')) return route.fulfill({ json: containers });
   if (p.endsWith('/neighbors')) return route.fulfill({ json: neighbors });
+  if (p.endsWith('/next-to')) return route.fulfill({ json: nextTo });
+  if (p.endsWith('/occurs-with')) return route.fulfill({ json: occursWith });
   return route.fulfill({ status: 503, json: { error: { message: 'fixture' } } });
 });
 await page.route('**/health/**', (r) => r.fulfill({ json: { status: 'ok' } }));
@@ -75,7 +84,7 @@ await check('appears-in marks the word in each container', async () => {
   if ((await mark.innerText()).toLowerCase() !== 'dog') throw new Error(`marked ${await mark.innerText()}`);
 });
 await check('made-of lens', async () => { await page.getByRole('tab', { name: 'Made of' }).click(); await page.getByRole('button', { name: 'o', exact: true }).waitFor({ timeout: 5000 }); });
-await check('next-to says not deployed', async () => { await page.getByRole('tab', { name: 'Next to' }).click(); await page.getByText(/not deployed yet/).waitFor({ timeout: 5000 }); });
+await check('next-to lists trajectory adjacency', async () => { await page.getByRole('tab', { name: 'Next to' }).click(); await page.getByText('begging').waitFor({ timeout: 5000 }); await page.getByText('barks').waitFor({ timeout: 5000 }); });
 await check('chip re-centres drawer', async () => {
   await page.getByRole('tab', { name: 'Appears in' }).click();
   await page.getByRole('button', { name: /PersonX tries to save a dog/ }).click();

@@ -84,20 +84,12 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            WITH claims AS (
-                SELECT public.laplace_parts(c.path) AS pts,
-                       public.laplace_confidence(c.rating, c.deviation, 2)::numeric AS eff_mu,
-                       c.matches
-                FROM public.laplace_claims_each(ARRAY[public.blake3_from_bytea($1)], greatest(1, $2)::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 2::smallint) c
-                LIMIT greatest(0, $2)
-            )
-            SELECT encode(public.blake3_send(pts[1]), 'hex'),
-                   coalesce(public.laplace_label_text(public.blake3_send(pts[2]), false), 'member'),
-                   coalesce(public.laplace_label_text(public.blake3_send(pts[1]), false), encode(public.blake3_send(pts[1]), 'hex')),
-                   eff_mu,
-                   matches
-            FROM claims
-            WHERE cardinality(pts) >= 2
+            SELECT encode(subject_id, 'hex'),
+                   coalesce(relation_label, 'member'),
+                   coalesce(subject_label, encode(subject_id, 'hex')),
+                   confidence::numeric,
+                   witnesses
+            FROM public.laplace_entity_claims(ARRAY[$1::bytea], 2::smallint, greatest(0, $2), false, false, 160)
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new ConceptMemberRow(
@@ -142,15 +134,11 @@ public static partial class NpgsqlSubstrateReads
             return Task.FromResult<IReadOnlyList<WordPeerIdRow>>(Array.Empty<WordPeerIdRow>());
 
         const string sql = """
-            WITH inp AS MATERIALIZED (
-                SELECT ord, public.blake3_from_bytea(raw_id) AS id, raw_id
-                FROM unnest($1::bytea[]) WITH ORDINALITY AS u(raw_id, ord)
-            )
-            SELECT i.raw_id,
+            SELECT u.raw_id,
                    public.blake3_send(c.entity),
                    public.laplace_confidence(c.rating, c.deviation, 2)
-            FROM inp i
-            CROSS JOIN LATERAL public.laplace_couple(ARRAY[i.id], greatest(1, $2)::bigint, '{}'::public.blake3[], 0::smallint, 0.0, greatest(1, $2)) c
+            FROM unnest($1::bytea[]) AS u(raw_id)
+            CROSS JOIN LATERAL public.laplace_couple(ARRAY[public.blake3_from_bytea(u.raw_id)], greatest(1, $2)::bigint, '{}'::public.blake3[], 0::smallint, 0.0, greatest(1, $2)) c
             WHERE c.route = 0
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,

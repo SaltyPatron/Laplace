@@ -23,15 +23,14 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlDataSource dataSource, CancellationToken ct, NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            WITH est AS (SELECT public.laplace_estate_summary(false) AS j)
-            SELECT coalesce((j->>'entities')::bigint, (SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid='public.entity'::regclass), 0)::bigint,
-                   coalesce((j->>'attestations')::bigint, (SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid='public.attestation'::regclass), 0)::bigint,
-                   coalesce((j->>'consensus')::bigint, (SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid='public.consensus'::regclass), 0)::bigint,
-                   coalesce((j->>'physicalities')::bigint, (SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid='public.physicality'::regclass), 0)::bigint,
+            SELECT coalesce((est.j->>'entities')::bigint, (SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid='public.entity'::regclass), 0)::bigint,
+                   coalesce((est.j->>'attestations')::bigint, (SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid='public.attestation'::regclass), 0)::bigint,
+                   coalesce((est.j->>'consensus')::bigint, (SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid='public.consensus'::regclass), 0)::bigint,
+                   coalesce((est.j->>'physicalities')::bigint, (SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid='public.physicality'::regclass), 0)::bigint,
                    EXTRACT(EPOCH FROM now())::bigint,
                    0::bigint,
                    false
-            FROM est
+            FROM (SELECT public.laplace_estate_summary(false) AS j) est
             """;
         var rows = await NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => (
@@ -66,27 +65,13 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            WITH att AS MATERIALIZED (
-                SELECT s.claim, greatest(1, round(s.games)::bigint) AS games
-                FROM public.laplace_contained_series(ARRAY[public.blake3_from_bytea($1)]) s
-                WHERE s.games > 0
-                LIMIT greatest(0, $2) * 2
-            ),
-            parts AS MATERIALIZED (
-                SELECT a.games, public.laplace_parts(p.path) AS pts
-                FROM att a
-                JOIN public.physicality p ON p.entity = a.claim
-                LIMIT greatest(0, $2)
-            )
-            SELECT encode(public.blake3_send(pts[1]), 'hex'),
-                   coalesce(public.laplace_label_text(public.blake3_send(pts[1]), false), ''),
-                   coalesce(public.laplace_label_text(public.blake3_send(pts[2]), false), encode(public.blake3_send(pts[2]), 'hex')),
-                   encode(public.blake3_send(pts[cardinality(pts)]), 'hex'),
-                   coalesce(public.laplace_label_text(public.blake3_send(pts[cardinality(pts)]), false), ''),
-                   games
-            FROM parts
-            WHERE cardinality(pts) >= 2
-            LIMIT greatest(0, $2)
+            SELECT encode(subject_id, 'hex'),
+                   coalesce(subject_label, ''),
+                   relation_label,
+                   encode(object_id, 'hex'),
+                   coalesce(object_label, ''),
+                   observations
+            FROM public.laplace_source_roster($1::bytea, greatest(0, $2))
             """;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new SourceRosterRow(
@@ -102,11 +87,11 @@ public static partial class NpgsqlSubstrateReads
     public readonly record struct MetricCountRow(string Metric, long? Value);
 
     private const string SubstrateCountsSql = """
-        WITH est AS (SELECT public.laplace_estate_summary(false) AS j)
-        SELECT key, (value::text)::bigint
-        FROM est, jsonb_each(j)
-        WHERE jsonb_typeof(value) = 'number'
-        ORDER BY key
+        SELECT kv.key, (kv.value::text)::bigint
+        FROM (SELECT public.laplace_estate_summary(false) AS j) est,
+             jsonb_each(est.j) AS kv(key, value)
+        WHERE jsonb_typeof(kv.value) = 'number'
+        ORDER BY kv.key
         """;
 
     public static Task<IReadOnlyList<MetricCountRow>> SubstrateCountsAsync(
@@ -138,19 +123,19 @@ public static partial class NpgsqlSubstrateReads
         int timeoutSeconds = 0, NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            WITH att AS (
-                SELECT (public.laplace_estate_summary(false)->>'attestations')::bigint AS ev
-            ),
-            est AS (
-                SELECT (SELECT ev FROM att) AS ev,
+            SELECT est.ev,
+                   est.con,
+                   CASE WHEN est.con > 0 AND est.ev IS NOT NULL THEN round(est.ev::numeric / est.con, 2) ELSE NULL END,
+                   est.avg_w,
+                   est.max_w
+            FROM (
+                SELECT (public.laplace_estate_summary(false)->>'attestations')::bigint AS ev,
                        count(*)::bigint AS con,
                        avg(matches)::numeric AS avg_w,
                        max(matches)::bigint AS max_w
                 FROM public.consensus
                 WHERE matches > 0
-            )
-            SELECT ev, con, CASE WHEN con > 0 AND ev IS NOT NULL THEN round(ev::numeric / con, 2) ELSE NULL END, avg_w, max_w
-            FROM est
+            ) est
             """;
         var rows = await NpgsqlRead.ReadRowsAsync(conn, sql,
             MapConsensusStats, timeoutSeconds: timeoutSeconds, ct: ct,
@@ -163,15 +148,14 @@ public static partial class NpgsqlSubstrateReads
         int timeoutSeconds = 0, NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            WITH est AS (SELECT public.laplace_estate_summary(false) AS j)
-            SELECT (j->>'attestations')::bigint AS ev,
-                   coalesce((j->>'consensus')::bigint, 0)::bigint AS con,
-                   CASE WHEN coalesce((j->>'consensus')::bigint, 0) > 0 AND (j->>'attestations') IS NOT NULL
-                        THEN round(((j->>'attestations')::bigint)::numeric / ((j->>'consensus')::bigint), 2)
+            SELECT (est.j->>'attestations')::bigint AS ev,
+                   coalesce((est.j->>'consensus')::bigint, 0)::bigint AS con,
+                   CASE WHEN coalesce((est.j->>'consensus')::bigint, 0) > 0 AND (est.j->>'attestations') IS NOT NULL
+                        THEN round(((est.j->>'attestations')::bigint)::numeric / ((est.j->>'consensus')::bigint), 2)
                         ELSE NULL END,
                    NULL::numeric,
                    NULL::bigint
-            FROM est
+            FROM (SELECT public.laplace_estate_summary(false) AS j) est
             """;
         var rows = await NpgsqlRead.ReadRowsAsync(conn, sql,
             MapConsensusStats, timeoutSeconds: timeoutSeconds, ct: ct,
@@ -231,9 +215,15 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, CancellationToken ct)
     {
         const string sql = """
-            WITH ne AS (SELECT has_entities, has_standings FROM public.laplace_nonempty()),
-                 est AS (SELECT public.laplace_estate_summary(false) AS j),
-                 req_api AS (
+            SELECT coalesce((e.j->>'entities')::bigint, 0),
+                   coalesce((e.j->>'consensus')::bigint, 0),
+                   ne.has_entities,
+                   ne.has_standings,
+                   coalesce(ra.missing_api, ARRAY[]::text[]),
+                   coalesce(bi.missing_idx, ARRAY[]::text[])
+            FROM (SELECT has_entities, has_standings FROM public.laplace_nonempty()) ne,
+                 (SELECT public.laplace_estate_summary(false) AS j) e,
+                 (
                      SELECT array_agg(fn) FILTER (
                          WHERE NOT EXISTS (
                              SELECT 1 FROM pg_catalog.pg_proc p
@@ -242,22 +232,15 @@ public static partial class NpgsqlSubstrateReads
                          )
                      ) AS missing_api
                      FROM unnest(ARRAY['laplace_couple', 'laplace_salience', 'laplace_pull', 'laplace_standings', 'laplace_labels']) AS fn
-                 ),
-                 bad_idx AS (
+                 ) ra,
+                 (
                      SELECT array_agg(n.nspname || '.' || ic.relname) FILTER (WHERE NOT i.indisvalid OR NOT i.indisready) AS missing_idx
                      FROM pg_catalog.pg_index i
                      JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
                      JOIN pg_catalog.pg_class tc ON tc.oid = i.indrelid
                      JOIN pg_catalog.pg_namespace n ON n.oid = tc.relnamespace
                      WHERE n.nspname = 'public' AND tc.relname IN ('entity', 'physicality', 'attestation', 'consensus')
-                 )
-            SELECT coalesce((e.j->>'entities')::bigint, 0),
-                   coalesce((e.j->>'consensus')::bigint, 0),
-                   ne.has_entities,
-                   ne.has_standings,
-                   coalesce(ra.missing_api, ARRAY[]::text[]),
-                   coalesce(bi.missing_idx, ARRAY[]::text[])
-            FROM ne, est e, req_api ra, bad_idx bi
+                 ) bi
             """;
         var rows = await NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new ReadinessInventory(
@@ -318,18 +301,17 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            WITH witnesses AS (
-                SELECT coalesce(nullif(w.name, ''), encode(public.blake3_send(w.witness), 'hex')) AS src_name,
-                       public.blake3_send(w.witness) AS src_id,
-                       w.readings, w.parts
-                FROM public.laplace_witnesses_named() w
-            )
-            SELECT src_name, src_id, true, (coalesce(readings, 0) > 0), readings,
-                   (coalesce(parts, 0) > 0), NULL::text, NULL::timestamp,
+            SELECT w.src_name, w.src_id, true, (coalesce(w.readings, 0) > 0), w.readings,
+                   (coalesce(w.parts, 0) > 0), NULL::text, NULL::timestamp,
                    NULL::text, false, NULL::float8, NULL::float8, NULL::float8
-            FROM witnesses
-            WHERE $1 IS NULL OR lower(src_name) = lower($1)
-            ORDER BY readings DESC NULLS LAST, src_name
+            FROM (
+                SELECT coalesce(nullif(wn.name, ''), encode(public.blake3_send(wn.witness), 'hex')) AS src_name,
+                       public.blake3_send(wn.witness) AS src_id,
+                       wn.readings, wn.parts
+                FROM public.laplace_witnesses_named() wn
+            ) w
+            WHERE $1 IS NULL OR lower(w.src_name) = lower($1)
+            ORDER BY w.readings DESC NULLS LAST, w.src_name
             """;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new SourceStatusRow(

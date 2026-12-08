@@ -367,6 +367,16 @@ internal static partial class InferenceEndpoints
     private static ForwardPassProof BuildForwardProof(NativeTurnReceipt turn, string sessionKey) =>
         ForwardProofHelper.Build(turn, sessionKey);
 
+    private static async Task<ForwardPassProof> BuildForwardProofAsync(
+        NativeTurnReceipt turn,
+        string sessionKey,
+        ISubstrateClient? substrate,
+        CancellationToken ct)
+    {
+        var proof = ForwardProofHelper.Build(turn, sessionKey);
+        return (await ForwardProofHelper.HydrateWitnessLabelsAsync(proof, substrate, ct).ConfigureAwait(false)) ?? proof;
+    }
+
     private static ChatPerformance BuildPerformance(
         string output, Stopwatch totalClock, double? firstResultMs, int? generatedTokens = null)
     {

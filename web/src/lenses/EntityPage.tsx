@@ -41,7 +41,7 @@ export function EntityPage() {
       </div>
       <nav className={styles.actions} aria-label="Do more with this">
         <RouterLink to={`/explore/matchup?x=${encodeURIComponent(surfaceText ?? id)}`}>Compare</RouterLink>
-        {surfaceText ? <RouterLink to={`/proof?q=${encodeURIComponent(surfaceText)}`}>Storage proof</RouterLink> : null}
+        <RouterLink to={surfaceText ? `/proof?q=${encodeURIComponent(surfaceText)}` : `/proof?id=${encodeURIComponent(id)}`}>Storage proof</RouterLink>
         <RouterLink to="/chat" onClick={() => setExploreSeedPrompt(`What is "${surfaceText ?? id}"?`)}>Ask about it</RouterLink>
       </nav>
     </header>

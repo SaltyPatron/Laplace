@@ -130,6 +130,36 @@ internal static class ForwardProofHelper
         Games: s.Games,
         ShareBp: s.ShareBasisPoints);
 
+    public static async Task<ForwardPassProof?> HydrateWitnessLabelsAsync(
+        ForwardPassProof? proof,
+        ISubstrateClient? substrate,
+        CancellationToken ct)
+    {
+        if (proof?.WitnessShares is not { Count: > 0 } shares || substrate is null)
+            return proof;
+
+        var ids = shares
+            .Where(static s => string.IsNullOrWhiteSpace(s.Label) && !string.IsNullOrWhiteSpace(s.WitnessId))
+            .Select(static s => s.WitnessId)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (ids.Length == 0)
+            return proof;
+
+        var labels = await substrate.ResolveWitnessLabelsAsync(ids, ct).ConfigureAwait(false);
+        if (labels.Count == 0)
+            return proof;
+
+        var hydrated = shares
+            .Select(s => !string.IsNullOrWhiteSpace(s.Label)
+                ? s
+                : labels.TryGetValue(s.WitnessId, out var lbl) && !string.IsNullOrWhiteSpace(lbl)
+                    ? s with { Label = lbl }
+                    : s)
+            .ToArray();
+        return proof with { WitnessShares = hydrated };
+    }
+
     public static ForwardTurnStep ToContractStep(NativeTurnStep step) => new(
         step.Step,
         step.Kind,

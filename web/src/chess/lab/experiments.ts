@@ -105,13 +105,13 @@ export const LAB_EXPERIMENTS: LabExperiment[] = [
     ],
     tips: [
       'Path must exist on the server (not your local machine).',
-      'Use lichess-fetch first to pull games, then point review at the artifact path.',
+      'Use player-games-fetch first to pull games, then point review at the artifact path.',
     ],
     category: 'diagnostics',
     recordsLive: false,
   },
   {
-    kind: 'lichess-fetch',
+    kind: 'player-games-fetch',
     title: 'Ingest player games',
     tagline: 'Admin curated corpus operation (ingestion.manage) — witnesses archives at StructuredCorpus and optional FIDE links at AcademicCurated.',
     description:
@@ -178,11 +178,12 @@ export const LAB_EXPERIMENTS: LabExperiment[] = [
 const byKind = new Map(LAB_EXPERIMENTS.map((e) => [e.kind, e]));
 
 /**
- * Job records carry the server enum name ("SubstrateTest", "LichessFetch"); the catalog and
- * every start request use the kebab form. Maps either spelling to the kebab form.
+ * Job records carry the server enum name ("SubstrateTest", "PlayerGamesFetch"); the catalog and
+ * every start request use the kebab form. Maps either spelling (and legacy "lichess-fetch") to the canonical kebab form.
  */
 export function normalizeKind(kind: string): string {
-  return kind.includes('-') ? kind : kind.replace(/(?!^)([A-Z])/g, '-$1').toLowerCase();
+  const k = kind.includes('-') ? kind : kind.replace(/(?!^)([A-Z])/g, '-$1').toLowerCase();
+  return k === 'lichess-fetch' ? 'player-games-fetch' : k;
 }
 
 export function experimentFor(kind: string): LabExperiment | undefined {

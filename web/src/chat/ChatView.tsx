@@ -34,6 +34,7 @@ interface FirmwareCatalogEntry {
   id: string;
   label: string;
   summary: string;
+  modality?: string | null;
   path?: string | null;
   id_hex?: string | null;
   directives?: Record<string, string> | null;
@@ -110,8 +111,9 @@ export function ChatView() {
     const controller = new AbortController();
     void apiGet<{ object?: string; data?: FirmwareCatalogEntry[] }>('/v1/firmwares', { signal: controller.signal })
       .then((res) => {
-        if (res?.data && res.data.length > 0) {
-          setFirmwares(res.data);
+        const textFirmwares = (res?.data ?? []).filter((f) => f.modality !== 'chess' && f.id !== 'chess');
+        if (textFirmwares.length > 0) {
+          setFirmwares(textFirmwares);
         }
       })
       .catch(() => {

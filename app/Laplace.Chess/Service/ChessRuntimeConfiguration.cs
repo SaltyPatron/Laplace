@@ -10,8 +10,22 @@ namespace Laplace.Chess.Service;
 internal static class ChessRuntimeConfiguration
 {
     internal static string? InstallPrefix
-        => Environment.GetEnvironmentVariable("LAPLACE_INSTALL_PREFIX") is { Length: > 0 } prefix
-            ? Path.GetFullPath(prefix.Trim()) : OperatingSystem.IsWindows() ? null : "/opt/laplace";
+    {
+        get
+        {
+            if (Environment.GetEnvironmentVariable("LAPLACE_INSTALL_PREFIX") is { Length: > 0 } prefix)
+                return Path.GetFullPath(prefix.Trim());
+            if (!OperatingSystem.IsWindows())
+                return "/opt/laplace";
+            if (LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_INSTALL_PREFIX") is { Length: > 0 } configured)
+                return Path.GetFullPath(configured.Trim());
+            if (LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_ENGINE_PACKAGE") is { Length: > 0 } enginePkg
+                && Directory.Exists(enginePkg.Trim()))
+                return Path.GetFullPath(enginePkg.Trim());
+            const string desktopPkg = @"D:\Libraries\build\Laplace\Laplace-Engine\pkg";
+            return Directory.Exists(desktopPkg) ? desktopPkg : null;
+        }
+    }
 
     internal static string? Read(string key)
     {

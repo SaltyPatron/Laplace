@@ -15,17 +15,17 @@ public static class NpgsqlClaimStanding
         NpgsqlDataSource dataSource, string subject, string relation, string obj, CancellationToken ct = default)
     {
         const string sql = """
-            WITH target AS (
-                SELECT CASE WHEN coalesce($3, '') = ''
+            SELECT public.blake3_send(s.claim),
+                   s.rating,
+                   s.deviation,
+                   s.matches,
+                   public.laplace_confidence(s.rating, s.deviation, 2)
+            FROM public.laplace_standings(ARRAY[
+                CASE WHEN coalesce($3, '') = ''
                     THEN public.laplace_compose(ARRAY[public.laplace_text_id($1), public.laplace_text_id($2)])
                     ELSE public.laplace_compose(ARRAY[public.laplace_text_id($1), public.laplace_text_id($2), public.laplace_text_id($3)])
-                END AS claim
-            )
-            SELECT public.blake3_send(t.claim), s.rating, s.deviation, s.matches,
-                   public.laplace_confidence(s.rating, s.deviation, 2)
-            FROM target t
-            JOIN public.laplace_standings(ARRAY[t.claim]) s ON s.claim = t.claim
-            WHERE t.claim IS NOT NULL
+                END
+            ]) s
             """;
 
         var rows = await NpgsqlRead.ReadRowsAsync(
@@ -55,9 +55,8 @@ public static class NpgsqlNativeText
         NpgsqlDataSource dataSource, string text, CancellationToken ct = default)
     {
         const string sql = """
-            WITH tid AS (SELECT public.laplace_text_id($1) AS id)
-            SELECT public.blake3_send(id), public.laplace_text(id)
-            FROM tid
+            SELECT public.blake3_send(x.id), public.laplace_text(x.id)
+            FROM (SELECT public.laplace_text_id($1) AS id) x
             """;
         var rows = await NpgsqlRead.ReadRowsAsync(
             dataSource,

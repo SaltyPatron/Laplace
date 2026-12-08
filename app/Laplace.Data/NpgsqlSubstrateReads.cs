@@ -4,7 +4,7 @@ using NpgsqlTypes;
 namespace Laplace.Data;
 
 /// <summary>
-/// Typed read-only queries against canonical PostgreSQL substrate tables and <c>public.laplace_*</c> functions.
+/// Typed read-only queries against zero-SPI <c>public.laplace_*</c> PostgreSQL C operators.
 /// </summary>
 public static partial class NpgsqlSubstrateReads
 {
@@ -13,25 +13,11 @@ public static partial class NpgsqlSubstrateReads
     public readonly record struct SalientFactRow(string Type, string Fact, decimal EffMu, long Witnesses);
 
     private const string SalientFactsSql = """
-        WITH claims AS MATERIALIZED (
-            SELECT c.entity AS claim, public.laplace_parts(c.path) AS parts,
-                   public.laplace_confidence(c.rating, c.deviation, 2)::numeric AS eff_mu,
-                   c.matches AS witnesses
-            FROM public.laplace_claims_each(ARRAY[public.blake3_from_bytea($1)], greatest(16, $2 * 2)::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint) c
-        ),
-        parsed AS (
-            SELECT CASE WHEN cardinality(parts) >= 3 THEN parts[2] ELSE public.laplace_text_id('member') END AS rel_id,
-                   parts[cardinality(parts)] AS obj_id, eff_mu, witnesses
-            FROM claims
-            WHERE cardinality(parts) >= 2
-        )
-        SELECT coalesce(public.laplace_label_text(public.blake3_send(rel_id), false), encode(public.blake3_send(rel_id), 'hex')),
-               coalesce(public.laplace_label_text(public.blake3_send(obj_id), false), encode(public.blake3_send(obj_id), 'hex')),
-               eff_mu,
+        SELECT relation_label,
+               object_label,
+               confidence::numeric,
                witnesses
-        FROM parsed
-        ORDER BY eff_mu DESC, witnesses DESC
-        LIMIT greatest(0, $2)
+        FROM public.laplace_entity_claims(ARRAY[$1::bytea], 1::smallint, greatest(0, $2), false, false, 160)
         """;
 
     public static Task<IReadOnlyList<SalientFactRow>> SalientFactsAsync(
@@ -61,15 +47,8 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            WITH claims AS (
-                SELECT rating, deviation, matches
-                FROM public.laplace_claims_each(ARRAY[public.blake3_from_bytea($1)], 256::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 0::smallint)
-            )
-            SELECT count(*) FILTER (WHERE matches >= 2 AND rating > 1510 AND public.laplace_confidence(rating, deviation, 2::double precision) >= 0.52)::bigint,
-                   count(*) FILTER (WHERE matches >= 2 AND rating BETWEEN 1480 AND 1510)::bigint,
-                   count(*) FILTER (WHERE matches >= 2 AND rating < 1480)::bigint,
-                   count(*) FILTER (WHERE matches < 2)::bigint
-            FROM claims
+            SELECT confirmed, contested, refuted, thin
+            FROM public.laplace_entity_record($1::bytea)
             """;
         var rows = await NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => (r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3)),
@@ -85,32 +64,11 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            WITH both_claims AS (
-                SELECT 0 AS side,
-                       coalesce(public.laplace_label_text($1, false), encode($1, 'hex')) AS holder,
-                       c.path, public.laplace_confidence(c.rating, c.deviation, 2)::numeric AS mu
-                FROM public.laplace_claims_each(ARRAY[public.blake3_from_bytea($1)], greatest(1, $3)::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint) c
-                UNION ALL
-                SELECT 1 AS side,
-                       coalesce(public.laplace_label_text($2, false), encode($2, 'hex')) AS holder,
-                       c.path, public.laplace_confidence(c.rating, c.deviation, 2)::numeric AS mu
-                FROM public.laplace_claims_each(ARRAY[public.blake3_from_bytea($2)], greatest(1, $3)::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint) c
-            ),
-            parsed AS (
-                SELECT holder, public.laplace_parts(path) AS parts, mu
-                FROM both_claims
-            )
             SELECT holder,
-                   CASE
-                       WHEN cardinality(parts) >= 3 THEN coalesce(public.laplace_label_text(public.blake3_send(parts[2]), false), encode(public.blake3_send(parts[2]), 'hex'))
-                       ELSE 'member'
-                   END,
-                   coalesce(public.laplace_label_text(public.blake3_send(parts[cardinality(parts)]), false), encode(public.blake3_send(parts[cardinality(parts)]), 'hex')),
-                   mu
-            FROM parsed
-            WHERE cardinality(parts) >= 2
-            ORDER BY mu DESC NULLS LAST
-            LIMIT greatest(0, $3)
+                   relation_label,
+                   fact_label,
+                   confidence::numeric
+            FROM public.laplace_matchup_contrast($1::bytea, $2::bytea, greatest(0, $3), 160)
             """;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new TapeRow(r.GetString(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetDecimal(3)),
@@ -130,39 +88,13 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            WITH coords AS (
-                SELECT ordinal, coord
-                FROM public.laplace_entities(ARRAY[public.blake3_from_bytea($1), public.blake3_from_bytea($2)])
-            ),
-            dist AS (
-                SELECT public.laplace_point4d_distance(
-                    (SELECT coord FROM coords WHERE ordinal = 1),
-                    (SELECT coord FROM coords WHERE ordinal = 2)) AS geo
-            ),
-            direct AS (
-                SELECT c.path, c.rating, c.deviation, c.matches
-                FROM public.laplace_claims_each(
-                    ARRAY[public.blake3_from_bytea($1)], 64::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[],
-                    1::smallint, NULL, 0::bigint, ARRAY[public.blake3_from_bytea($2)]) c
-                ORDER BY c.matches DESC
-                LIMIT 1
-            ),
-            parts AS (
-                SELECT public.laplace_parts(path) AS p,
-                       public.laplace_confidence(rating, deviation, 2)::numeric AS mu,
-                       matches
-                FROM direct
-            )
-            SELECT CASE WHEN cardinality(p.p) >= 2 THEN public.laplace_label_text(public.blake3_send(p.p[2]), false) END,
-                   CASE WHEN p.p IS NOT NULL THEN 'relation' ELSE 'geometric' END,
-                   p.mu,
-                   p.matches,
-                   d.geo,
-                   CASE WHEN p.mu IS NULL THEN 'unattested'
-                        WHEN p.mu >= 0.5 THEN 'supported'
-                        ELSE 'contested' END
-            FROM dist d
-            LEFT JOIN parts p ON true
+            SELECT relation,
+                   plane,
+                   confidence::numeric,
+                   matches,
+                   geodesic,
+                   verdict
+            FROM public.laplace_relation_summary($1::bytea, $2::bytea, 160)
             """;
         var rows = await NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new RelationSummaryRow(
@@ -181,40 +113,25 @@ public static partial class NpgsqlSubstrateReads
     }
 
     public readonly record struct ConsensusOutLabeledRow(
-        string TypeLabel, string ObjectLabel, string ObjectIdHex, decimal EffMu, long Witnesses);
+        string TypeLabel, string ObjectLabel, string ObjectIdHex, decimal EffMu, long Witnesses, string? ClaimIdHex = null);
 
     public static Task<IReadOnlyList<ConsensusOutLabeledRow>> ConsensusOutLabeledAsync(
         NpgsqlConnection conn, byte[] id, int limit, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            WITH claims AS (
-                SELECT public.laplace_parts(c.path) AS parts,
-                       public.laplace_confidence(c.rating, c.deviation, 2)::numeric AS eff_mu,
-                       c.matches
-                FROM public.laplace_claims_each(ARRAY[public.blake3_from_bytea($1)], greatest(1, $2 * 2)::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 1::smallint) c
-            ), labeled AS (
-                SELECT CASE
-                           WHEN cardinality(parts) >= 3 THEN coalesce(public.laplace_label_text(public.blake3_send(parts[2]), false), encode(public.blake3_send(parts[2]), 'hex'))
-                           ELSE 'member'
-                       END AS type_label,
-                       coalesce(public.laplace_label_text(public.blake3_send(parts[cardinality(parts)]), false), encode(public.blake3_send(parts[cardinality(parts)]), 'hex')) AS obj_label,
-                       encode(public.blake3_send(parts[cardinality(parts)]), 'hex') AS obj_hex,
-                       eff_mu,
-                       matches,
-                       cardinality(parts) AS nparts
-                FROM claims
-                WHERE cardinality(parts) >= 2
-            )
-            SELECT type_label, obj_label, obj_hex, eff_mu, matches
-            FROM labeled
-            WHERE (nparts < 3 OR type_label !~* '^\s*$|^upos$|^xpos$|^lexfile$|^deprel$|^part[ _]of[ _]speech( annotation)?$|^grammatical property category$|^variety of language$|^type of pointer that lemma|^HAS[ _]SENSE[ _]FREQUENCY$|^sense[ _]key$|^I hold$')
-              AND obj_label !~ '^I hold "'
-            ORDER BY eff_mu DESC NULLS LAST, matches DESC
-            LIMIT greatest(0, $2)
+            SELECT relation_label,
+                   object_label,
+                   encode(object_id, 'hex'),
+                   confidence::numeric,
+                   witnesses,
+                   encode(claim_id, 'hex')
+            FROM public.laplace_entity_claims(ARRAY[$1::bytea], 1::smallint, greatest(0, $2), true, false, 160)
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
-            static r => new ConsensusOutLabeledRow(r.GetString(0), r.GetString(1), r.GetString(2), r.GetDecimal(3), r.GetInt64(4)),
+            static r => new ConsensusOutLabeledRow(
+                r.GetString(0), r.GetString(1), r.GetString(2), r.GetDecimal(3), r.GetInt64(4),
+                r.IsDBNull(5) ? null : r.GetString(5)),
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id });
@@ -223,40 +140,25 @@ public static partial class NpgsqlSubstrateReads
     }
 
     public readonly record struct ConsensusInLabeledRow(
-        string SubjectIdHex, string TypeLabel, string SubjectLabel, decimal EffMu, long Witnesses);
+        string SubjectIdHex, string TypeLabel, string SubjectLabel, decimal EffMu, long Witnesses, string? ClaimIdHex = null);
 
     public static Task<IReadOnlyList<ConsensusInLabeledRow>> ConsensusInLabeledAsync(
         NpgsqlConnection conn, byte[] id, int limit, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            WITH claims AS (
-                SELECT public.laplace_parts(c.path) AS parts,
-                       public.laplace_confidence(c.rating, c.deviation, 2)::numeric AS eff_mu,
-                       c.matches
-                FROM public.laplace_claims_each(ARRAY[public.blake3_from_bytea($1)], greatest(1, $2 * 2)::bigint, ARRAY[public.laplace_bank_bit('kind','claim')], '{}'::public.blake3[], 2::smallint) c
-            ), labeled AS (
-                SELECT encode(public.blake3_send(parts[1]), 'hex') AS subj_hex,
-                       CASE
-                           WHEN cardinality(parts) >= 3 THEN coalesce(public.laplace_label_text(public.blake3_send(parts[2]), false), encode(public.blake3_send(parts[2]), 'hex'))
-                           ELSE 'member'
-                       END AS type_label,
-                       coalesce(public.laplace_label_text(public.blake3_send(parts[1]), false), encode(public.blake3_send(parts[1]), 'hex')) AS subj_label,
-                       eff_mu,
-                       matches,
-                       cardinality(parts) AS nparts
-                FROM claims
-                WHERE cardinality(parts) >= 2
-            )
-            SELECT subj_hex, type_label, subj_label, eff_mu, matches
-            FROM labeled
-            WHERE (nparts < 3 OR type_label !~* '^\s*$|^upos$|^xpos$|^lexfile$|^deprel$|^part[ _]of[ _]speech( annotation)?$|^grammatical property category$|^variety of language$|^type of pointer that lemma|^HAS[ _]SENSE[ _]FREQUENCY$|^sense[ _]key$|^I hold$')
-              AND subj_label !~ '^I hold "'
-            ORDER BY eff_mu DESC NULLS LAST, matches DESC
-            LIMIT greatest(0, $2)
+            SELECT encode(subject_id, 'hex'),
+                   relation_label,
+                   subject_label,
+                   confidence::numeric,
+                   witnesses,
+                   encode(claim_id, 'hex')
+            FROM public.laplace_entity_claims(ARRAY[$1::bytea], 2::smallint, greatest(0, $2), true, false, 160)
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
-            static r => new ConsensusInLabeledRow(r.GetString(0), r.GetString(1), r.GetString(2), r.GetDecimal(3), r.GetInt64(4)),
+            static r => new ConsensusInLabeledRow(
+                r.GetString(0), r.GetString(1), r.GetString(2), r.GetDecimal(3), r.GetInt64(4),
+                r.IsDBNull(5) ? null : r.GetString(5)),
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id });
@@ -273,37 +175,22 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            WITH tops AS MATERIALIZED (
-                SELECT c.claim,
-                       public.laplace_confidence(c.rating, c.deviation, 2::double precision)::numeric AS eff_mu,
-                       c.matches AS witnesses
-                FROM public.consensus c
-                WHERE c.matches > 0
-                ORDER BY public.laplace_confidence(c.rating, c.deviation, 2::double precision) DESC, c.matches DESC, c.claim
-                LIMIT greatest(0, $1) * 8
-            ),
-            parts AS MATERIALIZED (
-                SELECT t.claim, t.eff_mu, t.witnesses,
-                       public.laplace_parts(p.path) AS pts
-                FROM tops t
-                JOIN public.physicality p ON p.entity = t.claim
-            ),
-            triples AS (
-                SELECT pts[1] AS s_id, pts[2] AS r_id, pts[cardinality(pts)] AS o_id, eff_mu, witnesses
-                FROM parts
-                WHERE cardinality(pts) = 3
-                LIMIT greatest(0, $1)
-            )
-            SELECT encode(public.blake3_send(s_id), 'hex'),
-                   coalesce(public.laplace_label_text(public.blake3_send(s_id), false), encode(public.blake3_send(s_id), 'hex')),
-                   encode(public.blake3_send(r_id), 'hex'),
-                   coalesce(public.laplace_label_text(public.blake3_send(r_id), false), encode(public.blake3_send(r_id), 'hex')),
-                   encode(public.blake3_send(o_id), 'hex'),
-                   coalesce(public.laplace_label_text(public.blake3_send(o_id), false), encode(public.blake3_send(o_id), 'hex')),
-                   eff_mu,
-                   witnesses
-            FROM triples
-            ORDER BY eff_mu DESC NULLS LAST, witnesses DESC
+            SELECT (lb.p->0->>'id'),
+                   coalesce(lb.p->0->>'label', lb.p->0->>'id'),
+                   (lb.p->1->>'id'),
+                   coalesce(lb.p->1->>'label', lb.p->1->>'id'),
+                   (lb.p->(jsonb_array_length(lb.p) - 1)->>'id'),
+                   coalesce(lb.p->(jsonb_array_length(lb.p) - 1)->>'label', lb.p->(jsonb_array_length(lb.p) - 1)->>'id'),
+                   lb.confidence::numeric,
+                   lb.witnesses
+            FROM (
+                SELECT l.confidence, l.witnesses, coalesce(l.parts_json, '[]')::jsonb AS p
+                FROM public.laplace_leaderboard(ARRAY[1, 2, 3, 4], greatest(1, $1), 0, 1::bigint, 160, NULL, (-1)::smallint, false) l
+            ) lb
+            WHERE jsonb_typeof(lb.p) = 'array'
+              AND jsonb_array_length(lb.p) >= 3
+            ORDER BY lb.confidence DESC, lb.witnesses DESC
+            LIMIT greatest(0, $1)
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new TopRelationEdgeRow(

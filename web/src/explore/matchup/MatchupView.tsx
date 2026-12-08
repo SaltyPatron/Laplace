@@ -7,6 +7,7 @@ import { Button, ErrorText, Input, LoadingText, Muted, Panel, useReadResource } 
 import { exploreMatchup, exploreResponseField, exploreLexicon } from '../../query/api';
 import type { Matchup, MatchupSide, ResponseField, ResponseFieldEntry, LexiconReading, TapeRow } from '../../query/types';
 import { useAppStore } from '../../store';
+import { useEntityLabels } from '../../shell/inspector';
 import { PaymentRequiredError } from '../../api/client';
 import { GatePrompt } from '../components/GatePrompt';
 import styles from './MatchupView.module.css';
@@ -24,6 +25,7 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
   const y = embedded ? params.get('other') ?? '' : (routeY || queryY);
   const nav = useNavigate();
   const { tenant, quoteId } = useAppStore();
+  const knownSelectedLabel = useEntityLabels((s) => (selectedId ? s.labels[selectedId.toLowerCase()] : undefined));
 
   const [xInput, setXInput] = useState(x);
   const [yInput, setYInput] = useState(y);
@@ -79,6 +81,10 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
 
   return (
     <div className={styles.page}>
+      {!embedded && <h2>Head-to-head comparison</h2>}
+      {embedded && knownSelectedLabel && knownSelectedLabel !== x && (
+        <Muted>Comparing <strong>{knownSelectedLabel}</strong></Muted>
+      )}
       <form
         className={styles.picker}
         onSubmit={(e) => { e.preventDefault(); submit(); }}

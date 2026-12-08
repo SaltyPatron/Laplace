@@ -563,5 +563,63 @@ internal static partial class ExploreEndpoints
         .Produces<ExploreGraphDetailResponse>()
         .Produces<PaymentRequiredResponse>(StatusCodes.Status402PaymentRequired)
         .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapGet("/v1/explore/entities/{idHex}/next-to", async (
+            string idHex,
+            int? limit,
+            ISubstrateClient substrate,
+            CancellationToken ct) =>
+        {
+            var result = await substrate.ExploreAdjacencyAsync(idHex, Math.Clamp(limit ?? 24, 1, 200), ct);
+            if (result is null)
+                return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");
+            return Results.Json(result);
+        })
+        .RequireRateLimiting("public-query")
+        .WithTags("explore")
+        .Produces<ExploreAdjacencyResponse>()
+        .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapGet("/v1/explore/entities/{idHex}/occurs-with", async (
+            string idHex,
+            int? limit,
+            ISubstrateClient substrate,
+            CancellationToken ct) =>
+        {
+            var result = await substrate.ExploreCooccurrenceAsync(idHex, Math.Clamp(limit ?? 24, 1, 200), ct);
+            if (result is null)
+                return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");
+            return Results.Json(result);
+        })
+        .RequireRateLimiting("public-query")
+        .WithTags("explore")
+        .Produces<ExploreCooccurrenceResponse>()
+        .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapGet("/v1/explore/highway", async (
+            string? division,
+            int? limit,
+            int? offset,
+            ISubstrateClient substrate,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var result = await substrate.ExploreHighwayAsync(
+                    division, Math.Clamp(limit ?? 50, 1, 200), Math.Max(0, offset ?? 0), ct);
+                return Results.Json(result);
+            }
+            catch (ArgumentException ex)
+            {
+                return EndpointJson.BadRequest("invalid_request_error", ex.Message);
+            }
+        })
+        .RequireRateLimiting("public-query")
+        .WithTags("explore")
+        .Produces<ExploreHighwayResponse>()
+        .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
     }
 }

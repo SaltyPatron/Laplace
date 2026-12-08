@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Npgsql;
 using Laplace.Api.Contracts;
 using Laplace.Chess.Service;
@@ -164,6 +165,69 @@ internal sealed partial class SubstrateClient
         value.Length == 32 && value.All(static ch =>
             ch is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F');
 
+    private static IReadOnlyDictionary<string, string>? ParseFacetBanks(string? banksJson)
+    {
+        if (string.IsNullOrWhiteSpace(banksJson))
+            return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(banksJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return null;
+            var map = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (prop.Value.ValueKind == JsonValueKind.String && prop.Value.GetString() is { Length: > 0 } str)
+                {
+                    map[prop.Name] = str;
+                }
+                else if (prop.Value.ValueKind == JsonValueKind.Array)
+                {
+                    var items = prop.Value.EnumerateArray()
+                        .Where(static x => x.ValueKind == JsonValueKind.String)
+                        .Select(static x => x.GetString()!)
+                        .Where(static s => !string.IsNullOrWhiteSpace(s))
+                        .ToArray();
+                    if (items.Length > 0)
+                        map[prop.Name] = string.Join(", ", items);
+                }
+            }
+            return map.Count > 0 ? map : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static string? FormatHilbertHex(long? hilbert) =>
+        hilbert is { } h
+            ? $"0x{((ulong)h ^ 0x8000000000000000UL):x16}"
+            : null;
+
+    private static ExploreStatementView? ParseFacetStatement(NpgsqlSubstrateReads.EntityFacetDetailRow detail)
+    {
+        if (string.IsNullOrWhiteSpace(detail.PartsJson))
+            return null;
+        try
+        {
+            var parts = JsonSerializer.Deserialize<ExploreStatementPart[]>(detail.PartsJson);
+            if (parts is null || parts.Length == 0)
+                return null;
+            return new ExploreStatementView(
+                Parts: parts,
+                Rating: detail.Rating,
+                Deviation: detail.Deviation,
+                Confidence: detail.Confidence,
+                Matches: detail.Matches ?? 0,
+                Witnesses: detail.Witnesses ?? 0);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     public async Task<ExploreEntityPreviewResponse?> ExploreEntityPreviewAsync(string idHex, CancellationToken ct)
     {
         var id = TryParseIdHex(idHex);
@@ -172,21 +236,34 @@ internal sealed partial class SubstrateClient
         try
         {
             await using var conn = await _dataSource.OpenConnectionAsync(ct);
-            var (label, tier, type, exists) = await ReadEntityFacetsAsync(conn, id, ct);
-            if (label is null) return null;
+            var detail = await NpgsqlSubstrateReads.EntityFacetsDetailAsync(conn, id, ct);
+            var normHex = idHex.ToLowerInvariant();
+            string label = detail is { } d
+                ? PreferredDisplayLabel(d.Label, normHex, d.Category)
+                : IdentityDisplayLabel(normHex);
+            bool exists = detail?.Present ?? false;
+            short? tier = detail?.Tier;
+            string? category = detail?.Category;
+            long? entityMask = detail is { } dm ? (dm.EntityMask | dm.PathMask) : null;
 
             var evidenceCount = await ReadEvidenceCountAsync(conn, id, ct);
-            // An id that resolves but was never witnessed has no facts to read.
-            var facts = exists ? await ReadPreviewFactsAsync(conn,id,ct) : [];
+            var facts = exists ? await ReadPreviewFactsAsync(conn, id, ct) : [];
 
             return new ExploreEntityPreviewResponse(
-                IdHex: idHex.ToLowerInvariant(),
+                IdHex: normHex,
                 Label: label,
                 Tier: tier,
-                Type: type,
+                Type: category,
                 Exists: exists,
                 EvidenceCount: evidenceCount,
-                PreviewFacts: facts);
+                PreviewFacts: facts,
+                Category: category,
+                HighwayList: detail?.HighwayList,
+                HighwaySay: detail?.HighwaySay,
+                Banks: detail is { } db ? ParseFacetBanks(db.BanksJson) : null,
+                Hilbert: FormatHilbertHex(detail?.Hilbert),
+                EntityMask: entityMask,
+                Statement: detail is { } ds ? ParseFacetStatement(ds) : null);
         }
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
         {
@@ -269,12 +346,23 @@ internal sealed partial class SubstrateClient
             await using var conn = await _dataSourceReadOnly.OpenConnectionAsync(ct);
             await using var transaction = await conn.BeginTransactionAsync(
                 System.Data.IsolationLevel.RepeatableRead, ct);
-            var (label, tier, type, exists) = await ReadEntityFacetsAsync(conn, id, ct);
-            if (label is null) return null;
+            var detail = await NpgsqlSubstrateReads.EntityFacetsDetailAsync(conn, id, ct);
+            var normHex = idHex.ToLowerInvariant();
+            string label = detail is { } d
+                ? PreferredDisplayLabel(d.Label, normHex, d.Category)
+                : IdentityDisplayLabel(normHex);
+            bool exists = detail?.Present ?? false;
+            short? tier = detail?.Tier;
+            string? category = detail?.Category;
+            long? entityMask = detail is { } dm ? (dm.EntityMask | dm.PathMask) : null;
 
             var evidenceCount = await ReadEvidenceCountAsync(conn, id, ct);
 
-            var physicalities = await ReadPhysicalitiesAsync(conn, id, ct);
+            IReadOnlyList<ExplorePhysicalityRow> physicalities =
+                detail is { Present: true, X: { } fx, Y: { } fy, Z: { } fz, M: { } fm } df
+                    ? [new ExplorePhysicalityRow(0, fx, fy, fz, fm, df.Radius ?? 0.0, Math.Max(1, df.PathLen ?? 1))]
+                    : await ReadPhysicalitiesAsync(conn, id, ct);
+
             var consensusOut = await ReadConsensusAsync(conn, id, "out", consensusLimit, ct);
             var consensusIn = await ReadConsensusAsync(conn, id, "in", consensusLimit, ct);
             var senses = await ReadSensesAsync(conn, id, ct);
@@ -283,6 +371,69 @@ internal sealed partial class SubstrateClient
             var packed = await ReadPackedVerticesAsync(conn, id, ct);
             var realized = await ReadRealizedVerticesAsync(conn, id, ct);
             var evidence = await ReadEvidenceItemsAsync(conn, id, evidenceLimit, ct);
+
+            var claimHexSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var c in consensusOut)
+                if (!string.IsNullOrWhiteSpace(c.ClaimIdHex) && LooksLikeEntityHex(c.ClaimIdHex))
+                    claimHexSet.Add(c.ClaimIdHex);
+            foreach (var c in consensusIn)
+                if (!string.IsNullOrWhiteSpace(c.ClaimIdHex) && LooksLikeEntityHex(c.ClaimIdHex))
+                    claimHexSet.Add(c.ClaimIdHex);
+            if (lexicon?.Readings is { Count: > 0 } lexReadings)
+            {
+                foreach (var r in lexReadings)
+                    foreach (var cid in r.ClaimIds)
+                        if (LooksLikeEntityHex(cid))
+                            claimHexSet.Add(cid);
+            }
+
+            if (claimHexSet.Count > 0)
+            {
+                var claimBytes = claimHexSet.Take(256).Select(Convert.FromHexString).ToArray();
+                var spiderRows = await NpgsqlSubstrateReads.ClaimSpidersByClaimsAsync(conn, claimBytes, 8, ct);
+                var spidersByClaim = spiderRows
+                    .GroupBy(static s => s.ClaimIdHex.ToLowerInvariant(), StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(
+                        static g => g.Key,
+                        static g => (IReadOnlyList<ExploreSpiderRow>)g
+                            .Select(static s => new ExploreSpiderRow(
+                                s.WitnessIdHex, s.WitnessLabel, s.Trust, s.Games, s.Score, s.LineageIdHex, s.Position))
+                            .ToArray(),
+                        StringComparer.OrdinalIgnoreCase);
+
+                consensusOut = consensusOut
+                    .Select(c => c.ClaimIdHex is not null && spidersByClaim.TryGetValue(c.ClaimIdHex, out var sp)
+                        ? c with { Spiders = sp }
+                        : c)
+                    .ToArray();
+                consensusIn = consensusIn
+                    .Select(c => c.ClaimIdHex is not null && spidersByClaim.TryGetValue(c.ClaimIdHex, out var sp)
+                        ? c with { Spiders = sp }
+                        : c)
+                    .ToArray();
+
+                if (lexicon?.Readings is { Count: > 0 } rdList)
+                {
+                    var enrichedReadings = rdList.Select(rd =>
+                    {
+                        var merged = new Dictionary<string, ExploreSpiderRow>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var cid in rd.ClaimIds)
+                        {
+                            if (!spidersByClaim.TryGetValue(cid, out var list)) continue;
+                            foreach (var sp in list)
+                            {
+                                if (merged.TryGetValue(sp.WitnessIdHex, out var prev))
+                                    merged[sp.WitnessIdHex] = prev with { Games = prev.Games + sp.Games };
+                                else
+                                    merged[sp.WitnessIdHex] = sp;
+                            }
+                        }
+                        return merged.Count > 0 ? rd with { Spiders = merged.Values.ToArray() } : rd;
+                    }).ToArray();
+                    lexicon = lexicon with { Readings = enrichedReadings };
+                }
+            }
+
             await transaction.CommitAsync(ct);
             IReadOnlyList<SalientFactRow> exactFacts =
             [
@@ -290,10 +441,10 @@ internal sealed partial class SubstrateClient
             ];
 
             return new ExploreEntityResponse(
-                IdHex: idHex.ToLowerInvariant(),
+                IdHex: normHex,
                 Label: label,
                 Tier: tier,
-                Type: type,
+                Type: category,
                 Exists: exists,
                 EvidenceCount: evidenceCount,
                 Physicalities: physicalities,
@@ -305,7 +456,14 @@ internal sealed partial class SubstrateClient
                 PackedVertices: packed,
                 RealizedVertices: realized,
                 Evidence: evidence,
-                Lexicon: lexicon);
+                Lexicon: lexicon,
+                Category: category,
+                HighwayList: detail?.HighwayList,
+                HighwaySay: detail?.HighwaySay,
+                Banks: detail is { } db ? ParseFacetBanks(db.BanksJson) : null,
+                Hilbert: FormatHilbertHex(detail?.Hilbert),
+                EntityMask: entityMask,
+                Statement: detail is { } ds ? ParseFacetStatement(ds) : null);
         }
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
         {
@@ -527,6 +685,108 @@ internal sealed partial class SubstrateClient
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
         {
             throw new SubstrateUnavailableException("Explore shape comparison query failed.", ex);
+        }
+    }
+
+    public async Task<ExploreAdjacencyResponse?> ExploreAdjacencyAsync(
+        string idHex, int limit, CancellationToken ct)
+    {
+        var id = TryParseIdHex(idHex);
+        if (id is null) return null;
+
+        try
+        {
+            await using var conn = await _dataSourceReadOnly.OpenConnectionAsync(ct);
+            var rows = await NpgsqlSubstrateReads.EntityAdjacencyAsync(conn, id, Math.Clamp(limit, 1, 200), ct);
+            var items = rows
+                .Select(static r => new ExploreAdjacencyRow(
+                    r.Direction, r.PeerIdHex, r.PeerLabel, r.Occurrences, r.Paths))
+                .ToArray();
+            return new ExploreAdjacencyResponse(idHex.ToLowerInvariant(), items);
+        }
+        catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
+        {
+            throw new SubstrateUnavailableException("Explore adjacency query failed.", ex);
+        }
+    }
+
+    public async Task<ExploreCooccurrenceResponse?> ExploreCooccurrenceAsync(
+        string idHex, int limit, CancellationToken ct)
+    {
+        var id = TryParseIdHex(idHex);
+        if (id is null) return null;
+
+        try
+        {
+            await using var conn = await _dataSourceReadOnly.OpenConnectionAsync(ct);
+            var rows = await NpgsqlSubstrateReads.EntityCooccurrenceAsync(conn, id, Math.Clamp(limit, 1, 200), ct);
+            var items = rows
+                .Select(static r => new ExploreCooccurrenceRow(
+                    r.PeerIdHex, r.PeerLabel, r.CoPaths, r.Salience))
+                .ToArray();
+            return new ExploreCooccurrenceResponse(idHex.ToLowerInvariant(), items);
+        }
+        catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
+        {
+            throw new SubstrateUnavailableException("Explore co-occurrence query failed.", ex);
+        }
+    }
+
+    public async Task<ExploreHighwayResponse> ExploreHighwayAsync(
+        string? division, int limit, int offset, CancellationToken ct)
+    {
+        int safeLimit = Math.Clamp(limit, 1, 200);
+        int safeOffset = Math.Max(0, offset);
+        string? trimmedDiv = string.IsNullOrWhiteSpace(division) ? null : division.Trim();
+
+        try
+        {
+            var rows = await NpgsqlBrowseReads.HighwayDivisionsAsync(
+                _dataSourceReadOnly, trimmedDiv, safeLimit, safeOffset, ct, TranslateSubstrateError);
+
+            if (trimmedDiv is null)
+            {
+                var divisions = rows
+                    .Select(static r => new ExploreHighwayDivisionSummary(
+                        r.Division, r.Description, r.BankName, r.SlotCount))
+                    .ToArray();
+                long totalSlots = divisions.Sum(static d => d.SlotCount);
+                return new ExploreHighwayResponse(
+                    Object: "laplace.explore.highway",
+                    Division: null,
+                    Description: null,
+                    SlotCount: totalSlots,
+                    Offset: safeOffset,
+                    Limit: safeLimit,
+                    Divisions: divisions,
+                    Members: Array.Empty<ExploreHighwayMemberRow>());
+            }
+
+            string? desc = rows.Count > 0 ? rows[0].Description : null;
+            long slotCount = rows.Count > 0 ? rows[0].SlotCount : 0;
+            var members = rows
+                .Where(static r => r.EntityIdHex is not null)
+                .Select(static r => new ExploreHighwayMemberRow(
+                    r.EntityIdHex!, r.EntityLabel ?? r.EntityIdHex!, r.Present, r.ClaimCount))
+                .ToArray();
+
+            return new ExploreHighwayResponse(
+                Object: "laplace.explore.highway",
+                Division: trimmedDiv,
+                Description: desc,
+                SlotCount: slotCount,
+                Offset: safeOffset,
+                Limit: safeLimit,
+                Divisions: Array.Empty<ExploreHighwayDivisionSummary>(),
+                Members: members);
+        }
+        catch (PostgresException pg) when (pg.SqlState == PostgresErrorCodes.InvalidParameterValue)
+        {
+            throw new ArgumentException(pg.MessageText, nameof(division));
+        }
+        catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
+        {
+            throw new SubstrateUnavailableException("Explore highway divisions query failed.", ex);
         }
     }
 }

@@ -41,7 +41,7 @@ export const JOB_FIELDS: Record<string, FieldDef[]> = {
     { key: 'depth', label: 'Analysis depth', type: 'number', min: 1, max: 12 },
     { key: 'maxGames', label: 'Max games', type: 'number', min: 1, max: 100 },
   ],
-  'lichess-fetch': [
+  'player-games-fetch': [
     { key: 'user', label: 'Username', type: 'text', placeholder: 'DrNykterstein' },
     { key: 'site', label: 'Source', type: 'select', options: ['chesscom', 'lichess'], optionLabels: { chesscom: 'Chess.com', lichess: 'Lichess' } },
     { key: 'fideId', label: 'FIDE ID (optional)', type: 'text', help: 'Admin curated corpus operation: optional official FIDE ID to link to this account (attested at AcademicCurated by Laplace Curated Chess).', placeholder: '1503014' },

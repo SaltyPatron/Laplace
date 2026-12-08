@@ -39,6 +39,7 @@ public sealed class SubstrateRootBias : IRootBias
     private readonly int _capCp;
     private readonly double? _shrinkK0;
     private readonly Func<IReadOnlyCollection<Hash128>, IReadOnlyDictionary<Hash128, NpgsqlChessTransitionStandings.Row>> _read;
+    private readonly Func<Board, Hash128, IReadOnlyList<ChessMove>, IReadOnlyList<Hash128>, IReadOnlyDictionary<Hash128, NpgsqlChessTransitionStandings.Row>>? _readBoard;
     private readonly ConcurrentDictionary<FrontierKey, CacheEntry> _cache = new();
     private readonly ConcurrentQueue<FrontierKey> _cacheOrder = new();
     private const int CacheCapacity = 16_384;
@@ -76,6 +77,17 @@ public sealed class SubstrateRootBias : IRootBias
             cpPerPoint, capCp, shrinkK0)
     {
         ArgumentNullException.ThrowIfNull(ds);
+        _readBoard = (root, rootId, moves, claims) =>
+        {
+            var children = new Hash128[moves.Count];
+            for (int i = 0; i < moves.Count; i++)
+            {
+                var next = root.Clone();
+                MoveApply.Make(next, moves[i]);
+                children[i] = ChessEngineIdentity.PositionId(next);
+            }
+            return NpgsqlChessTransitionStandings.Read(ds, rootId, children, claims, root.WhiteToMove);
+        };
     }
 
     internal SubstrateRootBias(
@@ -113,7 +125,12 @@ public sealed class SubstrateRootBias : IRootBias
                 {
                     Interlocked.Increment(ref _backendReads);
                     long started = Stopwatch.GetTimestamp();
-                    try { return _read(claims); }
+                    try
+                    {
+                        return _readBoard is not null
+                            ? _readBoard(root, rootId, key.Moves, claims)
+                            : _read(claims);
+                    }
                     finally { Interlocked.Add(ref _evidenceReadTicks, Stopwatch.GetTimestamp() - started); }
                 }, LazyThreadSafetyMode.ExecutionAndPublication));
             bool installed = current is null

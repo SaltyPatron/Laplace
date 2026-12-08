@@ -97,6 +97,15 @@ public sealed record ResponseFieldResponse(
     [property: JsonPropertyName("readings")] IReadOnlyList<LexiconReading>? Readings = null,
     [property: JsonPropertyName("connections")] IReadOnlyList<LexiconConnection>? Connections = null);
 
+public sealed record ExploreSpiderRow(
+    [property: JsonPropertyName("witness_id_hex")] string WitnessIdHex,
+    [property: JsonPropertyName("witness_label")] string WitnessLabel,
+    [property: JsonPropertyName("trust")] double Trust,
+    [property: JsonPropertyName("games")] double Games,
+    [property: JsonPropertyName("score")] double Score,
+    [property: JsonPropertyName("lineage_id_hex"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LineageIdHex = null,
+    [property: JsonPropertyName("position"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Position = null);
+
 public sealed record LexiconReading(
     [property: JsonPropertyName("side")] int Side,
     [property: JsonPropertyName("text")] string Text,
@@ -105,7 +114,8 @@ public sealed record LexiconReading(
     [property: JsonPropertyName("claim_ids")] IReadOnlyList<string> ClaimIds,
     [property: JsonPropertyName("witnesses")] long? Witnesses,
     [property: JsonPropertyName("standing")] double Standing,
-    [property: JsonPropertyName("anchor_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AnchorId = null);
+    [property: JsonPropertyName("anchor_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AnchorId = null,
+    [property: JsonPropertyName("spiders"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ExploreSpiderRow>? Spiders = null);
 
 public sealed record LexiconConnection(
     [property: JsonPropertyName("relation")] string Relation,

@@ -18,8 +18,10 @@ export interface OpeningLine {
 export interface PositionOpeningsResponse {
   position: string;
   openings: OpeningLine[];
-  /** Recorded game lines containing this position. */
+  /** Played game lines containing this position. */
   games: number;
+  /** Opening-book lines containing this position. */
+  book_lines?: number;
 }
 
 export interface GameOpeningsPly {

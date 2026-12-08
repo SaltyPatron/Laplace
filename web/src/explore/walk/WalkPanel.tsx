@@ -14,6 +14,7 @@ interface ForwardTraceStep {
   step: number;
   entity_id_hex: string;
   entity: string;
+  entity_label?: string;
   stride_used: number;
   root_id_hex: string;
   candidate_count: number;
@@ -95,7 +96,7 @@ export function WalkPanel() {
       const emitted = receipts.filter((s) => s.event === 'emit');
       setWalkPath(emitted.map((s, i) => ({
         idHex: s.entity_id_hex || `forward-${i}`,
-        label: s.entity || `Unrealized selection ${i + 1}`,
+        label: s.entity || s.entity_label || `Unrealized selection ${i + 1}`,
       })));
     } catch (e) {
       if (e instanceof PaymentRequiredError) setNeedsQuote(true);
@@ -124,7 +125,7 @@ export function WalkPanel() {
             <details className={styles.limits}>
               <summary>Limits</summary>
               <div className={styles.controls}>
-                <Field label="Most words to choose" layout="row" htmlFor="walk-steps">
+                <Field label="Max emitted entities" layout="row" htmlFor="walk-steps">
                   <Input id="walk-steps" type="number" min={1} max={256} value={steps} onChange={(e) => setSteps(Number(e.target.value))} />
                 </Field>
                 <Field label="Hops per choice" layout="row" htmlFor="walk-depth">
@@ -141,23 +142,23 @@ export function WalkPanel() {
             <Button type="submit" disabled={busy || !prompt.trim()}>{busy ? 'Tracing…' : 'Trace'}</Button>
           </form>
           {ran && trace.length === 0 && !err ? (
-            <Muted role="status">The forward pass returned no steps for this prompt: nothing recorded connects to it strongly enough to choose a word.</Muted>
+            <Muted role="status">The forward pass returned no steps for this prompt: nothing recorded connects to it strongly enough to emit an entity.</Muted>
           ) : null}
           {trace.length > 0 ? (
             <>
               <Muted>
                 {emitted.length > 0
-                  ? `Emitted ${emitted.length} ${emitted.length === 1 ? 'entity' : 'entities'}: ${emitted.map((s) => s.entity || '(unrealised)').join(' ')}`
+                  ? `Emitted ${emitted.length} ${emitted.length === 1 ? 'entity' : 'entities'}: ${emitted.map((s) => s.entity || s.entity_label || '(unrealised)').join(' ')}`
                   : 'Routed through candidates without emitting an answer.'}
               </Muted>
               <ol className={styles.trace}>
                 {trace.map((s, i) => (
                   <li key={`${s.step}-${s.routing_round}-${s.event}-${i}`}>
                     <strong>
-                      {s.event === 'emit' ? 'Chose ' : 'Considered '}
+                      {s.event === 'emit' ? 'Emitted ' : 'Considered '}
                       {s.entity_id_hex && /^[0-9a-f]{32}$/i.test(s.entity_id_hex)
-                        ? <Link to={`/explore/entity/${s.entity_id_hex}`}>{s.entity || s.entity_id_hex}</Link>
-                        : (s.entity || 'an unrealised entity')}
+                        ? <Link to={`/explore/entity/${s.entity_id_hex}`}>{s.entity || s.entity_label || s.entity_id_hex}</Link>
+                        : (s.entity || s.entity_label || 'an unrealised entity')}
                     </strong>
                     <span className={styles.detail}>
                       {[

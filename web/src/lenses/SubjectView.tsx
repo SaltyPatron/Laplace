@@ -1,4 +1,5 @@
 import { lazy, Suspense, useId, useMemo, useState } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
 import { PaymentRequiredError, plainMessage, requestIdOf } from '../api/client';
 import { GatePrompt } from '../explore/components/GatePrompt';
 import { useExploreStore } from '../explore/store';
@@ -95,13 +96,48 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
   const current = lenses.find((l) => l.id === active) ?? lenses[0];
   const choose = (next: string) => { if (onLensChange) onLensChange(next); else setOwn(next); };
   const tabsId = useId();
+  const stmt = identity.data?.statement;
+  const bankEntries = Object.entries(identity.data?.banks ?? {});
+  const unwitnessedQuery = identity.data?.ref.label && !identity.data.ref.label.startsWith('Entity · ')
+    ? identity.data.ref.label
+    : id;
   return <div className={styles.subject}>
     {identity.data && <p className={styles.identity}>
       Tier {identity.data.ref.tier}{identity.data.ref.kind ? ` · ${identity.data.ref.kind}` : ''}{identity.data.size ? ` · ${identity.data.size} parts` : ''}
+      {identity.data.highwayList ? ` · highway:${identity.data.highwayList}` : ''}
+      {identity.data.hilbert ? ` · hilbert ${identity.data.hilbert}` : ''}
+      {bankEntries.length > 0 ? ` · ${bankEntries.map(([k, v]) => `${k}=${v}`).join(' · ')}` : ''}
     </p>}
-    {identity.data && !identity.data.exists && <p className={styles.note} role="status">
-      This address is not recorded in the substrate yet (computed composition only). Calculating an identity does not establish recorded knowledge.
-    </p>}
+    {stmt && stmt.parts.length > 0 && (
+      <section className={styles.panel} aria-label="Statement composition">
+        <p className={styles.summary}>
+          <strong>Statement</strong>
+          {stmt.confidence != null && stmt.matches > 0
+            ? ` · confidence ${(stmt.confidence * 100).toFixed(1)}% · rating ${(stmt.rating ?? 1500).toFixed(0)} ± ${((stmt.deviation ?? 350) * 2).toFixed(0)} · ${stmt.witnesses.toLocaleString()} ${stmt.witnesses === 1 ? 'witness' : 'witnesses'} (${stmt.matches.toLocaleString()} ${stmt.matches === 1 ? 'game' : 'games'})`
+            : ' · recorded composition'}
+        </p>
+        <p>
+          {stmt.parts.map((part, idx) => (
+            <span key={`${part.id}-${idx}`}>
+              {idx > 0 ? ' · ' : ''}
+              <small>{part.role}: </small>
+              <RouterLink to={`/explore/entity/${part.id}`}>{part.label}</RouterLink>
+              {part.gloss ? ` (${part.gloss})` : ''}
+            </span>
+          ))}
+        </p>
+      </section>
+    )}
+    {identity.data && !identity.data.exists && <div className={styles.note} role="status">
+      <p>
+        This address is not recorded in the substrate yet (computed composition only). Calculating an identity does not establish recorded knowledge.
+      </p>
+      <p>
+        <RouterLink to={`/explore/browse?q=${encodeURIComponent(unwitnessedQuery)}`}>Search near neighbors &amp; variants</RouterLink>
+        {' · '}
+        <RouterLink to={`/proof?q=${encodeURIComponent(unwitnessedQuery)}`}>Inspect deterministic storage proof</RouterLink>
+      </p>
+    </div>}
     {identity.error && !(identity.error instanceof PaymentRequiredError) && <ErrorText requestId={requestIdOf(identity.error)}>{plainMessage(identity.error)}</ErrorText>}
     {(!identity.data || identity.data.exists) && <>
       <TabList aria-label="Views of this subject" className={styles.tabs}>

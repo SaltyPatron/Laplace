@@ -20,6 +20,7 @@ internal static partial class InferenceEndpoints
             HttpRequest request,
             IBillingOrchestrator billing,
             IConversationTurns turns,
+            ISubstrateClient substrate,
             ITenantResolver tenantResolver,
             IIdentityStore identityStore,
             CancellationToken ct) =>
@@ -140,13 +141,14 @@ internal static partial class InferenceEndpoints
                     if (gate.Quote is not null && receipt.AbiResult?.Shares is { Count: > 0 } streamShares)
                         await billing.RecordRoyaltiesAsync(gate.Quote, BillingOrchestrator.FromWitnessShares(streamShares), ct);
 
+                    var streamProof = await BuildForwardProofAsync(receipt, scope.SessionKey, substrate, ct);
                     await ServerSentEvents.WriteJsonAsync(response, new ChatCompletionChunk(
                         completionId, "chat.completion.chunk", created, payload.Model,
                         [new ChatChunkChoice(0, new ChatDelta(), "stop")],
                         Laplace: new ChunkProvenance(
                             Witnesses: receipt.AbiResult?.Shares.Count,
                             Performance: BuildPerformance(receipt.Response, totalClock, firstResultMs, receipt.Steps.Count),
-                            ForwardProof: BuildForwardProof(receipt, scope.SessionKey))), ct);
+                            ForwardProof: streamProof)), ct);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -172,6 +174,7 @@ internal static partial class InferenceEndpoints
                 settledRoyalties = await billing.RecordRoyaltiesAsync(gate.Quote, BillingOrchestrator.FromWitnessShares(shares), ct);
 
             var firstMs = turn.Steps.Count > 0 ? totalClock.Elapsed.TotalMilliseconds : (double?)null;
+            var forwardProof = await BuildForwardProofAsync(turn, scope.SessionKey, substrate, ct);
             return Results.Json(new ChatCompletionResponse(
                 Id: $"chatcmpl-{Guid.NewGuid():N}",
                 Object: "chat.completion",
@@ -185,7 +188,7 @@ internal static partial class InferenceEndpoints
                     GeneratedTokens: turn.Steps.Count,
                     Session: scope.SessionKey,
                     Laplace: new LaplaceChatMetadata(
-                        Array.Empty<ProvenanceLine>(), BuildForwardProof(turn, scope.SessionKey)),
+                        Array.Empty<ProvenanceLine>(), forwardProof),
                     Performance: BuildPerformance(turn.Response, totalClock, firstMs, turn.Steps.Count))));
         })
         .WithTags("openai")
@@ -388,9 +391,14 @@ internal static partial class InferenceEndpoints
         {
             if (!FirmwareCatalog.TryResolve(requestedFirmware, out var selected))
             {
-                var valid = string.Join(", ", FirmwareCatalog.List().Select(static f => f.Id));
+                var valid = string.Join(", ", FirmwareCatalog.List().Where(static f => f.Modality != "chess").Select(static f => f.Id));
                 return (string.Empty, null, EndpointJson.BadRequest("unknown_firmware",
-                    $"Unknown firmware '{requestedFirmware}'. Valid firmware profiles: {valid}."));
+                    $"Unknown firmware '{requestedFirmware}'. Valid text/code firmware profiles: {valid}."));
+            }
+            if (string.Equals(selected.Modality, "chess", StringComparison.OrdinalIgnoreCase))
+            {
+                return (string.Empty, null, EndpointJson.BadRequest("invalid_request_error",
+                    $"Firmware '{selected.Id}' governs chess search and cannot run on text completions; use the /chess/* endpoints."));
             }
             return (selected.Id, selected.Path, null);
         }

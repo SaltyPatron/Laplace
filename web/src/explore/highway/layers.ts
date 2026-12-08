@@ -1,11 +1,6 @@
 /**
- * Highway layers: named groups of governed relation types over the one consensus web,
- * each presented as a division with a roster and standings.
- *
- * `band` is the salience band that carries the layer's consensus cells; standings read it
- * via `/v1/query/leaders?bands=…`. A layer whose relations span bands, or that is not
- * relation-shaped, has no band. `readGap` states that no API read serves a layer's roster,
- * so an empty table never stands in for absence of witnesses.
+ * Highway layers: named divisions over the shared consensus web and 64-bit `banks.tsv` / `highway.bin` ROM,
+ * each presented with live standings or ROM-anchored entity rosters.
  */
 export interface HighwayLayer {
   /** URL segment. */
@@ -18,14 +13,14 @@ export interface HighwayLayer {
   blurb: string;
   /** Relation types that constitute the layer. */
   relations: string[];
-  /** Salience band carrying these relations, when they sit in one. */
+  /** Salience band carrying these relations (1..5), when they sit in one. */
   band?: number;
+  /** Backing highway.bin / banks.tsv division read by /v1/explore/highway?division=… */
+  highwayDivision?: string;
   /** The standardized read: how you query this layer, exactly. */
   read: string;
   /** What this layer contributes to the web, as prose shown on the layer page. */
   contributes: string;
-  /** Why no API read serves this layer's roster; shown in place of standings. */
-  readGap?: string;
 }
 
 export const HIGHWAY_LAYERS: HighwayLayer[] = [
@@ -35,14 +30,12 @@ export const HIGHWAY_LAYERS: HighwayLayer[] = [
     tag: 'language',
     blurb:
       'The language axis. Every 639-1/-2/-3 code for one language converges to a single language entity; a macrolanguage holds its members.',
-    relations: [
-      'HAS_LANGUAGE', 'IS_LANGUAGE_CODE', 'HAS_LANGUAGE_TYPE', 'HAS_LANGUAGE_SCOPE',
-      'HAS_EXTERNAL_ID', 'HAS_PART',
-    ],
-    band: 1,
-    read: '/v1/query { topic, shape: "languages" } — which languages witness a concept',
+    relations: ['Part1', 'Part2b', 'Part2t', 'variety of language'],
+    band: 5,
+    highwayDivision: 'language',
+    read: '/v1/explore/highway?division=language · /v1/query/leaders?bands=5',
     contributes:
-      'Fixes the language of every surface, so the same concept witnessed in two languages folds to one entity instead of two.',
+      'Fixes the language of every surface, so the same concept witnessed in two languages folds through one shared interlingual hub.',
   },
   {
     slug: 'ili',
@@ -50,11 +43,12 @@ export const HIGHWAY_LAYERS: HighwayLayer[] = [
     tag: 'synset',
     blurb:
       'The Collaborative Interlingual Index. The master hub a synset is addressed by, and where every language and source converge.',
-    relations: ['HAS_SYNSET_KEY'],
+    relations: ['reference', 'lexical sense', 'synset containing lemma'],
     band: 3,
-    read: '/v1/query { topic, shape: "translate", lang } — cross-lingual surfaces through the ILI hub',
+    highwayDivision: 'ili',
+    read: '/v1/explore/highway?division=ili · /v1/query { topic, shape: "define", lang }',
     contributes:
-      'The dedup floor above the codepoint floor: without it every source carries its own copy of a concept and nothing agrees with anything.',
+      'The cross-lingual semantic hub above Tier-0 Unicode: lexical senses in every language converge on shared CILI handles (i46360, …).',
   },
   {
     slug: 'sense',
@@ -62,38 +56,36 @@ export const HIGHWAY_LAYERS: HighwayLayer[] = [
     tag: 'sense',
     blurb:
       'A single reading of a word, binding one surface to one concept. The layer that decides which meaning a token is carrying.',
-    relations: ['HAS_SENSE', 'HAS_SENSE_OF', 'IS_SENSE_OF', 'IS_LEMMA_OF', 'IS_SYNONYM_OF'],
+    relations: ['lexical sense', 'reference', 'synonym', 'similar', 'antonym'],
     band: 3,
-    read: '/v1/query { topic, shape: "synonyms" } — equivalence-band surfaces',
+    highwayDivision: 'Synset',
+    read: '/v1/explore/highway?division=Synset · /v1/query/leaders?bands=3',
     contributes:
-      'Disambiguation happens here or not at all. This is the layer that currently picks "hulk" for "whale".',
+      'Binds surface forms to distinct sense trajectories so polysemous words partition cleanly under Fiedler spectral orientation.',
   },
   {
     slug: 'pos',
     name: 'Part of speech',
     tag: 'pos',
     blurb:
-      'Universal and treebank-specific parts of speech, from WordNet and from Universal Dependencies.',
-    relations: ['HAS_POS', 'HAS_UPOS', 'HAS_XPOS', 'UD_UPOS', 'UD_XPOS'],
-    band: 9,
-    read: '/v1/query { topic, shape: "related", relation_type: "HAS_POS" }',
+      'Universal 17-bit OR-able parts of speech (`upos` in `entity.mask`) and lexical POS inventories.',
+    relations: ['NOUN', 'VERB', 'ADJ', 'ADV', 'PROPN'],
+    highwayDivision: 'upos',
+    read: '/v1/explore/highway?division=upos — 17-bit GIN-indexed `entity.mask` UPOS bank',
     contributes:
-      'Constrains what a surface can do syntactically — the cheapest filter on which senses are even reachable.',
+      'Intrinsic grammatical property bits on `entity.mask` (`upos` 17@8), enabling microsecond GIN filtering and multi-POS disambiguation.',
   },
   {
     slug: 'frames',
     name: 'Frames, classes and roles',
     tag: 'frame',
     blurb:
-      'The verb side of meaning: a scene a concept evokes, the roles it opens, and the VerbNet class and PropBank roleset behind it.',
-    relations: [
-      'EVOKES_FRAME', 'HAS_FRAME', 'HAS_FRAME_ELEMENT', 'IS_FRAME_OF', 'HAS_VERB_FRAME',
-      'HAS_SEMANTIC_ROLE', 'HAS_THEMATIC_ROLE', 'IS_FILLED_BY', 'ROLE_CORRESPONDS_TO',
-      'HAS_PART', 'HAS_VALENCE_PATTERN',
-    ],
-    read: '/v1/query { topic, shape: "related", relation_type: "EVOKES_FRAME" }',
+      'Predicate-argument structure: FrameNet scenes, VerbNet classes/thematic roles, PropBank rolesets, and WordNet verb frames.',
+    relations: ['vnrole', 'wnframe', 'fnframe', 'pbroleset', 'vnclass'],
+    highwayDivision: 'vnrole',
+    read: '/v1/explore/highway?division=vnrole · /v1/explore/highway?division=fnframe',
     contributes:
-      'Turns a bag of concepts into a proposition with argument slots — the structure a prediction has to fill.',
+      'Turns concepts into predicate frames with typed semantic role slots (`vnrole` 6@37, `wnframe` 6@43 on `entity.mask`).',
   },
   {
     slug: 'taxonomy',
@@ -101,51 +93,47 @@ export const HIGHWAY_LAYERS: HighwayLayer[] = [
     tag: 'is-a',
     blurb:
       'The is-a ladder and its hypernym/hyponym inverses. How a concept generalises upward and specialises downward.',
-    relations: [
-      'IS_A', 'HAS_HYPERNYM', 'HAS_HYPONYM', 'IS_HYPERNYM_OF', 'IS_HYPONYM_OF',
-      'IS_INSTANCE_OF', 'HAS_INSTANCE',
-    ],
+    relations: ['hypernym', 'instance_hypernym', 'hyponym', 'instance_hyponym', 'subclass of', 'instance of', 'IS_A'],
     band: 2,
-    read: '/v1/query { topic, topic2, shape: "is_a" } — the witnessed IS_A chain between two topics',
+    highwayDivision: 'lexfile',
+    read: '/v1/query { topic, topic2, shape: "is_a" } · /v1/query/leaders?bands=2',
     contributes:
-      'Lets an answer generalise past what was literally witnessed, which is the whole of inference that is not lookup.',
+      'Lets deductive and inductive inference generalise along witnessed taxonomic chains with Glicko-2 conductance.',
   },
   {
     slug: 'definition',
     name: 'Definitional',
     tag: 'gloss',
-    blurb: 'Witnessed glosses, disambiguated by context id. The highest-rated band in the substrate.',
-    relations: ['HAS_DEFINITION', 'HAS_EXAMPLE'],
+    blurb: 'Witnessed glosses and examples, disambiguated by sense and concept anchor.',
+    relations: ['definition', 'definition of the synset', 'standard definition of the synset in the ILI', 'English definition', 'example'],
     band: 1,
-    read: '/v1/query { topic, shape: "define" }',
+    read: '/v1/query { topic, shape: "define" } · /v1/query/leaders?bands=1',
     contributes:
-      'The layer every other read falls back to, and the only one currently answering well end to end.',
+      'Carries highest-standing definitional statements and examples directly attested by dictionaries and lexicons.',
   },
   {
     slug: 'highway-mask',
-    name: 'Highway mask',
+    name: '64-bit entity mask banks',
     tag: 'mask',
     blurb:
-      'The per-entity highway bits — which lanes of the highway an entity participates in, stored as an entity attribute rather than as edges.',
-    relations: [],
-    read: 'entities.has_highway / entities.highway_bits (GIN)',
+      'The 64-bit intrinsic grammatical and structural bitmask (`kind`, `upos`, `lexfile`, `deprel`, `vnrole`, `wnframe`) indexed via GIN `laplace_mask_ops`.',
+    relations: ['kind', 'upos', 'lexfile', 'deprel', 'vnrole', 'wnframe'],
+    highwayDivision: 'kind',
+    read: '/v1/explore/highway · `entity.mask` GIN `laplace_mask_ops`',
     contributes:
-      'The routing mask a read consults before it walks anything; see docs/decisions/0001-highway-bit-order.md.',
-    readGap:
-      'Not exposed over the API. The bits live on laplace.entities (has_highway, highway_bits_gin, ~2.24M rows) with no endpoint that reads or filters them, so this division has no roster to show yet.',
+      'Accelerates structural routing in shared buffers without side lookup tables or witness-origin mask pollution.',
   },
   {
     slug: 'deprel',
     name: 'Dependency relations',
     tag: 'deprel',
     blurb:
-      'Universal Dependencies syntactic relations — the head/dependent structure of a sentence.',
-    relations: [],
-    read: '—',
+      'Universal Dependencies syntactic head/dependent relation slots (`deprel` 6@31 in `manifest/banks.tsv`).',
+    relations: ['nsubj', 'obj', 'iobj', 'obl', 'advmod', 'amod', 'compound', 'conj'],
+    highwayDivision: 'deprel',
+    read: '/v1/explore/highway?division=deprel',
     contributes:
-      'Would carry sentence-internal structure, which is what turns a sentence from a bag of words into a parse.',
-    readGap:
-      'Not present in the substrate. The UD decomposer contributes UD_UPOS and UD_XPOS, but no dependency-relation type exists in laplace.canonical_names — there is no DEPREL, and nothing records head/dependent arcs.',
+      'Encodes Universal Dependencies syntactic relation anchors in the highway ROM and 6-bit `deprel` mask bank.',
   },
 ];
 

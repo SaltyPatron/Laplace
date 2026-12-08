@@ -17,6 +17,7 @@ import {
   experimentsInCategory,
   LAB_CATEGORIES,
   LAB_EXPERIMENTS,
+  normalizeKind,
   type LabCategory,
 } from './experiments';
 import { streamLabEvents, type LabEvent, type LabJob, type LabCatalog } from './sse';
@@ -72,7 +73,7 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
   useEffect(() => {
     if (seededRef.current === kind) return;
     const next = paramsFor(kind, activeSpec);
-    if (kind === 'player-profile' || kind === 'lichess-fetch') next.site = preferredProvider;
+    if (kind === 'player-profile' || kind === 'player-games-fetch') next.site = preferredProvider;
     setParams(next);
     if (catalog) seededRef.current = kind;
   }, [kind, catalog, activeSpec, preferredProvider]);
@@ -85,7 +86,7 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
     }
     const provider = source === 'lichess' ? 'lichess' : 'chesscom';
     setPreferredProvider(provider);
-    const nextKind = kind === 'lichess-fetch' || kind === 'player-profile' ? kind : 'player-profile';
+    const nextKind = kind === 'player-games-fetch' || kind === 'player-profile' ? kind : 'player-profile';
     setKind(nextKind);
     setParams((current) => ({
       ...(nextKind === kind ? current : paramsFor(nextKind, jobSpecs.find((job) => job.kind === nextKind))),
@@ -350,7 +351,7 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
               <a href={`/chess/lab/jobs/${active.id}/artifact/games.pgn`} download>Download games.pgn</a>
               {experimentFor(active.kind)?.recordsLive ? (
                 <Muted>Games were recorded to substrate during the run. PGN is for archival.</Muted>
-              ) : active.kind.toLowerCase().replaceAll('-', '') === 'lichessfetch' && active.summary.message?.includes('new games') ? (
+              ) : normalizeKind(active.kind) === 'player-games-fetch' && active.summary.message?.includes('new games') ? (
                 <Muted>Games were ingested during this run. PGN is retained as the source artifact.</Muted>
               ) : (
                 <Button onClick={() => apiPost(`/chess/lab/jobs/${active.id}/ingest`, {})}>Ingest PGN to substrate</Button>

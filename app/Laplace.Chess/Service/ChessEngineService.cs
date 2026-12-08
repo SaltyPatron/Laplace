@@ -206,11 +206,17 @@ public sealed partial class ChessEngineService : IChessEngineService
         await EngineAsync(ct);
         var state = ParseValidatedState(fen, ChessVariants.Resolve(variant), nameof(fen));
         var legal = _modality!.LegalActions(state);
+        var parentId = ChessEngineIdentity.TryPositionId(state.Board, out var pid) ? pid : Hash128.Zero;
+        var childPositions = new Hash128[legal.Count];
         var claims = new Hash128[legal.Count];
         for (int i = 0; i < legal.Count; i++)
-            claims[i] = ChessNativeRatings.Claim(state, legal[i], _modality.Apply(state, legal[i]));
+        {
+            var next = _modality.Apply(state, legal[i]);
+            childPositions[i] = ChessEngineIdentity.TryPositionId(next.Board, out var cid) ? cid : Hash128.Zero;
+            claims[i] = ChessNativeRatings.Claim(state, legal[i], next);
+        }
         var standings = await NpgsqlChessTransitionStandings.ReadAsync(
-            _ds!, claims.Where(static id => id != Hash128.Zero).Distinct().ToArray(), ct);
+            _ds!, parentId, childPositions, claims, state.Board.WhiteToMove, ct);
 
         var rows = new List<ChessExploreMove>(legal.Count);
         for (int i = 0; i < legal.Count; i++)

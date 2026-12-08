@@ -12,7 +12,8 @@ public sealed record FirmwareDescriptor(
     [property: JsonPropertyName("id_hex")] string IdHex,
     [property: JsonPropertyName("directives")] IReadOnlyDictionary<string, string> Directives,
     [property: JsonPropertyName("bytes")] long Bytes,
-    [property: JsonPropertyName("available_on_disk")] bool AvailableOnDisk);
+    [property: JsonPropertyName("available_on_disk")] bool AvailableOnDisk,
+    [property: JsonPropertyName("modality")] string Modality = "text");
 
 public sealed record FirmwareListResponse(
     [property: JsonPropertyName("object")] string Object,
@@ -242,6 +243,16 @@ internal static class FirmwareCatalog
             ? envVal.Trim()
             : LaplaceInstall.TryGetProcessOrMachineSetting(name);
 
+    private static string ModalityFor(string id, IReadOnlyDictionary<string, string>? directives = null)
+    {
+        if (string.Equals(id, "chess", StringComparison.OrdinalIgnoreCase)
+            || (directives is not null && directives.ContainsKey("variants")))
+            return "chess";
+        if (string.Equals(id, "coding", StringComparison.OrdinalIgnoreCase))
+            return "code";
+        return "text";
+    }
+
     private static FirmwareDescriptor EmptyDescriptor(string id, string label, string summary) =>
         new(
             Id: id,
@@ -251,7 +262,8 @@ internal static class FirmwareCatalog
             IdHex: string.Empty,
             Directives: new Dictionary<string, string>(StringComparer.Ordinal),
             Bytes: 0,
-            AvailableOnDisk: false);
+            AvailableOnDisk: false,
+            Modality: ModalityFor(id));
 
     private static FirmwareDescriptor ParseFile(string id, string label, string? summaryOverride, string filePath)
     {
@@ -282,7 +294,8 @@ internal static class FirmwareCatalog
             IdHex: idHex,
             Directives: directives,
             Bytes: bytes.LongLength,
-            AvailableOnDisk: true);
+            AvailableOnDisk: true,
+            Modality: ModalityFor(id, directives));
     }
 
     private static (string? HeaderSummary, IReadOnlyDictionary<string, string> Directives) ParseContent(string text)

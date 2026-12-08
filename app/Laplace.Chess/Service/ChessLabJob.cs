@@ -12,7 +12,7 @@ public enum ChessLabJobKind
     Review,
     Cutechess,
     LichessBot,
-    LichessFetch,
+    PlayerGamesFetch,
     PlayerProfile,
     FideSearch,
     FideProfile,

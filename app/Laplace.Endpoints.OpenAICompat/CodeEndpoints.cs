@@ -104,7 +104,10 @@ internal static class CodeEndpoints
                 Work: abi is null ? null : ForwardProofHelper.WorkFromAbi(abi.Work, envRes.PresetName, envRes.EstimatedUs),
                 WitnessShares: abi is null || abi.Shares.Count == 0
                     ? null
-                    : abi.Shares.Select(ForwardProofHelper.ShareFromAbi).ToArray());
+                    : (await ForwardProofHelper.HydrateWitnessLabelsAsync(
+                        ForwardProofHelper.FromAbi(abi, $"code-{modality}", tenant.TenantId, envRes.PresetName, envRes.EstimatedUs),
+                        request.HttpContext.RequestServices.GetService<ISubstrateClient>(),
+                        ct))?.WitnessShares);
 
             if (result.Verified)
                 return Results.Json(response);

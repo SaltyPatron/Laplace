@@ -74,9 +74,15 @@ export function PositionOpenings({ fen }: { fen: string }) {
         <>
           <OpeningList openings={read.data.openings} emptyText="No named opening contains this position." />
           <Muted className={styles.games}>
-            {read.data.games === 0
-              ? 'No recorded line or game reached this position.'
-              : `Reached in ${read.data.games.toLocaleString()} recorded ${read.data.games === 1 ? 'line' : 'lines'} (opening book & games).`}
+            {(() => {
+              const bookLines = read.data.book_lines ?? read.data.openings.length;
+              const bookNote = bookLines > 0
+                ? ` (${bookLines.toLocaleString()} opening-book ${bookLines === 1 ? 'line' : 'lines'})`
+                : '';
+              return read.data.games === 0
+                ? `No recorded game reached it.${bookNote}`
+                : `Reached in ${read.data.games.toLocaleString()} recorded ${read.data.games === 1 ? 'game' : 'games'}.${bookNote}`;
+            })()}
           </Muted>
         </>
       )}

@@ -187,6 +187,11 @@ internal sealed class ArenaService
         "water", "light", "tree", "star", "music",
     ];
 
+    private static readonly TimeSpan CandidatePoolTtl = TimeSpan.FromMinutes(5);
+    private readonly SemaphoreSlim _poolGate = new(1, 1);
+    private IReadOnlyList<CandidateEntity>? _cachedPool;
+    private DateTimeOffset _poolCachedAt;
+
     private readonly ISubstrateClient _substrate;
     private readonly ExploreDecomposeService _decompose;
     private readonly IConversationTurns _turns;
@@ -297,11 +302,7 @@ internal sealed class ArenaService
 
         if (_turns.Unavailable is null)
         {
-            var bridgeSnippet = bridges.Count > 0
-                ? $" Witnessed bridge candidates: {string.Join(", ", bridges.Take(4).Select(br => br.BridgeLabel))}."
-                : string.Empty;
-            var synthPrompt =
-                $"Synthesize the constructive bridge between \"{labelA}\" ({sideAInfo.IdHex}) and \"{labelB}\" ({sideBInfo.IdHex}).{bridgeSnippet}";
+            var synthPrompt = $"{labelA} {labelB}";
 
             try
             {
@@ -339,7 +340,15 @@ internal sealed class ArenaService
             }
         }
 
-        var shares = BuildCombineShares(turnShares, entityA, entityB, bridges, matchup);
+        IReadOnlyDictionary<string, string>? shareLabels = null;
+        if (turnShares is { Count: > 0 })
+        {
+            var wids = turnShares.Where(static s => s.Witness != Hash128.Zero).Select(static s => s.Witness.ToHex()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (wids.Length > 0)
+                shareLabels = await _substrate.ResolveWitnessLabelsAsync(wids, ct).ConfigureAwait(false);
+        }
+
+        var shares = BuildCombineShares(turnShares, shareLabels, entityA, entityB, bridges, matchup);
         int sharesTotalBp = shares.Sum(static s => s.ShareBp);
 
         var summaryA = new ArenaEntitySummary(
@@ -606,6 +615,16 @@ internal sealed class ArenaService
         NativeTurnReceipt receiptA = await ExecuteReadOnlyTurnAsync(normA, trimmedPrompt, safeScope, ct).ConfigureAwait(false);
         NativeTurnReceipt receiptB = await ExecuteReadOnlyTurnAsync(normB, trimmedPrompt, safeScope, ct).ConfigureAwait(false);
 
+        var blindWitnessIds = (receiptA.AbiResult?.Shares ?? Array.Empty<EngineWitnessShare>())
+            .Concat(receiptB.AbiResult?.Shares ?? Array.Empty<EngineWitnessShare>())
+            .Where(static s => s.Witness != Hash128.Zero)
+            .Select(static s => s.Witness.ToHex())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var blindLabels = blindWitnessIds.Length > 0
+            ? await _substrate.ResolveWitnessLabelsAsync(blindWitnessIds, ct).ConfigureAwait(false)
+            : null;
+
         bool swapped = RandomNumberGenerator.GetInt32(2) == 1;
         var (leftFw, leftReceipt) = swapped ? (normB, receiptB) : (normA, receiptA);
         var (rightFw, rightReceipt) = swapped ? (normA, receiptA) : (normB, receiptB);
@@ -615,8 +634,8 @@ internal sealed class ArenaService
             Prompt: trimmedPrompt,
             Left: ToBlindSlot("left", leftReceipt),
             Right: ToBlindSlot("right", rightReceipt),
-            RevealLeft: ToBlindReveal("left", leftFw, leftReceipt),
-            RevealRight: ToBlindReveal("right", rightFw, rightReceipt),
+            RevealLeft: ToBlindReveal("left", leftFw, leftReceipt, blindLabels),
+            RevealRight: ToBlindReveal("right", rightFw, rightReceipt, blindLabels),
             Swapped: swapped);
     }
 
@@ -668,10 +687,14 @@ internal sealed class ArenaService
             OodaVerified: abi?.OodaVerified ?? false);
     }
 
-    private static ArenaBlindRevealSide ToBlindReveal(string slot, string firmware, NativeTurnReceipt receipt)
+    private static ArenaBlindRevealSide ToBlindReveal(
+        string slot,
+        string firmware,
+        NativeTurnReceipt receipt,
+        IReadOnlyDictionary<string, string>? witnessLabels = null)
     {
         var abi = receipt.AbiResult;
-        var shares = FromAbiShares(abi?.Shares);
+        var shares = FromAbiShares(abi?.Shares, witnessLabels);
         return new ArenaBlindRevealSide(
             Slot: slot,
             Firmware: firmware,
@@ -1036,6 +1059,31 @@ internal sealed class ArenaService
 
     private async Task<IReadOnlyList<CandidateEntity>> LoadCandidatePoolAsync(CancellationToken ct)
     {
+        if (_cachedPool is { Count: > 0 } cached && DateTimeOffset.UtcNow - _poolCachedAt < CandidatePoolTtl)
+            return cached;
+
+        await _poolGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_cachedPool is { Count: > 0 } refilled && DateTimeOffset.UtcNow - _poolCachedAt < CandidatePoolTtl)
+                return refilled;
+
+            var loaded = await LoadCandidatePoolCoreAsync(ct).ConfigureAwait(false);
+            if (loaded.Count > 0)
+            {
+                _cachedPool = loaded;
+                _poolCachedAt = DateTimeOffset.UtcNow;
+            }
+            return loaded;
+        }
+        finally
+        {
+            _poolGate.Release();
+        }
+    }
+
+    private async Task<IReadOnlyList<CandidateEntity>> LoadCandidatePoolCoreAsync(CancellationToken ct)
+    {
         var map = new Dictionary<string, CandidateEntity>(StringComparer.OrdinalIgnoreCase);
 
         void AddCandidate(string? idHex, string? label, double standing, long witnesses)
@@ -1283,14 +1331,17 @@ internal sealed class ArenaService
 
     private static IReadOnlyList<ArenaWitnessShareView> BuildCombineShares(
         IReadOnlyList<EngineWitnessShare>? turnShares,
+        IReadOnlyDictionary<string, string>? shareLabels,
         ExploreEntityResponse? entityA,
         ExploreEntityResponse? entityB,
         IReadOnlyList<ArenaBridgeHopView> bridges,
         MatchupResponse? matchup)
     {
+        _ = bridges;
+        _ = matchup;
         if (turnShares is { Count: > 0 })
         {
-            var abiNormalized = FromAbiShares(turnShares);
+            var abiNormalized = FromAbiShares(turnShares, shareLabels);
             if (abiNormalized.Count > 0)
                 return abiNormalized;
         }
@@ -1342,25 +1393,65 @@ internal sealed class ArenaService
             }
         }
 
+        static void AddSpiders(List<RawWitnessSource> dst, IReadOnlyList<ExploreSpiderRow>? spiders, double effMu)
+        {
+            if (spiders is null) return;
+            foreach (var sp in spiders)
+            {
+                if (string.IsNullOrWhiteSpace(sp.WitnessIdHex) || !Hash128.TryParseHex(sp.WitnessIdHex, out _))
+                    continue;
+                string srcId = sp.WitnessIdHex.ToLowerInvariant();
+                string srcLabel = !string.IsNullOrWhiteSpace(sp.WitnessLabel) ? sp.WitnessLabel.Trim() : srcId;
+                double trust = double.IsFinite(sp.Trust) ? Math.Clamp(sp.Trust, 0.05, 1.0) : 0.6;
+                double fisher = effMu > 0 ? effMu : 0.5;
+                ulong games = (ulong)Math.Max(1.0, sp.Games);
+                dst.Add(new RawWitnessSource(
+                    WitnessId: srcId,
+                    Label: srcLabel,
+                    Trust: trust,
+                    FisherInfo: fisher,
+                    Games: games,
+                    Weight: Math.Max(1e-6, fisher * trust * Math.Log2(games + 2.0))));
+            }
+        }
+
+        if (entity?.ConsensusOut is { Count: > 0 } outRows)
+            foreach (var r in outRows)
+                AddSpiders(raw, r.Spiders, (double)r.EffMu);
+        if (entity?.ConsensusIn is { Count: > 0 } inRows)
+            foreach (var r in inRows)
+                AddSpiders(raw, r.Spiders, (double)r.EffMu);
+        if (entity?.Lexicon?.Readings is { Count: > 0 } readings)
+            foreach (var r in readings)
+                AddSpiders(raw, r.Spiders, Math.Max(0.1, r.Standing / 2000.0));
+
         return raw;
     }
 
-    private static IReadOnlyList<ArenaWitnessShareView> FromAbiShares(IReadOnlyList<EngineWitnessShare>? shares)
+    private static IReadOnlyList<ArenaWitnessShareView> FromAbiShares(
+        IReadOnlyList<EngineWitnessShare>? shares,
+        IReadOnlyDictionary<string, string>? witnessLabels = null)
     {
         if (shares is null || shares.Count == 0)
             return Array.Empty<ArenaWitnessShareView>();
+
+        static string LabelOf(string hex, IReadOnlyDictionary<string, string>? map) =>
+            map is not null && map.TryGetValue(hex, out var found) && !string.IsNullOrWhiteSpace(found)
+                ? found
+                : hex;
 
         var raw = new List<RawWitnessSource>(shares.Count);
         foreach (var s in shares)
         {
             if (s.Witness == Hash128.Zero) continue;
             string hex = s.Witness.ToHex();
+            string lbl = LabelOf(hex, witnessLabels);
             double trust = double.IsFinite(s.Trust) ? Math.Clamp(s.Trust, 0.0, 1.0) : 0.0;
             double fisher = double.IsFinite(s.FisherInfo) && s.FisherInfo > 0.0 ? s.FisherInfo : 0.0;
             double weight = fisher * trust;
             if (weight <= 0.0 && s.ShareBasisPoints > 0)
                 weight = s.ShareBasisPoints;
-            raw.Add(new RawWitnessSource(hex, hex, trust, fisher, s.Games, Math.Max(1e-6, weight)));
+            raw.Add(new RawWitnessSource(hex, lbl, trust, fisher, s.Games, Math.Max(1e-6, weight)));
         }
 
         if (raw.Count == 0)
@@ -1372,13 +1463,17 @@ internal sealed class ArenaService
         {
             return shares
                 .Where(s => s.Witness != Hash128.Zero)
-                .Select(s => new ArenaWitnessShareView(
-                    WitnessId: s.Witness.ToHex(),
-                    Label: s.Witness.ToHex(),
-                    Trust: double.IsFinite(s.Trust) ? s.Trust : 0.0,
-                    FisherInfo: double.IsFinite(s.FisherInfo) ? s.FisherInfo : 0.0,
-                    Games: s.Games,
-                    ShareBp: s.ShareBasisPoints))
+                .Select(s =>
+                {
+                    string hex = s.Witness.ToHex();
+                    return new ArenaWitnessShareView(
+                        WitnessId: hex,
+                        Label: LabelOf(hex, witnessLabels),
+                        Trust: double.IsFinite(s.Trust) ? s.Trust : 0.0,
+                        FisherInfo: double.IsFinite(s.FisherInfo) ? s.FisherInfo : 0.0,
+                        Games: s.Games,
+                        ShareBp: s.ShareBasisPoints);
+                })
                 .OrderByDescending(static s => s.ShareBp)
                 .ThenBy(static s => s.WitnessId, StringComparer.Ordinal)
                 .ToArray();
@@ -1477,33 +1572,48 @@ internal sealed class ArenaService
     private static (ulong Mask, IReadOnlyList<string> Banks) InspectHighwayMask(
         string idHex, ExploreEntityResponse? entity, MeshResponse? mesh)
     {
-        ulong mask = 0UL;
-        try
+        ulong mask = entity?.EntityMask is { } em ? (ulong)em : 0UL;
+        if (mask == 0UL)
         {
-            if (!HighwayPerfcache.IsLoaded)
-                HighwayPerfcache.LoadDefault();
-            if (Hash128.TryParseHex(idHex, out var id))
-                mask = HighwayPerfcache.MaskForId(id);
-        }
-        catch
-        {
-            mask = 0UL;
+            try
+            {
+                if (!HighwayPerfcache.IsLoaded)
+                    HighwayPerfcache.LoadDefault();
+                if (Hash128.TryParseHex(idHex, out var id))
+                    mask = HighwayPerfcache.MaskForId(id);
+            }
+            catch
+            {
+                mask = 0UL;
+            }
         }
 
         var banks = new List<string>();
-        ulong kind = (mask >> 0) & 0xFFUL;
-        ulong upos = (mask >> 8) & 0x1FUL;
-        ulong lexfile = (mask >> 13) & 0x3FUL;
-        ulong deprel = (mask >> 19) & 0x3FUL;
-        ulong vnrole = (mask >> 25) & 0x3FUL;
-        ulong wnframe = (mask >> 31) & 0x3FUL;
+        if (entity?.Banks is { Count: > 0 } decodedBanks)
+        {
+            foreach (var kv in decodedBanks.OrderBy(static p => p.Key, StringComparer.Ordinal))
+                banks.Add($"{kv.Key}={kv.Value}");
+        }
+        else if (mask != 0UL)
+        {
+            // Canonical manifest/banks.tsv bit offsets: kind 8@0, upos 17@8, lexfile 6@25, deprel 6@31, vnrole 6@37, wnframe 6@43
+            ulong kind = (mask >> 0) & 0xFFUL;
+            ulong upos = (mask >> 8) & 0x1FFFFUL;
+            ulong lexfile = (mask >> 25) & 0x3FUL;
+            ulong deprel = (mask >> 31) & 0x3FUL;
+            ulong vnrole = (mask >> 37) & 0x3FUL;
+            ulong wnframe = (mask >> 43) & 0x3FUL;
 
-        if (kind != 0) banks.Add($"kind=0x{kind:x2}");
-        if (upos != 0) banks.Add($"upos=#{upos}");
-        if (lexfile != 0) banks.Add($"lexfile=#{lexfile}");
-        if (deprel != 0) banks.Add($"deprel=#{deprel}");
-        if (vnrole != 0) banks.Add($"vnrole=#{vnrole}");
-        if (wnframe != 0) banks.Add($"wnframe=#{wnframe}");
+            if (kind != 0) banks.Add($"kind=0x{kind:x2}");
+            if (upos != 0) banks.Add($"upos=0x{upos:x5}");
+            if (lexfile != 0) banks.Add($"lexfile=#{lexfile}");
+            if (deprel != 0) banks.Add($"deprel=#{deprel}");
+            if (vnrole != 0) banks.Add($"vnrole=#{vnrole}");
+            if (wnframe != 0) banks.Add($"wnframe=#{wnframe}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(entity?.HighwayList))
+            banks.Add($"highway={entity.HighwayList}");
 
         if (banks.Count == 0)
         {

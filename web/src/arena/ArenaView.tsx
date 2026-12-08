@@ -19,7 +19,19 @@ const ARENA_TABS: { id: ArenaTab; label: string; summary: string }[] = [
 
 export function ArenaView() {
   const [tab, setTab] = useState<ArenaTab>('combine');
+  const [visited, setVisited] = useState<Record<ArenaTab, boolean>>({
+    combine: true,
+    highway_race: false,
+    graphle: false,
+    provenance_detective: false,
+    blind_matchup: false,
+  });
   const activeTab = ARENA_TABS.find((t) => t.id === tab) ?? ARENA_TABS[0];
+
+  const selectTab = (next: ArenaTab) => {
+    setTab(next);
+    setVisited((prev) => (prev[next] ? prev : { ...prev, [next]: true }));
+  };
 
   return (
     <div className={styles.page}>
@@ -39,20 +51,33 @@ export function ArenaView() {
             aria-controls={`arena-panel-${item.id}`}
             selected={tab === item.id}
             className={`${styles.tabButton} ${tab === item.id ? styles.tabActive : ''}`}
-            onClick={() => setTab(item.id)}
+            onClick={() => selectTab(item.id)}
           >
             {item.label}
           </Tab>
         ))}
       </TabList>
 
-      <div id={`arena-panel-${tab}`} role="tabpanel" aria-labelledby={`arena-tab-${tab}`} className={styles.panelWrap}>
-        {tab === 'combine' && <CombineWorkspace />}
-        {tab === 'highway_race' && <HighwayRaceWorkspace />}
-        {tab === 'graphle' && <GraphleWorkspace />}
-        {tab === 'provenance_detective' && <ProvenanceDetectiveWorkspace />}
-        {tab === 'blind_matchup' && <BlindMatchupWorkspace />}
-      </div>
+      {ARENA_TABS.map((item) => {
+        const isActive = tab === item.id;
+        const shouldMount = visited[item.id] || isActive;
+        return (
+          <div
+            key={item.id}
+            id={`arena-panel-${item.id}`}
+            role="tabpanel"
+            aria-labelledby={`arena-tab-${item.id}`}
+            hidden={!isActive}
+            className={styles.panelWrap}
+          >
+            {shouldMount && item.id === 'combine' && <CombineWorkspace />}
+            {shouldMount && item.id === 'highway_race' && <HighwayRaceWorkspace />}
+            {shouldMount && item.id === 'graphle' && <GraphleWorkspace />}
+            {shouldMount && item.id === 'provenance_detective' && <ProvenanceDetectiveWorkspace />}
+            {shouldMount && item.id === 'blind_matchup' && <BlindMatchupWorkspace />}
+          </div>
+        );
+      })}
     </div>
   );
 }

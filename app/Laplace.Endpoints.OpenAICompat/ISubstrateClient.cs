@@ -178,6 +178,21 @@ internal interface ISubstrateClient
     Task<ExploreShapeComparisonResponse?> ExploreShapeAsync(string xRef, string yRef, CancellationToken ct) =>
         Task.FromResult<ExploreShapeComparisonResponse?>(null);
 
+    Task<ExploreAdjacencyResponse?> ExploreAdjacencyAsync(string idHex, int limit, CancellationToken ct) =>
+        Task.FromResult<ExploreAdjacencyResponse?>(null);
+
+    Task<ExploreCooccurrenceResponse?> ExploreCooccurrenceAsync(string idHex, int limit, CancellationToken ct) =>
+        Task.FromResult<ExploreCooccurrenceResponse?>(null);
+
+    Task<ExploreHighwayResponse> ExploreHighwayAsync(string? division, int limit, int offset, CancellationToken ct) =>
+        Task.FromResult(new ExploreHighwayResponse(
+            "laplace.explore.highway", division, null, 0, Math.Max(0, offset), Math.Clamp(limit, 1, 200),
+            Array.Empty<ExploreHighwayDivisionSummary>(), Array.Empty<ExploreHighwayMemberRow>()));
+
+    Task<IReadOnlyDictionary<string, string>> ResolveWitnessLabelsAsync(
+        IReadOnlyList<string> witnessIdsHex, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyDictionary<string, string>>(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+
     Task<ExploreGraphResponse?> ExploreConsensusGraphAsync(
         string idHex, int hops, int fanout, int maxNodes, CancellationToken ct);
 

@@ -126,24 +126,21 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
                 // Scoped export without explicit claim IDs: walk each witness trunk's physicality
                 // containment index via laplace_contained_series instead of seq-scanning attestation.
                 const string sql = """
-                    WITH scope_ids AS MATERIALIZED (
-                        SELECT ARRAY(SELECT public.blake3_from_bytea(y) FROM unnest($1::bytea[]) AS y) AS ids
-                    ),
-                    scoped_claims AS (
-                        SELECT DISTINCT cs.claim
-                        FROM scope_ids sc,
-                             public.laplace_contained_series(sc.ids) cs
-                        WHERE cs.claim IS NOT NULL AND cs.games > 0
-                        LIMIT 4096
-                    )
                     SELECT encode(public.blake3_send(s.source_id), 'hex'),
                            s.share_bp,
                            s.games,
                            s.fisher_weight
-                    FROM scope_ids sc,
-                         public.laplace_source_attribution(
-                             ARRAY(SELECT claim FROM scoped_claims),
-                             sc.ids) s
+                    FROM (
+                        SELECT ARRAY(SELECT public.blake3_from_bytea(y) FROM unnest($1::bytea[]) AS y) AS ids
+                    ) sc,
+                    public.laplace_source_attribution(
+                        ARRAY(
+                            SELECT DISTINCT cs.claim
+                            FROM public.laplace_contained_series(sc.ids) cs
+                            WHERE cs.claim IS NOT NULL AND cs.games > 0
+                            LIMIT 4096
+                        ),
+                        sc.ids) s
                     WHERE s.share_bp > 0
                     ORDER BY s.share_bp DESC, s.source_id ASC
                     """;
@@ -168,6 +165,83 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
             Serilog.Log.ForContext<SubstrateClient>().Warning(ex, "Source attribution resolution failed.");
             return Array.Empty<RoyaltyAttributionShare>();
         }
+    }
+
+    private readonly SemaphoreSlim _witnessLabelGate = new(1, 1);
+    private Dictionary<string, string>? _witnessLabelCache;
+    private DateTimeOffset _witnessLabelCachedAt;
+
+    public async Task<IReadOnlyDictionary<string, string>> ResolveWitnessLabelsAsync(
+        IReadOnlyList<string> witnessIdsHex,
+        CancellationToken ct)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (witnessIdsHex.Count == 0)
+            return result;
+
+        var cached = _witnessLabelCache;
+        if (cached is null || DateTimeOffset.UtcNow - _witnessLabelCachedAt >= TimeSpan.FromMinutes(2))
+        {
+            await _witnessLabelGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (_witnessLabelCache is null || DateTimeOffset.UtcNow - _witnessLabelCachedAt >= TimeSpan.FromMinutes(2))
+                {
+                    await using var conn = await _dataSourceReadOnly.OpenConnectionAsync(ct).ConfigureAwait(false);
+                    var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var row in await NpgsqlSubstrateReads.SourceCountsApproxAsync(conn, ct, timeoutSeconds: 10).ConfigureAwait(false))
+                    {
+                        if (!string.IsNullOrWhiteSpace(row.IdHex) && !string.IsNullOrWhiteSpace(row.Source))
+                            map[row.IdHex.Trim().ToLowerInvariant()] = row.Source.Trim();
+                    }
+                    _witnessLabelCache = map;
+                    _witnessLabelCachedAt = DateTimeOffset.UtcNow;
+                }
+                cached = _witnessLabelCache;
+            }
+            catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
+            {
+                cached = _witnessLabelCache ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                _witnessLabelGate.Release();
+            }
+        }
+
+        var missingBytes = new List<byte[]>();
+        foreach (var raw in witnessIdsHex)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var hex = raw.Trim().ToLowerInvariant();
+            if (cached is not null && cached.TryGetValue(hex, out var known) && !string.IsNullOrWhiteSpace(known))
+            {
+                result[hex] = known;
+            }
+            else if (hex.Length == 32 && hex.All(Uri.IsHexDigit))
+            {
+                missingBytes.Add(Convert.FromHexString(hex));
+            }
+        }
+
+        if (missingBytes.Count > 0)
+        {
+            try
+            {
+                var display = await NpgsqlDisplayLabels.ReadAsync(_dataSourceReadOnly, missingBytes.ToArray(), ct).ConfigureAwait(false);
+                foreach (var d in display)
+                {
+                    if (!string.IsNullOrWhiteSpace(d.Label))
+                        result[d.IdHex.ToLowerInvariant()] = d.Label;
+                }
+            }
+            catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
+            {
+                // Keep known registry witness names if ad-hoc label lookup fails.
+            }
+        }
+
+        return result;
     }
 
     public async Task<IReadOnlyList<CodeSymbolHit>> SearchCodeSymbolsAsync(

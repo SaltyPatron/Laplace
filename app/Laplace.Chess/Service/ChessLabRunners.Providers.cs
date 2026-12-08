@@ -35,7 +35,7 @@ public static partial class ChessLabRunners
         Finish(lab, slot, ChessLabJobState.Cancelled, "stopped");
     }
 
-    public static async Task RunLichessFetchAsync(ChessLabService lab, ChessLabService.JobSlot slot, CancellationToken ct)
+    public static async Task RunPlayerGamesFetchAsync(ChessLabService lab, ChessLabService.JobSlot slot, CancellationToken ct)
     {
         string user = Config(slot.Job.Config, "user", "").Trim();
         string site = Config(slot.Job.Config, "site", "lichess");
@@ -280,7 +280,7 @@ public static partial class ChessLabRunners
             case ChessLabJobKind.LichessBot:
                 _ = ParseInt(config, "maxConcurrent", LichessDefaults.MaxConcurrent, 1, 64);
                 break;
-            case ChessLabJobKind.LichessFetch:
+            case ChessLabJobKind.PlayerGamesFetch:
                 _ = ParseBool(config, "all", true);
                 _ = ParseBool(config, "ingest", true);
                 if (config.TryGetValue("fideId", out var fetchFide) && !string.IsNullOrWhiteSpace(fetchFide))

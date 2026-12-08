@@ -1,9 +1,12 @@
 import { apiGet, apiGetArrayBuffer, apiPost, type ApiOptions, type PreflightQuoteResponse } from '../api/client';
 import type {
   BillingReceipt,
+  ExploreAdjacencyResponse,
   ExploreCatalogResponse,
+  ExploreCooccurrenceResponse,
   ExploreEntityDetailResponse,
   ExploreEntityPreviewResponse,
+  ExploreHighwayResponse,
   ExploreNotFoundResponse,
   ExploreResolveResponse,
   ExploreTrainingExportDetailResponse,
@@ -231,3 +234,19 @@ export function exploreUnicodeCloud(opts: ApiOptions = {}) { return apiGet<Unico
 export function exploreUnicodePoint(codepoint: number, opts: ApiOptions = {}) { return apiGet<UnicodePointResponse>(`/v1/explore/unicode/${codepoint}`, opts); }
 
 export function exploreUnicodePositions(receipt: string, opts: ApiOptions = {}) { return apiGetArrayBuffer(`/v1/explore/unicode/positions/${encodeURIComponent(receipt)}.bin`, opts); }
+
+export function exploreNextTo(idHex: string, limit = 24, opts: ApiOptions = {}) {
+  return apiGet<ExploreAdjacencyResponse>(`/v1/explore/entities/${idHex}/next-to?limit=${limit}`, opts);
+}
+
+export function exploreOccursWith(idHex: string, limit = 24, opts: ApiOptions = {}) {
+  return apiGet<ExploreCooccurrenceResponse>(`/v1/explore/entities/${idHex}/occurs-with?limit=${limit}`, opts);
+}
+
+export function exploreHighway(division?: string | null, limit = 50, offset = 0, opts: ApiOptions = {}) {
+  const params = new URLSearchParams();
+  if (division) params.set('division', division);
+  params.set('limit', String(limit));
+  params.set('offset', String(offset));
+  return apiGet<ExploreHighwayResponse>(`/v1/explore/highway?${params.toString()}`, opts);
+}

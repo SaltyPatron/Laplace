@@ -1,4 +1,24 @@
-import type { ResponseField } from '../query/types';
+import type { ExploreSpiderRow, ResponseField } from '../query/types';
+
+export type { ExploreSpiderRow };
+
+export interface ExploreStatementPart {
+  id: string;
+  label: string;
+  gloss?: string | null;
+  role: string;
+  said: number;
+  run: number;
+}
+
+export interface ExploreStatementView {
+  parts: ExploreStatementPart[];
+  rating?: number | null;
+  deviation?: number | null;
+  confidence?: number | null;
+  matches: number;
+  witnesses: number;
+}
 
 export interface SubstrateCount { metric: string; value: number | null; }
 export interface ConsensusHealth {
@@ -80,6 +100,13 @@ export interface ExploreEntityPreviewResponse {
   exists: boolean;
   evidence_count: number;
   preview_facts: SalientFactRow[];
+  category?: string | null;
+  highway_list?: string | null;
+  highway_say?: string | null;
+  banks?: Record<string, string> | null;
+  hilbert?: string | null;
+  entity_mask?: number | null;
+  statement?: ExploreStatementView | null;
 }
 export interface DecomposeNodeRow {
   ordinal: number;
@@ -194,6 +221,8 @@ export interface ExploreConsensusRow {
   entity_label: string;
   eff_mu: number;
   witnesses: number;
+  claim_id_hex?: string | null;
+  spiders?: ExploreSpiderRow[] | null;
 }
 export interface ExploreSenseRow {
   sense_id_hex: string;
@@ -268,6 +297,63 @@ export interface ExploreEntityResponse {
   realized_vertices: ExploreRealizedVertexRow[];
   evidence: LabeledEvidenceItem[];
   lexicon?: ResponseField | null;
+  category?: string | null;
+  highway_list?: string | null;
+  highway_say?: string | null;
+  banks?: Record<string, string> | null;
+  hilbert?: string | null;
+  entity_mask?: number | null;
+  statement?: ExploreStatementView | null;
+}
+
+export interface ExploreAdjacencyRow {
+  direction: string;
+  peer_id_hex: string;
+  peer_label: string;
+  occurrences: number;
+  paths: number;
+}
+
+export interface ExploreAdjacencyResponse {
+  id_hex: string;
+  items: ExploreAdjacencyRow[];
+}
+
+export interface ExploreCooccurrenceRow {
+  peer_id_hex: string;
+  peer_label: string;
+  co_paths: number;
+  salience: number;
+}
+
+export interface ExploreCooccurrenceResponse {
+  id_hex: string;
+  items: ExploreCooccurrenceRow[];
+}
+
+export interface ExploreHighwayDivisionSummary {
+  division: string;
+  description: string;
+  bank_name?: string | null;
+  slot_count: number;
+}
+
+export interface ExploreHighwayMemberRow {
+  entity_id_hex: string;
+  entity_label: string;
+  present: boolean;
+  claim_count: number;
+}
+
+export interface ExploreHighwayResponse {
+  object: string;
+  division?: string | null;
+  description?: string | null;
+  slot_count: number;
+  offset: number;
+  limit: number;
+  divisions: ExploreHighwayDivisionSummary[];
+  members: ExploreHighwayMemberRow[];
 }
 export interface BillingReceipt {
   quote_id: string;

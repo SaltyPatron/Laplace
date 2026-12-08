@@ -7,8 +7,8 @@
  * A facet with no backend read at all throws FacetUnavailable, and the lens says so instead of inventing data.
  */
 import { apiGet, type ApiOptions } from '../api/client';
-import { exploreContainers, exploreEntity, exploreNeighbors } from '../explore/api';
-import type { ExploreEntityResponse, LabeledEvidenceItem } from '../explore/types';
+import { exploreContainers, exploreEntity, exploreNeighbors, exploreNextTo, exploreOccursWith } from '../explore/api';
+import type { ExploreEntityResponse, ExploreSpiderRow, LabeledEvidenceItem } from '../explore/types';
 import type { EntityRef, Facet, FacetName, FacetQuery, Identity, Spider, Strand, StrandState } from './contract';
 
 export class FacetUnavailable extends Error {
@@ -81,12 +81,15 @@ export async function readIdentity(id: string, opts: ApiOptions = {}): Promise<I
   const e = await entity(id, opts);
   const p = e.physicalities[0];
   return {
-    ref: ref(e.id_hex, e.label, e.tier ?? 0, e.type),
+    ref: ref(e.id_hex, e.label, e.tier ?? 0, e.category ?? e.type),
     coord: p ? [p.x, p.y, p.z, p.m] : null,
-    hilbert: null,
-    banks: null,
+    hilbert: e.hilbert ?? null,
+    banks: e.banks ?? null,
     size: e.constituents.length,
     exists: e.exists,
+    highwayList: e.highway_list ?? null,
+    highwaySay: e.highway_say ?? null,
+    statement: e.statement ?? null,
   };
 }
 
@@ -94,6 +97,18 @@ export async function readFacet(id: string, facet: FacetName, q: FacetQuery = {}
   return await servesContract(opts)
     ? await apiGet<Facet>(`/v1/entities/${id}/${facet}${query(q)}`, opts)
     : await adapt(id, facet, q, opts);
+}
+
+function spidersFromApi(rows?: ExploreSpiderRow[] | null): Spider[] {
+  if (!rows || rows.length === 0) return [];
+  return rows.map((item) => ({
+    witness: ref(item.witness_id_hex, item.witness_label),
+    trust: Number.isFinite(item.trust) ? item.trust.toFixed(2) : '—',
+    count: item.games,
+    lineage: item.lineage_id_hex ?? undefined,
+    score: item.score,
+    position: item.position ?? undefined,
+  }));
 }
 
 function spidersFor(evidence: LabeledEvidenceItem[], typeLabel: string, objectId: string): Spider[] {
@@ -205,7 +220,7 @@ async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptio
           strength: toConfidence(reading.standing),
           uncertainty: null,
           state: stateOf(reading.standing, reading.witnesses),
-          spiders: [],
+          spiders: spidersFromApi(reading.spiders),
         };
       });
 
@@ -232,6 +247,7 @@ async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptio
           }
         }
         const other = ref(r.entity_id_hex, displayLabel);
+        const directSpiders = spidersFromApi(r.spiders);
         consensusItems.push({
           from: out ? from : other,
           to: out ? other : from,
@@ -239,7 +255,9 @@ async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptio
           strength: toConfidence(r.eff_mu),
           uncertainty: null,
           state: stateOf(r.eff_mu, r.witnesses),
-          spiders: out ? spidersFor(e.evidence, r.type, r.entity_id_hex) : [],
+          spiders: directSpiders.length > 0
+            ? directSpiders
+            : (out ? spidersFor(e.evidence, r.type, r.entity_id_hex) : []),
         });
       }
       consensusItems.sort((a, b) => (b.strength ?? -Infinity) - (a.strength ?? -Infinity));
@@ -255,8 +273,37 @@ async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptio
       }));
       return envelope(from, facet, items);
     }
-    case 'next-to':
-    case 'occurs-with':
-      throw new FacetUnavailable(facet);
+    case 'next-to': {
+      const [e, read] = await Promise.all([entity(id, opts), exploreNextTo(id, q.limit ?? 24, opts)]);
+      const from = ref(e.id_hex, e.label, e.tier ?? 0, e.category ?? e.type);
+      const items = read.items.map<Strand>((item) => {
+        const peer = ref(item.peer_id_hex, item.peer_label);
+        const precedes = item.direction === 'precedes';
+        return {
+          from: precedes ? peer : from,
+          to: precedes ? from : peer,
+          kind: precedes ? 'precedes' : 'follows',
+          strength: item.occurrences,
+          uncertainty: null,
+          state: 'structural',
+          spiders: [],
+        };
+      });
+      return envelope(from, facet, items);
+    }
+    case 'occurs-with': {
+      const [e, read] = await Promise.all([entity(id, opts), exploreOccursWith(id, q.limit ?? 24, opts)]);
+      const from = ref(e.id_hex, e.label, e.tier ?? 0, e.category ?? e.type);
+      const items = read.items.map<Strand>((item) => ({
+        from,
+        to: ref(item.peer_id_hex, item.peer_label),
+        kind: 'co-occurs',
+        strength: item.co_paths,
+        uncertainty: null,
+        state: 'structural',
+        spiders: [],
+      }));
+      return envelope(from, facet, items);
+    }
   }
 }

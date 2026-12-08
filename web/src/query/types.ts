@@ -166,6 +166,16 @@ export interface ResponseField {
   connections?: { relation: string; claim_id: string; from: string; to: string; witnesses: number | null; from_id?: string | null; to_id?: string | null }[];
 }
 
+export interface ExploreSpiderRow {
+  witness_id_hex: string;
+  witness_label: string;
+  trust: number;
+  games: number;
+  score: number;
+  lineage_id_hex?: string | null;
+  position?: number | null;
+}
+
 export interface LexiconReading {
   side: number;
   text: string;
@@ -175,6 +185,7 @@ export interface LexiconReading {
   witnesses: number | null;
   standing: number;
   anchor_id?: string | null;
+  spiders?: ExploreSpiderRow[] | null;
 }
 
 export interface MatchupVerdict {

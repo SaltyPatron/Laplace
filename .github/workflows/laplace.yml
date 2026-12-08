@@ -139,7 +139,7 @@ jobs:
           set -euo pipefail
           gh api -H 'Accept: application/vnd.github.raw' repos/SaltyPatron/Laplace-Operations/contents/components.lock.tsv \
             | awk -F'\t' '!/^#/ && NF == 3 { print $1 "=" $3 }' | tee -a "$GITHUB_OUTPUT"
-          for k in native postgres engine mcp; do grep -q "^$k=" "$GITHUB_OUTPUT" || { echo "::error::components.lock.tsv has no $k"; exit 1; }; done
+          for k in native postgres engine mcp uci; do grep -q "^$k=" "$GITHUB_OUTPUT" || { echo "::error::components.lock.tsv has no $k"; exit 1; }; done
 
       - name: Check out canonical Native
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -177,7 +177,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: SaltyPatron/Laplace-UCI
-          ref: main
+          ref: ${{ steps.lock.outputs.uci }}
           path: .ci-dependencies/Laplace-UCI
           token: ${{ secrets.LAPLACE_CHECKOUT }}
           persist-credentials: false
@@ -454,7 +454,7 @@ jobs:
           set -euo pipefail
           gh api -H 'Accept: application/vnd.github.raw' repos/SaltyPatron/Laplace-Operations/contents/components.lock.tsv \
             | awk -F'\t' '!/^#/ && NF == 3 { print $1 "=" $3 }' | tee -a "$GITHUB_OUTPUT"
-          for k in native postgres engine mcp; do grep -q "^$k=" "$GITHUB_OUTPUT" || { echo "::error::components.lock.tsv has no $k"; exit 1; }; done
+          for k in native postgres engine mcp uci; do grep -q "^$k=" "$GITHUB_OUTPUT" || { echo "::error::components.lock.tsv has no $k"; exit 1; }; done
 
       - name: Check out canonical Native
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -492,7 +492,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: SaltyPatron/Laplace-UCI
-          ref: main
+          ref: ${{ steps.lock.outputs.uci }}
           path: .ci-dependencies/Laplace-UCI
           token: ${{ secrets.LAPLACE_CHECKOUT }}
           persist-credentials: false
