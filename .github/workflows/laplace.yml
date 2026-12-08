@@ -511,6 +511,8 @@ jobs:
       - name: Check out document packaging inputs
         uses: ./.github/actions/documentation
       - name: Externals and build (engine, perf-caches, extensions)
+        env:
+          GH_TOKEN: ${{ secrets.LAPLACE_CHECKOUT }}
         run: deploy/linux/site.sh externals build
 
       - name: Install into /opt/laplace

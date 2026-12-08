@@ -190,28 +190,6 @@ phase_build() {
     cmake -DCC=icx -DNODE="$(command -v node)" -DSOURCE="$native_source" -DOUT="$SITE_BUILD/csharp" -P "$native_source/tools/csharp/generate.cmake" 8>&-
   fi
 
-  mkdir -p "$SITE_BUILD/share/laplace"
-  local native_sha prepared_inputs
-  native_sha=$(git -c "safe.directory=$native_source" -C "$native_source" rev-parse HEAD)
-  prepared_inputs="${LAPLACE_BUILD%/agents/*}/native-prepared-inputs/$native_sha"
-  if [[ -s "$prepared_inputs/tier0.bin" && -s "$prepared_inputs/tier0.flags" && ( -s "$prepared_inputs/tier0.highway" || -s "$prepared_inputs/highway.bin" ) ]]; then
-    cp -f "$prepared_inputs/tier0.bin" "$SITE_BUILD/share/laplace/tier0.bin"
-    cp -f "$prepared_inputs/tier0.flags" "$SITE_BUILD/share/laplace/tier0.flags"
-    [[ ! -s "$prepared_inputs/tier0.flags.layout" ]] || cp -f "$prepared_inputs/tier0.flags.layout" "$SITE_BUILD/share/laplace/tier0.flags.layout"
-    if [[ -s "$prepared_inputs/highway.bin" ]]; then
-      cp -f "$prepared_inputs/highway.bin" "$SITE_BUILD/share/laplace/highway.bin"
-    else
-      cp -f "$prepared_inputs/tier0.highway" "$SITE_BUILD/share/laplace/highway.bin"
-    fi
-  else
-    LAPLACE_TIER0="$SITE_BUILD/share/laplace/tier0.bin" \
-    LAPLACE_FLAGS="$SITE_BUILD/share/laplace/tier0.flags" \
-    LAPLACE_HIGHWAY="$SITE_BUILD/share/laplace/highway.bin" \
-      bash "$operations_source/native-inputs.sh" prepare "$native_source" 8>&-
-    [[ -s "$SITE_BUILD/share/laplace/highway.bin" || ! -s "$SITE_BUILD/share/laplace/tier0.highway" ]] \
-      || cp -f "$SITE_BUILD/share/laplace/tier0.highway" "$SITE_BUILD/share/laplace/highway.bin"
-  fi
-
   local engine_pkg
   engine_pkg=$(LAPLACE_SRC="$LAPLACE_DEPSRC" \
     LAPLACE_BUILD="${LAPLACE_BUILD:-/repos/build}" \
@@ -227,6 +205,48 @@ phase_build() {
       "LAPLACE_CONNINFO=") 8>&-
   printf '%s\n' "$native_pkg" > "$SITE_BUILD/.native-package"
   printf '%s\n' "$engine_pkg" > "$SITE_BUILD/.engine-package"
+
+  mkdir -p "$SITE_BUILD/share/laplace"
+  local native_sha prepared_inputs
+  native_sha=$(git -c "safe.directory=$native_source" -C "$native_source" rev-parse HEAD)
+  prepared_inputs="${LAPLACE_BUILD%/agents/*}/native-prepared-inputs/$native_sha"
+  if [[ -s "$prepared_inputs/tier0.bin" && -s "$prepared_inputs/tier0.flags" && ( -s "$prepared_inputs/tier0.highway" || -s "$prepared_inputs/highway.bin" ) ]]; then
+    cp -f "$prepared_inputs/tier0.bin" "$SITE_BUILD/share/laplace/tier0.bin"
+    cp -f "$prepared_inputs/tier0.flags" "$SITE_BUILD/share/laplace/tier0.flags"
+    [[ ! -s "$prepared_inputs/tier0.flags.layout" ]] || cp -f "$prepared_inputs/tier0.flags.layout" "$SITE_BUILD/share/laplace/tier0.flags.layout"
+    if [[ -s "$prepared_inputs/highway.bin" ]]; then
+      cp -f "$prepared_inputs/highway.bin" "$SITE_BUILD/share/laplace/highway.bin"
+    else
+      cp -f "$prepared_inputs/tier0.highway" "$SITE_BUILD/share/laplace/highway.bin"
+    fi
+  elif [[ -n "${GH_TOKEN:-}" ]] && LAPLACE_TIER0="$SITE_BUILD/share/laplace/tier0.bin" \
+       LAPLACE_FLAGS="$SITE_BUILD/share/laplace/tier0.flags" \
+       LAPLACE_HIGHWAY="$SITE_BUILD/share/laplace/highway.bin" \
+       bash "$operations_source/native-inputs.sh" prepare "$native_source" 8>&-; then
+    [[ -s "$SITE_BUILD/share/laplace/highway.bin" || ! -s "$SITE_BUILD/share/laplace/tier0.highway" ]] \
+      || cp -f "$SITE_BUILD/share/laplace/tier0.highway" "$SITE_BUILD/share/laplace/highway.bin"
+  elif [[ -d "$ucd" && -f "$native_source/scripts/ci-inputs.py" ]]; then
+    local stage_root stage_inputs
+    mkdir -p "${prepared_inputs%/*}"
+    stage_root=$(mktemp -d "${prepared_inputs%/*}/.stage.XXXXXXXX")
+    stage_inputs="$stage_root/inputs"
+    GITHUB_ENV=/dev/null \
+    LD_LIBRARY_PATH="$native_pkg/lib:${LD_LIBRARY_PATH:-}" \
+    LAPLACE_NATIVE="$native_source" \
+    LAPLACE_MANIFEST="$native_source/manifest" \
+    LAPLACE_FIRMWARE="$recipe_engine/firmware/program.firmware" \
+      python3 "$native_source/scripts/ci-inputs.py" prepare "$stage_inputs" --engine "$engine_pkg/bin/laplace" --ucd "$ucd" 8>&-
+    chmod -R a+rX "$stage_inputs"
+    rm -rf "$prepared_inputs"
+    mv -T "$stage_inputs" "$prepared_inputs"
+    rm -rf "$stage_root"
+    cp -f "$prepared_inputs/tier0.bin" "$SITE_BUILD/share/laplace/tier0.bin"
+    cp -f "$prepared_inputs/tier0.flags" "$SITE_BUILD/share/laplace/tier0.flags"
+    [[ ! -s "$prepared_inputs/tier0.flags.layout" ]] || cp -f "$prepared_inputs/tier0.flags.layout" "$SITE_BUILD/share/laplace/tier0.flags.layout"
+    cp -f "$prepared_inputs/tier0.highway" "$SITE_BUILD/share/laplace/highway.bin"
+  else
+    fail "Prepared Native inputs missing for $native_sha and UCD directory unavailable at $ucd"
+  fi
   # The native chess/substrate reader (lpm) the API proxies; every serving host gets it in the bundle.
   local mcp_source="${LAPLACE_MCP_SOURCE:-$LAPLACE_DEPSRC/Laplace-MCP}" mcp_pkg
   [[ -f "$mcp_source/CMakeLists.txt" ]] || fail "Laplace-MCP source is missing at $mcp_source (LAPLACE_MCP_SOURCE)"
