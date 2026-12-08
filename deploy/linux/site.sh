@@ -272,6 +272,10 @@ phase_build() {
       "$engine_pkg/bin/laplace" chess -o /hosting/laplace/modular/current/share/prepared/tier0.chess -t "$SITE_BUILD/share/laplace/tier0.bin" --verify >/dev/null 2>&1; then
       cp -f /hosting/laplace/modular/current/share/prepared/tier0.chess "$SITE_BUILD/share/laplace/tier0.chess"
     else
+      local -a chess_openings_args=(openings)
+      if [[ ! -d "$LAPLACE_DATA/Games/Chess/openings" && -d "$ROOT/test-data/chess-openings" ]]; then
+        chess_openings_args=(-s openings "$ROOT/test-data/chess-openings"/*.tsv)
+      fi
       env -u LAPLACE_CHESS \
         LD_LIBRARY_PATH="$native_pkg/lib:${LD_LIBRARY_PATH:-}" \
         LAPLACE_TIER0="$SITE_BUILD/share/laplace/tier0.bin" \
@@ -283,7 +287,7 @@ phase_build() {
         LAPLACE_FIRMWARE="$recipe_engine/firmware/program.firmware" \
         LAPLACE_DATA="$LAPLACE_DATA" \
         LAPLACE_CONNINFO="host=127.0.0.1 port=1 connect_timeout=1 dbname=unused" \
-        "$engine_pkg/bin/laplace" chess -o "$SITE_BUILD/share/laplace/tier0.chess" -t "$SITE_BUILD/share/laplace/tier0.bin" -r "$recipe_engine/recipes" openings 8>&-
+        "$engine_pkg/bin/laplace" chess -o "$SITE_BUILD/share/laplace/tier0.chess" -t "$SITE_BUILD/share/laplace/tier0.bin" -r "$recipe_engine/recipes" "${chess_openings_args[@]}" 8>&-
       env -u LAPLACE_CHESS \
         LD_LIBRARY_PATH="$native_pkg/lib:${LD_LIBRARY_PATH:-}" \
         LAPLACE_TIER0="$SITE_BUILD/share/laplace/tier0.bin" \
