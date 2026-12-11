@@ -552,7 +552,7 @@ def install_identities(config, lock):
         substrate_connection = settings['LAPLACE_DATABASE_RUNTIME_DB']
         write_machine_settings(config)
         SYNC.assignments(api, {'LAPLACE_DB': substrate_connection})
-        SYNC.assignments(mcp_env, {'LAPLACE_DB': mcp_connection, 'LAPLACE_OPS_LOG_DIR': state / 'logs',
+        SYNC.assignments(mcp_env, {'LAPLACE_DB': mcp_connection,
             'LAPLACE_OUT': state / 'out', 'LAPLACE_AGENTS_CONFIG': state / 'agents.json'})
         SYNC.atomic(dropins[1], f'[Service]\nUser={mcp["user"]}\nGroup={mcp["user"]}\nUMask=0077\n'
             f'EnvironmentFile=-{prefix}/secrets/agents.env\n'

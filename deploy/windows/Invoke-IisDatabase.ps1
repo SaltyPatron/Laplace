@@ -7,7 +7,6 @@ param(
     [string]$AccessConfiguration,
     [string]$MigrationRuntime,
     [string]$ReceiptDirectory,
-    [switch]$ConfigureLogs,
     [switch]$InstalledCredentials,
     [switch]$Yes
 )
@@ -16,7 +15,6 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/iis-runtime.ps1"
 . "$PSScriptRoot/iis-access.ps1"
 . "$PSScriptRoot/iis-owner-lifecycle.ps1"
-if($ConfigureLogs -and ($Database -ne 'substrate' -or $Operation -ne 'status')){throw '-ConfigureLogs requires substrate status after publication.'}
 if(-not $Installation){$Installation=$env:LAPLACE_IIS_INSTALLATION}
 if(-not $Installation){throw 'Declare the IIS installation with LAPLACE_IIS_INSTALLATION or -Installation.'}
 $c=Read-IisInstallation $Installation
@@ -66,7 +64,7 @@ $receiptRoot=Join-Path $ReceiptDirectory ('iis-database-'+[DateTime]::UtcNow.ToS
 $null=New-Item -ItemType Directory -Path $receiptRoot
 $saved=@{}
 $identityNames=@('LAPLACE_PLATFORM_OWNER_POLICY','LAPLACE_PLATFORM_OWNER_POLICY_FILE','LAPLACE_AUTH_GOOGLE_CLIENT_ID','LAPLACE_AUTH_MICROSOFT_CLIENT_ID')
-foreach($name in @('LAPLACE_DB','LAPLACE_APP_DB','LAPLACE_OPS_LOG_DIR','DATABASE_URL')+$identityNames+@(Get-ChildItem Env: | Where-Object Name -Like 'PG*' | ForEach-Object Name)){
+foreach($name in @('LAPLACE_DB','LAPLACE_APP_DB','DATABASE_URL')+$identityNames+@(Get-ChildItem Env: | Where-Object Name -Like 'PG*' | ForEach-Object Name)){
     $saved[$name]=[Environment]::GetEnvironmentVariable($name)
     Remove-Item -LiteralPath ('Env:'+$name) -ErrorAction SilentlyContinue
 }
@@ -167,7 +165,6 @@ try {
     $env:PGREQUIREAUTH='sspi';$env:PGCONNECT_TIMEOUT='10';$env:PGPASSFILE=Join-Path $receiptRoot 'unused-no-password-file'
     $env:LAPLACE_DB=Connection $access.substrate_database
     $env:LAPLACE_APP_DB=Connection $access.application_database
-    $env:LAPLACE_OPS_LOG_DIR=Join-Path $receiptRoot 'logs'
     # Even --help initializes persistent logging. Configure its mutable output
     # before starting the staged runtime; the package manifest must remain sealed.
     $savedNoColor=$env:NO_COLOR
@@ -364,15 +361,6 @@ try {
             $receipt.substrate_runtime_access_verified=$true
         }
     }
-    if($ConfigureLogs){
-        $apiLogDirectory=Join-Path $c.directory 'state/logs'
-        Grant-IisPostgresLogReader $apiLogDirectory $env:LAPLACE_PG_SERVICE_ACCOUNT
-        $sqlLogDirectory=$apiLogDirectory.Replace("'","''")
-        $null=Query "SELECT ops.repoint_app_log('api','$sqlLogDirectory');" $selected
-        $null=Query ('SET ROLE "'+$role+'"; DO $log_read$ BEGIN IF NOT EXISTS(SELECT FROM ops.app_log(''api'',CURRENT_TIMESTAMP - INTERVAL ''10 minutes'',NULL,1)) THEN RAISE EXCEPTION ''Published API has no readable recent application log events''; END IF; END $log_read$; RESET ROLE;') $selected
-        $receipt.api_log_directory=$apiLogDirectory
-        $receipt.api_log_source_verified=$true
-    }
     $receipt.completed=$true
 }catch{
     $receipt.error=$_.Exception.Message
@@ -382,7 +370,7 @@ try {
     if($lock){$lock.Dispose()}
     $receipt.finished_utc=[DateTime]::UtcNow.ToString('o')
     $receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $receiptRoot 'receipt.json') -Encoding utf8
-    foreach($name in @('LAPLACE_DB','LAPLACE_APP_DB','LAPLACE_OPS_LOG_DIR','DATABASE_URL')+$identityNames+@(Get-ChildItem Env: | Where-Object Name -Like 'PG*' | ForEach-Object Name)){Remove-Item -LiteralPath ('Env:'+$name) -ErrorAction SilentlyContinue}
+    foreach($name in @('LAPLACE_DB','LAPLACE_APP_DB','DATABASE_URL')+$identityNames+@(Get-ChildItem Env: | Where-Object Name -Like 'PG*' | ForEach-Object Name)){Remove-Item -LiteralPath ('Env:'+$name) -ErrorAction SilentlyContinue}
     foreach($name in $saved.Keys){[Environment]::SetEnvironmentVariable($name,$saved[$name])}
     Write-Host "Receipt: $(Join-Path $receiptRoot 'receipt.json')"
 }

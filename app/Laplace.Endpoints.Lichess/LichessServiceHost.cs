@@ -1,3 +1,4 @@
+using Laplace.Ops;
 using System.Net;
 using Laplace.Chess.Service;
 using Laplace.Data;
@@ -41,7 +42,7 @@ internal static class LichessServiceHost
         options.Validate();
         var database = connection is null ? ManagedServiceDatabase.Resolve() : null;
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = [] });
-        builder.Logging.ClearProviders().AddProvider(Laplace.Ops.LaplaceLogging.SharedProvider());
+        builder.Logging.AddLaplace("lichess");
         builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, options.Port));
         builder.Services.AddSingleton(options);
         builder.Services.AddSingleton(failed ?? (() => Environment.ExitCode = 1));

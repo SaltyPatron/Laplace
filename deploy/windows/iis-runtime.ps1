@@ -282,7 +282,6 @@ function Get-IisEnvironment($c,$records) {
     $values.LAPLACE_PUBLIC_BASE_URL=$c.origin.TrimEnd('/')
     $values.LAPLACE_AUTH_MODE='identity';$values.LAPLACE_BILLING_STORE='postgres'
     $values.LAPLACE_DATA_PROTECTION_KEYS=Join-Path $state 'keys'
-    $values.LAPLACE_OPS_LOG_DIR=Join-Path $state 'logs'
     $values.LAPLACE_LICHESS_CONTROL_CLIENT=Join-Path $state 'chess-client.json'
     if($c.chess.match_engines){
         $values.LAPLACE_CHESS_UCI_CONNECTOR=$c.chess.match_engines.connector

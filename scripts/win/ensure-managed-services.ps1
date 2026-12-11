@@ -133,7 +133,6 @@ $state = Join-Path $env:ProgramData "Laplace\managed"
 $common = @(
   "LAPLACE_DB=$db",
   "LAPLACE_EXTERNAL=$env:LAPLACE_EXTERNAL",
-  "LAPLACE_OPS_LOG_DIR=$LogDir",
   # the published laplace-uci (publish-uci.cmd): the Lichess connector and the engine endpoint start it and name an engine
   "LAPLACE_UCI=$(Join-Path $env:LAPLACE_TOOLS 'chess\app\laplace-uci.exe')"
 )

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System.Text.Json.Nodes;
 using Laplace.Api.Contracts;
 using Laplace.Chess.Service;
@@ -62,7 +63,7 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException or PostgresException or SubstrateUnavailableException or SubstrateQueryException)
         {
             if (ct.IsCancellationRequested) throw;
-            Serilog.Log.ForContext<SubstrateClient>().Warning(ex, "Word salience lookup failed; continuing without salience weighting.");
+            Laplace.Ops.LaplaceLogging.For<SubstrateClient>().LogWarning(ex, "Word salience lookup failed; continuing without salience weighting.");
             return null;
         }
     }
@@ -162,7 +163,7 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException or PostgresException)
         {
             if (ct.IsCancellationRequested) throw;
-            Serilog.Log.ForContext<SubstrateClient>().Warning(ex, "Source attribution resolution failed.");
+            Laplace.Ops.LaplaceLogging.For<SubstrateClient>().LogWarning(ex, "Source attribution resolution failed.");
             return Array.Empty<RoyaltyAttributionShare>();
         }
     }
@@ -464,7 +465,7 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
         }
         catch (Exception ex) when (IsStatementTimeout(ex) && !ct.IsCancellationRequested)
         {
-            Serilog.Log.ForContext<SubstrateClient>().Warning(ex,
+            Laplace.Ops.LaplaceLogging.For<SubstrateClient>().LogWarning(ex,
                 "Exact consensus health read timed out; falling back to planner estimates.");
         }
 
@@ -475,7 +476,7 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
         }
         catch (Exception ex) when (IsStatementTimeout(ex) && !ct.IsCancellationRequested)
         {
-            Serilog.Log.ForContext<SubstrateClient>().Warning(ex,
+            Laplace.Ops.LaplaceLogging.For<SubstrateClient>().LogWarning(ex,
                 "Estimated consensus health read also timed out; health statistics are unavailable.");
             return null;
         }
@@ -501,7 +502,7 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
         }
         catch (Exception ex) when (IsStatementTimeout(ex) && !ct.IsCancellationRequested)
         {
-            Serilog.Log.ForContext<SubstrateClient>().Warning(ex,
+            Laplace.Ops.LaplaceLogging.For<SubstrateClient>().LogWarning(ex,
                 "Exact multi-source health count exceeded its query budget; the count is unavailable.");
             return null;
         }
@@ -622,7 +623,7 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
             }
             catch (PostgresException pg) when (pg.SqlState == PostgresErrorCodes.ObjectNotInPrerequisiteState)
             {
-                Serilog.Log.ForContext<SubstrateClient>().Warning(pg,
+                Laplace.Ops.LaplaceLogging.For<SubstrateClient>().LogWarning(pg,
                     "Readiness failed during the PostgreSQL perfcache probe.");
                 postgresPerfcacheReady = false;
                 detail = pg.MessageText;
@@ -640,7 +641,7 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
                 }
                 catch (Exception ex)
                 {
-                    Serilog.Log.ForContext<SubstrateClient>().Warning(ex,
+                    Laplace.Ops.LaplaceLogging.For<SubstrateClient>().LogWarning(ex,
                         "Readiness failed while loading the process T0 perfcache.");
                     processPerfcacheReady = false;
                     detail = string.IsNullOrEmpty(detail)
@@ -665,7 +666,7 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
         }
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
         {
-            Serilog.Log.ForContext<SubstrateClient>().Warning(ex,
+            Laplace.Ops.LaplaceLogging.For<SubstrateClient>().LogWarning(ex,
                 "Readiness failed while reading substrate inventory.");
             return new ReadinessResponse(false, false, 0, 0, false, $"substrate unreachable: {ex.Message}");
         }
@@ -746,7 +747,7 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
         // an op error carrying the function's message, not as unavailability.
         catch (PostgresException pg) when (!IsAvailabilitySqlState(pg.SqlState))
         {
-            Serilog.Log.ForContext<SubstrateClient>().Error(pg,
+            Laplace.Ops.LaplaceLogging.For<SubstrateClient>().LogError(pg,
                 "Installed operation {Operation} failed with SQLSTATE {SqlState}.", name, pg.SqlState);
             return new InstalledOpInvoker.OpResult(
                 [], null, $"op '{name}' failed [{pg.SqlState}] {pg.MessageText}");

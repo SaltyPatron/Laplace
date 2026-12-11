@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Laplace.Api.Contracts;
@@ -25,13 +26,12 @@ internal sealed class WitnessCatalog
                 var root = JsonSerializer.Deserialize(json, WitnessManifestJsonContext.Default.WitnessManifestRoot);
                 if (root?.Cadence is { Count: > 0 })
                     return new WitnessCatalog(root);
-                Serilog.Log.ForContext<WitnessCatalog>().Warning(
+                Laplace.Ops.LaplaceLogging.For<WitnessCatalog>().LogWarning(
                     "Witness catalog {Path} has no cadence entries; checking remaining declared sources.", path);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {
-                Serilog.Log.ForContext("SourceContext", typeof(WitnessCatalog).FullName)
-                    .Warning(ex, "Cannot load witness catalog {Path}; checking remaining declared sources.", path);
+                Laplace.Ops.LaplaceLogging.For(typeof(WitnessCatalog)).LogWarning(ex, "Cannot load witness catalog {Path}; checking remaining declared sources.", path);
             }
         }
 

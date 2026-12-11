@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Net;
@@ -131,7 +132,7 @@ internal sealed class ServiceControl(ILogger<ServiceControl> log) : IServiceCont
             var stderr = await errors;
             if (process.ExitCode != 0)
             {
-                Serilog.Log.ForContext<ServiceControl>().Warning(
+                Laplace.Ops.LaplaceLogging.For<ServiceControl>().LogWarning(
                     "Systemd query for {Unit} failed with exit {ExitCode}: {Diagnostic}", unit, process.ExitCode, stderr);
                 return null;
             }
@@ -147,7 +148,7 @@ internal sealed class ServiceControl(ILogger<ServiceControl> log) : IServiceCont
         catch (Exception ex) when (ex is IOException or Win32Exception or InvalidOperationException
             || ex is OperationCanceledException && !ct.IsCancellationRequested)
         {
-            Serilog.Log.ForContext<ServiceControl>().Warning(ex, "Systemd query for {Unit} failed.", unit);
+            Laplace.Ops.LaplaceLogging.For<ServiceControl>().LogWarning(ex, "Systemd query for {Unit} failed.", unit);
             return null;
         }
     }
@@ -177,14 +178,12 @@ internal static class SharedServiceProbe
                 return new("mcp", $"laplace-mcp.service ({new Uri(candidate).Host})", "status", false,
                     "loaded", "active", "running", "success", 0, "enabled", false);
             }
-            Serilog.Log.ForContext("SourceContext", typeof(SharedServiceProbe).FullName)
-                .Warning("Declared MCP upstream {Candidate} answered {Status}.", candidate, (int)resp.StatusCode);
+            Laplace.Ops.LaplaceLogging.For(typeof(SharedServiceProbe)).LogWarning("Declared MCP upstream {Candidate} answered {Status}.", candidate, (int)resp.StatusCode);
         }
         catch (Exception ex) when (ex is HttpRequestException or UriFormatException
             || ex is OperationCanceledException && !ct.IsCancellationRequested)
         {
-            Serilog.Log.ForContext("SourceContext", typeof(SharedServiceProbe).FullName)
-                .Warning(ex, "Declared MCP upstream probe {Candidate} failed.", candidate);
+            Laplace.Ops.LaplaceLogging.For(typeof(SharedServiceProbe)).LogWarning(ex, "Declared MCP upstream probe {Candidate} failed.", candidate);
         }
         return null;
     }

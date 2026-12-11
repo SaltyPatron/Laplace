@@ -11,14 +11,13 @@ ILoggerFactory? loggerFactory = null;
 int exitCode = 1;
 try
 {
-    loggerFactory = LaplaceLogging.FileOnly("uci");
+    loggerFactory = LaplaceLogging.Start("uci");
     Npgsql.NpgsqlLoggingConfiguration.InitializeLogging(loggerFactory, parameterLoggingEnabled: false);
     exitCode = await DispatchAsync(args, loggerFactory);
 }
 catch (Exception ex)
 {
-    LaplaceLogging.ReportProcessFailure("laplace-uci", ex,
-        failure => loggerFactory?.CreateLogger("session").LogCritical(failure, "UCI process terminated unexpectedly."));
+    LaplaceLogging.ReportProcessFailure("laplace-uci", ex);
     exitCode = 1;
 }
 return LaplaceLogging.CompleteProcess(loggerFactory, "laplace-uci", exitCode);

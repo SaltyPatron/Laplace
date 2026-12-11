@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -6,7 +7,6 @@ using Laplace.Data;
 using Laplace.Engine.Core;
 using Laplace.Ops;
 using Npgsql;
-using Serilog;
 
 namespace Laplace.Mcp;
 
@@ -452,7 +452,7 @@ public sealed partial class SubstrateTools
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Log.ForContext<SubstrateTools>().Debug(ex, "Substrate code search unavailable; falling back to local workspace index.");
+            Laplace.Ops.LaplaceLogging.For<SubstrateTools>().LogDebug(ex, "Substrate code search unavailable; falling back to local workspace index.");
         }
 
         var snapshot = EnsureIndex(forceReindex: false);
@@ -610,7 +610,7 @@ public sealed partial class SubstrateTools
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    Log.ForContext<SubstrateTools>().Error(ex, "MCP workspace indexing failed for {FilePath}.", path);
+                    Laplace.Ops.LaplaceLogging.For<SubstrateTools>().LogError(ex, "MCP workspace indexing failed for {FilePath}.", path);
                     errors.Enqueue(ex);
                 }
             });
@@ -639,7 +639,7 @@ public sealed partial class SubstrateTools
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Log.ForContext<SubstrateTools>().Warning(ex, "MCP workspace peer lookup failed.");
+            Laplace.Ops.LaplaceLogging.For<SubstrateTools>().LogWarning(ex, "MCP workspace peer lookup failed.");
             return null;
         }
     }

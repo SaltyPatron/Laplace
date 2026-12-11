@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System.Text.Json;
 using Laplace.Chess.Service;
 
@@ -25,7 +26,7 @@ internal sealed class LichessStatusClient(HttpClient client) : ILichessStatusCli
         catch (Exception ex) when ((ex is HttpRequestException or JsonException)
             || ex is TaskCanceledException && !ct.IsCancellationRequested)
         {
-            Serilog.Log.ForContext<LichessStatusClient>().Warning(ex, "Lichess status probe failed.");
+            Laplace.Ops.LaplaceLogging.For<LichessStatusClient>().LogWarning(ex, "Lichess status probe failed.");
             return new(null, ex is TaskCanceledException ? "status request timed out" : ex.GetType().Name);
         }
     }
@@ -39,7 +40,7 @@ internal sealed class LichessStatusClient(HttpClient client) : ILichessStatusCli
         }
         catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException && !ct.IsCancellationRequested)
         {
-            Serilog.Log.ForContext<LichessStatusClient>().Warning(ex, "Lichess chat read failed for {GameId}.", gameId);
+            Laplace.Ops.LaplaceLogging.For<LichessStatusClient>().LogWarning(ex, "Lichess chat read failed for {GameId}.", gameId);
             throw new SubstrateUnavailableException("Lichess chat is unavailable.", ex);
         }
     }

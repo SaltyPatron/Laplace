@@ -18,7 +18,7 @@ internal static class Program
         int exitCode = 1;
         try
         {
-            logs = Laplace.Ops.LaplaceLogging.FileOnly("migrations");
+            logs = Laplace.Ops.LaplaceLogging.Start("migrations");
             NpgsqlLoggingConfiguration.InitializeLogging(logs, parameterLoggingEnabled: false);
             exitCode = Run(args, logs);
             if (exitCode != 0) logs.CreateLogger("migrations")
@@ -26,8 +26,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            Laplace.Ops.LaplaceLogging.ReportProcessFailure("Laplace.Migrations", ex,
-                failure => logs?.CreateLogger("migrations").LogCritical(failure, "Migration process terminated unexpectedly."));
+            Laplace.Ops.LaplaceLogging.ReportProcessFailure("Laplace.Migrations", ex);
             exitCode = 1;
         }
         return Laplace.Ops.LaplaceLogging.CompleteProcess(logs, "Laplace.Migrations", exitCode);
@@ -229,7 +228,7 @@ internal static class Program
         var selected = targets.ToArray();
         var owners = selected.Any(item => IncludesApplication(item.filter)) ? PlatformOwnerPolicy.Load() : null;
         // File sink only: the human-facing report goes to stdout below; this is the
-        // queryable record of what was applied when, read through ops.app_log.
+        // record of what was applied when, in the process log.
         var log = Laplace.Ops.LaplaceLogging.CreateLogger("migrations.up");
 
         // The app schema (accounts, sessions, keys, billing) has a database of its own when LAPLACE_APP_DB is set:

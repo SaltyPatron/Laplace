@@ -837,7 +837,7 @@ phase_perfcache_guc() {
 
 phase_api_env() {
   echo "===== PHASE — API ENV ====="
-  local env_file="$LAPLACE_INSTALL_PREFIX/app/laplace-api.env" bin example ops_log_dir billing_bypass
+  local env_file="$LAPLACE_INSTALL_PREFIX/app/laplace-api.env" bin example billing_bypass
   set_api_env() {
     local key="$1" value="$2"
     if grep -q "^${key}=" "$env_file"; then
@@ -855,9 +855,6 @@ phase_api_env() {
   if grep -q '^LAPLACE_PERFCACHE_BIN=' "$env_file"; then sed -i "s|^LAPLACE_PERFCACHE_BIN=.*|LAPLACE_PERFCACHE_BIN=$bin|" "$env_file"; else printf '\nLAPLACE_PERFCACHE_BIN=%s\n' "$bin" >>"$env_file"; fi
   local api_db="LAPLACE_DB=Host=$PGHOST;Port=$PGPORT;Username=$PGUSER;Database=$PGDATABASE"
   if grep -q '^LAPLACE_DB=' "$env_file"; then sed -i "s|^LAPLACE_DB=.*|$api_db|" "$env_file"; else printf '\n%s\n' "$api_db" >>"$env_file"; fi
-  ops_log_dir="${LAPLACE_OPS_LOG_DIR:-$LAPLACE_INSTALL_PREFIX/app/logs}"
-  mkdir -p "$ops_log_dir"; chmod 2775 "$ops_log_dir" 2>/dev/null || true
-  if grep -q '^LAPLACE_OPS_LOG_DIR=' "$env_file"; then sed -i "s|^LAPLACE_OPS_LOG_DIR=.*|LAPLACE_OPS_LOG_DIR=$ops_log_dir|" "$env_file"; else printf '\nLAPLACE_OPS_LOG_DIR=%s\n' "$ops_log_dir" >>"$env_file"; fi
   sed -i '/^LAPLACE_LOG_DIR=/d' "$env_file"
   # Sandbox principal: an uncredentialed request acts as this workspace.
   if [[ -n "${LAPLACE_AUTH_DEV_PRINCIPAL:-}" ]]; then
@@ -885,8 +882,6 @@ phase_api_env() {
     set_api_env LAPLACE_PUBLIC_BASE_URL "${LAPLACE_PUBLIC_BASE_URL%/}"
     set_api_env LAPLACE_DATA_PROTECTION_KEYS "$LAPLACE_INSTALL_PREFIX/secrets/data-protection"
   fi
-  psql -d "$PGDATABASE" -U "$PGUSER" -v ON_ERROR_STOP=1 \
-    -c "SELECT ops.repoint_app_log('$ops_log_dir'); SELECT ops.repoint_chess_drops('$ops_log_dir');"
 }
 
 phase_chess_lab() {

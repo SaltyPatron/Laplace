@@ -4,7 +4,7 @@ using Laplace.Engine.Core;
 using Laplace.Hosting;
 using Microsoft.Extensions.Options;
 
-return await LaplaceHost.RunAsync("api", args, async logHealth =>
+return await LaplaceHost.RunAsync("api", args, async () =>
 {
     var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     {
@@ -21,8 +21,7 @@ return await LaplaceHost.RunAsync("api", args, async logHealth =>
             WebhookPerMinute: 120,
             PublicQueryConcurrencyLimit: 16,
             ClientDiagnosticsPerMinute: 60,
-            MapHealth: false),
-        logHealth);
+            MapHealth: false));
 
     builder.Services.AddOpenAiCompatServices();
     builder.Services.AddSingleton<AdminPostgresDataSources>();

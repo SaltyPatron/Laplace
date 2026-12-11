@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Options;
 using Stripe;
@@ -373,7 +374,7 @@ internal sealed class StripeCatalogSync : IStripeCatalogSync
             }
             catch (StripeException ex)
             {
-                Serilog.Log.ForContext<StripeCatalogSync>().Error(ex,
+                Laplace.Ops.LaplaceLogging.For<StripeCatalogSync>().LogError(ex,
                     "Stripe catalog sync failed for {ServiceId} / {LookupKey}.", price.ServiceId, price.LookupKey);
                 entries.Add(new(price.ServiceId, price.LookupKey, null, null, $"error:{ex.StripeError?.Code ?? "stripe_error"}"));
             }
@@ -399,7 +400,7 @@ internal sealed class StripeCatalogSync : IStripeCatalogSync
         }
         catch (StripeException ex)
         {
-            Serilog.Log.ForContext<StripeCatalogSync>().Error(ex, "Stripe price resolution failed for {LookupKey}.", price.LookupKey);
+            Laplace.Ops.LaplaceLogging.For<StripeCatalogSync>().LogError(ex, "Stripe price resolution failed for {LookupKey}.", price.LookupKey);
             return null;
         }
     }
@@ -478,7 +479,7 @@ internal sealed class StripeCatalogSync : IStripeCatalogSync
         }
         catch (StripeException ex)
         {
-            Serilog.Log.ForContext<StripeCatalogSync>().Error(ex,
+            Laplace.Ops.LaplaceLogging.For<StripeCatalogSync>().LogError(ex,
                 "Stripe product search failed for {ProductKey}; refusing to create a possible duplicate.", productKey);
             throw;
         }

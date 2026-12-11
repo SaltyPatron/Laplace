@@ -54,12 +54,6 @@ elseif($sql -like 'SELECT extversion FROM pg_extension*' -or $sql -like 'SELECT 
 '@ | Set-Content "$work/psql.ps1"
     function global:dotnet {
         $verb=$args[1]
-        # The real migration entrypoint opens its log sink before parsing even
-        # --help. Every invocation needs an external, receipt-owned destination.
-        if(-not $env:LAPLACE_OPS_LOG_DIR -or $env:LAPLACE_OPS_LOG_DIR.StartsWith(
-            [IO.Path]::GetDirectoryName($args[0]),[StringComparison]::OrdinalIgnoreCase)){
-            throw 'Migration invocation would write logs inside the immutable package.'
-        }
         if($verb -eq '--help'){
             $global:LASTEXITCODE=0
             if($env:TEST_OLD_RUNTIME -eq '1'){'up';'status';'reset';'nuke';return}
@@ -160,12 +154,6 @@ elseif($sql -like 'SELECT extversion FROM pg_extension*' -or $sql -like 'SELECT 
     $events=Get-Content $env:TEST_EVENTS
     Assert (@($events | Where-Object {$_ -match '^sql:(GRANT|REVOKE|ALTER)' }).Count -eq 0) 'Status modified access.'
     Write-Host 'PASS status leaves database access unchanged'
-    '' | Set-Content $env:TEST_EVENTS
-    & $command @invoke -Database substrate -Operation status -ConfigureLogs
-    $events=Get-Content $env:TEST_EVENTS
-    Assert (@($events | Where-Object {$_ -like "sql:SELECT ops.repoint_app_log('api',*"}).Count -eq 1) 'Post-publication IIS application log source was not configured.'
-    Assert (@($events | Where-Object {$_ -like "sql:SET ROLE*ops.app_log('api',CURRENT_TIMESTAMP - INTERVAL '10 minutes',NULL,1)*Published API has no readable recent*"}).Count -eq 1) 'A recent event from the API source was not verified as the runtime role.'
-    Write-Host 'PASS explicit post-publication logging configuration binds and verifies API logs'
     $access.identity_reference='kv/identity';$access.client=$env:COMPUTERNAME.ToLowerInvariant();$access.bao_address='https://fixture.invalid'
     $access | ConvertTo-Json | Set-Content "$work/access.json"
     @'

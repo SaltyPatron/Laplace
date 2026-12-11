@@ -17,7 +17,7 @@ CREATE EXTENSION IF NOT EXISTS laplace WITH SCHEMA public;
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 
 -- =============================================================================
--- Ops CSV Logs, Substrate Counts & API Catalog
+-- Ops: PostgreSQL Log, Substrate Counts & API Catalog
 -- =============================================================================
 
 CREATE SCHEMA IF NOT EXISTS ops;
@@ -76,151 +76,22 @@ $$;
 
 SELECT ops.repoint_pg_log();
 
--- One foreign table per known role; ops.repoint_app_log sets the filenames. The 6-column
--- shape is OpsLogCsvFormatter.Columns.
+-- Application logs are structured events on stderr (journald, IIS, CI) and OTLP, emitted by
+-- Laplace.Ops.LaplaceLogging; the database does not read log files. Drop what earlier releases made.
+DROP FUNCTION IF EXISTS ops.app_log();
+DROP FUNCTION IF EXISTS ops.app_log(text, timestamptz, text, integer);
+DROP FUNCTION IF EXISTS ops.repoint_app_log(text);
+DROP FUNCTION IF EXISTS ops.repoint_app_log(text, text);
+DROP FUNCTION IF EXISTS ops.chess_drops();
+DROP FUNCTION IF EXISTS ops.repoint_chess_drops(text);
+DROP FOREIGN TABLE IF EXISTS ops.chess_drops_ft;
 DO $$
 DECLARE r text;
 BEGIN
     FOREACH r IN ARRAY ARRAY['cli','mcp','uci','migrations','api','lichess'] LOOP
-        IF to_regclass('ops.app_log_' || r) IS NULL THEN
-            EXECUTE format($ddl$
-                CREATE FOREIGN TABLE ops.%I (
-                    log_time         timestamptz,
-                    application_name text,
-                    error_severity   text,
-                    category         text,
-                    message          text,
-                    detail           text
-                ) SERVER ops_log_files
-                  OPTIONS (filename %L, format 'csv')
-            $ddl$, 'app_log_' || r, 'ops_app_log_' || r || '_awaiting_repoint.csv');
-        END IF;
+        EXECUTE format('DROP FOREIGN TABLE IF EXISTS ops.%I', 'app_log_' || r);
     END LOOP;
 END $$;
-
-CREATE OR REPLACE FUNCTION ops.repoint_app_log(p_role text, p_dir text)
-    RETURNS text LANGUAGE plpgsql
-    SET search_path = pg_catalog, ops, public
-AS $repoint_role$
-BEGIN
-    IF p_role IS NULL OR p_role NOT IN ('cli','mcp','uci','migrations','api','lichess') THEN
-        RAISE EXCEPTION 'Unknown application log role: %', p_role;
-    END IF;
-    IF p_dir IS NULL OR btrim(p_dir) = '' THEN
-        RAISE EXCEPTION 'ops.repoint_app_log: a log directory is required';
-    END IF;
-    EXECUTE format('ALTER FOREIGN TABLE ops.%I OPTIONS (SET filename %L)',
-        'app_log_' || p_role, rtrim(replace(p_dir, chr(92), '/'), '/') || '/laplace-' || p_role || '.csv');
-    RETURN format('repointed %s log at %s', p_role, p_dir);
-END $repoint_role$;
-
-CREATE OR REPLACE FUNCTION ops.repoint_app_log(p_dir text)
-    RETURNS text LANGUAGE plpgsql
-    SET search_path = pg_catalog, ops, public
-AS $repoint$
-DECLARE r text; n int := 0;
-BEGIN
-    IF p_dir IS NULL OR btrim(p_dir) = '' THEN
-        RAISE EXCEPTION 'ops.repoint_app_log: a log directory is required';
-    END IF;
-    FOREACH r IN ARRAY ARRAY['cli','mcp','uci','migrations','api','lichess'] LOOP
-        PERFORM ops.repoint_app_log(r, p_dir);
-        n := n + 1;
-    END LOOP;
-    RETURN format('repointed %s role tables at %s', n, p_dir);
-END $repoint$;
-
-CREATE OR REPLACE FUNCTION ops.app_log(p_role text, p_since timestamptz DEFAULT NULL,
-    p_contains text DEFAULT NULL, p_limit integer DEFAULT 200)
-    RETURNS TABLE(log_time timestamptz, application_name text, error_severity text,
-                  category text, message text, detail text)
-    LANGUAGE plpgsql STABLE
-    SET search_path = pg_catalog, ops, public
-AS $source_logs$
-BEGIN
-    IF p_role IS NULL OR p_role NOT IN ('cli','mcp','uci','migrations','api','lichess') THEN
-        RAISE EXCEPTION 'Unknown application log role: %', p_role USING ERRCODE='22023';
-    END IF;
-    IF p_limit IS NULL OR p_limit < 0 THEN
-        RAISE EXCEPTION 'Application log limit must be zero or positive' USING ERRCODE='22023';
-    END IF;
-    RETURN QUERY EXECUTE format(
-        'SELECT log_time,application_name,error_severity,category,message,detail FROM ops.%I
-         WHERE ($1 IS NULL OR log_time >= $1)
-           AND ($2 IS NULL OR strpos(message,$2) > 0 OR strpos(detail,$2) > 0)
-         ORDER BY log_time DESC LIMIT $3', 'app_log_' || p_role)
-        USING p_since, p_contains, p_limit;
-END $source_logs$;
-
-CREATE OR REPLACE FUNCTION ops.app_log()
-    RETURNS TABLE(log_time timestamptz, application_name text, error_severity text,
-                  category text, message text, detail text)
-    LANGUAGE plpgsql STABLE
-    SET search_path = pg_catalog, ops, public
-AS $logs$
-DECLARE r text; available integer := 0;
-BEGIN
-    FOREACH r IN ARRAY ARRAY['cli','mcp','uci','migrations','api','lichess'] LOOP
-        BEGIN
-            RETURN QUERY EXECUTE 'SELECT log_time,application_name,error_severity,category,message,detail FROM ops.'
-                || quote_ident('app_log_' || r);
-            available := available + 1;
-        EXCEPTION WHEN undefined_file OR undefined_table THEN
-            RAISE WARNING 'Application log for role % is unavailable [%]: %', r, SQLSTATE, SQLERRM;
-        END;
-    END LOOP;
-    IF available = 0 THEN
-        RAISE EXCEPTION USING ERRCODE='55000',
-            MESSAGE='No application log source is readable. Configure its log directory and PostgreSQL file access.';
-    END IF;
-END $logs$;
-
--- ops.chess_drops exposes laplace-chess-drops.csv (LaplaceInstall.OpsLogDirectory), one row
--- per CHESS_DROPPED reason written by ChessDropLedger, through the ops_log_files server.
-DO $$
-BEGIN
-    IF to_regclass('ops.chess_drops_ft') IS NULL THEN
-        CREATE FOREIGN TABLE ops.chess_drops_ft (
-            log_time     timestamptz,
-            source_name  text,
-            reason       text,
-            dropped      bigint,
-            kept         bigint,
-            seen         bigint,
-            drop_pct     double precision
-        ) SERVER ops_log_files
-          OPTIONS (filename 'ops_chess_drops_awaiting_repoint.csv', format 'csv', header 'true');
-    END IF;
-END $$;
-
-CREATE OR REPLACE FUNCTION ops.repoint_chess_drops(p_dir text)
-    RETURNS text
-    LANGUAGE plpgsql
-    SET search_path = pg_catalog, ops, public
-AS $$
-BEGIN
-    IF p_dir IS NULL OR btrim(p_dir) = '' THEN
-        RAISE EXCEPTION 'ops.repoint_chess_drops: a log directory is required';
-    END IF;
-    EXECUTE format(
-        'ALTER FOREIGN TABLE ops.chess_drops_ft OPTIONS (SET filename %L)',
-        rtrim(p_dir, E'/\\') || '/laplace-chess-drops.csv');
-    RETURN format('repointed chess_drops at %s', p_dir);
-END;
-$$;
-
-CREATE OR REPLACE FUNCTION ops.chess_drops()
-    RETURNS TABLE(log_time timestamptz, source_name text, reason text, dropped bigint,
-                  kept bigint, seen bigint, drop_pct double precision)
-    LANGUAGE plpgsql STABLE
-    SET search_path = pg_catalog, ops, public
-AS $drops$
-BEGIN
-    RETURN QUERY SELECT f.log_time, f.source_name, f.reason, f.dropped, f.kept, f.seen, f.drop_pct
-        FROM ops.chess_drops_ft f;
-EXCEPTION WHEN undefined_file OR undefined_table THEN
-    RAISE WARNING 'Chess drop log is unavailable [%]: %', SQLSTATE, SQLERRM;
-END $drops$;
 
 CREATE OR REPLACE FUNCTION ops.attestation_count()
 RETURNS bigint LANGUAGE plpgsql STABLE

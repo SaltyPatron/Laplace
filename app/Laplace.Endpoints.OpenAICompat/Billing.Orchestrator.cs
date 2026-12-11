@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Options;
 using Stripe;
@@ -197,7 +198,7 @@ internal sealed class StripeCheckoutGateway : IStripeCheckoutGateway
         }
         catch (StripeException ex)
         {
-            Serilog.Log.ForContext<StripeCheckoutGateway>().Error(ex, "Stripe checkout creation failed for {QuoteId}.", quote.QuoteId);
+            Laplace.Ops.LaplaceLogging.For<StripeCheckoutGateway>().LogError(ex, "Stripe checkout creation failed for {QuoteId}.", quote.QuoteId);
             return new StripeCheckoutSessionResult(false, null, null, $"stripe_error:{ex.StripeError?.Code ?? "stripe_error"}");
         }
     }
@@ -228,12 +229,12 @@ internal sealed class StripeCheckoutGateway : IStripeCheckoutGateway
         }
         catch (StripeException ex) when (ex.HttpStatusCode == System.Net.HttpStatusCode.NotFound)
         {
-            Serilog.Log.ForContext<StripeCheckoutGateway>().Information("Stripe checkout session {SessionId} does not exist.", sessionId);
+            Laplace.Ops.LaplaceLogging.For<StripeCheckoutGateway>().LogInformation("Stripe checkout session {SessionId} does not exist.", sessionId);
             return new StripeSessionDetails(false, false, null, null, null, null, null);
         }
         catch (StripeException ex)
         {
-            Serilog.Log.ForContext<StripeCheckoutGateway>().Error(ex, "Stripe checkout session lookup failed for {SessionId}.", sessionId);
+            Laplace.Ops.LaplaceLogging.For<StripeCheckoutGateway>().LogError(ex, "Stripe checkout session lookup failed for {SessionId}.", sessionId);
             throw;
         }
     }

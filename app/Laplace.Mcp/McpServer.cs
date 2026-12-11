@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -15,7 +16,7 @@ public sealed class McpServer(IMcpTools tools)
 
     public string? Handle(string line)
     {
-        using var operation = Serilog.Context.LogContext.PushProperty("OperationId", Guid.NewGuid().ToString("N"));
+        using var operation = Laplace.Ops.LaplaceLogging.Scope("OperationId", Guid.NewGuid().ToString("N"));
         JsonNode? msg;
         try
         {
@@ -68,7 +69,7 @@ public sealed class McpServer(IMcpTools tools)
                     return ErrorReply(id, -32602, "tool arguments must be an object");
                 var args = msg?["params"]?["arguments"] as JsonObject;
                 var (text, isError) = tools.Call(name, args);
-                if (isError) Serilog.Log.ForContext<McpServer>().Warning("MCP tool {Tool} returned an error result.", name);
+                if (isError) Laplace.Ops.LaplaceLogging.For<McpServer>().LogWarning("MCP tool {Tool} returned an error result.", name);
                 return Reply(id, new JsonObject
                 {
                     ["content"] = new JsonArray(new JsonObject
@@ -95,7 +96,7 @@ public sealed class McpServer(IMcpTools tools)
 
     public static string ErrorReply(JsonNode? id, int code, string message)
     {
-        Serilog.Log.ForContext<McpServer>().Warning("MCP protocol request failed with code {ErrorCode}.", code);
+        Laplace.Ops.LaplaceLogging.For<McpServer>().LogWarning("MCP protocol request failed with code {ErrorCode}.", code);
         return new JsonObject
         {
             ["jsonrpc"] = "2.0",

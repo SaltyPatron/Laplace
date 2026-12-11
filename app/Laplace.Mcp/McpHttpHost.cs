@@ -10,8 +10,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Serilog;
-using Serilog.Context;
 
 namespace Laplace.Mcp;
 
@@ -27,10 +25,7 @@ public static class McpHttpHost
         options.Validate();
         var database = toolsFactory is null || readiness is null ? ManagedServiceDatabase.Resolve() : null;
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = [] });
-        builder.Logging.ClearProviders();
-        builder.Logging.AddSerilog(new LoggerConfiguration().MinimumLevel.Information()
-            .Enrich.WithProperty("Transport", "http")
-            .ApplyLaplaceSinks("mcp", console: true).CreateLogger(), dispose: true);
+        builder.Logging.AddLaplace("mcp");
         builder.WebHost.ConfigureKestrel(k =>
         {
             k.Listen(IPAddress.Loopback, options.Port);
@@ -43,7 +38,7 @@ public static class McpHttpHost
         {
             var id = LaplaceLogging.CorrelationId(context.Request.Headers["X-Correlation-Id"]);
             context.Response.Headers["X-Correlation-Id"] = id;
-            using var scope = LogContext.PushProperty("CorrelationId", id);
+            using var scope = Laplace.Ops.LaplaceLogging.Scope("CorrelationId", id);
             try { await next(context); }
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
             {

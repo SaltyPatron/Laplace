@@ -1,9 +1,8 @@
+using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
 using Laplace.Engine.Core;
-using Serilog;
-using Serilog.Context;
 
 namespace Laplace.Ops;
 
@@ -48,15 +47,26 @@ public static class IngestProcessRunner
         CapturedProcess process,
         StartReceipt receipt,
         LiveOutputBuffer output,
-        Serilog.ILogger log)
+        RunLog log)
     {
         public CapturedProcess Process { get; } = process;
         public StartReceipt Receipt { get; } = receipt;
         public LiveOutputBuffer Output { get; } = output;
-        public Serilog.ILogger Log { get; } = log;
+        public RunLog Log { get; } = log;
         public TaskCompletionSource<CompletionReceipt> Observed { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int StopRequested;
+    }
+
+    /// <summary>A child run's logger: its identity rides every event, including callbacks after the request ends.</summary>
+    private sealed class RunLog(ILogger logger, IReadOnlyDictionary<string, object?> state)
+    {
+        public RunLog With(string name, object? value) =>
+            new(logger, new Dictionary<string, object?>(state) { [name] = value });
+        public void Write(LogLevel level, Exception? error, string message, params object?[] values)
+        {
+            using (logger.BeginScope(state)) logger.Log(level, error, message, values);
+        }
     }
 
     public sealed record ActiveProcessSnapshot(StartReceipt Start, string Stdout, string Stderr);
@@ -147,9 +157,9 @@ public static class IngestProcessRunner
                 start.Environment["LAPLACE_INGEST_PROGRESS_PATH"] = Path.Combine(runsDir, $"{runId:D}.jsonl");
             }
         }
-        // Clone request context now; completion and stop can run after the request ends.
-        var log = Log.ForContext(LogContext.Clone()).ForContext("SourceContext", typeof(IngestProcessRunner).FullName)
-            .ForContext("ProcessRunId", runId).ForContext("Source", source);
+        // The run's identity is fixed now; completion and stop can run after the request ends.
+        var log = new RunLog(LaplaceLogging.For(typeof(IngestProcessRunner)),
+            new Dictionary<string, object?> { ["ProcessRunId"] = runId, ["Source"] = source });
         var outputBuf = new LiveOutputBuffer();
         CapturedProcess process;
         try
@@ -157,28 +167,27 @@ public static class IngestProcessRunner
             process = CapturedProcess.Start(start, output: (stream, text) =>
             {
                 outputBuf.Append(stream, text);
-                log.Write(stream == "stderr" ? Serilog.Events.LogEventLevel.Warning
-                    : Serilog.Events.LogEventLevel.Information,
+                log.Write(stream == "stderr" ? LogLevel.Warning : LogLevel.Information, null,
                     "INGEST_CHILD_OUTPUT run={ProcessRunId} stream={ChildStream} {ChildOutput}", runId, stream, text);
             });
         }
         catch (Exception ex)
         {
-            log.Error(ex, "INGEST_CHILD_START_FAILED run={ProcessRunId} cli={CliPath}", runId, start.FileName);
+            log.Write(LogLevel.Error, ex, "INGEST_CHILD_START_FAILED run={ProcessRunId} cli={CliPath}", runId, start.FileName);
             throw;
         }
         var receipt = new StartReceipt(process.Id, source, path, start.FileName,
             arguments?.ToArray() ?? start.ArgumentList.ToArray(), DateTimeOffset.UtcNow) { ProcessRunId = runId };
-        var owned = new OwnedProcess(process, receipt, outputBuf, log.ForContext("ChildProcessId", process.Id));
+        var owned = new OwnedProcess(process, receipt, outputBuf, log.With("ChildProcessId", process.Id));
         if (!OwnedProcesses.TryAdd(process.Id, owned))
         {
             // Retain observation even if a previous exit's terminal receipt is being finalized.
             _ = ObserveAsync(owned);
             try { process.TerminateAsync().GetAwaiter().GetResult(); }
-            catch (Exception ex) { owned.Log.Error(ex, "INGEST_CHILD_REGISTRATION_CLEANUP_FAILED run={ProcessRunId}", runId); }
+            catch (Exception ex) { owned.Log.Write(LogLevel.Error, ex, "INGEST_CHILD_REGISTRATION_CLEANUP_FAILED run={ProcessRunId}", runId); }
             throw new InvalidOperationException($"Ingest process {process.Id} could not be registered for operator control.");
         }
-        owned.Log.Information("INGEST_CHILD_STARTED run={ProcessRunId} cli={CliPath}", runId, receipt.CliPath);
+        owned.Log.Write(LogLevel.Information, null, "INGEST_CHILD_STARTED run={ProcessRunId} cli={CliPath}", runId, receipt.CliPath);
         _ = ObserveAsync(owned);
         return receipt;
     }
@@ -226,13 +235,13 @@ public static class IngestProcessRunner
                 return new StopReceipt(processId, Found: true, WasRunning: false, StopRequested: false);
             Interlocked.Exchange(ref owned.StopRequested, 1);
             owned.Process.TerminateAsync().GetAwaiter().GetResult();
-            owned.Log.Information("INGEST_CHILD_STOP_CONFIRMED run={ProcessRunId}", owned.Receipt.ProcessRunId);
+            owned.Log.Write(LogLevel.Information, null, "INGEST_CHILD_STOP_CONFIRMED run={ProcessRunId}", owned.Receipt.ProcessRunId);
             return new StopReceipt(processId, Found: true, WasRunning: true, StopRequested: true);
         }
         catch (Exception ex)
         {
             // Keep ownership while alive so a failed termination remains observable and retryable.
-            owned.Log.Error(ex, "INGEST_CHILD_STOP_FAILED run={ProcessRunId}", owned.Receipt.ProcessRunId);
+            owned.Log.Write(LogLevel.Error, ex, "INGEST_CHILD_STOP_FAILED run={ProcessRunId}", owned.Receipt.ProcessRunId);
             throw;
         }
     }
@@ -248,14 +257,13 @@ public static class IngestProcessRunner
                 : result.ExitCode == 0 ? "completed" : "failed";
             completed = new(owned.Receipt, DateTimeOffset.UtcNow, status, result.ExitCode, result.OutputIncomplete)
                 { Stdout = result.Stdout, Stderr = result.Stderr };
-            owned.Log.Write(status is "failed" or "observation_failed" ? Serilog.Events.LogEventLevel.Error
-                : Serilog.Events.LogEventLevel.Information,
+            owned.Log.Write(status is "failed" or "observation_failed" ? LogLevel.Error : LogLevel.Information, null,
                 "INGEST_CHILD_EXITED run={ProcessRunId} status={ChildStatus} exit_code={ExitCode} output_incomplete={OutputIncomplete} stderr={ChildStderr}",
                 owned.Receipt.ProcessRunId, status, result.ExitCode, result.OutputIncomplete, result.Stderr);
         }
         catch (Exception ex)
         {
-            owned.Log.Error(ex, "INGEST_CHILD_OBSERVATION_FAILED run={ProcessRunId}", owned.Receipt.ProcessRunId);
+            owned.Log.Write(LogLevel.Error, ex, "INGEST_CHILD_OBSERVATION_FAILED run={ProcessRunId}", owned.Receipt.ProcessRunId);
             completed = new(owned.Receipt, DateTimeOffset.UtcNow, "observation_failed", null, true);
         }
         Completed.Enqueue(completed);
@@ -264,7 +272,7 @@ public static class IngestProcessRunner
         try { owned.Process.Dispose(); }
         catch (Exception ex)
         {
-            owned.Log.Error(ex, "INGEST_CHILD_RELEASE_FAILED run={ProcessRunId}", owned.Receipt.ProcessRunId);
+            owned.Log.Write(LogLevel.Error, ex, "INGEST_CHILD_RELEASE_FAILED run={ProcessRunId}", owned.Receipt.ProcessRunId);
         }
         finally { owned.Observed.TrySetResult(completed); }
     }

@@ -4,9 +4,9 @@ using Laplace.Endpoints.Lichess;
 using Laplace.Hosting;
 using Laplace.Ops;
 
-return await LaplaceHost.RunAsync("lichess", args, async _ =>
+return await LaplaceHost.RunAsync("lichess", args, async () =>
 {
-    var logging = LaplaceLogging.ConsoleAndFile("lichess");
+    var logging = LaplaceLogging.Start("lichess");
     try
     {
         Npgsql.NpgsqlLoggingConfiguration.InitializeLogging(logging, parameterLoggingEnabled: false);

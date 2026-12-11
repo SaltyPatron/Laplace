@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using System.Threading.Channels;
 using Laplace.Api.Contracts;
@@ -152,7 +153,7 @@ internal static partial class InferenceEndpoints
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    Serilog.Log.ForContext("SourceContext", "Laplace.Inference").Error(ex, "Inference stream failed after the HTTP response started.");
+                    Laplace.Ops.LaplaceLogging.CreateLogger("Laplace.Inference").LogError(ex, "Inference stream failed after the HTTP response started.");
                     await ServerSentEvents.WriteErrorAsync(response, "stream_failed", ex.Message, ct);
                 }
                 await ServerSentEvents.WriteDoneAsync(response, ct);
@@ -308,7 +309,7 @@ internal static partial class InferenceEndpoints
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    Serilog.Log.ForContext("SourceContext", "Laplace.Inference").Error(ex, "Inference stream failed after the HTTP response started.");
+                    Laplace.Ops.LaplaceLogging.CreateLogger("Laplace.Inference").LogError(ex, "Inference stream failed after the HTTP response started.");
                     await ServerSentEvents.WriteErrorAsync(response, "stream_failed", ex.Message, ct);
                 }
                 await ServerSentEvents.WriteDoneAsync(response, ct);

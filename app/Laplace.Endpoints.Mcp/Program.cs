@@ -13,7 +13,7 @@ internal static class Program
     {
         if (args.SequenceEqual(["--http"]))
         {
-            return await LaplaceHost.RunAsync("mcp", args, async _ =>
+            return await LaplaceHost.RunAsync("mcp", args, async () =>
             {
                 await using var app = McpHttpHost.Build(McpHttpOptions.FromEnvironment());
                 await app.RunAsync();
@@ -25,7 +25,7 @@ internal static class Program
         int exitCode = 1;
         try
         {
-            loggerFactory = LaplaceLogging.FileOnly("mcp");
+            loggerFactory = LaplaceLogging.Start("mcp");
             Npgsql.NpgsqlLoggingConfiguration.InitializeLogging(loggerFactory, parameterLoggingEnabled: false);
             if (args.Length != 0)
             {
@@ -40,8 +40,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            LaplaceLogging.ReportProcessFailure("laplace-mcp", ex,
-                failure => loggerFactory?.CreateLogger("server").LogCritical(failure, "MCP process terminated unexpectedly."));
+            LaplaceLogging.ReportProcessFailure("laplace-mcp", ex);
             exitCode = 1;
         }
         return LaplaceLogging.CompleteProcess(loggerFactory, "laplace-mcp", exitCode);

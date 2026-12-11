@@ -16,7 +16,7 @@ internal static class CliRuntime
         _services ?? throw new InvalidOperationException("CliRuntime.Services not initialized");
 
     private static readonly Lazy<ILoggerFactory> _loggerFactory =
-        new(() => Laplace.Ops.LaplaceLogging.ConsoleAndFile("cli"), isThreadSafe: true);
+        new(() => Laplace.Ops.LaplaceLogging.Start("cli"), isThreadSafe: true);
 
     public static ILoggerFactory LoggerFactory => _loggerFactory.Value;
 

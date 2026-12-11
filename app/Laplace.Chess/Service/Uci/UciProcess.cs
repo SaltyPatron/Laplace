@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -163,7 +164,7 @@ public sealed class UciProcess : IDisposable
         {
             if (args.Data is null) client._stderrClosed.TrySetResult();
             else if (args.Data.Length > 0)
-                Serilog.Log.ForContext<UciProcess>().Information(
+                Laplace.Ops.LaplaceLogging.For<UciProcess>().LogInformation(
                     "Engine {Engine} stderr: {EngineDiagnostic}", exe, args.Data);
         };
         proc.BeginErrorReadLine();
@@ -468,7 +469,7 @@ public sealed class UciProcess : IDisposable
             {
                 if (!_proc.HasExited) _proc.Kill(entireProcessTree: true);
                 if (!WaitForExit(TimeSpan.FromSeconds(5)))
-                    Serilog.Log.ForContext<UciProcess>().Error(
+                    Laplace.Ops.LaplaceLogging.For<UciProcess>().LogError(
                         "Engine {Engine} process or stderr reader did not finish during cleanup.", Identity.ExePath);
             }
         }

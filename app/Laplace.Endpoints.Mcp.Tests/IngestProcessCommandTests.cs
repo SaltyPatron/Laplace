@@ -1,11 +1,9 @@
+using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 using Laplace.Mcp;
 using Laplace.Ops;
-using Serilog;
-using Serilog.Core;
-using Serilog.Events;
 using Xunit;
 
 namespace Laplace.Endpoints.Mcp.Tests;
@@ -19,10 +17,7 @@ public sealed class IngestProcessCommandTests
     [Fact]
     public void ChildFailureReturnsTheObservedExitAndBothPipesWithItsRunId()
     {
-        var previous = Log.Logger;
-        var events = new CapturedEvents();
-        using var logger = new LoggerConfiguration().Enrich.FromLogContext().WriteTo.Sink(events).CreateLogger();
-        Log.Logger = logger;
+        using var capture = LogCapture.Start();
         IngestProcessRunner.StartReceipt? started = null;
         try
         {
@@ -38,12 +33,12 @@ public sealed class IngestProcessCommandTests
             Assert.Equal(started!.ProcessRunId.ToString(), row.GetProperty("process_run_id").GetString());
             Assert.Contains("child-out", row.GetProperty("stdout").GetString());
             Assert.Contains("child-cause", row.GetProperty("stderr").GetString());
-            var diagnostic = Assert.Single(events.Rows, row => row.MessageTemplate.Text.StartsWith("INGEST_CHILD_EXITED", StringComparison.Ordinal));
-            Assert.Equal(LogEventLevel.Error, diagnostic.Level);
-            Assert.Contains("child-cause", diagnostic.RenderMessage());
+            var diagnostic = Assert.Single(capture.Events, row => row.Message.StartsWith("INGEST_CHILD_EXITED", StringComparison.Ordinal));
+            Assert.Equal(LogLevel.Error, diagnostic.Level);
+            Assert.Contains("child-cause", diagnostic.Message);
             Assert.True(Exited(started.ProcessId));
         }
-        finally { if (started is not null) IngestProcessRunner.Stop(started.ProcessId); Log.Logger = previous; }
+        finally { if (started is not null) IngestProcessRunner.Stop(started.ProcessId); }
     }
 
     [Fact]
@@ -123,11 +118,5 @@ public sealed class IngestProcessCommandTests
     {
         try { using var process = Process.GetProcessById(id); return process.HasExited; }
         catch (ArgumentException) { return true; }
-    }
-
-    private sealed class CapturedEvents : ILogEventSink
-    {
-        public ConcurrentQueue<LogEvent> Rows { get; } = new();
-        public void Emit(LogEvent logEvent) => Rows.Enqueue(logEvent);
     }
 }

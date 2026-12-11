@@ -50,30 +50,6 @@ public static class LaplaceInstall
 
     public static string WebRoot => Path.Combine(InstallRoot, "wwwroot");
 
-    /// <summary>
-    /// Where the console apps write their CSV diagnostic logs, which SQL reads back through
-    /// ops.app_log / file_fdw. Services declare LAPLACE_OPS_LOG_DIR; interactive
-    /// processes default to per-user state, including installed command-line tools.
-    /// Created on first use by the file sink.
-    /// </summary>
-    public static string OpsLogDirectory
-    {
-        get
-        {
-            var fromEnv = Environment.GetEnvironmentVariable("LAPLACE_OPS_LOG_DIR");
-            if (!string.IsNullOrWhiteSpace(fromEnv))
-                return Path.GetFullPath(fromEnv.Trim());
-
-            // Published releases are immutable too: even --help initializes logging.
-            // Default writes must never create files beside installed executables.
-            var state = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            // GetFolderPath returns "" with no HOME (systemd units, containers); a relative
-            // path there would resolve against the CWD, which may be the working tree.
-            if (string.IsNullOrEmpty(state)) state = Path.GetTempPath();
-            return Path.Combine(state, "laplace", "logs");
-        }
-    }
-
     public static string EndpointBaseUrl => $"http://127.0.0.1:{EndpointPort}";
 
     public static bool TryFindRepoRoot(out string root) => TryRepoRoot(out root);

@@ -139,7 +139,7 @@ public static class InstalledOpInvoker
                         ["called"] = name,
                         ["kind"] = "procedure",
                         ["returns_rows"] = false,
-                        ["progress"] = "RAISE LOG output — read it back through ops.app_log",
+                        ["progress"] = "RAISE LOG output — in the PostgreSQL server log (ops.pg_log)",
                     }],
                     null, null);
             }

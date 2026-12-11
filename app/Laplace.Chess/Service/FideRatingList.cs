@@ -556,8 +556,7 @@ internal static class FideRatingList
                 .Distinct<Exception>(ReferenceEqualityComparer.Instance).ToArray();
             if (causes.Length == 0) return;
             var retained = new AggregateException("FIDE projection workers failed during failure cleanup.", causes);
-            Laplace.Ops.LaplaceLogging.ReportProcessFailure("FIDE_WORKER_DRAIN_FAILED", retained,
-                error => System.Diagnostics.Trace.TraceWarning("FIDE_WORKER_DRAIN_FAILED: {0}", error));
+            Laplace.Ops.LaplaceLogging.ReportProcessFailure("FIDE_WORKER_DRAIN_FAILED", retained);
         }
     }
 

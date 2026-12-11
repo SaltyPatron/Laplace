@@ -33,8 +33,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            LaplaceLogging.ReportProcessFailure("laplace-cli", ex,
-                failure => logging?.CreateLogger("cli").LogCritical(failure, "CLI terminated unexpectedly."));
+            LaplaceLogging.ReportProcessFailure("laplace-cli", ex);
             exitCode = 1;
         }
         return LaplaceLogging.CompleteProcess(logging, "laplace-cli", exitCode);

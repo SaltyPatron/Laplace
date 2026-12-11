@@ -1,15 +1,15 @@
+using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using Laplace.Ops;
-using Serilog;
-using Serilog.Context;
-using Serilog.Core;
-using Serilog.Events;
 using Xunit;
 
 namespace Laplace.Core.Tests;
 
-[Collection("Persistent logging")]
+[CollectionDefinition("Process logging", DisableParallelization = true)]
+public sealed class ProcessLoggingCollection;
+
+[Collection("Process logging")]
 public sealed class CapturedProcessTests
 {
     internal static ProcessStartInfo Shell(string windows, string unix)
@@ -39,49 +39,24 @@ public sealed class CapturedProcessTests
     [Fact]
     public async Task ChildFailureHasTerminalReceiptAndCorrelatedErrorAfterLeavingActiveList()
     {
-        var previous = Log.Logger;
-        string? previousDirectory = Environment.GetEnvironmentVariable("LAPLACE_OPS_LOG_DIR");
-        string directory = Path.Combine(Path.GetTempPath(), "laplace-child-log-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        var sink = new Events();
-        try
-        {
-            Environment.SetEnvironmentVariable("LAPLACE_OPS_LOG_DIR", directory);
-            using var logger = new LoggerConfiguration().ApplyLaplaceSinks("child-test", console: false,
-                health: new PersistentLogHealth()).WriteTo.Sink(sink).CreateLogger();
-            Log.Logger = logger;
-            IngestProcessRunner.StartReceipt started;
-            using (LogContext.PushProperty("CorrelationId", "ingest-child-regression"))
-                started = IngestProcessRunner.Start(Shell(
-                    "[Console]::Error.WriteLine('loader-fixture-failed'); exit 23",
-                    "echo loader-fixture-failed >&2; exit 23"), "process-fixture");
-            var ended = await WaitForCompletion(started.ProcessRunId);
-            Assert.Equal("failed", ended.Status);
-            Assert.Equal(23, ended.ExitCode);
-            Assert.DoesNotContain(IngestProcessRunner.ActiveProcesses(), x => x.ProcessRunId == started.ProcessRunId);
-            var terminal = Assert.Single(sink.Rows, x => x.MessageTemplate.Text.StartsWith("INGEST_CHILD_EXITED", StringComparison.Ordinal));
-            Assert.Equal(LogEventLevel.Error, terminal.Level);
-            Assert.Equal("\"ingest-child-regression\"", terminal.Properties["CorrelationId"].ToString());
-            Assert.Contains("loader-fixture-failed", terminal.Properties["ChildStderr"].ToString());
-            Assert.All(sink.Rows.Where(row => row.MessageTemplate.Text.StartsWith("INGEST_CHILD_", StringComparison.Ordinal)),
-                row => Assert.Contains(started.ProcessRunId.ToString(), row.RenderMessage()));
-            using var stream = new FileStream(Path.Combine(directory, "laplace-child-test.csv"), FileMode.Open,
-                FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream);
-            string persisted = await reader.ReadToEndAsync();
-            Assert.Contains(started.ProcessRunId.ToString(), persisted);
-            Assert.Contains("INGEST_CHILD_STARTED", persisted);
-            Assert.Contains("INGEST_CHILD_OUTPUT", persisted);
-            Assert.Contains("INGEST_CHILD_EXITED", persisted);
-            Assert.Contains("loader-fixture-failed", persisted);
-        }
-        finally
-        {
-            Log.Logger = previous;
-            Serilog.Debugging.SelfLog.Disable();
-            Environment.SetEnvironmentVariable("LAPLACE_OPS_LOG_DIR", previousDirectory);
-            Directory.Delete(directory, recursive: true);
-        }
+        using var capture = LogCapture.Start();
+        IngestProcessRunner.StartReceipt started;
+        using (LaplaceLogging.Scope("CorrelationId", "ingest-child-regression"))
+            started = IngestProcessRunner.Start(Shell(
+                "[Console]::Error.WriteLine('loader-fixture-failed'); exit 23",
+                "echo loader-fixture-failed >&2; exit 23"), "process-fixture");
+        var ended = await WaitForCompletion(started.ProcessRunId);
+        Assert.Equal("failed", ended.Status);
+        Assert.Equal(23, ended.ExitCode);
+        Assert.DoesNotContain(IngestProcessRunner.ActiveProcesses(), x => x.ProcessRunId == started.ProcessRunId);
+        var rows = capture.Events.Where(row => row.Message.StartsWith("INGEST_CHILD_", StringComparison.Ordinal)).ToArray();
+        var terminal = Assert.Single(rows, x => x.Message.StartsWith("INGEST_CHILD_EXITED", StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Error, terminal.Level);
+        Assert.Equal(started.ProcessRunId, terminal.Properties["ProcessRunId"]);
+        Assert.Contains("loader-fixture-failed", terminal.Properties["ChildStderr"]?.ToString());
+        Assert.Contains(rows, row => row.Message.StartsWith("INGEST_CHILD_STARTED", StringComparison.Ordinal));
+        Assert.Contains(rows, row => row.Message.StartsWith("INGEST_CHILD_OUTPUT", StringComparison.Ordinal));
+        Assert.All(rows, row => Assert.Contains(started.ProcessRunId.ToString(), row.Message));
     }
 
     [Fact]
@@ -126,11 +101,5 @@ public sealed class CapturedProcessTests
     {
         try { using var process = Process.GetProcessById(pid); return process.HasExited; }
         catch (ArgumentException) { return true; }
-    }
-
-    private sealed class Events : ILogEventSink
-    {
-        public ConcurrentQueue<LogEvent> Rows { get; } = new();
-        public void Emit(LogEvent logEvent) => Rows.Enqueue(logEvent);
     }
 }

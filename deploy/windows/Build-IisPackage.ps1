@@ -153,7 +153,7 @@ if($Publish){
     & "$PSScriptRoot/Publish-IisRuntime.ps1" -Installation $Installation -Package $package
     # Bind shared diagnostic files only after the new API's platform permission
     # checks are serving. A failed check is reported as an incomplete deployment.
-    & pwsh -NoProfile -File "$PSScriptRoot/Invoke-IisDatabase.ps1" -Installation $Installation -MigrationRuntime $migrationRuntime -Database substrate -Operation status -ConfigureLogs
+    & pwsh -NoProfile -File "$PSScriptRoot/Invoke-IisDatabase.ps1" -Installation $Installation -MigrationRuntime $migrationRuntime -Database substrate -Operation status
     if($LASTEXITCODE){throw 'IIS was published, but application log access verification failed. See the database operation receipt.'}
 }
 } finally {

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Laplace.Api.Contracts;
 using Laplace.Data;
 using Laplace.Engine.Core;
@@ -121,7 +122,7 @@ internal sealed partial class SubstrateClient
             }
             catch (Exception ex)
             {
-                Serilog.Log.ForContext<SubstrateClient>().Warning(ex,
+                Laplace.Ops.LaplaceLogging.For<SubstrateClient>().LogWarning(ex,
                     "Native forward pass trace failed; falling back to SQL trace rows.");
             }
         }

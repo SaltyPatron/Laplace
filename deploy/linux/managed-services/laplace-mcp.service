@@ -21,7 +21,6 @@ RestartSec=10
 TimeoutStopSec=45
 StateDirectory=laplace-mcp
 LogsDirectory=laplace-mcp
-Environment=LAPLACE_OPS_LOG_DIR=/var/log/laplace-mcp
 UMask=0002
 Environment=TMPDIR=/build/laplace/work/mcp
 Environment=TMP=/build/laplace/work/mcp

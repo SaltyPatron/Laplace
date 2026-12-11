@@ -1,12 +1,9 @@
+using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using Laplace.Data;
 using Laplace.Engine.Core;
 using Laplace.Mcp;
 using Npgsql;
-using Serilog;
-using Serilog.Context;
-using Serilog.Core;
-using Serilog.Events;
 using Xunit;
 
 namespace Laplace.Endpoints.Mcp.Tests;
@@ -17,22 +14,15 @@ public sealed class WorkspaceFailureDiagnosticTests
     [Fact]
     public async Task OptionalPeerFailureRetainsTheActualDatabaseCauseAndRequestContext()
     {
-        var previous = Log.Logger;
-        var events = new CapturedEvents();
-        using var logger = new LoggerConfiguration().Enrich.FromLogContext().WriteTo.Sink(events).CreateLogger();
-        Log.Logger = logger;
-        try
-        {
-            await using var database = NpgsqlDataSource.Create(
-                "Host=127.0.0.1;Port=1;Username=validation;Database=not_serving;Timeout=1;SSL Mode=Disable");
-            using (LogContext.PushProperty("CorrelationId", "workspace-peer-request"))
-                Assert.Null(await SubstrateTools.ResolveSemanticPeersOptionalAsync(database, [UniqueWord()]));
-            var diagnostic = Assert.Single(events.Rows, row => row.MessageTemplate.Text.StartsWith("MCP workspace peer lookup failed", StringComparison.Ordinal));
-            Assert.Equal(LogEventLevel.Warning, diagnostic.Level);
-            Assert.IsAssignableFrom<NpgsqlException>(diagnostic.Exception);
-            Assert.Equal("\"workspace-peer-request\"", diagnostic.Properties["CorrelationId"].ToString());
-        }
-        finally { Log.Logger = previous; }
+        using var capture = Laplace.Ops.LogCapture.Start();
+        await using var database = NpgsqlDataSource.Create(
+            "Host=127.0.0.1;Port=1;Username=validation;Database=not_serving;Timeout=1;SSL Mode=Disable");
+        using (Laplace.Ops.LaplaceLogging.Scope("CorrelationId", "workspace-peer-request"))
+            Assert.Null(await SubstrateTools.ResolveSemanticPeersOptionalAsync(database, [UniqueWord()]));
+        var diagnostic = Assert.Single(capture.Events, row => row.Message.StartsWith("MCP workspace peer lookup failed", StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Warning, diagnostic.Level);
+        Assert.IsAssignableFrom<NpgsqlException>(diagnostic.Exception);
+        Assert.Equal("workspace-peer-request", diagnostic.Properties["CorrelationId"]);
     }
 
     [Fact]
@@ -107,27 +97,23 @@ public sealed class WorkspaceFailureDiagnosticTests
     public void ALockedSourceFileCannotProduceASuccessfulEmptyReindex()
     {
         string? previousRoot = Environment.GetEnvironmentVariable("LAPLACE_SRC");
-        var previousLog = Log.Logger;
         string root = Path.Combine(Path.GetTempPath(), "locked-workspace-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        var events = new CapturedEvents();
-        using var logger = new LoggerConfiguration().WriteTo.Sink(events).CreateLogger();
         try
         {
             string path = Path.Combine(root, "locked.cs");
             File.WriteAllText(path, "public class InputFixture { }");
             using var locked = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
             Environment.SetEnvironmentVariable("LAPLACE_SRC", root);
-            Log.Logger = logger;
+            using var capture = Laplace.Ops.LogCapture.Start();
             var failure = Assert.Throws<AggregateException>(() => SubstrateTools.EnsureIndex(forceReindex: true));
             Assert.All(failure.InnerExceptions, error => Assert.IsAssignableFrom<IOException>(error));
-            var diagnostic = Assert.Single(events.Rows, row => row.MessageTemplate.Text.StartsWith("MCP workspace indexing failed", StringComparison.Ordinal));
+            var diagnostic = Assert.Single(capture.Events, row => row.Message.StartsWith("MCP workspace indexing failed", StringComparison.Ordinal));
             Assert.IsAssignableFrom<IOException>(diagnostic.Exception);
-            Assert.Contains(path, diagnostic.RenderMessage());
+            Assert.Contains(path, diagnostic.Message);
         }
         finally
         {
-            Log.Logger = previousLog;
             Environment.SetEnvironmentVariable("LAPLACE_SRC", previousRoot);
             Directory.Delete(root, recursive: true);
         }
@@ -187,11 +173,5 @@ public sealed class WorkspaceFailureDiagnosticTests
             Environment.SetEnvironmentVariable("LAPLACE_SRC", previous);
             Directory.Delete(parent, recursive: true);
         }
-    }
-
-    private sealed class CapturedEvents : ILogEventSink
-    {
-        public ConcurrentQueue<LogEvent> Rows { get; } = new();
-        public void Emit(LogEvent logEvent) => Rows.Enqueue(logEvent);
     }
 }

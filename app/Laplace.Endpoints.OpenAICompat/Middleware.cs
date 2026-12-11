@@ -1,6 +1,6 @@
+using Microsoft.Extensions.Logging;
 using global::Npgsql;
 using Laplace.Api.Contracts;
-using Serilog.Context;
 
 namespace Laplace.Endpoints.OpenAICompat;
 
@@ -19,7 +19,7 @@ internal sealed class CorrelationIdMiddleware
 
         context.Items["correlation_id"] = correlationId;
         context.Response.Headers["X-Correlation-Id"] = correlationId;
-        using var scope = LogContext.PushProperty("CorrelationId", correlationId);
+        using var scope = Laplace.Ops.LaplaceLogging.Scope("CorrelationId", correlationId);
         await _next(context);
     }
 }

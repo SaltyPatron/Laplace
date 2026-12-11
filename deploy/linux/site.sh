@@ -698,7 +698,6 @@ LAPLACE_GRAMMARS=$LAPLACE_APP_DIR/cli/grammars
 LAPLACE_MANIFEST=$LAPLACE_INSTALL_PREFIX/share/laplace/manifest
 LAPLACE_FIRMWARE=$LAPLACE_INSTALL_PREFIX/share/laplace/firmware/program.firmware
 ASPNETCORE_URLS=$LAPLACE_API_URL
-LAPLACE_OPS_LOG_DIR=${LAPLACE_API_LOG_DIR:-$LAPLACE_APP_DIR/logs}
 LAPLACE_EXTERNAL=$LAPLACE_EXTERNAL
 LAPLACE_DATA=$LAPLACE_DATA
 LAPLACE_INSTALL_PREFIX=$LAPLACE_INSTALL_PREFIX
@@ -736,7 +735,6 @@ LAPLACE_MANIFEST=$LAPLACE_INSTALL_PREFIX/share/laplace/manifest
 LAPLACE_FIRMWARE=$LAPLACE_INSTALL_PREFIX/share/laplace/firmware/program.firmware
 LAPLACE_MCP_HTTP_PORT=$LAPLACE_MCP_HTTP_PORT
 LAPLACE_MCP_ORIGIN=$LAPLACE_MCP_ORIGIN
-LAPLACE_OPS_LOG_DIR=${LAPLACE_MCP_LOG_DIR:-$LAPLACE_APP_DIR/logs}
 ${LAPLACE_MCP_STATE_DIR:+LAPLACE_AGENTS_CONFIG=$LAPLACE_MCP_STATE_DIR/agents.json}
 ${LAPLACE_MCP_STATE_DIR:+LAPLACE_OUT=$LAPLACE_MCP_STATE_DIR/out}
 ${LAPLACE_MCP_STATE_DIR:+LAPLACE_WORK=$LAPLACE_MCP_STATE_DIR/work}
@@ -1078,7 +1076,6 @@ phase_seed() {
   # shellcheck disable=SC2086
   INGEST="$LAPLACE_DATA" \
     LAPLACE_INGEST_RUNTIME="$cli" LAPLACE_SCRATCH_ROOT="$SITE_WORK/scratch" INGEST_LOGDIR="$SITE_WORK/ingest-logs" \
-    LAPLACE_OPS_LOG_DIR="$SITE_WORK/ingest-logs/ops" \
     bash "$ROOT/scripts/ensure-foundation.sh" ${LAPLACE_SEED_ARGS:-}
 }
 
@@ -1095,7 +1092,7 @@ phase_serve() {
     LAPLACE_HIGHWAY="$LAPLACE_INSTALL_PREFIX/share/laplace/highway.bin" LAPLACE_CHESS="$LAPLACE_INSTALL_PREFIX/share/laplace/tier0.chess" \
     LAPLACE_RECIPES="$LAPLACE_INSTALL_PREFIX/share/laplace/recipes" LAPLACE_GRAMMARS="$app/cli/grammars" \
     LAPLACE_MANIFEST="$LAPLACE_INSTALL_PREFIX/share/laplace/manifest" LAPLACE_FIRMWARE="$LAPLACE_INSTALL_PREFIX/share/laplace/firmware/program.firmware" \
-    LAPLACE_OPS_LOG_DIR="$SITE_WORK/logs" LAPLACE_AUTH_MODE=header LAPLACE_BILLING_BYPASS=true \
+    LAPLACE_AUTH_MODE=header LAPLACE_BILLING_BYPASS=true \
     exec dotnet "$app/Laplace.Endpoints.OpenAICompat.dll"
 }
 
@@ -1125,7 +1122,7 @@ phase_migrate_app() {
   local app="$SITE_WORK/stage/app"
   revision "$app" >/dev/null
   [[ -d "$app/migrations/db/schema" ]] || fail "staged migration scripts are missing"
-  LAPLACE_OPS_LOG_DIR="$SITE_WORK/logs" python3 "$ROOT/deploy/linux/platform-owner-policy.py" -- dotnet "$app/migrations/Laplace.Migrations.dll" app-up
+  python3 "$ROOT/deploy/linux/platform-owner-policy.py" -- dotnet "$app/migrations/Laplace.Migrations.dll" app-up
 }
 
 source "$ROOT/deploy/linux/qualification.sh"

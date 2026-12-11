@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -92,7 +93,7 @@ internal static class FideRatingSnapshot
                 || !p.FideId.All(char.IsDigit)
                 || string.IsNullOrWhiteSpace(p.Name)))
         {
-            Serilog.Log.ForContext(typeof(FideRatingSnapshot)).Warning(
+            Laplace.Ops.LaplaceLogging.For(typeof(FideRatingSnapshot)).LogWarning(
                 "FIDE_SNAPSHOT_REJECTED path={SnapshotPath} reason=invalid-envelope; rebuilding derived state.", path);
             return null;
         }
@@ -100,7 +101,7 @@ internal static class FideRatingSnapshot
         string actualPlayersSha = PlayerPayloadSha256(envelope.Players);
         if (!actualPlayersSha.Equals(envelope.PlayersSha256, StringComparison.OrdinalIgnoreCase))
         {
-            Serilog.Log.ForContext(typeof(FideRatingSnapshot)).Warning(
+            Laplace.Ops.LaplaceLogging.For(typeof(FideRatingSnapshot)).LogWarning(
                 "FIDE_SNAPSHOT_REJECTED path={SnapshotPath} reason=payload-digest-mismatch; rebuilding derived state.", path);
             return null;
         }

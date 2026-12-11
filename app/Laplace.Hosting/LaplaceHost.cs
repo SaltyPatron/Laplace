@@ -15,8 +15,6 @@ using Microsoft.Extensions.Logging;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
-using Serilog;
-using Serilog.Events;
 
 namespace Laplace.Hosting;
 
@@ -39,7 +37,7 @@ public static class LaplaceHost
     public static async Task<int> RunAsync(
         string serviceName,
         string[] args,
-        Func<PersistentLogHealth, Task<int>> run)
+        Func<Task<int>> run)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(serviceName);
         ArgumentNullException.ThrowIfNull(run);
@@ -50,27 +48,27 @@ public static class LaplaceHost
             return 0;
         }
 
-        var logHealth = new PersistentLogHealth();
         if (IsOpenApiDocumentGeneration)
-            return await run(logHealth);
+            return await run();
 
         var component = $"laplace-{serviceName}";
         int exitCode;
         try
         {
-            exitCode = await run(logHealth);
+            exitCode = await run();
+        }
+        catch (Microsoft.Extensions.Hosting.HostAbortedException)
+        {
+            // A test host or tool stopped the entry point after building the host: not a process failure.
+            throw;
         }
         catch (Exception ex)
         {
-            LaplaceLogging.ReportProcessFailure(
-                component,
-                ex,
-                failure => Log.ForContext("SourceContext", "Laplace.Hosting").Fatal(failure, "Fatal error in {Component}", component),
-                logHealth);
+            LaplaceLogging.ReportProcessFailure(component, ex);
             exitCode = 1;
         }
 
-        return LaplaceLogging.CompleteProcess(Log.CloseAndFlush, component, exitCode, logHealth);
+        return LaplaceLogging.CompleteProcess(LaplaceLogging.Factory, component, exitCode);
     }
 }
 
@@ -78,27 +76,15 @@ public static class LaplaceHostingExtensions
 {
     public static WebApplicationBuilder AddLaplaceHosting(
         this WebApplicationBuilder builder,
-        LaplaceHostOptions options,
-        PersistentLogHealth logHealth)
+        LaplaceHostOptions options)
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(logHealth);
 
         builder.Services.AddSingleton(options);
-        builder.Services.AddSingleton(logHealth);
 
         if (!LaplaceHost.IsOpenApiDocumentGeneration)
-        {
-            builder.Host.UseSerilog((_, _, cfg) =>
-                cfg.MinimumLevel.Information()
-                   .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
-                   .ApplyLaplaceSinks(
-                       options.ServiceName,
-                       console: true,
-                       consoleToStdErr: false,
-                       health: logHealth));
-        }
+            builder.Logging.AddLaplace(options.ServiceName);
 
         ConfigureUrls(builder, options);
 
@@ -200,19 +186,6 @@ public static class LaplaceHostingExtensions
         }
 
         beforeLogging?.Invoke(app);
-
-        if (!LaplaceHost.IsOpenApiDocumentGeneration && app.Services.GetService<Serilog.IDiagnosticContext>() is not null)
-        {
-            app.UseSerilogRequestLogging(o =>
-            {
-                o.GetLevel = (ctx, _, ex) =>
-                    ex is not null || ctx.Response.StatusCode >= 500
-                        ? LogEventLevel.Error
-                        : ctx.Request.Path.StartsWithSegments("/health")
-                            ? LogEventLevel.Verbose
-                            : LogEventLevel.Information;
-            });
-        }
 
         beforeCompression?.Invoke(app);
 

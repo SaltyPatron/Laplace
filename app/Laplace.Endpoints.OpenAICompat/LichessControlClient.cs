@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Claims;
@@ -67,7 +68,7 @@ internal sealed class LichessControlClient(IHttpClientFactory clients, PlatformA
             or JsonException or UriFormatException or InvalidDataException
             || ex is OperationCanceledException && !ct.IsCancellationRequested)
         {
-            Serilog.Log.ForContext<LichessControlClient>().Warning(ex,
+            Laplace.Ops.LaplaceLogging.For<LichessControlClient>().LogWarning(ex,
                 "Shared Lichess service-control probe failed; service state is unknown.");
             return null;
         }

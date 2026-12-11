@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -258,7 +259,7 @@ public sealed partial class SubstrateTools : IMcpTools
         }
         catch (Exception ex)
         {
-            Serilog.Log.ForContext<SubstrateTools>().Warning(ex, "MCP tool {ToolName} threw.", name);
+            Laplace.Ops.LaplaceLogging.For<SubstrateTools>().LogWarning(ex, "MCP tool {ToolName} threw.", name);
             return ($"{name} error: {ex.Message}", true);
         }
     }

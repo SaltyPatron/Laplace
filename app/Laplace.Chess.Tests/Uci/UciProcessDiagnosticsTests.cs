@@ -1,10 +1,8 @@
+using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using Laplace.Chess.Service.Uci;
 using Laplace.Chess.Uci.Engines;
 using Laplace.Chess.Uci.Lab;
-using Serilog;
-using Serilog.Core;
-using Serilog.Events;
 using Xunit;
 
 namespace Laplace.Chess.Uci.Tests;
@@ -25,10 +23,7 @@ public sealed class UciProcessDiagnosticsTests
         string directory = Path.Combine(Path.GetTempPath(), "uci-process-diagnostics-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         string script = Path.Combine(directory, OperatingSystem.IsWindows() ? "engine.ps1" : "engine.sh");
-        var capture = new CaptureSink();
-        var previous = Log.Logger;
-        using var logger = new LoggerConfiguration().WriteTo.Sink(capture).CreateLogger();
-        Log.Logger = logger;
+        using var capture = Laplace.Ops.LogCapture.Start();
         try
         {
             File.WriteAllText(script, OperatingSystem.IsWindows() ? $$"""
@@ -62,34 +57,26 @@ public sealed class UciProcessDiagnosticsTests
         }
         finally
         {
-            Log.Logger = previous;
             File.Delete(script);
             Directory.Delete(directory);
         }
     }
 
-    private static bool IsEngineDiagnostic(LogEvent value) =>
+    private static bool IsEngineDiagnostic(Laplace.Ops.CapturedLogEvent value) =>
         value.Properties.TryGetValue("EngineDiagnostic", out var diagnostic)
-        && diagnostic is ScalarValue { Value: "retained engine diagnostic" };
+        && diagnostic is "retained engine diagnostic";
 
     [Fact]
     public async Task OutputReaderFaultRetainsTheCauseInsteadOfBecomingOrdinaryEndOfStream()
     {
-        var capture = new CaptureSink();
-        var previous = Log.Logger;
-        using var logger = new LoggerConfiguration().WriteTo.Sink(capture).CreateLogger();
-        Log.Logger = logger;
-        try
-        {
-            using var reader = new FaultingReader();
-            using var client = UciProcess.Attach(new StringWriter(), reader, TimeSpan.FromSeconds(5));
-            reader.Fail();
-            var failure = await Assert.ThrowsAsync<UciEngineException>(() => client.RelayOutput(_ => { }));
-            Assert.Equal(UciFailure.Unavailable, failure.Failure);
-            Assert.IsType<IOException>(failure.InnerException);
-            Assert.Contains(capture.Events, value => value.Exception == failure.InnerException);
-        }
-        finally { Log.Logger = previous; }
+        using var capture = Laplace.Ops.LogCapture.Start();
+        using var reader = new FaultingReader();
+        using var client = UciProcess.Attach(new StringWriter(), reader, TimeSpan.FromSeconds(5));
+        reader.Fail();
+        var failure = await Assert.ThrowsAsync<UciEngineException>(() => client.RelayOutput(_ => { }));
+        Assert.Equal(UciFailure.Unavailable, failure.Failure);
+        Assert.IsType<IOException>(failure.InnerException);
+        Assert.Contains(capture.Events, value => value.Exception == failure.InnerException);
     }
 
     private sealed class FaultingReader : TextReader
@@ -104,11 +91,5 @@ public sealed class UciProcessDiagnosticsTests
             await _fail.Task;
             throw new IOException("Controlled output reader failure.");
         }
-    }
-
-    private sealed class CaptureSink : ILogEventSink
-    {
-        public ConcurrentQueue<LogEvent> Events { get; } = new();
-        public void Emit(LogEvent logEvent) => Events.Enqueue(logEvent);
     }
 }

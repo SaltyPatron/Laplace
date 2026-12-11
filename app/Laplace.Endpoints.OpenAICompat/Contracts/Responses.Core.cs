@@ -21,9 +21,7 @@ public sealed record ReadinessResponse(
     [property: JsonPropertyName("detail"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Detail = null,
     [property: JsonPropertyName("counts_are_estimates")] bool CountsAreEstimates = true,
     [property: JsonPropertyName("has_entities"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? HasEntities = null,
-    [property: JsonPropertyName("has_consensus"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? HasConsensus = null,
-    [property: JsonPropertyName("logging_ready"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? LoggingReady = null,
-    [property: JsonPropertyName("logging_failure_count"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? LoggingFailureCount = null);
+    [property: JsonPropertyName("has_consensus"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? HasConsensus = null);
 
 
 public sealed record ModelList(
