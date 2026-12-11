@@ -264,6 +264,25 @@ sed -e "s|http://127.0.0.1:5190;|$MCP_UPSTREAM;|" \
     "$HERE/nginx-laplace.conf" > /etc/nginx/sites-available/laplace; chmod 0644 /etc/nginx/sites-available/laplace
 ln -sfn /etc/nginx/sites-available/laplace /etc/nginx/sites-enabled/laplace
 rm -f /etc/nginx/sites-enabled/laplace-managed
+# nginx resolves every proxy_pass host once, at start. A hosting host's upstream is a tailnet name (hart-server), which
+# does not resolve until tailscaled is up: at boot nginx -t fails, the unit fails and nothing starts it again (hart-prod,
+# 2026-12-09: every site on :8080 and :80 down for two days). Order nginx after the network and tailscaled, and retry
+# a failed start until the name resolves instead of giving up.
+install -d -m 0755 /etc/systemd/system/nginx.service.d
+cat > /etc/systemd/system/nginx.service.d/laplace-upstream.conf <<'UNIT'
+# Managed by Laplace deploy/linux/site-host.sh.
+[Unit]
+Wants=network-online.target
+After=network-online.target tailscaled.service
+StartLimitIntervalSec=0
+
+[Service]
+Restart=on-failure
+RestartSec=5s
+UNIT
+chmod 0644 /etc/systemd/system/nginx.service.d/laplace-upstream.conf
+systemctl daemon-reload
+say "nginx.service.d/laplace-upstream.conf" "after tailscaled; restart on failure every 5 s"
 nginx -t -q
 if systemctl is-active -q nginx; then systemctl reload nginx; else systemctl start nginx; fi
 say "nginx site laplace" ":$SITE_PORT -> $API_UPSTREAM; /mcp -> $MCP_UPSTREAM"
