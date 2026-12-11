@@ -335,7 +335,7 @@ jobs:
                     -f scripts/native-ingest-idempotency.sql | sha256sum | cut -d ' ' -f 1
                 else
                   witness_str="$(python3 -c 'import sys; from scripts.ingest_catalog import load_catalog; e=next(x for x in load_catalog()["sources"] if x["name"]==sys.argv[1]); print(e["witness"])' "$canonical_key")"
-                  sed 's/^                    //' <<'SQL' | psql -Xw -h "$PGHOST" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 -v witness="$witness_str" | sha256sum | cut -d ' ' -f 1
+                  psql -Xw -h "$PGHOST" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 -v witness="$witness_str" <<'SQL' | sha256sum | cut -d ' ' -f 1
                     COPY (
                         WITH witnessed AS MATERIALIZED (
                             SELECT DISTINCT p.entity AS id
@@ -368,7 +368,7 @@ jobs:
                         )
                         SELECT kind, id, value FROM snapshot ORDER BY kind, id, value
                     ) TO STDOUT (FORMAT binary);
-                  SQL
+          SQL
                 fi
               }
               local before after
