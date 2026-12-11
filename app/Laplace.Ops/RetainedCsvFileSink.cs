@@ -36,22 +36,16 @@ internal sealed class RetainedCsvFileSink : ILogEventSink
         _retainedFiles = retainedFiles;
         _lockTimeout = lockTimeout ?? TimeSpan.FromSeconds(5);
         using var gate = AcquireWriterLock();
-        bool torn;
         using (var active = File.Open(_path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
         {
-            torn = active.Length > 0 && EndsInIncompleteRecord(active);
-        }
-        if (torn)
-        {
-            // An unclean shutdown (power loss, kernel panic) leaves the active file ending mid-record, often in
-            // zero-filled blocks. Refusing to start kept hart-prod's API down for two days after the 2026-12-09
-            // reboot. The torn file is kept byte-for-byte under its own name, outside archive retention, and a
-            // new active file starts; nothing is appended to or deleted from the torn one.
-            string preserved = Path.Combine(_directory, Path.GetFileNameWithoutExtension(_path) + ".torn-"
-                + DateTime.UtcNow.Ticks.ToString("D19", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N") + ".csv");
-            File.Move(_path, preserved);
-            using (File.Open(_path, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) { }
-            Console.Error.WriteLine($"CSV_TORN_TAIL_PRESERVED active={_path} preserved={preserved}");
+            // An unclean shutdown leaves the active file ending mid-record (often zero-filled blocks). Cut it back
+            // to the last complete record and keep appending; a torn record is not a record.
+            long complete = LastCompleteRecordEnd(active);
+            if (complete != active.Length)
+            {
+                Console.Error.WriteLine($"CSV_TORN_TAIL_DROPPED active={_path} bytes={active.Length - complete}");
+                active.SetLength(complete);
+            }
         }
         foreach (string pending in Directory.EnumerateFiles(_directory, _pendingPrefix + "*"))
             if (Guid.TryParseExact(Path.GetFileName(pending).AsSpan(_pendingPrefix.Length), "N", out _))
@@ -59,10 +53,19 @@ internal sealed class RetainedCsvFileSink : ILogEventSink
         PruneArchives();
     }
 
-    private static bool EndsInIncompleteRecord(FileStream active)
+    private static long LastCompleteRecordEnd(FileStream active)
     {
-        active.Seek(-1, SeekOrigin.End);
-        return active.ReadByte() != '\n';
+        var buffer = new byte[64 * 1024];
+        for (long end = active.Length; end > 0;)
+        {
+            int count = (int)Math.Min(buffer.Length, end);
+            active.Seek(end - count, SeekOrigin.Begin);
+            active.ReadExactly(buffer, 0, count);
+            int newline = Array.LastIndexOf(buffer, (byte)'\n', count - 1, count);
+            if (newline >= 0) return end - count + newline + 1;
+            end -= count;
+        }
+        return 0;
     }
 
     public void Emit(LogEvent logEvent)
