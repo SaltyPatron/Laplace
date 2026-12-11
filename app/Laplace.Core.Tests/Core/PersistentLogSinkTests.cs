@@ -152,20 +152,48 @@ public sealed class PersistentLogSinkTests
         }
     }
 
-    [Fact]
-    public void IncompleteActiveRecordIsPreservedAndRejectedBeforeAnyFurtherAppend()
+    [Theory]
+    [InlineData("incomplete,\"record")]
+    [InlineData("complete,record\n\0\0\0\0\0\0\0\0")] // ext4 after power loss: zero-filled tail blocks
+    public void TornActiveRecordIsPreservedUnchangedAndLoggingStartsAFreshActiveFile(string torn)
     {
         WithLogDirectory(directory =>
         {
             string path = Path.Combine(directory, "laplace-incomplete.csv");
-            File.WriteAllText(path, "incomplete,\"record");
+            File.WriteAllText(path, torn);
             var health = new PersistentLogHealth();
-            var failure = Assert.Throws<InvalidDataException>(() =>
-                new LoggerConfiguration().ApplyLaplaceSinks("incomplete", false, health: health).CreateLogger());
-            Assert.Contains(path, failure.Message);
-            Assert.Equal("incomplete,\"record", File.ReadAllText(path));
-            Assert.False(health.Snapshot().Ready);
+            var output = CaptureCompletion(() =>
+            {
+                using var logger = new LoggerConfiguration().ApplyLaplaceSinks("incomplete", false, health: health).CreateLogger();
+                logger.Information("after-unclean-shutdown");
+                return 0;
+            });
+            string preserved = Assert.Single(Directory.GetFiles(directory, "laplace-incomplete.torn-*.csv"));
+            Assert.Equal(torn, File.ReadAllText(preserved));
+            Assert.Contains("CSV_TORN_TAIL_PRESERVED", output.Stderr);
+            Assert.Contains(preserved, output.Stderr);
+            string active = ReadShared(path);
+            Assert.Contains("after-unclean-shutdown", active);
+            Assert.False(active.Contains('\0'), "The fresh active file carried bytes from the torn tail.");
+            Assert.True(health.Snapshot().Ready);
         });
+    }
+
+    [Fact]
+    public void TornFilesAreNeverPrunedAsArchives()
+    {
+        WithLogDirectory(directory => WithRetention("1024", "1", () =>
+        {
+            File.WriteAllText(Path.Combine(directory, "laplace-torn-retention.csv"), "torn");
+            var health = new PersistentLogHealth();
+            CaptureCompletion(() =>
+            {
+                using var logger = new LoggerConfiguration().ApplyLaplaceSinks("torn-retention", false, health: health).CreateLogger();
+                for (int i = 0; i < 10; i++) logger.Information("{Payload}", new string('x', 600));
+                return 0;
+            });
+            Assert.Equal("torn", File.ReadAllText(Assert.Single(Directory.GetFiles(directory, "laplace-torn-retention.torn-*.csv"))));
+        }));
     }
 
     [Fact]

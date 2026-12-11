@@ -36,19 +36,33 @@ internal sealed class RetainedCsvFileSink : ILogEventSink
         _retainedFiles = retainedFiles;
         _lockTimeout = lockTimeout ?? TimeSpan.FromSeconds(5);
         using var gate = AcquireWriterLock();
+        bool torn;
         using (var active = File.Open(_path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
         {
-            if (active.Length > 0)
-            {
-                active.Seek(-1, SeekOrigin.End);
-                if (active.ReadByte() != '\n')
-                    throw new InvalidDataException($"Application log '{_path}' ends in an incomplete record; it was preserved without appending.");
-            }
+            torn = active.Length > 0 && EndsInIncompleteRecord(active);
+        }
+        if (torn)
+        {
+            // An unclean shutdown (power loss, kernel panic) leaves the active file ending mid-record, often in
+            // zero-filled blocks. Refusing to start kept hart-prod's API down for two days after the 2026-12-09
+            // reboot. The torn file is kept byte-for-byte under its own name, outside archive retention, and a
+            // new active file starts; nothing is appended to or deleted from the torn one.
+            string preserved = Path.Combine(_directory, Path.GetFileNameWithoutExtension(_path) + ".torn-"
+                + DateTime.UtcNow.Ticks.ToString("D19", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N") + ".csv");
+            File.Move(_path, preserved);
+            using (File.Open(_path, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) { }
+            Console.Error.WriteLine($"CSV_TORN_TAIL_PRESERVED active={_path} preserved={preserved}");
         }
         foreach (string pending in Directory.EnumerateFiles(_directory, _pendingPrefix + "*"))
             if (Guid.TryParseExact(Path.GetFileName(pending).AsSpan(_pendingPrefix.Length), "N", out _))
                 SelfLog.WriteLine("CSV_INCOMPLETE_ROLLOVER active={0} preserved_pending={1}; inspect the interrupted replacement before declaring logging healthy.", _path, pending);
         PruneArchives();
+    }
+
+    private static bool EndsInIncompleteRecord(FileStream active)
+    {
+        active.Seek(-1, SeekOrigin.End);
+        return active.ReadByte() != '\n';
     }
 
     public void Emit(LogEvent logEvent)

@@ -964,6 +964,19 @@ phase_smoke() {
     printf '  %-44s %s\n' "$url" "$code"; echo "| \`$url\` | $code |" >> "$SUMMARY"
     [[ "$code" == 200 ]] || rc=1
   done
+  # What keeps this host serving after a reboot, as Laplace-Operations setup.sh declares it. The runner cannot write
+  # /etc, so a host missing these fails the readback here, by name, instead of passing until its next boot takes it
+  # down (hart-prod 2026-12-09: nginx failed resolving its tailnet upstream; /run/lock/laplace was gone).
+  local declared repair
+  for declared in "/etc/tmpfiles.d/laplace.conf:locks" "/etc/systemd/system/nginx.service.d/laplace-network.conf:nginx-repair"; do
+    repair=${declared##*:}; declared=${declared%:*}
+    if [[ -r "$declared" ]] && grep -q . "$declared"; then
+      printf '  %-44s %s\n' "$declared" declared; echo "| boot declaration \`$declared\` | declared |" >> "$SUMMARY"
+    else
+      printf '  %-44s %s\n' "$declared" "MISSING: sudo Laplace-Operations/setup.sh $repair"
+      echo "| boot declaration \`$declared\` | MISSING (sudo Laplace-Operations/setup.sh $repair) |" >> "$SUMMARY"; rc=1
+    fi
+  done
   # The MCP endpoint, where the host declares it: alive on its port; through the site it refuses a caller without the
   # token (401) and answers one that has it (initialize: 200).
   if mcp_declared || [[ -n "${LAPLACE_MCP_UPSTREAM:-}" ]]; then
