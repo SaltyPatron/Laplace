@@ -1,0 +1,56 @@
+name: Check out the verified component closure
+description: >
+  Resolves the component revisions staging last verified (Laplace-Operations components.lock.tsv) and checks out
+  Native, PostgreSQL, Engine, MCP and UCI at those exact commits under .ci-dependencies/.
+inputs:
+  token:
+    description: Checkout token with read access to the component repositories
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Resolve the component revisions staging verified (Laplace-Operations components.lock.tsv)
+      id: lock
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        gh api -H 'Accept: application/vnd.github.raw' repos/SaltyPatron/Laplace-Operations/contents/components.lock.tsv \
+          | awk -F'\t' '!/^#/ && NF == 3 { print $1 "=" $3 }' | tee -a "$GITHUB_OUTPUT"
+        for k in native postgres engine mcp uci; do grep -q "^$k=" "$GITHUB_OUTPUT" || { echo "::error::components.lock.tsv has no $k"; exit 1; }; done
+    - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      with:
+        repository: SaltyPatron/Laplace-Native
+        ref: ${{ steps.lock.outputs.native }}
+        path: .ci-dependencies/Laplace-Native
+        token: ${{ inputs.token }}
+        persist-credentials: false
+    - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      with:
+        repository: SaltyPatron/Laplace-postgres
+        ref: ${{ steps.lock.outputs.postgres }}
+        path: .ci-dependencies/Laplace-postgres
+        token: ${{ inputs.token }}
+        persist-credentials: false
+    - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      with:
+        repository: SaltyPatron/Laplace-Engine
+        ref: ${{ steps.lock.outputs.engine }}
+        path: .ci-dependencies/Laplace-Engine
+        token: ${{ inputs.token }}
+        persist-credentials: false
+    - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      with:
+        repository: SaltyPatron/Laplace-MCP
+        ref: ${{ steps.lock.outputs.mcp }}
+        path: .ci-dependencies/Laplace-MCP
+        token: ${{ inputs.token }}
+        persist-credentials: false
+    - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      with:
+        repository: SaltyPatron/Laplace-UCI
+        ref: ${{ steps.lock.outputs.uci }}
+        path: .ci-dependencies/Laplace-UCI
+        token: ${{ inputs.token }}
+        persist-credentials: false

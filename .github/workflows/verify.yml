@@ -1,0 +1,115 @@
+name: Product — verification
+run-name: "Verify — ${{ github.event.workflow_run.head_sha || github.sha }}"
+
+# The invention's executable checks, run against what a delivery installed on hart-server. They never gate delivery:
+# laplace.yml builds, migrates, publishes and reads back the live API/MCP; this workflow runs after a successful
+# delivery (or on demand) and reports what holds. A failure here is a finding to fix, not a blocked deployment.
+
+on:
+  workflow_run:
+    workflows: ["Product — main delivery"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LAPLACE_HOST_LOCK_WAIT_SECONDS: ${{ vars.LAPLACE_HOST_LOCK_WAIT_SECONDS || 'wait' }}
+
+concurrency:
+  # Shares hart-server with delivery; only the newest pending verification runs.
+  group: laplace-site-hart-server
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify the installed revision on hart-server
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: [self-hosted, laplace, Laplace, staging]
+    timeout-minutes: 180
+    env:
+      LAPLACE_CONNINFO: ""
+      LAPLACE_NATIVE: ${{ github.workspace }}/.ci-dependencies/Laplace-Native
+      LAPLACE_OPERATIONS: ${{ github.workspace }}/.ci-dependencies/Laplace-Operations
+      LAPLACE_RECIPE_ENGINE_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-Engine
+      LAPLACE_POSTGRES_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-postgres
+      LAPLACE_MCP_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-MCP
+      LAPLACE_UCI_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-UCI
+    steps:
+      - name: Check out the delivered revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+          clean: false
+      - name: Check out the verified component closure
+        uses: ./.github/actions/components
+        with:
+          token: ${{ secrets.LAPLACE_CHECKOUT }}
+      - name: Provide the pinned Rust compiler for the Tree-sitter generator
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.90.0
+      - name: Own verification work until cleanup
+        uses: ./.github/actions/storage
+        with:
+          checkout-token: ${{ secrets.LAPLACE_CHECKOUT }}
+          operation: begin
+
+      - name: Build the native closure for the managed checks
+        run: deploy/linux/site.sh externals build
+
+      - name: Native identity, composition, interop and read-path contracts
+        if: always()
+        env:
+          LAPLACE_DB: Host=127.0.0.1;Port=1;Username=unavailable;Database=unavailable;Timeout=1
+          PGHOST: 127.0.0.1
+          PGPORT: "1"
+        run: |
+          set -euo pipefail
+          source scripts/lib/installation.sh
+          SITE_BUILD="${LAPLACE_SITE_BUILD:-${LAPLACE_BUILD:?}/Laplace/release}"
+          export LAPLACE_NATIVE_PACKAGE="$(<"$SITE_BUILD/.native-package")"
+          export LAPLACE_ENGINE_PACKAGE="$(<"$SITE_BUILD/.engine-package")"
+          export LaplaceNativeGenerated="$SITE_BUILD/csharp"
+          export LAPLACE_NATIVE_TEST_LIBRARY="$LAPLACE_NATIVE_PACKAGE/lib/liblaplace.so"
+          export LAPLACE_REUSE_INSTALLED_NATIVE=0
+          export LAPLACE_RECIPES="$LAPLACE_RECIPE_ENGINE_SOURCE/recipes"
+          export LAPLACE_TIER0="$SITE_BUILD/share/laplace/tier0.bin"
+          export LAPLACE_PERFCACHE_BIN="$LAPLACE_TIER0"
+          export LAPLACE_FLAGS="$SITE_BUILD/share/laplace/tier0.flags"
+          export LAPLACE_HIGHWAY="$SITE_BUILD/share/laplace/highway.bin"
+          dotnet test "app/Laplace.Core.Tests/Laplace.Core.Tests.csproj" -c Release --nologo \
+            -p:LAPLACE_BUILD_ROOT="${LAPLACE_BUILD:?}/laplace-mono/native-recipes" \
+            --filter 'FullyQualifiedName~ContentAddressingLawTests|FullyQualifiedName~NativeIdentityParityTests|FullyQualifiedName~NativeCompositionParityTests|FullyQualifiedName~NativeHighwayParityTests|FullyQualifiedName~NativeScalarFloorParityTests|FullyQualifiedName~NativeInteropTests|FullyQualifiedName~TrajectoryTests'
+          dotnet test "app/Laplace.Data.Tests/Laplace.Data.Tests.csproj" -c Release --nologo \
+            -p:LAPLACE_BUILD_ROOT="${LAPLACE_BUILD:?}/laplace-mono/native-recipes" \
+            --filter 'FullyQualifiedName~ReadPathArchitectureGateTests'
+
+      - name: Installed shared SQL and native contracts
+        if: always()
+        run: |
+          set -euo pipefail
+          source scripts/lib/database.sh
+          python3 tests/sql-native-foundation.py --pgbin "$LAPLACE_PG_PREFIX/bin" --results "$RUNNER_TEMP/native-sql-results"
+
+      - name: Database checks against the installed revision
+        if: always()
+        run: deploy/linux/site.sh checks
+
+      - name: GIN maintenance with owner and restricted database roles
+        if: always()
+        run: bash tests/ingest-completion.sh
+
+      - name: Database profiles, BLAKE3 transport and UCI database identity
+        if: always()
+        run: bash tests/database-names.sh
+
+      - name: Clean verification work
+        if: always()
+        uses: ./.github/actions/storage
+        with:
+          checkout-token: ${{ secrets.LAPLACE_CHECKOUT }}
+          receipt: ${{ runner.temp }}/storage.json

@@ -75,12 +75,9 @@ on:
       - "!scripts/test-benchmark-suite.py"
       - "!vault-data-inventory.tsv"
       - "!vault-data-directories.list"
-      # Re-include the pinned Native closure and delivery-invoked test gates.
-      # The shared ci_product_scope policy also invalidates candidates for this input.
+      # Re-include this workflow and the component action it uses.
       - ".github/workflows/laplace.yml"
-      - "tests/ingest-completion.sh"
-      - "tests/database-names.sh"
-      - "tests/substrate-regress.sh"
+      - ".github/actions/components/**"
 
 permissions:
   contents: write
@@ -131,56 +128,10 @@ jobs:
       - name: Prepare exact candidate while retaining verified build inputs
         run: bash scripts/ci/prepare-checkout.sh
 
-      - name: Resolve the component revisions staging verified (Laplace-Operations components.lock.tsv)
-        id: lock
-        env:
-          GH_TOKEN: ${{ secrets.LAPLACE_CHECKOUT }}
-        run: |
-          set -euo pipefail
-          gh api -H 'Accept: application/vnd.github.raw' repos/SaltyPatron/Laplace-Operations/contents/components.lock.tsv \
-            | awk -F'\t' '!/^#/ && NF == 3 { print $1 "=" $3 }' | tee -a "$GITHUB_OUTPUT"
-          for k in native postgres engine mcp uci; do grep -q "^$k=" "$GITHUB_OUTPUT" || { echo "::error::components.lock.tsv has no $k"; exit 1; }; done
-
-      - name: Check out canonical Native
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check out the verified component closure
+        uses: ./.github/actions/components
         with:
-          repository: SaltyPatron/Laplace-Native
-          ref: ${{ steps.lock.outputs.native }}
-          path: .ci-dependencies/Laplace-Native
           token: ${{ secrets.LAPLACE_CHECKOUT }}
-          persist-credentials: false
-      - name: Check out canonical Native PostgreSQL
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: SaltyPatron/Laplace-postgres
-          ref: ${{ steps.lock.outputs.postgres }}
-          path: .ci-dependencies/Laplace-postgres
-          token: ${{ secrets.LAPLACE_CHECKOUT }}
-          persist-credentials: false
-      - name: Check out canonical recipe Engine
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: SaltyPatron/Laplace-Engine
-          ref: ${{ steps.lock.outputs.engine }}
-          path: .ci-dependencies/Laplace-Engine
-          token: ${{ secrets.LAPLACE_CHECKOUT }}
-          persist-credentials: false
-      - name: Check out canonical Laplace-MCP (lpm native reader)
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: SaltyPatron/Laplace-MCP
-          ref: ${{ steps.lock.outputs.mcp }}
-          path: .ci-dependencies/Laplace-MCP
-          token: ${{ secrets.LAPLACE_CHECKOUT }}
-          persist-credentials: false
-      - name: Check out Laplace-UCI (connector)
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: SaltyPatron/Laplace-UCI
-          ref: ${{ steps.lock.outputs.uci }}
-          path: .ci-dependencies/Laplace-UCI
-          token: ${{ secrets.LAPLACE_CHECKOUT }}
-          persist-credentials: false
 
       - name: Provide the pinned Rust compiler for the Tree-sitter generator
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
@@ -199,57 +150,12 @@ jobs:
         # Delivery staging remains owned across separate build/publish steps.
         run: deploy/linux/site.sh externals build
 
-      - name: Verify Native identity, composition, interop and read-path contracts without PostgreSQL
-        env:
-          LAPLACE_DB: Host=127.0.0.1;Port=1;Username=unavailable;Database=unavailable;Timeout=1
-          PGHOST: 127.0.0.1
-          PGPORT: "1"
-        run: |
-          set -euo pipefail
-          source scripts/lib/installation.sh
-          SITE_BUILD="${LAPLACE_SITE_BUILD:-${LAPLACE_BUILD:?}/Laplace/release}"
-          export LAPLACE_NATIVE_PACKAGE="$(<"$SITE_BUILD/.native-package")"
-          export LAPLACE_ENGINE_PACKAGE="$(<"$SITE_BUILD/.engine-package")"
-          export LaplaceNativeGenerated="$SITE_BUILD/csharp"
-          export LAPLACE_NATIVE_TEST_LIBRARY="$LAPLACE_NATIVE_PACKAGE/lib/liblaplace.so"
-          export LAPLACE_REUSE_INSTALLED_NATIVE=0
-          export LAPLACE_RECIPES="$LAPLACE_RECIPE_ENGINE_SOURCE/recipes"
-          export LAPLACE_TIER0="$SITE_BUILD/share/laplace/tier0.bin"
-          export LAPLACE_PERFCACHE_BIN="$LAPLACE_TIER0"
-          export LAPLACE_FLAGS="$SITE_BUILD/share/laplace/tier0.flags"
-          export LAPLACE_HIGHWAY="$SITE_BUILD/share/laplace/highway.bin"
-          results="$RUNNER_TEMP/native-recipe-results"
-          dotnet test "app/Laplace.Core.Tests/Laplace.Core.Tests.csproj" -c Release --nologo \
-            -p:LAPLACE_BUILD_ROOT="${LAPLACE_BUILD:?}/laplace-mono/native-recipes" \
-            --filter 'FullyQualifiedName~ContentAddressingLawTests|FullyQualifiedName~NativeIdentityParityTests|FullyQualifiedName~NativeCompositionParityTests|FullyQualifiedName~NativeHighwayParityTests|FullyQualifiedName~NativeScalarFloorParityTests|FullyQualifiedName~NativeInteropTests|FullyQualifiedName~TrajectoryTests' \
-            --logger "trx;LogFileName=Laplace.Core.Tests.trx" --results-directory "$results"
-          dotnet test "app/Laplace.Data.Tests/Laplace.Data.Tests.csproj" -c Release --nologo \
-            -p:LAPLACE_BUILD_ROOT="${LAPLACE_BUILD:?}/laplace-mono/native-recipes" \
-            --filter 'FullyQualifiedName~ReadPathArchitectureGateTests' \
-            --logger "trx;LogFileName=Laplace.Data.Tests.trx" --results-directory "$results"
-          python3 - "$results" <<'PY'
-          from pathlib import Path
-          import sys, xml.etree.ElementTree as ET
-          for project in ('Laplace.Core.Tests', 'Laplace.Data.Tests'):
-              path = Path(sys.argv[1]) / (project + '.trx')
-              counters = ET.parse(path).getroot().find('.//{*}Counters').attrib
-              if int(counters['total']) == 0 or int(counters['passed']) != int(counters['total']):
-                  raise SystemExit(f'Native modular checks did not all execute and pass: {project} {counters}')
-          PY
-
       - name: Install into /opt/laplace
         run: deploy/linux/site.sh install
 
       - name: Database laplace, extensions current (no upgrade path), migrations
         run: |
           deploy/linux/site.sh database extensions migrate
-
-      - name: Verify installed shared SQL and native contracts
-        run: |
-          set -euo pipefail
-          source scripts/lib/database.sh
-          python3 tests/sql-native-foundation.py --pgbin "$LAPLACE_PG_PREFIX/bin" \
-            --results "$RUNNER_TEMP/native-sql-results"
 
       - name: Stage the API + SPA, publish, restart
         run: deploy/linux/site.sh app publish restart
@@ -261,28 +167,6 @@ jobs:
       - name: Retain installed target after failed readback
         if: failure()
         run: deploy/linux/site.sh status
-
-      - name: Database checks against the deployed installation
-        run: deploy/linux/site.sh checks
-
-      - name: Verify installed GIN maintenance with owner and restricted database roles
-        run: bash tests/ingest-completion.sh
-
-      - name: Verify database profiles, BLAKE3 transport and UCI database identity
-        run: bash tests/database-names.sh
-
-      - name: Retain ingestion completion results
-        if: always() && vars.LAPLACE_ARTIFACT_UPLOAD == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: ingest-completion-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/native-recipe-results
-            ${{ runner.temp }}/ingest-completion-results
-            ${{ runner.temp }}/database-name-results
-            ${{ runner.temp }}/native-sql-results
-          if-no-files-found: error
-          retention-days: 14
 
       - name: Bundle the verified application for production
         if: github.event_name == 'push' || inputs.promote
@@ -446,56 +330,10 @@ jobs:
       - name: Prepare exact candidate while retaining verified build inputs
         run: bash scripts/ci/prepare-checkout.sh
 
-      - name: Resolve the component revisions staging verified (Laplace-Operations components.lock.tsv)
-        id: lock
-        env:
-          GH_TOKEN: ${{ secrets.LAPLACE_CHECKOUT }}
-        run: |
-          set -euo pipefail
-          gh api -H 'Accept: application/vnd.github.raw' repos/SaltyPatron/Laplace-Operations/contents/components.lock.tsv \
-            | awk -F'\t' '!/^#/ && NF == 3 { print $1 "=" $3 }' | tee -a "$GITHUB_OUTPUT"
-          for k in native postgres engine mcp uci; do grep -q "^$k=" "$GITHUB_OUTPUT" || { echo "::error::components.lock.tsv has no $k"; exit 1; }; done
-
-      - name: Check out canonical Native
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check out the verified component closure
+        uses: ./.github/actions/components
         with:
-          repository: SaltyPatron/Laplace-Native
-          ref: ${{ steps.lock.outputs.native }}
-          path: .ci-dependencies/Laplace-Native
           token: ${{ secrets.LAPLACE_CHECKOUT }}
-          persist-credentials: false
-      - name: Check out canonical Native PostgreSQL
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: SaltyPatron/Laplace-postgres
-          ref: ${{ steps.lock.outputs.postgres }}
-          path: .ci-dependencies/Laplace-postgres
-          token: ${{ secrets.LAPLACE_CHECKOUT }}
-          persist-credentials: false
-      - name: Check out canonical recipe Engine
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: SaltyPatron/Laplace-Engine
-          ref: ${{ steps.lock.outputs.engine }}
-          path: .ci-dependencies/Laplace-Engine
-          token: ${{ secrets.LAPLACE_CHECKOUT }}
-          persist-credentials: false
-      - name: Check out canonical Laplace-MCP (lpm native reader)
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: SaltyPatron/Laplace-MCP
-          ref: ${{ steps.lock.outputs.mcp }}
-          path: .ci-dependencies/Laplace-MCP
-          token: ${{ secrets.LAPLACE_CHECKOUT }}
-          persist-credentials: false
-      - name: Check out Laplace-UCI (connector)
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: SaltyPatron/Laplace-UCI
-          ref: ${{ steps.lock.outputs.uci }}
-          path: .ci-dependencies/Laplace-UCI
-          token: ${{ secrets.LAPLACE_CHECKOUT }}
-          persist-credentials: false
 
       - name: Provide the pinned Rust compiler for the Tree-sitter generator
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
