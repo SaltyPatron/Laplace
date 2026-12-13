@@ -67,6 +67,10 @@ test.describe('chess UI', () => {
     const maxScroll = await page.evaluate(() => document.scrollingElement!.scrollHeight - document.scrollingElement!.clientHeight);
     expect(maxScroll).toBeGreaterThan(100);
 
+    // Only a focused replay owns arrow keys. Scrolling away keeps keyboard focus.
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByText('White played e4')).toHaveCount(0);
+    await page.getByRole('group', { name: /^Game replay/ }).focus();
     await page.evaluate(() => { document.scrollingElement!.scrollTop = document.scrollingElement!.scrollHeight; });
     await expect.poll(scrollTop).toBeGreaterThan(100);
     const before = await scrollTop();

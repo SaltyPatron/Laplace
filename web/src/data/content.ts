@@ -71,6 +71,12 @@ export async function verifyReadback(
 ) {
   if (!supportedReceipt(receipt))
     throw new Error('Unsupported or incomplete file receipt.');
+  if (content.receipt && (!supportedReceipt(content.receipt) ||
+      content.receipt.file_decomposition !== receipt.file_decomposition || content.receipt.sha256 !== receipt.sha256 ||
+      content.receipt.file_id !== receipt.file_id || content.receipt.source_id !== receipt.source_id ||
+      content.receipt.content_id !== receipt.content_id || content.receipt.metadata_id !== receipt.metadata_id ||
+      content.receipt.bytes !== receipt.bytes))
+    throw new Error('Server and admission receipts disagree. Verification stopped.');
   if (receipt.file_id !== content.file_id || receipt.content_id !== content.content_id ||
       receipt.metadata_id !== content.metadata_id || receipt.source_id !== content.source_id ||
       !bytes.byteLength || receipt.bytes !== bytes.byteLength || content.bytes !== bytes.byteLength)
@@ -78,4 +84,20 @@ export async function verifyReadback(
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   if (Array.from(digest, b => b.toString(16).padStart(2, '0')).join('') !== receipt.sha256)
     throw new Error('Raw bytes differ from the admission digest. Download stopped.');
+}
+
+
+/** Byte-for-byte local comparison. Keep at most one additional chunk in memory. */
+export async function firstDifference(original: Blob, recovered: ArrayBuffer, signal: AbortSignal) {
+  const bytes = new Uint8Array(recovered);
+  const shared = Math.min(original.size, bytes.length);
+  const chunk = 256 * 1024;
+  for (let offset = 0; offset < shared; offset += chunk) {
+    signal.throwIfAborted();
+    const part = new Uint8Array(await original.slice(offset, Math.min(offset + chunk, shared)).arrayBuffer());
+    signal.throwIfAborted();
+    if (part.length !== Math.min(chunk, shared - offset)) throw new Error('Local file read was incomplete.');
+    for (let i = 0; i < part.length; i++) if (part[i] !== bytes[offset + i]) return offset + i;
+  }
+  return original.size === bytes.length ? null : shared;
 }
