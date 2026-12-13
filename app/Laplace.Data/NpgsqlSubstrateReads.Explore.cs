@@ -278,13 +278,13 @@ public static partial class NpgsqlSubstrateReads
     }
 
     public readonly record struct StructuralNeighborRow(
-        string? IdHex, string? Label, double Geodesic, double? Frechet,
+        string? IdHex, string? Label, double? Geodesic, double? Frechet,
         double? X, double? Y, double? Z, double? M, double? Radius);
 
     private const string StructuralNeighborsSql = """
         SELECT encode(neighbor_id, 'hex'),
                label,
-               coalesce(geodesic, 0.0),
+               geodesic,
                frechet,
                x, y, z, m, radius
         FROM public.laplace_neighbors4d($1::bytea, NULL, NULL, NULL, NULL, NULL, greatest(1, $2), greatest(1, $2), 1e9, 160)
@@ -296,7 +296,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ReadRowsAsync(conn, StructuralNeighborsSql,
             static r => new StructuralNeighborRow(
                 r.IsDBNull(0) ? null : r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1),
-                r.GetDouble(2), r.IsDBNull(3) ? null : r.GetDouble(3), r.IsDBNull(4) ? null : r.GetDouble(4),
+                r.IsDBNull(2) ? null : r.GetDouble(2), r.IsDBNull(3) ? null : r.GetDouble(3), r.IsDBNull(4) ? null : r.GetDouble(4),
                 r.IsDBNull(5) ? null : r.GetDouble(5), r.IsDBNull(6) ? null : r.GetDouble(6),
                 r.IsDBNull(7) ? null : r.GetDouble(7), r.IsDBNull(8) ? null : r.GetDouble(8)),
             p =>
@@ -311,7 +311,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ReadRowsAsync(dataSource, StructuralNeighborsSql,
             static r => new StructuralNeighborRow(
                 r.IsDBNull(0) ? null : r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1),
-                r.GetDouble(2), r.IsDBNull(3) ? null : r.GetDouble(3), r.IsDBNull(4) ? null : r.GetDouble(4),
+                r.IsDBNull(2) ? null : r.GetDouble(2), r.IsDBNull(3) ? null : r.GetDouble(3), r.IsDBNull(4) ? null : r.GetDouble(4),
                 r.IsDBNull(5) ? null : r.GetDouble(5), r.IsDBNull(6) ? null : r.GetDouble(6),
                 r.IsDBNull(7) ? null : r.GetDouble(7), r.IsDBNull(8) ? null : r.GetDouble(8)),
             p =>

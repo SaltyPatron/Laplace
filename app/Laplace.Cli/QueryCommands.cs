@@ -103,7 +103,7 @@ internal static class QueryCommands
             anyStructural = true;
             string nb = nbRow.Label ?? nbRow.IdHex ?? "?";
             if (nb.Length > 26) nb = nb[..25] + "…";
-            string g = nbRow.Geodesic.ToString("F6");
+            string g = nbRow.Geodesic?.ToString("F6") ?? "unavailable";
             string f = nbRow.Frechet is { } fr ? fr.ToString("F4") : "—";
             Console.WriteLine($"  {nb,-26} {g,10} {f,10}");
         }

@@ -8,9 +8,9 @@ import type { NeighborMode } from '../../explore/entity/tabs/types';
 import type { GlomeNode } from '../../explore/glome/GlomeCanvas';
 import { useExploreStore } from '../../explore/store';
 import { useAppStore } from '../../store';
-import { ErrorText, LoadingText, Panel, Table, useReadResource } from '@ui';
-
-type Neighbors = Awaited<ReturnType<typeof exploreNeighbors>>['neighbors'];
+import { ErrorText, LoadingText, Panel, ReadStatus, useReadResource } from '@ui';
+import { ResultWorkspace } from '../../ui/composites/ResultWorkspace/ResultWorkspace';
+import { captureRows } from '../../ui/lib/resultRows';
 
 const cleanNeighborLabel = (label: string, idHex?: string | null) => {
   const trimmed = (label ?? '').trim();
@@ -26,71 +26,42 @@ export default function PlacementLens({ id }: { id: string }) {
   const quoteId = exploreQuote || appQuote;
   const read = useReadResource({ key: JSON.stringify(['entity', id, tenant, quoteId]), read: (signal) => readEntity(id, { tenant, quoteId, signal }) });
   const [mode, setMode] = useState<NeighborMode>('structural');
-  const [neighbors, setNeighbors] = useState<{ id: string; list: Neighbors } | null>(null);
-  const [failure, setFailure] = useState<unknown>(null);
-  const loaded = neighbors?.id === id ? neighbors.list : null;
-
-  async function loadNeighbors() {
-    setFailure(null);
-    try {
-      const n = await exploreNeighbors(id, 12, { tenant, quoteId });
-      setNeighbors({ id, list: n.neighbors });
-    } catch (e) {
-      setFailure(e);
-    }
-  }
-
-  // Structural neighbours are shape neighbours with real S³ coordinates; nothing is placed without one.
-  const extra = useMemo((): GlomeNode[] => (loaded?.structural ?? [])
-    .filter((n) => n.x != null && n.y != null && n.z != null)
-    .map((n) => ({
-      id: n.neighbor_id_hex ?? `nn-${n.neighbor}`,
-      label: cleanNeighborLabel(n.neighbor, n.neighbor_id_hex),
-      x: n.x!,
-      y: n.y!,
-      z: n.z!,
-      radius: n.radius ?? 0.8,
-      kind: 'neighbor' as const,
+  const neighbors = useReadResource({
+    key: JSON.stringify(['placement-neighbors', id, tenant]), enabled: false,
+    read: async signal => {
+      const result = await exploreNeighbors(id, 12, {
+        tenant, signal, quoteId: useExploreStore.getState().quoteId || appQuote,
+      });
+      if (result.neighbors.id_hex.toLowerCase() !== id.toLowerCase()) throw new Error('Neighbor subject does not match this selection.');
+      const rows = result.neighbors.structural;
+      return captureRows(rows, `Derived distances for up to 12 neighbors.${rows.length >= 12 ? ' More may exist.' : ''}`,
+        { subject_id: id, requested_limit: 12 });
+    },
+  });
+  const loaded = neighbors.data;
+  const extra = useMemo((): GlomeNode[] => (loaded?.rows ?? [])
+    .filter(n => n.neighbor_id_hex && n.x != null && n.y != null && n.z != null && n.m != null && n.radius != null)
+    .map(n => ({
+      id: n.neighbor_id_hex!, label: cleanNeighborLabel(n.neighbor, n.neighbor_id_hex),
+      x: n.x!, y: n.y!, z: n.z!, m: n.m!, radius: n.radius!, kind: 'neighbor' as const,
     })), [loaded]);
 
   if (read.error) return <ErrorText>{describeFailure(read.error).message}</ErrorText>;
   if (!read.data) return <LoadingText>Reading placement…</LoadingText>;
   return <>
-    {failure != null && <ErrorText>{describeFailure(failure).message}</ErrorText>}
+    <ReadStatus resource={neighbors} label="Placement neighbors" />
     <GlomeTab entity={read.data} neighborMode={mode} neighborsUnlocked={loaded != null} glomeExtraNodes={extra}
-      walkHighlight={[]} onNeighborModeChange={setMode} onLoadNeighbors={() => void loadNeighbors()} />
-    {loaded && loaded.structural.length > 0 && (
-      <Panel title="Nearest 4-D structural neighbors">
-        <Table>
-          <thead>
-            <tr>
-              <th scope="col">#</th>
-              <th scope="col">Entity</th>
-              <th scope="col">Geodesic</th>
-              <th scope="col">Fréchet</th>
-              <th scope="col">Radius ‖c‖₂</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loaded.structural.map((n, idx) => {
-              const display = cleanNeighborLabel(n.neighbor, n.neighbor_id_hex);
-              return (
-                <tr key={`${n.neighbor_id_hex ?? n.neighbor}-${idx}`}>
-                  <td>{idx + 1}</td>
-                  <td>
-                    {n.neighbor_id_hex
-                      ? <RouterLink to={`/explore/entity/${n.neighbor_id_hex}`}>{display}</RouterLink>
-                      : display}
-                  </td>
-                  <td>{n.geodesic.toFixed(5)}</td>
-                  <td>{n.frechet != null ? n.frechet.toFixed(5) : '—'}</td>
-                  <td>{n.radius != null ? n.radius.toFixed(4) : '—'}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </Table>
-      </Panel>
-    )}
+      walkHighlight={[]} onNeighborModeChange={setMode} onLoadNeighbors={() => void neighbors.refresh()} />
+    {loaded && <Panel title="Nearest 4-D structural neighbors" expandable>
+      {extra.length < loaded.rows.length && <p>{loaded.rows.length - extra.length} rows lack an ID or complete geometry and are omitted from the overlay.</p>}
+      <ResultWorkspace compact scopeKey={loaded.id} label="Structural neighbors" snapshot={loaded}
+        rowLabel={n => cleanNeighborLabel(n.neighbor, n.neighbor_id_hex)}
+        columns={[
+          {key:'neighbor',label:'Entity',render:n => n.neighbor_id_hex
+            ? <RouterLink to={`/explore/entity/${n.neighbor_id_hex}`}>{cleanNeighborLabel(n.neighbor, n.neighbor_id_hex)}</RouterLink>
+            : n.neighbor},
+          {key:'geodesic',label:'Geodesic'}, {key:'frechet',label:'Fréchet'}, {key:'radius',label:'Radius'},
+        ]} />
+    </Panel>}
   </>;
 }

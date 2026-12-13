@@ -300,12 +300,13 @@ async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptio
     case 'shape': {
       const [e, read] = await Promise.all([entity(id, opts), exploreNeighbors(id, q.limit ?? 12, opts)]);
       const from = ref(e.id_hex, e.label, e.tier ?? 0, e.type);
+      if (read.neighbors.id_hex.toLowerCase() !== id.toLowerCase()) throw new Error('Unexpected neighbor subject.');
       const items = read.neighbors.structural.filter((n) => n.neighbor_id_hex).map<Strand>((n) => ({
         from, to: ref(n.neighbor_id_hex!, n.neighbor), kind: 'shape-similar',
-        strength: n.frechet ? 1 / n.frechet : n.geodesic ? 1 / n.geodesic : null,
+        strength: null, distances: { geodesic:n.geodesic, frechet:n.frechet },
         uncertainty: null, state: 'structural', spiders: [],
       }));
-      return envelope(from, facet, items);
+      return envelope(from, facet, items, read.neighbors.structural.length >= (q.limit ?? 12) || items.length < read.neighbors.structural.length);
     }
     case 'next-to': {
       const [e, read] = await Promise.all([entity(id, opts), exploreNextTo(id, q.limit ?? 24, opts)]);

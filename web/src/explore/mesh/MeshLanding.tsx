@@ -18,7 +18,7 @@ export function MeshLanding() {
       <header className={styles.landingHero}>
         <h2 className={styles.landingTitle}>Related structure</h2>
         <p className={styles.landingLede}>
-          Search known content and select a subject to inspect its returned parent relations and members.
+          Search known content and select a subject to inspect outgoing and incoming claims.
           Selecting a related subject keeps the search collection and its criteria in view.
         </p>
         <div className={styles.landingSearch}>

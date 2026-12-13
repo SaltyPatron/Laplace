@@ -159,3 +159,59 @@ test('parent paging survives Ask and browser history', async ({page}) => {
   await page.goBack();
   await expect(page.getByText('Context 0',{exact:true})).toBeVisible();
 });
+
+test('neighbor distances distinguish zero and absent measurements', async ({page}) => {
+  await page.route('**/v1/explore/entities/'+id,route => route.fulfill({json:{entity:{
+    id_hex:id,label:'255',exists:true,physicalities:[],constituents:[],
+  }}}));
+  await page.route('**/v1/explore/entities/*/neighbors?**', route => route.fulfill({json:{neighbors:{
+    id_hex:id,structural:[{neighbor_id_hex:'b'.repeat(32),neighbor:'552',geodesic:0,frechet:null},
+      {neighbor_id_hex:'c'.repeat(32),neighbor:'525',geodesic:null,frechet:0}],
+  }}}));
+  await page.goto('/explore/entity/'+id+'?lens=shape');
+  await expect(page.getByText(/Geodesic 0 · Fréchet unavailable/)).toBeVisible();
+  await expect(page.getByText(/Geodesic unavailable · Fréchet 0/)).toBeVisible();
+});
+
+test('graph uses returned limits and exports directed links', async ({page}) => {
+  const peer = 'b'.repeat(32);
+  await page.route('**/v1/explore/entities/'+id,route => route.fulfill({json:{entity:{
+    id_hex:id,label:'255',exists:true,physicalities:[],constituents:[], consensus_in:[], consensus_out:[],
+  }}}));
+  await page.route('**/v1/explore/entities/*/graph?**',route => route.fulfill({json:{graph:{
+    id_hex:id,label:'255',hops:2,fanout:5,max_nodes:32,truncated:true,
+    nodes:[{id_hex:id,label:'255',hop:0},{id_hex:peer,label:'pixel',hop:1}],
+    edges:[{source_id_hex:id,target_id_hex:peer,type:'example',hop:1,witnesses:1,eff_mu:0.75}],
+  }}}));
+  await page.goto('/explore/entity/'+id+'?lens=graph');
+  await expect(page.getByText(/Hop limit 2 · fanout 5 · capacity 32 · Partial graph returned/).first()).toBeVisible();
+  await page.getByText('Inspect and export returned links').click();
+  const table = page.getByRole('table',{name:/Graph links/});
+  await expect(table.getByRole('button',{name:peer})).toBeVisible();
+  await expect(table.getByRole('button',{name:id})).toBeVisible();
+});
+
+test('comparison keeps same-label subjects distinct through swap, saved view and evidence', async ({page}) => {
+  const other = 'e'.repeat(32);
+  const pairs: string[][] = [];
+  const side = (id:string) => ({id,label:'bank',record:{},top_facts:[]});
+  await page.route('**/v1/explore/matchup?**',route => {
+    const params = new URL(route.request().url()).searchParams;
+    const reversed = params.get('x') === other;
+    return route.fulfill({json:{x:side(reversed ? other : id), y:side(reversed ? id : other), tape:[]}});
+  });
+  await page.route('**/v1/explore/lexicon?**',route => {
+    const params = new URL(route.request().url()).searchParams;
+    pairs.push([params.get('x')!,params.get('y')!]);
+    return route.fulfill({json:{connections:[],readings:[]}});
+  });
+  await page.goto('/explore/matchup/bank/Bank');
+  await page.getByText('Save view in this tab').click();
+  await expect.poll(()=>pairs.at(-1)).toEqual([id,other]);
+  await page.getByText('Swap subjects').click();
+  await expect.poll(()=>pairs.at(-1)).toEqual([other,id]);
+  await expect(page.getByText('Compare these shapes')).toHaveAttribute('href','/explore/shape?x='+other+'&y='+id);
+  await page.getByText('Resume saved view').click();
+  await expect(page).toHaveURL(/matchup\/bank\/Bank$/);
+  await expect.poll(()=>pairs.at(-1)).toEqual([id,other]);
+});

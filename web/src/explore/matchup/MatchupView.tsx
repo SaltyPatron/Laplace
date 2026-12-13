@@ -6,6 +6,7 @@ import { useRouteText } from '../../layout/useRouteText';
 import { Button, ErrorText, Input, LoadingText, Muted, Panel, useReadResource } from '@ui';
 import { exploreMatchup, exploreResponseField, exploreLexicon } from '../../query/api';
 import type { Matchup, MatchupSide, ResponseField, ResponseFieldEntry, LexiconReading, TapeRow } from '../../query/types';
+import { useExploreStore } from '../store';
 import { useAppStore } from '../../store';
 import { useEntityLabels } from '../../shell/inspector';
 import { PaymentRequiredError } from '../../api/client';
@@ -39,11 +40,13 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
   const [responseError, setResponseError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
   const [gated, setGated] = useState(false);
 
   useEffect(() => {
     if (!x || !y) return;
     let stale = false;
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
     setData(null);
@@ -51,12 +54,17 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
     setResponseError(null);
     setGated(false);
 
-    const opts = { tenant, quoteId };
+    const opts = { tenant, quoteId: useExploreStore.getState().quoteId || quoteId, signal: controller.signal };
     exploreMatchup(x, y, opts)
       .then((m) => {
         if (stale) return;
+        for (const [requested, returned] of [[x, m.x.id], [y, m.y.id]]) {
+          if (!/^[a-f0-9]{32}$/i.test(returned) ||
+              (/^[a-f0-9]{32}$/i.test(requested) && requested.toLowerCase() !== returned.toLowerCase()))
+            throw new Error('Comparison returned a different subject. Check the selected IDs and try again.');
+        }
         setData(m);
-        exploreLexicon(x, y, opts)
+        exploreLexicon(m.x.id, m.y.id, opts)
           .then((field) => { if (!stale) setResponseField(field); })
           .catch((e) => { if (!stale) setResponseError(e instanceof Error ? e.message : String(e)); });
       })
@@ -67,8 +75,8 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
       })
       .finally(() => { if (!stale) setLoading(false); });
 
-    return () => { stale = true; };
-  }, [x, y, tenant, quoteId]);
+    return () => { stale = true; controller.abort(); };
+  }, [x, y, tenant, quoteId, retry]);
 
   const submit = () => {
     if (!xInput.trim() || !yInput.trim()) return;
@@ -98,13 +106,20 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
       {!x || !y ? (
         <Muted className={styles.hint}>Name two entities — a word or an id — to put them head to head.</Muted>
       ) : gated ? (
-        <GatePrompt serviceId="inspect" label="Head-to-head comparison over the consensus graph." onReady={() => nav(0)} />
+        <GatePrompt serviceId="inspect" label="Head-to-head comparison over the consensus graph." onReady={() => setRetry(n => n + 1)} />
       ) : error ? (
         <ErrorText>{error}</ErrorText>
       ) : loading && !data ? (
         <LoadingText>Reading the evidence…</LoadingText>
       ) : data ? (
         <>
+          <div className={styles.picker}>
+            <Button variant="ghost" onClick={() => {
+              if (embedded) setParams(changeWorld(params, {selected:data.y.id, other:data.x.id, answer:null}));
+              else nav(`/explore/matchup?x=${data.y.id}&y=${data.x.id}`);
+            }}>Swap subjects</Button>
+            <RouterLink to={`/explore/shape?x=${data.x.id}&y=${data.y.id}`}>Compare these shapes</RouterLink>
+          </div>
           <div className={styles.tale}>
             <SideCard side={data.x} align="left" readings={responseField?.readings?.filter(row => row.side === 1)} readingError={responseError} />
             <div className={styles.center}>
@@ -113,7 +128,7 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
             </div>
             <SideCard side={data.y} align="right" readings={responseField?.readings?.filter(row => row.side === 2)} readingError={responseError} />
           </div>
-          <SupportingRecords key={JSON.stringify([x, y, tenant, quoteId])} x={x} y={y} />
+          <SupportingRecords key={JSON.stringify([data.x.id, data.y.id, tenant, quoteId])} x={data.x.id} y={data.y.id} />
           <details><summary>Direct claim overlap</summary><Tape tape={data.tape} xLabel={data.x.label} yLabel={data.y.label} /></details>
         </>
       ) : null}
@@ -139,6 +154,7 @@ function SideCard({ side, align, readings, readingError }: { side: MatchupSide; 
   return (
     <div className={`${styles.side} ${align === 'right' ? styles.right : ''}`}>
       <RouterLink className={styles.sideName} to={`/explore/entity/${side.id}`}>{side.label}</RouterLink>
+      <code style={{overflowWrap:'anywhere'}}>{side.id}</code>
       <Readings rows={readings} error={readingError} />
     </div>
   );

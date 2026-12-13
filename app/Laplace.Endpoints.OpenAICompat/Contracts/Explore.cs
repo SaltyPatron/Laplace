@@ -228,7 +228,7 @@ public sealed record ExploreEntityDetailResponse(
 
 public sealed record ExploreNeighborRow(
     [property: JsonPropertyName("neighbor")] string Neighbor,
-    [property: JsonPropertyName("geodesic")] double Geodesic,
+    [property: JsonPropertyName("geodesic")] double? Geodesic,
     [property: JsonPropertyName("frechet")] double? Frechet,
     [property: JsonPropertyName("axis")] string Axis,
     [property: JsonPropertyName("neighbor_id_hex")] string? NeighborIdHex = null,

@@ -244,7 +244,7 @@ export function physicalitiesToNodes(
   idHex: string,
 ): GlomeNode[] {
   return physicalities
-    .filter((p) => Number.isFinite(p.x))
+    .filter((p) => [p.x, p.y, p.z, p.m, p.radius].every(Number.isFinite))
     .map((p, i) => ({
       id: i === 0 ? idHex : `${idHex}-${i}`,
       label: i === 0 ? label : `${label} · phys ${i}`,

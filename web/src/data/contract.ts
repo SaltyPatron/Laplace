@@ -56,7 +56,8 @@ export interface Strand {
   from: EntityRef;
   to: EntityRef;
   kind: StrandKind;
-  /** Consensus rating (attested), occurrence count (structural) or 1/Fréchet on realized curves (shape). */
+  distances?: { geodesic?: number | null; frechet?: number | null };
+  /** Consensus rating or structural occurrence count. */
   strength: number | null;
   /** Consensus deviation for attested strands; null otherwise. */
   uncertainty: number | null;

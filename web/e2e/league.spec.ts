@@ -5,18 +5,19 @@ import { stubApi } from './fixtures/api';
 test.beforeEach(async ({ page }) => { await stubApi(page, { signedIn: true }); });
 
 const rail = (page: Page) => page.getByRole('navigation', { name: 'Primary navigation' }).first();
-const RAIL = ['Look up', 'Compare', 'Explore', 'Ask', 'My data', 'Chess', 'Admin', 'Settings & billing'];
+const RAIL = ['Look up', 'Compare', 'Explore', 'Ask', 'My data', 'Chess', 'Developers', 'Events', 'Arena', 'Settings & billing'];
 
 // The left rail is shared by every route, including nested Explore pages.
 test('the rail is present on every surface, including deep inside Explore', async ({ page }) => {
   test.setTimeout(90_000);
   for (const path of ['/explore/matchup/dog/cat', '/chat', '/lab/gauntlet', '/proof', '/settings']) {
     await page.goto(path);
+    await expect(rail(page).getByRole('link',{name:'Admin',exact:true})).toHaveCount(0);
     for (const name of RAIL) await expect(rail(page).getByRole('link', { name, exact: true })).toBeVisible();
   }
   // and the rail actually leaves Explore
   await page.goto('/explore/matchup/dog/cat');
-  await expect(rail(page).getByRole('link', { name: 'Compare', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(rail(page).getByRole('link', { name: 'Matchup', exact: true })).toHaveAttribute('aria-current', 'page');
   await rail(page).getByRole('link', { name: 'Ask', exact: true }).click();
   await expect(page).toHaveURL(/\/chat$/);
   await expect(rail(page).getByRole('link', { name: 'Ask', exact: true })).toHaveAttribute('aria-current', 'page');
@@ -42,7 +43,10 @@ test('every rail destination deep-links by URL (refresh-safe, back-button)', asy
   const destinations: [string, string, RegExp][] = [
     ['Look up', 'Search', /\/explore$/],
     ['Look up', 'Sources', /\/explore\/sources$/],
-    ['Look up', 'Identifiers', /\/explore\/highway$/],
+    ['Look up', 'Highway', /\/explore\/highway$/],
+    ['Compare', 'Matchup', /\/explore\/matchup$/],
+    ['Compare', 'Shape', /\/explore\/shape$/],
+    ['Compare', 'Mesh', /\/explore\/mesh$/],
     ['Explore', 'Map', /\/explore\/constellation$/],
     ['Explore', 'Characters', /\/unicode$/],
     ['Explore', 'Storage proof', /\/proof$/],
@@ -145,7 +149,7 @@ async function serveMesh(page: Page) {
     roster: id === whale ? [{ id: bluewhale, label: 'blue whale', relation: 'IS_A', witnesses: 2 }] : [],
   });
   const labels: Record<string, string> = { [whale]: 'whale', [cetacean]: 'cetacean', [bluewhale]: 'blue whale' };
-  await page.route(/\/v1\/explore\/entities\/[0-9a-f]{32}\/(mesh|preview|record)$/, (route) => {
+  await page.route(/\/v1\/explore\/entities\/[0-9a-f]{32}\/(mesh|preview|record)(\?.*)?$/, (route) => {
     const [, id, read] = new URL(route.request().url()).pathname.match(/entities\/([0-9a-f]{32})\/(\w+)$/)!;
     if (read === 'mesh') return route.fulfill({ json: mesh(id, labels[id]) });
     if (read === 'preview') return route.fulfill({ json: { id_hex: id, label: labels[id], tier: 1, type: 'Word', exists: true, evidence_count: 21, preview_facts: [] } });
@@ -162,11 +166,11 @@ test('mesh landing explains related structure and hands a subject to the knowled
   await expect(page).toHaveURL(/\/explore\?(?=.*q=whale)(?=.*presentation=mesh)/);
 });
 
-test('mesh drill shows parent relations, the standing card, members, and re-centers on a member', async ({ page }) => {
+test('mesh drill shows claim directions, the standing card and recenters on a peer', async ({ page }) => {
   await serveMesh(page);
   await page.goto(`/explore/mesh/${whale}`);
-  await expect(page.getByText('Parent relations', { exact: true })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText('Members', { exact: true })).toBeVisible();
+  await expect(page.getByText('Outgoing claims', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Incoming claims', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /cetacean/ })).toBeVisible();
   // The node's standing card: evidence rows and verdict counts from the record read.
   await expect(page.getByText('evidence rows', { exact: true })).toBeVisible();
@@ -174,7 +178,7 @@ test('mesh drill shows parent relations, the standing card, members, and re-cent
   // a member re-centers the drill (URL changes to that node)
   await page.getByRole('button', { name: /blue whale/ }).click();
   await expect(page).toHaveURL(`/explore/mesh/${bluewhale}`);
-  await expect(page.getByText('No members were returned.')).toBeVisible();
+  await expect(page.getByText('No incoming claims were returned.')).toBeVisible();
 });
 
 // The provenance tier: stage → source → assertions → entity.
@@ -261,4 +265,36 @@ test('Sources groups by record, keeps registration links and waits for an explic
   await page.keyboard.press('Escape');
   await expect(row).toBeFocused();
   await expect(page.getByRole('textbox',{name:'Filter sources'})).toHaveValue(second);
+});
+
+test('source page export preserves server ordinals through sorting, filtering and expansion', async ({page}) => {
+  await page.setViewportSize({width:390,height:840});
+  const rows = Array.from({length:40},(_,i) => ({
+    subject:'word '+i,subject_id:(i+1).toString(16).padStart(32,'0'),
+    relation:i<28?'included':'other',object:'value',observations:40-i,
+  }));
+  await page.route('**/v1/explore/catalog',route => route.fulfill({json:catalog}));
+  await page.route('**/v1/explore/sources/*/roster?**',route => route.fulfill({json:{rows}}));
+  await page.goto('/explore/sources?source='+catalog.sources[0].id_hex);
+  const button = (name:string) => page.getByRole('button',{name,exact:true});
+  await button('Load sample').click();
+  await button('Expand Assertions').click();
+  await page.getByRole('searchbox',{name:'Find',exact:true}).fill('included');
+  await button('Sort by Observations').click();
+  await button('Next rows').click();
+  const inspect = page.getByRole('button',{name:/Inspect word 2 ·/});
+  await inspect.click();
+  await page.keyboard.press('Escape');
+  await expect(inspect).toBeFocused();
+  const pending = page.waitForEvent('download');
+  await button('Export this page (3)').click();
+  const download = await pending;
+  const body = JSON.parse(await (await import('node:fs/promises')).readFile(await download.path(),'utf8'));
+  expect(body.subset).toBe('page');
+  expect(body.view).toMatchObject({page:2,matching:28,order:{key:'observations',direction:'ascending'}});
+  expect(body.rows.map((r:any)=>r.response_ordinal)).toEqual([3,2,1]);
+  expect(body.rows[0].value.subject_id).toBe(rows[2].subject_id);
+  await page.keyboard.press('Escape');
+  await expect(button('Expand Assertions')).toBeVisible();
+  await expect(inspect).toBeVisible();
 });

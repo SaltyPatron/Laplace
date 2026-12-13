@@ -6,6 +6,7 @@
   }
 
   .picker {
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     gap: var(--space-3);

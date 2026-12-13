@@ -1,3 +1,4 @@
+import { currentNav } from '../shell/nav';
 import { Investigation } from '../world/Investigation';
 import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
@@ -72,24 +73,16 @@ function ExploreBreadcrumb() {
   const crumb = useExploreStore((s) => s.breadcrumb);
   const searchHref = `/explore${params.get('q') ? `?q=${encodeURIComponent(params.get('q')!)}` : ''}`;
   const segments: { label: string; to?: string }[] = [{ label: 'Knowledge', to: searchHref }];
-  if (pathname === '/explore/sources' || pathname === '/explore/warehouse') segments.push({ label: 'Sources' });
-  if (pathname === '/explore/highway') segments.push({ label: 'Highway' });
-  const highwayMatch = pathname.match(/\/explore\/highway\/([^/]+)/);
-  if (highwayMatch) {
-    segments.push({ label: 'Highway', to: '/explore/highway' });
-    segments.push({ label: decodeRouteText(highwayMatch[1]) });
+  const { child } = currentNav(pathname);
+  if (child && child.id !== 'search' && child.id !== 'sources') {
+    segments.push({ label: child.label, to: child.path });
+    const suffix = pathname.slice(child.path.length + 1);
+    if (suffix && (child.id === 'highway' || child.id === 'mesh')) {
+      segments.push({label:decodeRouteText(suffix)});
+    }
   }
-  if (pathname.startsWith('/explore/constellation')) segments.push({ label: 'Constellation' });
-  if (pathname.startsWith('/unicode')) segments.push({ label: 'Unicode Glome' });
-  if (pathname.startsWith('/proof')) segments.push({ label: 'Storage Proof' });
-  if (pathname.startsWith('/explore/walk')) segments.push({ label: 'Reasoning trace' });
-  if (pathname === '/explore/mesh' || pathname.startsWith('/explore/mesh/')) segments.push({ label: 'Mesh', to: '/explore/mesh' });
-  if (pathname === '/explore/matchup' || pathname.startsWith('/explore/matchup/')) segments.push({ label: 'Matchup', to: '/explore/matchup' });
-  if (pathname === '/explore/shape' || pathname.startsWith('/explore/shape/')) segments.push({ label: 'Shape', to: '/explore/shape' });
-  if (pathname.startsWith('/explore/audit')) segments.push({ label: 'Audit' });
-
+  if (pathname === '/explore/sources' || pathname === '/explore/warehouse') segments.push({label:'Sources'});
   const stageMatch = pathname.match(/\/explore\/stage\/([^/]+)/);
-  if (pathname.startsWith('/explore/architecture')) segments.push({ label: 'Architecture & operations' });
   if (stageMatch) {
     const stage = decodeRouteText(stageMatch[1]);
     segments.push({ label: 'Sources', to: '/explore/sources' });

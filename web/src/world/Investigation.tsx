@@ -6,7 +6,7 @@ import styles from './Investigation.module.css';
 
 // Only an explicit save persists private filters. Never retain chat, proofs,
 // credentials, quotes or arbitrary callback addresses.
-const allowedPath = /^\/explore(?:\/(?:sources|warehouse|matchup|shape|(?:entity|mesh)\/[a-f0-9]{32}|source\/[\w.%-]+))?$/i;
+const allowedPath = /^\/explore(?:\/(?:sources|warehouse|matchup(?:\/[^/?#]+\/[^/?#]+)?|shape|(?:entity|mesh)\/[a-f0-9]{32}|source\/[\w.%-]+))?$/i;
 const fields = new Set(('q other relation lang selected answer offset capacity method type tier matched gc script ' +
   'sources source entity stage layer role detail lens parentOf parentOffset peek peekLens x y presentation inspect ranking grouping band depth breadth limit').split(' '));
 const ttl = 24 * 60 * 60 * 1000;

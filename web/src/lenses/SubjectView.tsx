@@ -64,6 +64,8 @@ function FacetBody({ id, lens }: { id: string; lens: FacetLens }) {
       {facet.total != null ? `${facet.total.toLocaleString()} ${facet.total === 1 ? 'result' : 'results'}` : `${facet.items.length.toLocaleString()}+ results`}
       {facet.sources.length > 0 && ` · from ${facet.sources.length} ${facet.sources.length === 1 ? 'source' : 'sources'}`}
     </p>
+    {lens.facet === 'appears-in' && <p className={styles.note}>Direct parents · one hop · {limit} per page</p>}
+    {facet.truncated && <p className={styles.note}>{facet.cursor ? 'Additional results are available.' : 'Partial results. This read has no next page.'}</p>}
     <StrandList subjectId={id} subjectLabel={facet.entity.label} strands={facet.items} groupByKind={lens.groupByKind} empty={lens.empty} />
     {hasPaging && <div className={styles.pager}>
       <Button variant="ghost" disabled={!page && prevCursors.length === 0} onClick={() => {

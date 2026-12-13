@@ -1,6 +1,7 @@
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from '../../primitives/Button';
 import {
+  orderIndices, type RowOrder,
   rowFields,
   rowValue,
   valueText,
@@ -84,13 +85,15 @@ function ReceivedWorkspace<T extends object>({
   const isVisible = (key: string) =>
     visibility[key] ?? (!columns || columns.some((column) => column.key === key));
   const visible = fields.filter((field) => isVisible(field.key));
-  const matching = useMemo(
+  const [order, setOrder] = useState<RowOrder | null>(null);
+  const filtered = useMemo(
     () => snapshot.rows.flatMap((row, index) =>
       !deferredFilter || Object.keys(row).some((key) => valueText(rowValue(row, key)).includes(deferredFilter))
         ? [index]
         : []),
     [snapshot.rows, deferredFilter],
   );
+  const matching = useMemo(() => orderIndices(snapshot.rows, filtered, order), [snapshot.rows, filtered, order]);
   const pageCount = Math.max(1, Math.ceil(matching.length / pageSize));
   const page = Math.min(pageState, pageCount - 1);
   const start = page * pageSize;
@@ -120,14 +123,15 @@ function ReceivedWorkspace<T extends object>({
     setSelected((current) => selectReceivedRows(current, snapshot, indicesToSelect, checkedValue));
   }
 
-  function download(entries: SelectedRow<T>[]) {
+  function download(entries: SelectedRow<T>[], subset: 'page' | 'response' | 'selection') {
     let url: string | undefined;
     try {
-      const body = receivedRowsExport(entries);
+      const body = receivedRowsExport(entries, subset, subset === 'page'
+        ? {page: page + 1, page_size: pageSize, matching: matching.length, order} : undefined);
       url = URL.createObjectURL(new Blob([body], { type: 'application/json;charset=utf-8' }));
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = 'laplace-received-rows.json';
+      anchor.download = `laplace-${subset}-rows.json`;
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
@@ -147,7 +151,7 @@ function ReceivedWorkspace<T extends object>({
       if (!navigator.clipboard?.writeText) {
         throw new Error('Clipboard is unavailable here. Select the displayed value to copy it, or export JSON.');
       }
-      await navigator.clipboard.writeText(receivedRowsExport([entry]));
+      await navigator.clipboard.writeText(receivedRowsExport([entry], 'row'));
       setError(null);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
@@ -161,9 +165,9 @@ function ReceivedWorkspace<T extends object>({
       <p className={styles.boundary}>{snapshot.boundary}</p>
       <p className={styles.meta}>
         Received <time dateTime={snapshot.receivedAt}>{new Date(snapshot.receivedAt).toLocaleString()}</time>.
-        {compact
-          ? ' Server order preserved.'
-          : ' Presentation pages preserve the server\'s returned order; they are not remote cursors or an all-matching selection.'}
+        {order ? <> Sorted by {fields.find(field => field.key === order.key)?.label ?? order.key} ({order.direction}).
+          <Button variant="ghost" onClick={() => { setOrder(null); setPageState(0); }}>Restore server order</Button></>
+          : ' Server order.'} Sorting and filtering apply to received rows only.
       </p>
 
       <div className={styles.toolbar}>
@@ -213,9 +217,13 @@ function ReceivedWorkspace<T extends object>({
         <Button
           variant="ghost"
           disabled={snapshot.rows.length === 0}
-          onClick={() => download(snapshot.rows.map((_, index) => receivedRow(snapshot, index)))}
+          onClick={() => download(snapshot.rows.map((_, index) => receivedRow(snapshot, index)), 'response')}
         >
-          {compact ? 'Export JSON' : 'Export received response'}
+          Export received response
+        </Button>
+        <Button variant="ghost" disabled={!indices.length || deferredFilter !== filter}
+          onClick={() => download(indices.map(index => receivedRow(snapshot, index)), 'page')}>
+          Export this page ({indices.length})
         </Button>
       </div>
 
@@ -234,7 +242,7 @@ function ReceivedWorkspace<T extends object>({
           >
             {compare ? 'Hide comparison' : 'Compare selected fields'}
           </Button>
-          <Button variant="ghost" disabled={selected.length === 0} onClick={() => download(selected)}>
+          <Button variant="ghost" disabled={selected.length === 0} onClick={() => download(selected, 'selection')}>
             Export selected rows
           </Button>
         </div>
@@ -265,7 +273,18 @@ function ReceivedWorkspace<T extends object>({
                     </th>
                   )}
                   <th scope="col">Inspect</th>
-                  {visible.map((field) => <th key={field.key} scope="col">{field.label}</th>)}
+                  {visible.map((field) => {
+                    const active = order?.key === field.key ? order.direction : undefined;
+                    return <th key={field.key} scope="col" aria-sort={active}>
+                      <button type="button" className={styles.sort} aria-label={`Sort by ${field.label}`}
+                        onClick={() => {
+                          setOrder(active === 'descending' ? null : { key: field.key, direction: active ? 'descending' : 'ascending' });
+                          setPageState(0);
+                        }}>
+                        {field.label} <span aria-hidden="true">{active === 'ascending' ? '↑' : active ? '↓' : '↕'}</span>
+                      </button>
+                    </th>;
+                  })}
                 </tr>
               </thead>
               <tbody>
@@ -320,7 +339,14 @@ function ReceivedWorkspace<T extends object>({
         </>
       )}
 
-      <section id={`${id}-inspector`} className={styles.inspector} hidden={!inspected} aria-label="Received row detail">
+      <section onKeyDown={event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || !inspected) return;
+        event.stopPropagation();
+        event.preventDefault();
+        setInspected(null);
+        if (opener.current?.isConnected) opener.current.focus();
+        else document.getElementById(id + '-find')?.focus();
+      }} id={`${id}-inspector`} className={styles.inspector} hidden={!inspected} aria-label="Received row detail">
         {inspected && (
           <>
             <div className={styles.toolbar}>

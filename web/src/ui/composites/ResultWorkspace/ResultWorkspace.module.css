@@ -1,4 +1,6 @@
 @layer components {
+  .sort { border: 0; background: transparent; font: inherit; color: inherit; text-align: left; padding: var(--space-1) 0; cursor: pointer; }
+  .sort:hover { text-decoration: underline; }
   .workspace { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; max-width: 100%; }
   .workspace p, .workspace h4 { margin: 0; }
   .boundary { font-size: var(--text-sm); }
