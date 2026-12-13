@@ -278,3 +278,29 @@ test('code shows native rows and rejects verification of a different candidate',
   await page.getByText('Run Code OODA pass').click();
   await expect(page.getByText(/no matching successful attempt/)).toBeVisible();
 });
+
+test('external route review is invalidated by edits and dispatch requires a second action',async ({page})=>{
+  await stubApi(page,{signedIn:true});
+  await page.route('**/v1/auth/me',r=>r.fulfill({json:{authenticated:true,providers:[],user:{id:'admin',tenantId:'shared',email:'admin@example.test'}}}));
+  await page.route('**/v1/access',r=>r.fulfill({json:{authenticated:true,workspace:{tenantId:'shared',role:'owner'},platform:{permissions:['platform.maintain','platform.read']},roles:[]}}));
+  await page.route('**/v1/admin/agents',r=>r.fulfill({json:{rows:[],searched:[]}}));
+  await page.route('**/v1/admin/agents/config',r=>r.fulfill({json:{content:'{}'}}));
+  let calls=0;
+  await page.route('**/v1/admin/agents/ask',r=>{
+    const body=r.request().postDataJSON();
+    if(body.review) return r.fulfill({json:{review_id:'reviewed',workspace:'shared',provider:'fixture',model:'demo',destination:'https://example.invalid'}});
+    expect(body.expected_review).toBe('reviewed');
+    calls++;
+    return r.fulfill({json:{provider:'fixture',model:'demo',reply:'sample',provider_ms:1,attempts:1}});
+  });
+  await page.goto('/operator?section=agents');
+  await page.getByText('Review external request').click();
+  await expect(page.getByText('Send to external provider')).toBeVisible();
+  await page.getByRole('textbox',{name:'External prompt'}).fill('revised');
+  await expect(page.getByText('Send to external provider')).toHaveCount(0);
+  expect(calls).toBe(0);
+  await page.getByText('Review external request').click();
+  await page.getByText('Send to external provider').click();
+  await expect(page.getByText(/External response/)).toBeVisible();
+  expect(calls).toBe(1);
+});

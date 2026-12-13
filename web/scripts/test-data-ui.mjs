@@ -52,6 +52,9 @@ try {
   await expect(page.getByRole('button', { name: 'Ingest 1 queued artifact', exact: true })).toBeEnabled(); assert.equal(calls.length, 1);
   await page.getByRole('button', { name: 'Read admitted bytes', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Verify bytes and download', exact: true })).toBeEnabled();
+  await page.getByText('Verify and preview bytes',{exact:true}).click();
+  await page.getByRole('region',{name:'Verified bytes'}).getByText(/239 187 191/).waitFor();
+  await page.getByText('Close preview',{exact:true}).click();
   const downloadPromise = page.waitForEvent('download'); await page.getByRole('button', { name: 'Verify bytes and download', exact: true }).click();
   const download = await downloadPromise; assert.deepEqual(await readFile(await download.path()), original);
   // A different tab has no local receipt. Only server history can identify this file.

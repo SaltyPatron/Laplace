@@ -4,7 +4,7 @@ import {
 } from '@ui';
 import { useAppStore } from '../store';
 import {
-  agentConfig, agentRoutes, askAgent, saveAgentConfig,
+  agentConfig, agentRoutes, askAgent, reviewAgent, type AgentReview, saveAgentConfig,
   type AgentReply, type AgentRoutes,
 } from './api';
 import styles from './Admin.module.css';
@@ -31,6 +31,7 @@ export function Agents() {
   const [saved, setSaved] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const [review,setReview]=useState<AgentReview>();
   const [prompt, setPrompt] = useState('Reply with the single word OK.');
   const [model, setModel] = useState('');
   const [reply, setReply] = useState<AgentReply | null>(null);
@@ -53,6 +54,7 @@ export function Agents() {
   useEffect(() => { void load(); }, [load]);
 
   async function save() {
+    setReview(undefined);
     setSaving(true);
     setSaveErr(null);
     setSaved(null);
@@ -67,13 +69,22 @@ export function Agents() {
     }
   }
 
-  async function ask() {
+  async function ask(dispatch=false) {
+    if(asking || (dispatch && !review)) return;
+    const request={prompt,model:model.trim() || undefined,timeout_seconds:180};
+    setReview(undefined);
     setAsking(true);
     setAskErr(null);
     setReply(null);
     try {
+      if (!dispatch) {
+        const result=await reviewAgent(request,{tenant});
+        if(!result.review_id || result.workspace!==tenant) throw new Error('Route review unavailable for this workspace.');
+        setReview(result);
+        return;
+      }
       setReply(await askAgent(
-        { prompt, model: model.trim() || undefined, timeout_seconds: 180 },
+        { ...request,expected_review:review!.review_id },
         { tenant },
       ));
     } catch (e) {
@@ -154,24 +165,29 @@ export function Agents() {
 
       <Panel title="Test a route">
         <Muted>
-          Runs through the same client the MCP <code>ask</code> tool uses, so a pass here is a pass
-          there. Leave the model blank to use the default route.
+          Review the destination before sending data outside Laplace. Leave the model blank for the default route.
         </Muted>
         <label className={styles.field}>
           <span>model — alias, provider/model, or a vendor-branded name</span>
-          <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="(default)" />
+          <Input value={model} disabled={asking} onChange={(e) => {setReview(undefined);setReply(null);setModel(e.target.value)}} placeholder="(default)" />
         </label>
         <label className={styles.field}>
           <span>prompt</span>
-          <TextArea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
+          <TextArea aria-label="External prompt" rows={3} value={prompt} disabled={asking} onChange={(e) => {setReview(undefined);setReply(null);setPrompt(e.target.value)}} />
         </label>
-        <Button onClick={() => void ask()} loading={asking} disabled={!prompt.trim()}>Ask</Button>
+        {review ? <section aria-label="External dispatch review">
+          <p>{review.workspace} · {review.provider} / {review.model}</p>
+          <code>{review.destination}</code>
+          <p>The provider receives the prompt above{review.has_system ? ' and configured system instructions' : ''}. Output limit {review.max_tokens ?? 'provider default'}. Price unavailable. Provider charges may apply.</p>
+          <Button disabled={asking || saving} onClick={()=>void ask(true)}>Send to external provider</Button>
+          <Button variant="ghost" onClick={()=>setReview(undefined)}>Cancel</Button>
+        </section> : <Button onClick={() => void ask()} loading={asking} disabled={asking || saving || !prompt.trim()}>Review external request</Button>}
 
         {askErr && <ErrorText className={styles.runErrBox}>{askErr}</ErrorText>}
         {reply && (
           <>
             <Muted>
-              {reply.provider}/{reply.model} · {reply.finish_reason ?? 'no finish reason'} ·{' '}
+              External response · {reply.provider}/{reply.model} · {reply.finish_reason ?? 'no finish reason'} ·{' '}
               {reply.input_tokens ?? '—'} in / {reply.output_tokens ?? '—'} out ·{' '}
               {Math.round(reply.provider_ms)}ms · attempt {reply.attempts}
             </Muted>
@@ -186,7 +202,7 @@ export function Agents() {
       <Panel
         title={`agents.json${configPath ? ` — ${configPath}` : ''}`}
         actions={
-          <Button onClick={() => void save()} loading={saving} disabled={!configDirty}>
+          <Button onClick={() => void save()} loading={saving} disabled={!configDirty || asking}>
             Save
           </Button>
         }

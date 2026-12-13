@@ -9,6 +9,7 @@ import { admissionScope, useAppStore } from '../store';
 import { verifyReadback, supportedReceipt, textBytes, type ContentMode } from './content';
 import { type UploadItem } from './uploadQueue';
 import { readAdmissionHistory, recordAdmissions, type AdmissionRecord } from './admissionHistory';
+import { VerifiedPreview } from './VerifiedPreview';
 import { AuthorityPackages } from './AuthorityPackages';
 import { useUploadQueue } from './UploadProvider';
 import styles from './DataView.module.css';
@@ -86,7 +87,7 @@ function DataWorkspace({ tenant }: { tenant: string }) {
       <Link to="/explore/sources">Browse sources</Link>{permissions.includes('platform.read') && <> · <Link to="/operator?section=ingest">Ingestion runs</Link></>}{' · '}<Link to="/foundry">Foundry &amp; Recipe Studio</Link>{permissions.includes('platform.maintain') && <> · <Link to="/operator?section=ops">Installed operations</Link></>}</header>
     <div className={styles.inputs}>
       <Panel title="Select local files"><div className={styles.stack}>
-        <Field label="Admission mode" help="Text accepts valid UTF-8 documents. Code / structured uses the server's registered grammar for each relative path extension. Binary / media admits PNG, WAV, video, Parquet, and raw binary artifacts without UTF-8 rejection.">
+        <Field label="Admission mode" help="Text accepts valid UTF-8 documents. Code / structured uses the server's registered grammar for each relative path extension. Binary admission accepts raw bytes. Recovery and preview depend on the server reproducing the complete original bytes.">
           <Select value={mode} onChange={(event) => setMode(event.target.value as ContentMode)}><option value="text">Text</option><option value="code">Code / structured source</option><option value="media">Binary / media</option></Select>
         </Field>
         <Field label="Files" help="Selection does not upload anything. Raw bytes (UTF-8 or binary media) are sent only when you start admission.">
@@ -168,7 +169,9 @@ function ContentInspector({ id, tenant, admission: local }: { id: string; tenant
   const [downloading, setDownloading] = useState(false);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), [controller]);
-  async function download() {
+  const [preview,setPreview]=useState<ArrayBuffer>();
+  async function download(inspect=false) {
+    setPreview(undefined);
     if (!content || !admission || downloading) return;
     const request = new AbortController();
     controller.current = request;
@@ -179,6 +182,7 @@ function ContentInspector({ id, tenant, admission: local }: { id: string; tenant
       const bytes = await readContentBytes(id, { tenant, signal: request.signal });
       await verifyReadback(admission, content, bytes);
       if (request.signal.aborted || useAppStore.getState().authorityRevision !== revision) return;
+      if(inspect){setPreview(bytes);return}
       const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
       // The substrate records a file's name inside its metadata, not as a download name: the file's ID names it.
       const anchor = document.createElement('a'); anchor.href = url; anchor.download = content.file_id;
@@ -187,15 +191,16 @@ function ContentInspector({ id, tenant, admission: local }: { id: string; tenant
       if (!request.signal.aborted) setError(failure instanceof Error ? failure.message : String(failure));
     } finally { setDownloading(false); }
   }
-  return <Panel title="Admitted content readback" expandable actions={<Button variant="ghost" disabled={!valid || downloading || readback.busy} onClick={() => void readback.refresh()}>Refresh content</Button>}>
+  return <Panel title="Admitted content readback" expandable actions={<Button variant="ghost" disabled={!valid || downloading || readback.busy} onClick={() => {setPreview(undefined);void readback.refresh()}}>Refresh content</Button>}>
     {!valid ? <ErrorText>This address is not a 32-character hexadecimal ID.</ErrorText> : <ReadStatus label="Admitted content" resource={readback} />}
     {admission && <Muted>Content {admission.content_id} · file decomposition {admission.file_decomposition ?? 'unknown'} · {admission.bytes} bytes at admission</Muted>}
     {readback.error && <p>Original bytes unavailable. No file verification was performed.</p>}
     {content && readback.status === 'ready' && <div className={styles.stack}>
       <h3>File {content.file_id}</h3><Muted>{content.bytes} bytes · stated by {content.source}</Muted>
       <div className={styles.toolbar}>{admission && supportedReceipt(admission)
-        ? <Button disabled={downloading} onClick={() => void download()}>{downloading ? 'Verifying bytes…' : 'Verify bytes and download'}</Button>
+        ? <><Button disabled={downloading} onClick={() => void download(true)}>Verify and preview bytes</Button><Button disabled={downloading} onClick={() => void download()}>{downloading ? 'Verifying bytes…' : 'Verify bytes and download'}</Button></>
         : <Muted>Verification requires a successful read and a supported receipt.</Muted>}<Link to={`/explore/entity/${content.content_id}`}>Explore content structure</Link><Link to={`/explore/entity/${content.source_id}`}>Inspect source</Link></div>
+      {preview && <><VerifiedPreview buffer={preview}/><Button variant="ghost" onClick={()=>setPreview(undefined)}>Close preview</Button></>}
       {content.text !== null ? <pre className={styles.preview}>{content.text.slice(0, 131072).replace(/[\uD800-\uDBFF]$/, '')}</pre> : <Muted>No text preview was returned. Verification requires a separate raw response.</Muted>}
       {(content.preview_truncated || (content.text && content.text.length > 131072)) && <Muted>Long text preview truncated. Verification uses the complete raw response.</Muted>}
       <details><summary>Identifiers and source context</summary><pre className={styles.preview}>{JSON.stringify({ file_id: content.file_id, content_id: content.content_id, metadata_id: content.metadata_id, source_id: content.source_id, source: content.source }, null, 2)}</pre></details>

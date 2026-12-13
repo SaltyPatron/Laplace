@@ -142,8 +142,9 @@ internal static class AdminEndpoints
 
         // Sends one prompt through a configured route with the same client the MCP
         // `ask` tool uses.
-        app.MapPost("/v1/admin/agents/ask", async (JsonObject payload, CancellationToken ct) =>
+        app.MapPost("/v1/admin/agents/ask", async (JsonObject payload, HttpContext http, Auth.ITenantResolver tenants, CancellationToken ct) =>
         {
+            http.Response.Headers.CacheControl = "private, no-store";
             var prompt = payload["prompt"]?.GetValue<string>();
             if (string.IsNullOrWhiteSpace(prompt))
                 return EndpointJson.BadRequest("invalid_request_error", "Field 'prompt' is required.");
@@ -154,6 +155,31 @@ internal static class AdminEndpoints
                     payload["model"]?.GetValue<string>(),
                     payload["provider"]?.GetValue<string>());
 
+                if (payload.ContainsKey("review") || payload.ContainsKey("expected_review"))
+                {
+                    var actor = await tenants.ResolveAsync(http, ct);
+                    var review = payload["review"]?.GetValue<bool>() == true;
+                    var expected = payload["expected_review"]?.GetValue<string>();
+                    payload.Remove("review");
+                    payload.Remove("expected_review");
+                    var binding = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new {
+                        actor.TenantId, actor.AuthKind, user = actor.Claims.GetValueOrDefault("user_id"),
+                        key = http.Items["laplace.api_key_scope"], target.Provider.Id, target.Model,
+                        target.BaseUrl, target.MaxTokens, target.Temperature, target.System, payload
+                    });
+                    var fingerprint = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(binding));
+                    if (review)
+                    {
+                        var destination = new UriBuilder(target.BaseUrl) { UserName = "", Password = "", Query = "", Fragment = "" };
+                        return Results.Json(new {
+                            provider = target.Provider.Id, model = target.Model, destination = destination.Uri.AbsoluteUri,
+                            workspace = actor.TenantId, review_id = fingerprint, max_tokens = target.MaxTokens,
+                            has_system = !string.IsNullOrWhiteSpace(target.System)
+                        });
+                    }
+                    if (!StringComparer.Ordinal.Equals(expected, fingerprint))
+                        return Results.Conflict(new { error = new { message = "Route or request changed. Review before sending." } });
+                }
                 using var client = new ExternalAgentClient();
                 var reply = await client.AskAsync(
                     target,
