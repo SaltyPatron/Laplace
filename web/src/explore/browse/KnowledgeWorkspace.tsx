@@ -200,6 +200,12 @@ export function KnowledgeWorkspace() {
       <LookupRow value={draft} onChange={setDraft} onSubmit={submit} placeholder="A subject, content or canonical ID…" ariaLabel="Search knowledge" submitLabel="Search" submitDisabled={!draft.trim()}>
         {query && <Button variant="ghost" onClick={() => apply({ q: null, selected: null, answer: null, offset: null })}>Clear</Button>}
       </LookupRow>
+      {!query && !selected && <nav aria-label="Get started" className={styles.starts}>
+        <Link to="/explore?q=cumulonimbus&method=entities">Look up cumulonimbus</Link>
+        <Link to="/proof?q=255">See how 255 is stored</Link>
+        <Link to="/data">Add a file</Link>
+        <Link to="/developers">Try an API read</Link>
+      </nav>}
       <details className={styles.criteria}><summary>Search criteria</summary>
         <div className={styles.criteriaFields}>
           <Field label="Second subject" htmlFor="search-other" help="Adds comparisons and paths to the same search."><Input id="search-other" value={otherDraft} onChange={event => setOtherDraft(event.target.value)} /></Field>

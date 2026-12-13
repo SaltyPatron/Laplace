@@ -242,6 +242,8 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
         { include_members: true, include_peers: true },
         { tenant, quoteId: quote },
       );
+      if (res.export.id_hex.toLowerCase() !== idHex.toLowerCase())
+        throw new Error('Export identity mismatch. Download stopped.');
       setExportReceipt(res.billing ?? null);
       const blob = new Blob([JSON.stringify(res.export, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -264,8 +266,8 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
   }
 
   function askSubstrate() {
-    setExploreSeedPrompt(`Tell me about "${preview?.label ?? selectedLabel ?? idHex}" in the substrate consensus graph.`);
-    nav('/chat');
+    setExploreSeedPrompt(`Tell me about "${preview?.label ?? selectedLabel ?? idHex}" (entity ${idHex}) in the substrate consensus graph.`);
+    nav('/chat', { state: { subject: idHex, revision: useAppStore.getState().authorityRevision } });
   }
 
   const glomeExtraNodes = useMemo((): GlomeNode[] => {

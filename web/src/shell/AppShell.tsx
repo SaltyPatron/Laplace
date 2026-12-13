@@ -53,7 +53,9 @@ export function AppShell({ account, banners, showAdmin, familiar, children }: Ap
         <ul className={styles.navList}>
           {items.map((item) => {
             const active = item.id === currentItem?.id;
+            const group = ({ events: 'Play & events', developers: 'Workspace', admin: 'Operations' } as Record<string,string>)[item.id];
             return <li key={item.id}>
+              {group && <div className={cn(styles.navLabel, styles.group)}>{group}</div>}
               <RouterLink to={item.path} className={cn(styles.navItem, active && styles.navActive)} aria-current={active && !currentChild ? 'page' : undefined} title={item.description} aria-label={item.label}>
                 <Icon name={item.icon} /><span className={styles.navLabel}>{item.label}</span>
               </RouterLink>
@@ -66,7 +68,6 @@ export function AppShell({ account, banners, showAdmin, familiar, children }: Ap
           })}
         </ul>
         <div className={styles.railFoot}>
-          <RouterLink to="/settings" className={cn(styles.navItem, pathname.startsWith('/settings') && styles.navActive)} aria-label="Settings & billing"><Icon name="settings" /><span className={styles.navLabel}>Settings &amp; billing</span></RouterLink>
           <label className={styles.familiarToggle}>
             <Checkbox aria-label="Show familiar" checked={familiarOn} onChange={(event) => {
               setFamiliarOn(event.target.checked);

@@ -6,6 +6,7 @@
  * once, against the contract.
  * A facet with no backend read at all throws FacetUnavailable, and the lens says so instead of inventing data.
  */
+import { useAppStore } from '../store';
 import { apiGet, type ApiOptions } from '../api/client';
 import { exploreContainers, exploreEntity, exploreNeighbors, exploreNextTo, exploreOccursWith } from '../explore/api';
 import type { ExploreEntityResponse, ExploreSpiderRow, LabeledEvidenceItem } from '../explore/types';
@@ -46,42 +47,74 @@ function query(q: FacetQuery = {}) {
   return text ? `?${text}` : '';
 }
 
-/**
- * Whether this host serves the contract endpoints, read once from /v1/capabilities (entity_facets).
- * Never probed with requests that 404: a deployed page must not log failures for an absent endpoint.
- * A failed capabilities read is the caller's error, not a host without the contract; it is retried next time.
- */
-let contractServed: Promise<boolean> | null = null;
-function servesContract(opts: ApiOptions): Promise<boolean> {
-  contractServed ??= apiGet<{ endpoints?: { entity_facets?: { status?: string } } }>('/v1/capabilities', { tenant: opts.tenant })
-    .then((caps) => caps.endpoints?.entity_facets?.status === 'live')
-    .catch((error: unknown) => { contractServed = null; throw error; });
-  return contractServed;
+// apiGet coalesces concurrent metadata requests and drops them on settlement.
+// A failed capability read must never select a different implementation.
+async function servesContract(opts: ApiOptions): Promise<boolean> {
+  opts.signal?.throwIfAborted();
+  const capabilities = await apiGet<{ endpoints?: { entity_facets?: { status?: string } } }>(
+    '/v1/capabilities', { tenant: opts.tenant, operatorToken: opts.operatorToken });
+  opts.signal?.throwIfAborted();
+  return capabilities.endpoints?.entity_facets?.status === 'live';
 }
 
-// One entity read per id is shared by every adapter and visual lens that needs it.
-const entityReads = new Map<string, Promise<ExploreEntityResponse>>();
+function scope(opts: ApiOptions) {
+  const state = useAppStore.getState();
+  return JSON.stringify([state.authorityRevision, opts.tenant ?? state.tenant, opts.quoteId, opts.session]);
+}
+
 export const readEntity = (id: string, opts: ApiOptions = {}) => entity(id, opts);
-function entity(id: string, opts: ApiOptions) {
-  const key = id.toLowerCase();
-  let read = entityReads.get(key);
-  if (!read) {
-    // Strip caller-owned AbortSignal so cancelling one pane never aborts a shared entity read.
-    const { signal: _signal, ...shared } = opts;
-    read = exploreEntity(key, shared).then((r) => r.entity);
-    read.catch(() => entityReads.delete(key));
-    entityReads.set(key, read);
-    if (entityReads.size > 64) entityReads.delete(entityReads.keys().next().value!);
+type EntityRead = { controller: AbortController; pending: Promise<ExploreEntityResponse>; readers: number };
+const pendingEntities = new Map<string, EntityRead>();
+async function entity(id: string, opts: ApiOptions) {
+  const { signal } = opts;
+  signal?.throwIfAborted();
+  const key = JSON.stringify([scope(opts), id.toLowerCase()]);
+  let entry = opts.operatorToken ? undefined : pendingEntities.get(key);
+  if (!entry) {
+    const controller = new AbortController();
+    const pending = exploreEntity(id.toLowerCase(), { ...opts, signal: controller.signal }).then(result => {
+      if (result.entity.id_hex.toLowerCase() !== id.toLowerCase()) throw new Error('Unexpected entity identity.');
+      return result.entity;
+    });
+    entry = { controller, pending, readers: 0 };
+    if (!opts.operatorToken) pendingEntities.set(key, entry);
+    const clear = () => { if (pendingEntities.get(key) === entry) pendingEntities.delete(key); };
+    void pending.then(clear, clear);
   }
-  return read;
+  const active = entry;
+  active.readers++;
+  let released = false;
+  function release() {
+    if (released) return;
+    released = true;
+    if (--active.readers === 0) {
+      if (pendingEntities.get(key) === active) pendingEntities.delete(key);
+      active.controller.abort();
+    }
+  }
+  signal?.addEventListener('abort', release, { once: true });
+  try {
+    const data = await active.pending;
+    signal?.throwIfAborted();
+    return data;
+  } finally {
+    signal?.removeEventListener('abort', release);
+    release();
+  }
 }
 
 export async function readIdentity(id: string, opts: ApiOptions = {}): Promise<Identity> {
-  if (await servesContract(opts)) return apiGet<Identity>(`/v1/entities/${id}`, opts);
+  if (await servesContract(opts)) {
+    const identity = await apiGet<Identity>(`/v1/entities/${id}`, opts);
+    if (identity.ref.id.toLowerCase() !== id.toLowerCase()) throw new Error('Unexpected subject identity.');
+    return identity;
+  }
   const e = await entity(id, opts);
-  const p = e.physicalities[0];
+  const p = e.physicalities.length === 1 ? e.physicalities[0] : undefined;
   return {
     ref: ref(e.id_hex, e.label, e.tier ?? 0, e.category ?? e.type),
+    physicalities: e.physicalities,
+    constituents: e.constituents,
     coord: p ? [p.x, p.y, p.z, p.m] : null,
     hilbert: e.hilbert ?? null,
     banks: e.banks ?? null,

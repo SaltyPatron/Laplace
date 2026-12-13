@@ -27,6 +27,7 @@ export function useInspector() {
     if (!ID.test(id)) return;
     if (label) remember(id.toLowerCase(), label);
     const next = new URLSearchParams(location.search);
+    next.delete('peekLens');
     next.set(PEEK_PARAM, id.toLowerCase());
     navigate({ pathname: location.pathname, search: `?${next}` }, { preventScrollReset: true });
   }, [location.pathname, location.search, navigate, remember]);
@@ -34,14 +35,16 @@ export function useInspector() {
   const close = useCallback(() => {
     const next = new URLSearchParams(location.search);
     next.delete(PEEK_PARAM);
+    next.delete('peekLens');
     const search = next.toString();
     navigate({ pathname: location.pathname, search: search ? `?${search}` : '' }, { preventScrollReset: true });
   }, [location.pathname, location.search, navigate]);
 
   /** Promote the drawer to a full page. */
   const pin = useCallback(() => {
-    if (current) navigate(`/explore/entity/${current}`);
-  }, [current, navigate]);
+    const lens = new URLSearchParams(location.search).get('peekLens');
+    if (current) navigate(`/explore/entity/${current}${lens ? '?lens=' + encodeURIComponent(lens) : ''}`);
+  }, [current, navigate, location.search]);
 
   return { current, open, close, pin };
 }

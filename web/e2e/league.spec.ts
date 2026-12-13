@@ -252,4 +252,13 @@ test('Sources groups by record, keeps registration links and waits for an explic
   await page.getByRole('button', { name: 'Load sample' }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'Source assertions' })).toBeVisible();
   expect(rosterReads).toBe(1);
+  await page.setViewportSize({width:390,height:840});
+  await page.getByRole('button', { name:'Back to results' }).click();
+  const row = page.getByRole('link', { name:'wordnet', exact:true });
+  await row.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name:'Back to results' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(row).toBeFocused();
+  await expect(page.getByRole('textbox',{name:'Filter sources'})).toHaveValue(second);
 });

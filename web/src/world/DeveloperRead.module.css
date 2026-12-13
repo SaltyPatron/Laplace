@@ -1,0 +1,5 @@
+@layer components {
+  .page { height: 100%; overflow: auto; max-width: 64rem; margin-inline: auto; padding: var(--space-4); overflow-wrap: anywhere; }
+  .page pre { white-space: pre-wrap; font-size: var(--text-sm); }
+  .actions { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; }
+}

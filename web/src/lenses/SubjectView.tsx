@@ -1,5 +1,5 @@
 import { lazy, Suspense, useId, useMemo, useState } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { PaymentRequiredError, plainMessage, requestIdOf } from '../api/client';
 import { GatePrompt } from '../explore/components/GatePrompt';
 import { useExploreStore } from '../explore/store';
@@ -62,6 +62,7 @@ function FacetBody({ id, lens }: { id: string; lens: FacetLens }) {
   </>;
 }
 
+// Component constructors only. Each mounted lens reads its own data.
 const visualCache = new Map<string, ReturnType<typeof lazy>>();
 function VisualBody({ id, lens }: { id: string; lens: VisualLens }) {
   const Component = useMemo(() => {
@@ -87,9 +88,10 @@ export interface SubjectViewProps {
 export function SubjectView({ id, initialLens = 'means', lens: controlled, onLensChange, exclude = [] }: SubjectViewProps) {
   const { tenant } = useAppStore();
   const quoteId = useQuote();
+  const navigate = useNavigate();
   const remember = useEntityLabels((s) => s.remember);
   const identity = useReadResource({ key: JSON.stringify(['identity', id, tenant, quoteId]),
-    read: async (signal) => { const value = await readIdentity(id, { tenant, quoteId, signal }); remember(id, value.ref.label); return value; } });
+    read: async (signal) => { const value = await readIdentity(id, { tenant, quoteId, signal }); signal.throwIfAborted(); remember(id, value.ref.label); return value; } });
   const [own, setOwn] = useState(initialLens);
   const active = controlled ?? own;
   const lenses: LensDef[] = lensesFor(identity.data?.ref ?? null, active).filter((l) => !exclude.includes(l.id));
@@ -103,11 +105,31 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
     : id;
   return <div className={styles.subject}>
     {identity.data && <p className={styles.identity}>
-      Tier {identity.data.ref.tier}{identity.data.ref.kind ? ` · ${identity.data.ref.kind}` : ''}{identity.data.size ? ` · ${identity.data.size} parts` : ''}
+      Entity <code>{id}</code>{identity.data.ref.kind ? ` · ${identity.data.ref.kind}` : ''}{identity.data.size != null ? ` · ${identity.data.size} parts` : ''}
       {identity.data.highwayList ? ` · highway:${identity.data.highwayList}` : ''}
       {identity.data.hilbert ? ` · hilbert ${identity.data.hilbert}` : ''}
       {bankEntries.length > 0 ? ` · ${bankEntries.map(([k, v]) => `${k}=${v}`).join(' · ')}` : ''}
     </p>}
+    {identity.data && <div className={styles.pager}>
+      <Button variant="ghost" size="sm" onClick={() => {
+        if (!identity.data) return;
+        useAppStore.getState().setExploreSeedPrompt(`What is "${identity.data.ref.label}" (entity ${id})?`);
+        navigate('/chat', { state: { subject: id, revision: useAppStore.getState().authorityRevision } });
+      }}>Ask about it</Button>
+      <RouterLink to={`/developers?id=${id}`}>API read &amp; JSON</RouterLink>
+      <RouterLink to={`/explore/mesh/${id}`}>Mesh</RouterLink>
+      <RouterLink to={`/explore/shape?x=${id}&y=`}>Compare shape</RouterLink>
+    </div>}
+    {identity.data?.exists && <details>
+      <summary>Physicalities and ordered parts</summary>
+      {identity.data.physicalities?.length ? <ol>{identity.data.physicalities.map((p, index) =>
+        <li key={index}>Type {p.type ?? 'unknown'} · {p.n_constituents} parts · derived coordinates ({[p.x,p.y,p.z,p.m].join(', ')})</li>)}</ol>
+        : <p>No physicality rows supplied by this read.</p>}
+      <p>Occurrence tier, role and parent path are unavailable in this response.</p>
+      {identity.data.constituents?.length ? <ol>{identity.data.constituents.map((part, index) =>
+        <li key={index} value={part.ordinal}><RouterLink to={`/explore/entity/${part.child_id_hex}`}>{part.child_label || part.child_id_hex}</RouterLink> × {part.run_length}</li>)}</ol>
+        : <p>No ordered parts supplied.</p>}
+    </details>}
     {stmt && stmt.parts.length > 0 && (
       <section className={styles.panel} aria-label="Statement composition">
         <p className={styles.summary}>
@@ -133,9 +155,9 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
         This address is not recorded in the substrate yet (computed composition only). Calculating an identity does not establish recorded knowledge.
       </p>
       <p>
-        <RouterLink to={`/explore/browse?q=${encodeURIComponent(unwitnessedQuery)}`}>Search near neighbors &amp; variants</RouterLink>
+        <RouterLink to={`/explore?q=${encodeURIComponent(unwitnessedQuery)}`}>Search near neighbors &amp; variants</RouterLink>
         {' · '}
-        <RouterLink to={`/proof?q=${encodeURIComponent(unwitnessedQuery)}`}>Inspect deterministic storage proof</RouterLink>
+        <RouterLink to={`/proof?q=${encodeURIComponent(unwitnessedQuery)}`}>Demonstrate label text</RouterLink>
       </p>
     </div>}
     {identity.error && !(identity.error instanceof PaymentRequiredError) && <ErrorText requestId={requestIdOf(identity.error)}>{plainMessage(identity.error)}</ErrorText>}

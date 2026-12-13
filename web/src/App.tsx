@@ -1,4 +1,4 @@
-import { usePlatformAccess } from './auth/access';
+import { AccessOwner, usePlatformAccess } from './auth/access';
 import { usePalette } from './shell/CommandPalette';
 import { useEntityLabels } from './shell/inspector';
 import { useExploreStore } from './explore/store';
@@ -25,6 +25,7 @@ const loadLab = () => import('./chess/lab/LabView');
 const loadChess = () => import('./chess/db/ChessDbView');
 const loadExplore = () => import('./explore/ExploreView');
 const loadOperator = () => import('./admin/AdminView');
+const DeveloperRead = lazy(() => import('./world/DeveloperRead'));
 const loadData = () => import('./data/DataView');
 const loadFoundry = () => import('./foundry/FoundryView');
 const loadCode = () => import('./code/CodeView');
@@ -87,7 +88,7 @@ function Shell() {
     ? <Panel title="Account unavailable"><ErrorText>{authError}</ErrorText>
         <Button onClick={() => setAuthAttempt(attempt => attempt + 1)}>Retry account information</Button></Panel>
     : <LoadingText>Checking account…</LoadingText>;
-  return <UploadProvider key={viewScope}><AppShell showAdmin={canAdmin} familiar={<AmbientFamiliar />}
+  return <AccessOwner.Provider value={true}><UploadProvider key={viewScope}><AppShell showAdmin={canAdmin} familiar={<AmbientFamiliar />}
     account={<>
       {devPrincipal && !authUser && !servicePrincipal && <span className={styles.devPrincipal} title="LAPLACE_AUTH_DEV_PRINCIPAL: this host serves uncredentialed requests as this workspace">dev · {devPrincipal}</span>}
       {servicePrincipal && !authUser && <span className={styles.devPrincipal} title="Signed in with a service credential">
@@ -110,6 +111,7 @@ function Shell() {
           <Route path="/" element={<Navigate to="/explore" replace />} />
           <Route path="/chat" element={<ChatView />} />
           <Route path="/query" element={<ExploreView page="query" />} />
+          <Route path="/developers" element={<DeveloperRead />} />
           <Route path="/data" element={<DataView />} />
           <Route path="/foundry" element={<FoundryView />} />
           <Route path="/code" element={<CodeView />} />
@@ -133,6 +135,6 @@ function Shell() {
         </Routes>
         </Suspense>
       </ViewErrorBoundary>
-  </AppShell></UploadProvider>;
+  </AppShell></UploadProvider></AccessOwner.Provider>;
 }
 export function App() { return <BrowserRouter><Shell /></BrowserRouter>; }

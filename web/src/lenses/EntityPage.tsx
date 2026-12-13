@@ -20,11 +20,11 @@ export function EntityPage() {
   const { idHex = '' } = useParams();
   const id = idHex.toLowerCase();
   const [params, setParams] = useSearchParams();
-  const { tenant, quoteId: appQuote, setExploreSeedPrompt } = useAppStore();
+  const { tenant, quoteId: appQuote } = useAppStore();
   const exploreQuote = useExploreStore((s) => s.quoteId);
   const quoteId = exploreQuote || appQuote;
   const known = useEntityLabels((s) => s.labels[id]);
-  const identity = useReadResource({ key: JSON.stringify(['identity', id, tenant, quoteId]), read: (signal) => readIdentity(id, { tenant, quoteId, signal }) });
+  const identity = useReadResource({ enabled: /^[0-9a-f]{32}$/.test(id), key: JSON.stringify(['identity', id, tenant, quoteId]), read: (signal) => readIdentity(id, { tenant, quoteId, signal }) });
   const label = identity.data?.ref.label ?? known;
   const surfaceText = label && label.toLowerCase() !== id && !label.startsWith('Entity · ') ? label : null;
   const lens = params.get('lens') ?? LEGACY_DETAIL[params.get('detail') ?? ''] ?? 'means';
@@ -40,9 +40,8 @@ export function EntityPage() {
         </UnstyledButton>
       </div>
       <nav className={styles.actions} aria-label="Do more with this">
-        <RouterLink to={`/explore/matchup?x=${encodeURIComponent(surfaceText ?? id)}`}>Compare</RouterLink>
-        <RouterLink to={surfaceText ? `/proof?q=${encodeURIComponent(surfaceText)}` : `/proof?id=${encodeURIComponent(id)}`}>Storage proof</RouterLink>
-        <RouterLink to="/chat" onClick={() => setExploreSeedPrompt(`What is "${surfaceText ?? id}"?`)}>Ask about it</RouterLink>
+        <RouterLink to={`/explore/matchup?x=${id}`}>Compare</RouterLink>
+        {surfaceText && <RouterLink to={`/proof?q=${encodeURIComponent(surfaceText)}`}>Demonstrate label text</RouterLink>}
       </nav>
     </header>
     {identity.error && !label && <ErrorText requestId={requestIdOf(identity.error)}>{plainMessage(identity.error)}</ErrorText>}
@@ -50,7 +49,7 @@ export function EntityPage() {
       const nextParams = new URLSearchParams(params);
       nextParams.delete('detail'); nextParams.delete('inspect');
       if (next === 'means') nextParams.delete('lens'); else nextParams.set('lens', next);
-      setParams(nextParams, { replace: true, preventScrollReset: true });
+      setParams(nextParams, { replace: false, preventScrollReset: true });
     }} />
   </article>;
 }

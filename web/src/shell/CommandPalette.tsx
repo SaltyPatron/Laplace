@@ -61,7 +61,7 @@ export function CommandPalette({ showAdmin }: { showAdmin: boolean }) {
     return [
       ...hits.map((hit) => ({ kind: 'entity' as const, key: `e:${hit.id_hex}`, hit })),
       ...(query ? [{ kind: 'search' as const, key: 'search', text }] : []),
-      ...destinations.slice(0, query ? 4 : 12).map((d) => ({ kind: 'go' as const, key: `go:${d.path}`, ...d })),
+      ...destinations.map((d) => ({ kind: 'go' as const, key: `go:${d.path}`, ...d })),
     ];
   }, [hits, text, showAdmin]);
 

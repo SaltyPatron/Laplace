@@ -15,6 +15,8 @@ export interface EntityRef {
 }
 
 export interface Identity {
+  physicalities?: import('../explore/types').ExplorePhysicalityRow[];
+  constituents?: import('../explore/types').ExploreConstituentRow[];
   ref: EntityRef;
   /** Point on S³ / inside the 4-ball; null when the entity has no recorded placement. */
   coord: [number, number, number, number] | null;

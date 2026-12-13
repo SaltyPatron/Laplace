@@ -1,3 +1,4 @@
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -73,6 +74,10 @@ export function ChatView() {
     FIRMWARE_PROFILES.map((profile) => ({ ...profile })),
   );
 
+  const navigate = useNavigate();
+  const origin = useLocation().state;
+  const revision = useAppStore(s => s.authorityRevision);
+  const subject = origin?.revision === revision && /^[a-f0-9]{32}$/i.test(origin?.subject) ? origin.subject : null;
   const transcriptRef = useRef<HTMLDivElement>(null);
 
 
@@ -177,6 +182,10 @@ export function ChatView() {
 
       <section className={styles.main}>
 
+        {subject && <div className={styles.toolbar}>
+          <Muted>Reference <code>{subject}</code> is included as editable text. This chat does not bind inference to an entity ID.</Muted>
+          <Button variant="ghost" onClick={() => navigate(-1)}>Return to subject</Button>
+        </div>}
         <div className={styles.toolbar}>
           <Muted className={styles.modeHint}>
             Replies are composed from witnessed consensus; each carries its receipt.

@@ -1,3 +1,4 @@
+import { Investigation } from '../world/Investigation';
 import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { decodeRouteText } from '../layout/useRouteText';
@@ -71,7 +72,7 @@ function ExploreBreadcrumb() {
   const crumb = useExploreStore((s) => s.breadcrumb);
   const searchHref = `/explore${params.get('q') ? `?q=${encodeURIComponent(params.get('q')!)}` : ''}`;
   const segments: { label: string; to?: string }[] = [{ label: 'Knowledge', to: searchHref }];
-  if (pathname === '/explore/sources') segments.push({ label: 'Sources' });
+  if (pathname === '/explore/sources' || pathname === '/explore/warehouse') segments.push({ label: 'Sources' });
   if (pathname === '/explore/highway') segments.push({ label: 'Highway' });
   const highwayMatch = pathname.match(/\/explore\/highway\/([^/]+)/);
   if (highwayMatch) {
@@ -102,8 +103,8 @@ function ExploreBreadcrumb() {
     segments.push({ label: source, to: `/explore/source/${sourceMatch[1]}` });
   }
   const entityMatch = pathname.match(/\/explore\/entity\/([0-9a-f]{32})/i);
-  if (entityMatch && crumb.entityLabel) {
-    segments.push({ label: crumb.entityLabel });
+  if (entityMatch) {
+    segments.push({ label: crumb.entityId === entityMatch[1] && crumb.entityLabel ? crumb.entityLabel : entityMatch[1] });
   }
 
   return <Breadcrumb segments={segments} />;
@@ -114,6 +115,7 @@ export function ExploreView({ page }: { page?: ExplorePage }) {
     <div className={styles.layout}>
       <div className={styles.content}>
         <ExploreBreadcrumb />
+        <Investigation />
         <Suspense fallback={<LoadingText>Loading knowledge workspace…</LoadingText>}>
         {page === 'topic' ? <TopicWorkspace /> : page === 'query' ? <QueryConsole /> : page === 'proof' ? <StorageProofView /> : page === 'unicode' ? <UnicodeGlomeView /> : <Routes>
           <Route index element={<BrowseHome />} />

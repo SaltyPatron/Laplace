@@ -54,6 +54,7 @@
   }
   .subItem:hover { color: var(--color-on-navy); }
   .subActive { color: var(--color-on-navy); box-shadow: inset 2px 0 0 var(--viz-signal); }
+  .group { padding: var(--space-3) var(--space-2) var(--space-1); font-size: var(--text-xs); font-weight: var(--weight-bold); letter-spacing: .05em; }
   .railFoot { margin-top: auto; display: grid; gap: var(--space-1); }
   .familiarToggle {
     display: flex; align-items: center; gap: var(--space-3);

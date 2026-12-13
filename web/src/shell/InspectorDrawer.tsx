@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import { lazy, Suspense, useEffect, useRef } from 'react';
 import { LoadingText } from '../ui/primitives/Text';
 import { Icon } from '../ui/icons';
@@ -11,14 +12,19 @@ const SubjectView = lazy(() => import('../lenses/SubjectView').then((m) => ({ de
 export function InspectorDrawer() {
   const { current, close, pin } = useInspector();
   const label = useEntityLabels((state) => (current ? state.labels[current] : undefined));
+  const [params, setParams] = useSearchParams();
   const panel = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (!current) return;
-    panel.current?.focus();
+    const previous = document.activeElement;
+    panel.current?.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('[role="dialog"][aria-modal="true"]')) close(); };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
   }, [current, close]);
 
   if (!current) return null;
@@ -34,7 +40,11 @@ export function InspectorDrawer() {
       </header>
       <div className={styles.body}>
         <Suspense fallback={<LoadingText>Opening…</LoadingText>}>
-          <SubjectView key={current} id={current} />
+          <SubjectView key={current} id={current} lens={params.get('peekLens') ?? 'means'} onLensChange={lens => {
+            const next = new URLSearchParams(params);
+            next.set('peekLens', lens);
+            setParams(next, { preventScrollReset: true });
+          }} />
         </Suspense>
       </div>
     </aside>
