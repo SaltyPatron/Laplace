@@ -75,7 +75,8 @@ export const COMPUTE_ENVELOPES: {
 ];
 
 export interface WitnessShareReceipt {
-  witness: string;
+  witness_id?: string;
+  witness?: string;
   label?: string | null;
   trust?: number | null;
   fisher_info?: number | null;
@@ -91,8 +92,26 @@ export interface WorkCountersReceipt {
   bytes_alloc?: number | null;
   hops?: number | null;
   tokens_out?: number | null;
-  truncated?: boolean | null;
+  estimated_us?: number | string | null;
+  truncated?: boolean | 0 | 1 | null;
   exhausted_reason?: number | string | null;
+}
+
+// Native/include/laplace/envelope.h — lp_limit_reason. Preserve new codes verbatim.
+const limitReasons = ['None', 'Wall time', 'Database probes', 'Rows scanned', 'Allocated bytes', 'Hops', 'Trajectory tokens'];
+
+export function limitReason(work: WorkCountersReceipt | null | undefined) {
+  const code = work?.exhausted_reason;
+  if (code == null || code === '') return 'Not recorded';
+  return /^\d+$/.test(String(code)) ? limitReasons[Number(code)] ?? 'Code ' + code : String(code);
+}
+
+export function truncation(work: WorkCountersReceipt | null | undefined) {
+  switch (work?.truncated) {
+    case true: case 1: return 'Yes';
+    case false: case 0: return 'No';
+    default: return 'Not recorded';
+  }
 }
 
 export interface AuthorityScopeReceipt {
