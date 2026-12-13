@@ -26,4 +26,6 @@ public sealed record SynthesisExportResponse(
     [property: JsonPropertyName("n_edges"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] uint? NEdges = null,
     [property: JsonPropertyName("hidden_dim"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] uint? HiddenDim = null,
     [property: JsonPropertyName("raw_weight_bytes_retained"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ulong? RawWeightBytesRetained = null,
-    [property: JsonPropertyName("scheme"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Scheme = null);
+    [property: JsonPropertyName("scheme"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Scheme = null,
+    [property: JsonPropertyName("download_ticket"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DownloadTicket = null,
+    [property: JsonPropertyName("sha256"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Sha256 = null);
