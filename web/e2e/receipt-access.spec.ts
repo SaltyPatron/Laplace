@@ -356,3 +356,27 @@ test('receipt removal requires review and refuses a changed copy', async ({page}
   await expect(page.getByText('Removed your file receipt',{exact:false})).toBeVisible();
   expect(removes).toBe(2);
 });
+
+test('pool pressure remains visible when activity fails and maintenance requires confirmation', async ({page}) => {
+  await stubApi(page);
+  await page.route('**/v1/auth/me',r=>r.fulfill({json:{authenticated:true,user:{id:'owner',tenantId:'shared'},providers:[]}}));
+  await page.route('**/v1/access',r=>r.fulfill({json:{authenticated:true,workspace:{tenantId:'shared',role:'owner'},platform:{permissions:['platform.maintain','platform.read']},roles:[]}}));
+  let samples = 0;
+  await page.route('**/v1/admin/pools',r=>r.fulfill({json:{sampledAt:new Date().toISOString(),
+    pools:[{used:++samples === 1 ? 8 : 3,maximum:8}]}}));
+  const calls: string[] = [];
+  await page.route('**/v1/op',r=>{
+    const {name} = r.request().postDataJSON();
+    calls.push(name);
+    return name === 'ops.index_health' ? r.fulfill({json:{name,rows:[]}}) :
+      r.fulfill({status:503,json:{error:{message:'Database busy'}}});
+  });
+  await page.goto('/operator?section=activity');
+  await expect(page.getByText('At capacity',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Refresh pools'}).click();
+  await expect(page.getByText('Below capacity')).toBeVisible();
+  await page.goto('/operator?section=repair');
+  await page.getByRole('button',{name:'Refresh statistics (ANALYZE)'}).click();
+  await page.getByRole('dialog').getByRole('button',{name:'Cancel'}).click();
+  expect(calls).not.toContain('ops.analyze_substrate');
+});

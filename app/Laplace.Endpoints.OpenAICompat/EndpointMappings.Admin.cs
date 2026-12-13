@@ -23,6 +23,8 @@ internal static class AdminEndpoints
     private static readonly SemaphoreSlim AgentConfigWriteGate = new(1, 1);
     public static void MapAdminEndpoints(this WebApplication app)
     {
+        app.MapGet("/v1/admin/pools", () => Results.Ok(new { sampledAt = DateTimeOffset.UtcNow, pools = PoolSnapshot.Read() })).WithTags("admin");
+
         // ---- agent routing ------------------------------------------------
 
         app.MapGet("/v1/admin/agents", () =>

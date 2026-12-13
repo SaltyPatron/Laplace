@@ -1,3 +1,4 @@
+import { apiGet } from '../api/client';
 import { useMemo, useRef, useState } from 'react';
 import { Badge, Banner, Button, ErrorText, Modal, Muted, Panel, ReadStatus, Toggle, useReadResource, Select, Table } from '@ui';
 import { useAppStore } from '../store';
@@ -61,7 +62,9 @@ export function Activity({ canManage = false }: { canManage?: boolean }) {
     }
   }
 
-  return <Panel title={`Activity${rows ? ` — ${rows.length} backend${rows.length === 1 ? '' : 's'}` : ''}`} expandable label="Activity"
+  return <>
+    <PoolPressure live={live} tenant={tenant} />
+    <Panel title={`Activity${rows ? ` — ${rows.length} backend${rows.length === 1 ? '' : 's'}` : ''}`} expandable label="Activity"
     actions={<div className={styles.panelToolbar}>
       <label className={styles.limitLabel}>Age
         <Select className={styles.limitSelect} value={minSeconds} onChange={(event) => setMinSeconds(Number(event.target.value))}>
@@ -108,5 +111,31 @@ export function Activity({ canManage = false }: { canManage?: boolean }) {
       <p><strong>Try Cancel first.</strong> It ends the statement and lets the session unwind cleanly; Terminate is for a backend that ignored one.</p>
       {confirmKill?.query && <code className={styles.sig}>{confirmKill.query}</code>}
     </Modal>
+  </Panel></>;
+}
+
+interface Pool { used?: number; idle?: number; maximum?: number; waiting?: number }
+
+function PoolPressure({ live, tenant }: { live: boolean; tenant: string }) {
+  const read = useReadResource({
+    key: JSON.stringify(['pool-pressure', tenant]),
+    read: signal => apiGet<{ sampledAt: string; pools: Pool[] }>('/v1/admin/pools', {tenant, signal}),
+    refreshMs: live ? REFRESH_MS : 0,
+  });
+  return <Panel title="Connection pools" actions={<Button variant="ghost" disabled={read.busy}
+    onClick={() => void read.refresh()}>Refresh pools</Button>}>
+    <ReadStatus label="Pool metrics" resource={read} />
+    {read.data && <>
+      <Muted>This API process only · sampled {new Date(read.data.sampledAt).toLocaleTimeString()} ·
+        numbers identify rows within this sample. Unreported counters show a dash.</Muted>
+      {!read.data.pools.length ? <p>No pool counters reported.</p> :
+        <Table><thead><tr><th>Pool</th><th>Used</th><th>Idle</th><th>Maximum</th><th>Waiting</th><th>Pressure</th></tr></thead>
+          <tbody>{read.data.pools.map((pool, i) => <tr key={i}>
+            <td>{i + 1}</td><td>{pool.used ?? '—'}</td><td>{pool.idle ?? '—'}</td>
+            <td>{pool.maximum ?? '—'}</td><td>{pool.waiting ?? '—'}</td>
+            <td>{pool.waiting ? 'Requests waiting' : pool.maximum && pool.used != null
+              ? pool.used >= pool.maximum ? 'At capacity' : 'Below capacity' : 'Unknown'}</td>
+          </tr>)}</tbody></Table>}
+    </>}
   </Panel>;
 }
