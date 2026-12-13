@@ -1,3 +1,4 @@
+import { ReceiptRemoval } from './ReceiptRemoval';
 import { usePlatformAccess } from './access';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -302,6 +303,7 @@ function WorkspaceSettings() {
 
         {(section === 'clients' || section === 'members') && !manages && !account.error && <Panel title="Workspace administrator access needed"><p>{active ? `Your workspace role is ${roleName(active.role)}.` : 'Choose a workspace you belong to.'} An owner or administrator manages workspace members and application credentials.</p><Link to="/settings?section=permissions">View role permissions</Link></Panel>}
 
+        {section === 'security' && active && account.value && <ReceiptRemoval tenantId={active.tenantId} userId={account.value.userId} />}
         {section === 'security' && <Panel title="Signed-in sessions">
           {sessions.loading && <Muted>Loading sessions…</Muted>}
           {sessions.error && <ErrorText>{sessions.error}</ErrorText>}

@@ -59,6 +59,13 @@ internal static class AccountEndpoints
             });
         }).WithTags("account");
 
+        app.MapPost("/v1/account/receipts/review", (HttpContext http, ReceiptRequest request,
+            [FromKeyedServices(AppComposition.ApplicationDatabaseKey)] Npgsql.NpgsqlDataSource application, CancellationToken ct)
+            => ReceiptAction(http, request, application, false, ct)).WithTags("account");
+        app.MapPost("/v1/account/receipts/remove", (HttpContext http, ReceiptRequest request,
+            [FromKeyedServices(AppComposition.ApplicationDatabaseKey)] Npgsql.NpgsqlDataSource application, CancellationToken ct)
+            => ReceiptAction(http, request, application, true, ct)).WithTags("account");
+
         app.MapPost("/v1/account/workspaces", async (HttpContext http, WorkspaceNameRequest request,
             [FromKeyedServices(AppComposition.ApplicationDatabaseKey)] Npgsql.NpgsqlDataSource application, CancellationToken ct) =>
         {
@@ -308,6 +315,30 @@ internal static class AccountEndpoints
                 return Error(503, "billing_portal_unavailable", "Stripe billing management is unavailable. The operator must check the Stripe customer-portal configuration.");
             }
         }).WithTags("billing");
+    }
+
+    internal sealed record ReceiptRequest(string Kind, string Id, string TenantId, Guid UserId, string? Session, string? Version);
+
+    private static async Task<IResult> ReceiptAction(HttpContext http, ReceiptRequest request,
+        Npgsql.NpgsqlDataSource application, bool remove, CancellationToken ct)
+    {
+        if (BrowserAccount(http) is not { } account || account.Tenant != request.TenantId || account.User != request.UserId)
+            return Results.Forbid();
+        if (request.Kind is not ("file" or "turn") || request.Id is not { Length: 32 } || !request.Id.All(Uri.IsHexDigit)
+            || (request.Kind == "turn" && (string.IsNullOrWhiteSpace(request.Session) || request.Session.Length > 256))
+            || (remove && request.Version is not { Length: > 0 and <= 24 }))
+            return Error(400, "invalid_receipt", "Supply an exact receipt and review it before removal.");
+        var id = request.Id.ToLowerInvariant();
+        var args = new List<object> { account.Tenant, account.User, id };
+        if (request.Kind == "turn") args.Add(request.Session!);
+        if (remove) args.Add(request.Version!);
+        await using var command = NpgsqlCatalog.Command(application,
+            (remove ? "account.remove_" : "account.review_") + request.Kind, args.ToArray());
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct))
+            return Error(remove ? 409 : 404, "receipt_unavailable", "Receipt missing, changed or inaccessible. Review again.");
+        return Results.Ok(new { request.Kind, id, recordedAt = reader.GetDateTime(0),
+            version = remove ? null : reader.GetString(1), removed = remove });
     }
 
     private static (Guid User, string Tenant)? BrowserAccount(HttpContext http)
