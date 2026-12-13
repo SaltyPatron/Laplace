@@ -58,6 +58,19 @@ test('exact subject reaches an editable question and returns without execution',
   await expect(page.getByPlaceholder('Ask about anything the witnesses attest to…')).toHaveValue(new RegExp(id));
   await page.getByText('Return to subject').click();
   await expect(page).toHaveURL(new RegExp('/explore/entity/'+id));
+  await expect(page.getByRole('button',{name:'Ask about it'})).toBeFocused();
+  const api = page.getByText('API read & JSON');
+  await api.click();
+  await page.getByLabel('Include physicalities and ordered parts').check();
+  await page.getByText('Run read').click();
+  const download = page.waitForEvent('download');
+  await page.getByText('Download response JSON').click();
+  const file = await download;
+  const record = JSON.parse(await (await import('node:fs/promises')).readFile(await file.path(),'utf8'));
+  expect(record.id_hex).toBe(id);
+  expect(record.physicalities).toHaveLength(2);
+  await page.getByText('Return to subject').click();
+  await expect(api).toBeFocused();
   expect(turns).toBe(0);
 });
 
@@ -239,8 +252,46 @@ test('two physicalities of one parent restart positions and carry the selected t
   await expect(page.getByText('Parent tier 2').locator('..')).toContainText('vertex 1 · logical position 1–2');
   const second = page.getByText('Parent tier 6').locator('..');
   await expect(second).toContainText('vertex 2 · logical position 3');
+  const href = await second.getByText('Download occurrence JSON').getAttribute('href');
+  expect(JSON.parse(decodeURIComponent(href!.split(',')[1]))).toMatchObject({parent,child:id,tier:6,vertex:2,start:3,end:3});
   await second.getByText('Ask about this occurrence').click();
   await expect(page.getByPlaceholder('Ask about anything the witnesses attest to…')).toHaveValue(/tier 6 at vertex 2/);
+  await page.getByText('Return to subject').click();
+  await expect(page.getByText('Inspect positions')).toBeFocused();
   await page.goto('/explore/entity/'+parent+'?lens=made-of');
   await expect(page.getByText('Tier 6 · Vertex 2',{exact:true})).toBeVisible();
+});
+
+for (const width of [320,720]) test('navigation and inspector release keyboard focus at '+width, async ({page}) => {
+  await page.setViewportSize({width,height:450});
+  await page.goto('/explore');
+  const trigger = page.getByRole('button',{name:'Open navigation'});
+  await trigger.press('Enter');
+  await expect(page.getByRole('button',{name:'Close navigation'})).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  await page.goto('/explore?peek='+id);
+  const panel = page.locator('[data-inspector]');
+  await expect(panel).toBeFocused();
+  await page.keyboard.press('Control+k');
+  await expect(page.getByRole('dialog',{name:'Search and go to'}).getByRole('combobox')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(trigger).toBeVisible();
+});
+
+test('expired views cannot navigate even from a long-lived tab', async ({page}) => {
+  const now = Date.now();
+  await page.clock.setFixedTime(now);
+  await page.goto('/explore/sources?epoch=7&world=one&world=two');
+  await page.getByText('Save view in this tab').click();
+  await page.goto('/explore');
+  const resume = page.getByText('Resume saved view');
+  await expect(resume).toHaveAttribute('href','/explore/sources?epoch=7&world=one&world=two');
+  await page.clock.setFixedTime(now+86400001);
+  await resume.click();
+  await expect(page.getByText('Saved view expired or unavailable.')).toBeVisible();
+  await expect(page).toHaveURL(/\/explore$/);
 });

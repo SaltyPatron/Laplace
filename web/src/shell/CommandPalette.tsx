@@ -36,16 +36,29 @@ export function CommandPalette({ showAdmin }: { showAdmin: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   const listId = useId();
 
-  useEffect(() => { if (open) { setText(seed); setActive(0); requestAnimationFrame(() => input.current?.focus()); } }, [open, seed]);
+  useEffect(() => {
+    if (!open) return;
+    setText(seed);
+    setActive(0);
+    const previous = document.activeElement;
+    input.current?.focus();
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({preventScroll:true});
+    };
+  }, [open, seed]);
+
+  useEffect(() => {
+    if (open) document.getElementById(listId + '-' + active)?.scrollIntoView({block:'nearest'});
+  }, [open, active, listId]);
 
   useEffect(() => {
     const query = text.trim();
     if (!open || query.length < 2) { setHits([]); setBusy(false); setFailed(false); return; }
+    setHits([]); setBusy(true); setFailed(false);
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      setBusy(true); setFailed(false);
       browseSubstrate({ query, limit: 8, capacity: 2048 }, { tenant, quoteId, signal: controller.signal })
-        .then((response) => setHits(response.hits))
+        .then((response) => { if (!controller.signal.aborted) setHits(response.hits); })
         .catch(() => { if (!controller.signal.aborted) { setHits([]); setFailed(true); } })
         .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     }, 200);
@@ -78,7 +91,7 @@ export function CommandPalette({ showAdmin }: { showAdmin: boolean }) {
       // The observation is kept exactly as typed; it is the content that gets decomposed.
       const onKnowledge = ['/explore', '/query', '/topic'].some((p) => location.pathname === p || location.pathname.startsWith(`${p}/`));
       const next = onKnowledge ? new URLSearchParams(location.search) : new URLSearchParams();
-      for (const key of ['selected', 'answer', 'offset', 'games_offset', 'detail', 'inspect', 'presentation', 'peek']) next.delete(key);
+      for (const key of ['peekLens', 'selected', 'answer', 'offset', 'games_offset', 'detail', 'inspect', 'presentation', 'peek']) next.delete(key);
       next.set('q', option.text);
       navigate(`/explore?${next}`);
     }
@@ -95,7 +108,8 @@ export function CommandPalette({ showAdmin }: { showAdmin: boolean }) {
             aria-activedescendant={options[active] ? `${listId}-${active}` : undefined}
             onChange={(event) => { setText(event.target.value); setActive(0); }}
             onKeyDown={(event) => {
-              if (event.key === 'Escape') { event.preventDefault(); hide(); }
+              if (event.key === 'Tab') event.preventDefault();
+              else if (event.key === 'Escape') { event.preventDefault(); hide(); }
               else if (event.key === 'ArrowDown') { event.preventDefault(); setActive((i) => Math.min(options.length - 1, i + 1)); }
               else if (event.key === 'ArrowUp') { event.preventDefault(); setActive((i) => Math.max(0, i - 1)); }
               else if (event.key === 'Enter') { event.preventDefault(); choose(options[active]); }

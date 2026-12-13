@@ -32,7 +32,7 @@ test('Look up opens knowledge search, with Sources one rail link away and old wa
   await expect(page.getByRole('textbox', { name: 'Search knowledge' })).toBeVisible();
   const rail = page.getByRole('navigation', { name: 'Primary navigation' }).first();
   await expect(rail.getByRole('link', { name: 'Search', exact: true })).toHaveAttribute('aria-current', 'page');
-  await expect(rail.getByRole('link', { name: 'Identifiers', exact: true })).toBeVisible();
+  await expect(rail.getByRole('link', { name: 'Highway', exact: true })).toBeVisible();
 
   await rail.getByRole('link', { name: 'Sources', exact: true }).click();
   await expect(page).toHaveURL('/explore/sources');

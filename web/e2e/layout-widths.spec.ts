@@ -3,7 +3,11 @@ import { expect, test } from '@playwright/test';
 // Pages lay out against their column (window minus rail and inspector), not the window.
 // 868px is a laptop window beside the collapsed rail; 1080px keeps the full 15rem rail,
 // which leaves a narrower column than 1024px did when pages still asked the viewport.
-const WIDTHS = [868, 1080];
+import { stubApi } from './fixtures/api';
+if (process.env.LAPLACE_E2E_FIXTURES === '1') test.beforeEach(async ({ page }) => {
+  await stubApi(page, {signedIn:true});
+});
+const WIDTHS = [320, 720, 868, 1080];
 const ROUTES = ['/', '/chat', '/query', '/data', '/explore', '/proof', '/unicode', '/chess', '/play', '/lab', '/billing', '/settings'];
 
 for (const width of WIDTHS) {

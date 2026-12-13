@@ -43,13 +43,19 @@ export function GlomeTab({
     if (!packed.every(v => positions.has(v.child_id_hex))) return [];
     return packed.map(v => ({...positions.get(v.child_id_hex)!, ordinal:v.ordinal}));
   }, [entity.realized_vertices, entity.id_hex, multi, packed]);
-  const maxOrd = useMemo(() => {
-    let m = 0;
-    for (const v of packed) m = Math.max(m, v.ordinal);
-    for (const v of realized) m = Math.max(m, v.ordinal);
-    return m;
+  // One slider stop per logical occurrence. Keep the canvas keyed by the
+  // packed vertex and avoid allocating an entry for every repeated child.
+  const spans = useMemo(() => {
+    let end = 0;
+    const vertices = packed.length ? packed : realized.map(v => ({ordinal:v.ordinal, run_length:1}));
+    return vertices.map(v => {
+      const start = end + 1;
+      end += v.run_length;
+      return {start, end, vertex:v.ordinal};
+    });
   }, [packed, realized]);
-
+  const extent = spans.at(-1)?.end ?? 0;
+  const maxOrd = Number.isSafeInteger(extent) ? extent : 0;
   const [selectedOrdinal, setSelectedOrdinal] = useState<number | null>(null);
 
   const constituentLabels = useMemo(() => {
@@ -82,9 +88,9 @@ export function GlomeTab({
       ordinal: v.ordinal,
       parentId,
       kind: 'constituent' as const,
-      color: ordinalColor(v.ordinal, maxOrd),
+      color: ordinalColor(v.ordinal, spans.length),
     }));
-  }, [realized, placementPrimary, maxOrd]);
+  }, [realized, placementPrimary, spans.length]);
 
   const placementNodes = useMemo(() => {
     const extras = neighborMode === 'structural' && neighborsUnlocked ? glomeExtraNodes : [];
@@ -93,18 +99,19 @@ export function GlomeTab({
 
   const selectedChip = useMemo(() => {
     if (selectedOrdinal == null) return null;
-    const r = realized.find((v) => v.ordinal === selectedOrdinal);
-    const p = packed.find(v => v.ordinal === selectedOrdinal);
+    const vertex = spans.find(span => span.end >= selectedOrdinal)?.vertex;
+    const r = realized.find(v => v.ordinal === vertex);
+    const p = packed.find(v => v.ordinal === vertex);
     if (!p && !r) return null;
     const selectedId = r?.child_id_hex ?? p?.child_id_hex ?? entity.id_hex;
     return {
       label: r?.child_label
         ?? (p ? constituentLabels.get(p.child_id_hex) : null)
         ?? identityLabel(selectedId),
-      ordinal: selectedOrdinal,
+      vertex, ordinal: selectedOrdinal,
       runLength: p?.run_length ?? 1,
     };
-  }, [selectedOrdinal, realized, packed, constituentLabels, entity.id_hex]);
+  }, [selectedOrdinal, realized, packed, spans, constituentLabels, entity.id_hex]);
 
 
   return (
@@ -141,8 +148,8 @@ export function GlomeTab({
                 nodes={placementNodes}
                 projection="placement"
                 highlightIds={walkHighlight}
-                highlightOrdinal={selectedOrdinal}
-                onSelectOrdinal={setSelectedOrdinal}
+                highlightOrdinal={selectedChip?.vertex ?? null}
+                onSelectOrdinal={vertex => setSelectedOrdinal(spans.find(span => span.vertex === vertex)?.start ?? null)}
                 fill
                 staggerMs={120}
                 note="4-D B⁴ projection — sequential trajectory path connects ordered constituents; spoke links connect to the parent centroid."
@@ -168,7 +175,7 @@ export function GlomeTab({
             {selectedChip
               ? <>{selectedChip.label} · ord {selectedChip.ordinal}
                   {selectedChip.runLength > 1 ? ` · rle ${selectedChip.runLength}` : ''}</>
-              : <span className={styles.chipMuted}>Focus the trajectory and use ← →, or drag to inspect a vertex</span>}
+              : <span className={styles.chipMuted}>Use ← → or drag to inspect a logical position</span>}
           </div>
         </div>
 

@@ -134,12 +134,12 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
       {bankEntries.length > 0 ? ` · ${bankEntries.map(([k, v]) => `${k}=${v}`).join(' · ')}` : ''}
     </p>}
     {identity.data && <div className={styles.pager}>
-      <Button variant="ghost" size="sm" onClick={() => {
+      <Button data-return-key={`ask-${id}`} variant="ghost" size="sm" onClick={() => {
         if (!identity.data) return;
         useAppStore.getState().setExploreSeedPrompt(`What is "${identity.data.ref.label}" (entity ${id})?`);
         navigate('/chat', { state: { subject: id, revision: useAppStore.getState().authorityRevision } });
       }}>Ask about it</Button>
-      <RouterLink to={`/developers?id=${id}`}>API read &amp; JSON</RouterLink>
+      <RouterLink data-return-key={`api-${id}`} state={{subject:id,revision:useAppStore.getState().authorityRevision}} to={`/developers?id=${id}`}>API read &amp; JSON</RouterLink>
       <RouterLink to={`/explore/mesh/${id}`}>Mesh</RouterLink>
       <RouterLink to={`/explore/shape?x=${id}&y=`}>Compare shape</RouterLink>
     </div>}
