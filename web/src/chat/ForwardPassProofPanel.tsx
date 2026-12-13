@@ -196,6 +196,7 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
               </Chip>
             )}
           </div>
+          <Muted>Shares describe the whole turn. They do not establish independent sources, individual claim support or royalty payments.</Muted>
           {normalizedShares.length === 0 ? (
             <Muted className={styles.empty}>No per-witness Fisher share_bp attribution returned on this turn.</Muted>
           ) : (
@@ -261,7 +262,7 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
                     <tr key={step.step}>
                       <td>{step.step}</td>
                       <td>{step.kind}</td>
-                      <td>{step.text}{step.id && <details><summary>Emitted ID</summary><code>{step.id}</code></details>}</td>
+                      <td>{step.text}{step.id && <details><summary>Emitted ID</summary><Link to={`/explore/entity/${encodeURIComponent(step.id)}`}>{step.id}</Link></details>}</td>
                       <td>{step.grounds ?? 'Unavailable'}</td>
                       <td>{step.continuity ?? 'Unavailable'}</td>
                       <td>{step.confidence ?? 'Unavailable'}</td>

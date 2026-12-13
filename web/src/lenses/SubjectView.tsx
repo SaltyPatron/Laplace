@@ -1,3 +1,4 @@
+import { ClaimFeedback } from './ClaimFeedback';
 import { vertexContext } from '../data/occurrence';
 import { lazy, Suspense, useId, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
@@ -109,7 +110,7 @@ export interface SubjectViewProps {
 
 /** Any entity, seen through its lenses. Used by the inspector drawer and the entity page. */
 export function SubjectView({ id, initialLens = 'means', lens: controlled, onLensChange, exclude = [] }: SubjectViewProps) {
-  const { tenant } = useAppStore();
+  const { tenant, authorityRevision } = useAppStore();
   const quoteId = useQuote();
   const navigate = useNavigate();
   const remember = useEntityLabels((s) => s.remember);
@@ -177,6 +178,7 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
             </span>
           ))}
         </p>
+        {identity.data?.exists && stmt.matches > 0 && <ClaimFeedback key={JSON.stringify([id,authorityRevision,stmt.parts])} id={id} parts={stmt.parts}/>}
       </section>
     )}
     {identity.data && !identity.data.exists && <div className={styles.note} role="status">

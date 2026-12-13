@@ -150,3 +150,30 @@ test('two saved turns compare authority, firmware, measured zero and absent work
   await expect(page.getByRole('row',{name:'Firmware first second'})).toBeVisible();
   expect(posts).toBe(0);
 });
+
+for (const refused of [false,true]) test('claim feedback verifies the review and '+(refused?'keeps refusal visible':'shows observed standing'),async ({page}) => {
+  const id = 'e'.repeat(32), actor = '8675db32-daa9-41a8-826f-9f8cd4387def';
+  await stubApi(page,{signedIn:true});
+  await page.route('**/v1/auth/me',r=>r.fulfill({json:{authenticated:true,providers:[],user:{id:actor,tenantId:'shared',email:'member@example.test'}}}));
+  await page.route('**/v1/capabilities',r=>r.fulfill({json:{endpoints:{entity_facets:{status:'live'}}}}));
+  const parts = ['subject','relation','object'].map((role,i)=>({id:String(i).repeat(32),role,run:1,label:['cloud','has','rain'][i]}));
+  await page.route('**/v1/entities/'+id,r=>r.fulfill({json:{ref:{id,label:'claim',tier:2},exists:true,size:3,statement:{parts,matches:2,witnesses:2}}}));
+  const calls:boolean[] = [];
+  await page.route('**/v1/feedback',r=>{
+    const body = r.request().postDataJSON();
+    calls.push(body.preview);
+    expect(body).toMatchObject({subject:'cloud',relation:'has',object:'rain',expected_claim_id:id,expected_participant:actor,expected_tenant:'shared',verdict:'refute'});
+    if (refused && !body.preview) return r.fulfill({status:403,json:{error:{message:'Denied'}}});
+    const before = {rating:1500,deviation:50,matches:2,confidence:0.4};
+    return r.fulfill({json:{object:body.preview?'laplace.feedback.preview':'laplace.feedback',verdict:'refute',participant:actor,
+      claim_id:id,subject:'cloud',relation:'has',claim_object:'rain',witness_id:'d'.repeat(32),standing_before:before,standing_after:body.preview?null:{...before,matches:3}}});
+  });
+  await page.goto('/explore/entity/'+id);
+  await page.getByRole('button',{name:'Review dispute'}).click();
+  await expect(page.getByText(/Before · Rating 1500/)).toBeVisible();
+  expect(calls).toEqual([true]);
+  await page.getByRole('button',{name:'Submit dispute'}).click();
+  await expect(page.getByText(refused?/No matching receipt/:/After · Rating .*3 games/)).toBeVisible();
+  await expect(page.getByText(/Feedback recorded/)).toHaveCount(refused?0:1);
+  expect(calls).toEqual([true,false]);
+});

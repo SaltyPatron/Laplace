@@ -10,9 +10,13 @@ public sealed record FeedbackRequest(
     [property: JsonPropertyName("verdict")] string? Verdict,
     [property: JsonPropertyName("subject")] string? Subject = null,
     [property: JsonPropertyName("relation")] string? Relation = null,
-    [property: JsonPropertyName("object")] string? Object = null);
+    [property: JsonPropertyName("object")] string? Object = null,
+    [property: JsonPropertyName("preview")] bool Preview = false,
+    [property: JsonPropertyName("expected_claim_id")] string? ExpectedClaimId = null,
+    [property: JsonPropertyName("expected_participant")] string? ExpectedParticipant = null,
+    [property: JsonPropertyName("expected_tenant")] string? ExpectedTenant = null);
 
-/// <summary>A claim's Native standing: rating, deviation, games folded, and its conservative rating at k = 2.</summary>
+/// <summary>A claim's Native standing: rating, deviation, games folded, and its confidence at k = 2.</summary>
 public sealed record FeedbackStanding(
     [property: JsonPropertyName("rating")] double Rating,
     [property: JsonPropertyName("deviation")] double Deviation,

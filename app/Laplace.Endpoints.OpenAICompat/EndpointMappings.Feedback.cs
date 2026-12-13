@@ -61,9 +61,16 @@ internal static class FeedbackEndpoints
                 return EndpointJson.BadRequest("invalid_tenant", "Tenant id must match [A-Za-z0-9._@-]{1,128}.");
 
             string objText = payload.Object ?? "";
+            if (!IsLiteral(payload.Subject) || !IsLiteral(payload.Relation) || !IsLiteral(objText))
+                return EndpointJson.BadRequest("invalid_statement", "This feedback form requires literal single-line parts without tabs or backslashes.");
+            if ((payload.ExpectedParticipant != null && payload.ExpectedParticipant != participant)
+                || (payload.ExpectedTenant != null && payload.ExpectedTenant != tenant.TenantId))
+                return EndpointJson.BadRequest("actor_changed", "Actor or workspace changed. Review the claim again.");
             Hash128 claimId = ComputeStatementClaimId(payload.Subject, payload.Relation, objText);
             string witnessIdHex = Hash128.Text(participant).ToHex();
             string claimIdHex = claimId.ToHex();
+            if (payload.ExpectedClaimId != null && !StringComparer.OrdinalIgnoreCase.Equals(payload.ExpectedClaimId, claimIdHex))
+                return EndpointJson.BadRequest("claim_mismatch", "These labels do not reproduce the recorded claim. No feedback was written.");
             string actorLineageName = ActorLineageName(tenant.TenantId);
             string actorLineageHex = Hash128.Text(actorLineageName).ToHex();
             request.HttpContext.Response.Headers["X-Laplace-Lineage"] = actorLineageHex;
@@ -74,6 +81,10 @@ internal static class FeedbackEndpoints
             {
                 before = await ReadStandingAsync(substrate.DataSource, claimId, ct);
 
+                if (payload.Preview)
+                    return Results.Json(new FeedbackResponse("laplace.feedback.preview", verdict, participant,
+                        payload.Subject, payload.Relation, objText, witnessIdHex, claimIdHex, before, null));
+
                 var workDir = Path.Combine(Path.GetTempPath(), $"laplace-fb-{Guid.NewGuid():N}");
                 Directory.CreateDirectory(workDir);
                 try
@@ -81,7 +92,7 @@ internal static class FeedbackEndpoints
                     var stmtPath = Path.Combine(workDir, "feedback.statement");
                     string score = verdict == "confirm" ? "1.0" : "0.0";
                     string line = string.Create(CultureInfo.InvariantCulture,
-                        $"{SanitizeField(payload.Subject)}\t{SanitizeField(payload.Relation)}\t{SanitizeField(objText)}\t{score}\n");
+                        $"{payload.Subject}\t{payload.Relation}\t{objText}\t{score}\n");
                     await File.WriteAllTextAsync(stmtPath, line, new UTF8Encoding(false), ct);
                     await NativeEngineCli.RunWitnessAsync(
                         participant, TrustClass, workDir, [stmtPath], actorLineageName, ct);
@@ -127,24 +138,17 @@ internal static class FeedbackEndpoints
             new ErrorResponse(new ErrorBody("authentication_error", code, message)),
             statusCode: StatusCodes.Status401Unauthorized);
 
-    private static string SanitizeField(string value) =>
-        value.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
+    internal static bool IsLiteral(string value) => value.IndexOfAny(['\0', '\t', '\r', '\n', '\\']) < 0;
 
+    // The statement recipe consumes text, including a literal 32-character hex string.
     private static Hash128 ComputeStatementClaimId(string subject, string relation, string obj)
     {
-        var subjId = ResolveAtomOrTextId(subject);
-        var relId = ResolveRelationOrTextId(relation);
-        if (string.IsNullOrEmpty(obj))
-            return HashComposer.ComputeMerkleId(2, [subjId, relId]);
-        var objId = ResolveAtomOrTextId(obj);
-        return HashComposer.ComputeMerkleId(2, [subjId, relId, objId]);
+        var subjId = Hash128.Text(subject);
+        var relId = Hash128.Text(relation);
+        return string.IsNullOrEmpty(obj)
+            ? HashComposer.ComputeMerkleId(2, [subjId, relId])
+            : HashComposer.ComputeMerkleId(2, [subjId, relId, Hash128.Text(obj)]);
     }
-
-    private static Hash128 ResolveAtomOrTextId(string value) =>
-        Hash128.TryParseHex(value, out var parsed) ? parsed : Hash128.Text(value);
-
-    private static Hash128 ResolveRelationOrTextId(string relation) =>
-        ResolveAtomOrTextId(relation);
 
     private static async Task<FeedbackStanding?> ReadStandingAsync(
         NpgsqlDataSource dataSource, Hash128 claimId, CancellationToken ct)
