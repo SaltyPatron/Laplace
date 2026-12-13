@@ -295,3 +295,30 @@ test('expired views cannot navigate even from a long-lived tab', async ({page}) 
   await expect(page.getByText('Saved view expired or unavailable.')).toBeVisible();
   await expect(page).toHaveURL(/\/explore$/);
 });
+
+test('package access is explicit and scoped chat never retries a refusal without scope', async ({page}) => {
+  let granted = true;
+  const scopes:unknown[] = [];
+  await page.route('**/v1/authority/packages',route => route.fulfill({json:{tenant:'test',include_all:true,packages:[
+    {package_id:'lexical',display_name:'Lexical',visibility:'private',min_trust:0.8,granted,witness_ids:[id],updated_at:'2026-12-01T00:00:00Z'},
+    {package_id:'private-other',display_name:'Other',visibility:'private',min_trust:0.8,granted:false,witness_ids:['b'.repeat(32)],updated_at:'2026-12-01T00:00:00Z'},
+  ]}}));
+  await page.route('**/v1/chat/completions',route => {
+    scopes.push(route.request().postDataJSON().scope);
+    return route.fulfill({status:403,json:{error:{message:'Package access revoked'}}});
+  });
+  await page.goto('/data');
+  await page.getByText('Check access',{exact:true}).click();
+  await expect(page.getByText('No workspace access',{exact:false})).toBeVisible();
+  await expect(page.getByText('Start new chat with Other')).toHaveCount(0);
+  await page.getByText('Start new chat with Lexical').click();
+  granted = false;
+  await page.getByPlaceholder('Ask about anything the witnesses attest to…').fill('Define cloud');
+  await page.getByRole('button',{name:'Send',exact:true}).click();
+  await expect(page.getByText(/Package access revoked/).first()).toBeVisible();
+  expect(scopes).toEqual(['lexical']);
+  await page.getByRole('link',{name:'My data',exact:true}).click();
+  await page.getByText('Check access',{exact:true}).click();
+  await expect(page.getByText(/No workspace access/)).toHaveCount(2);
+  await expect(page.getByText('Start new chat with Lexical')).toHaveCount(0);
+});

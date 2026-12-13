@@ -9,6 +9,7 @@ import { admissionScope, useAppStore } from '../store';
 import { verifyReadback, supportedReceipt, textBytes, type ContentMode } from './content';
 import { type UploadItem } from './uploadQueue';
 import { readAdmissionHistory, recordAdmissions, type AdmissionRecord } from './admissionHistory';
+import { AuthorityPackages } from './AuthorityPackages';
 import { useUploadQueue } from './UploadProvider';
 import styles from './DataView.module.css';
 
@@ -149,6 +150,7 @@ function DataWorkspace({ tenant }: { tenant: string }) {
       <Field label="File ID" help="Use a returned ID. Readback uses the current tenant's content endpoint."><Input required pattern="[0-9a-fA-F]{32}" value={lookup} onChange={(event) => setLookup(event.target.value)} /></Field><Button type="submit">Read content</Button>
     </form></Panel>
     {requested && <ContentInspector key={JSON.stringify([scope, requested])} id={requested} tenant={tenant} admission={history.find(row => row.file_id === requested)} />}
+    <AuthorityPackages />
     <Modal open={retry != null} onClose={() => setRetry(null)} title="Requeue an unconfirmed admission?" actions={<><Button variant="ghost" onClick={() => setRetry(null)}>Go back</Button><Button onClick={() => { if (retry) queue.requeue(retry.id); setRetry(null); }}>Requeue without starting</Button></>}>
       <p>{retry?.name}: the previous request did not return an admission receipt. It may already have changed server state. Inspect that state before choosing to submit the same artifact again.</p>
     </Modal>

@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test';
+import { stubApi } from './fixtures/api';
+test.beforeEach(async ({page}) => { await stubApi(page, {signedIn:true}); });
 
 const GAME_ID = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';

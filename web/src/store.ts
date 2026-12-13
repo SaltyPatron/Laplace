@@ -76,6 +76,8 @@ interface AppState {
    *  every later turn so the substrate carries the conversation — history is never
    *  resent. In-memory only; a new conversation starts a new session. */
   session: string | null;
+  chatPackage: string | null;
+  startPackageChat: (id: string) => void;
   messages: ChatMessage[];
   pendingQuote: QuoteGate | null;
   exploreSeedPrompt: string | null;
@@ -104,7 +106,7 @@ interface AppState {
 
 const initialTenant = localStorage.getItem('laplace.tenant') ?? 'local-dev';
 function resetAuthority(state: AppState) {
-  return { authorityRevision: state.authorityRevision + 1, session: null, messages: [],
+  return { authorityRevision: state.authorityRevision + 1, chatPackage:null, session: null, messages: [],
     quoteId: '', pendingQuote: null, exploreSeedPrompt: null, querySeed: null };
 }
 
@@ -115,6 +117,7 @@ export const useAppStore = create<AppState>((set) => ({
   firmware: 'program',
   envelope: 'standard',
   session: null,
+  chatPackage:null,
   messages: [],
   pendingQuote: null,
   exploreSeedPrompt: null,
@@ -155,7 +158,8 @@ export const useAppStore = create<AppState>((set) => ({
     return { ...resetAuthority(state), authReady: true, authUser, authProviders, devPrincipal,
       servicePrincipal: authUser ? null : servicePrincipal, tenant };
   }),
-  clearConversation: () => set({ messages: [], pendingQuote: null, session: null }),
+  startPackageChat: chatPackage => set({chatPackage, messages:[], pendingQuote:null, session:null, quoteId:'', exploreSeedPrompt:null}),
+  clearConversation: () => set({ messages: [], pendingQuote: null, session: null, chatPackage:null, quoteId:'' }),
 }));
 
 export function admissionScope(state: AppState) {

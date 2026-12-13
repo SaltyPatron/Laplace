@@ -56,6 +56,7 @@ export function ChatView() {
   const {
     tenant,
     session,
+    chatPackage,
     model,
     firmware,
     envelope,
@@ -182,6 +183,10 @@ export function ChatView() {
 
       <section className={styles.main}>
 
+        {chatPackage && <div className={styles.toolbar}>
+          <strong>Knowledge package <code>{chatPackage}</code></strong>
+          <Muted>Each request uses this package. New starts a conversation with the workspace default.</Muted>
+        </div>}
         {subject && <div className={styles.toolbar}>
           <Muted>Draft reference <code>{subject}</code>{/^[a-f0-9]{32}$/i.test(origin?.parent) && Number.isSafeInteger(origin?.ordinal) && origin.ordinal > 0 && <> in parent <code>{origin.parent}</code>{Number.isInteger(origin.tier) && <> on tier {origin.tier}</>} at vertex {origin.ordinal}</>} is editable. This chat does not bind inference to an entity ID.</Muted>
           <Button variant="ghost" onClick={() => navigate(-1)}>Return to subject</Button>
@@ -258,7 +263,7 @@ export function ChatView() {
             <Badge>model: {model}</Badge>
           </div>
 
-          {authUser && conversations.length > 0 && (
+          {!chatPackage && authUser && conversations.length > 0 && (
             <label className={styles.sessions}>
               <span>Session</span>
               <Select

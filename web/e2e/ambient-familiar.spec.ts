@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test';
+import { stubApi } from './fixtures/api';
+test.beforeEach(async ({page}) => { await stubApi(page, {signedIn:true}); });
 
 test.describe('ambient familiar', () => {
   test.use({ viewport: { width: 1440, height: 900 } });

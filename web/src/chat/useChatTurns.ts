@@ -17,10 +17,10 @@ export function useChatTurns(
   loadConversations: () => Promise<void>,
 ) {
 
-  const { tenant, quoteId, model, firmware, envelope, messages } = useAppStore();
+  const { tenant, quoteId, model, firmware, envelope, messages, chatPackage } = useAppStore();
 
   const { authorityRevision, pushMessage } = useAppStore();
-  const active = () => useAppStore.getState().authorityRevision === authorityRevision;
+  const active = () => useAppStore.getState().authorityRevision === authorityRevision && useAppStore.getState().chatPackage === chatPackage;
   type Actions = ReturnType<typeof useAppStore.getState>;
   const setQuoteId: Actions['setQuoteId'] = id => { if (active()) useAppStore.getState().setQuoteId(id); };
   const setPendingQuote: Actions['setPendingQuote'] = quote => { if (active()) useAppStore.getState().setPendingQuote(quote); };
@@ -88,6 +88,7 @@ export function useChatTurns(
       model,
       stream: true,
       messages: [{ role: 'user', content: prompt }],
+      ...(chatPackage ? {scope:chatPackage} : {}),
       ...(session ? { session } : {}),
       ...(firmware !== 'program' ? { firmware } : {}),
       ...(envelope !== 'standard' ? { envelope } : {}),
@@ -251,6 +252,7 @@ export function useChatTurns(
         {
           model,
           messages: [{ role: 'user', content: lastUser.content }],
+          ...(chatPackage ? {scope:chatPackage} : {}),
           ...(session ? { session } : {}),
           ...(firmware !== 'program' ? { firmware } : {}),
           ...(envelope !== 'standard' ? { envelope } : {}),
