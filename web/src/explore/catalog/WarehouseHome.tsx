@@ -71,7 +71,7 @@ export function WarehouseHome({ embedded = false }: { embedded?: boolean } = {})
             const current = selectedSource && group.includes(selectedSource);
             const source = group.find(matches) ?? group[0];
             return <tr key={source.record_id_hex ?? sourceIdentity(source)} className={current ? styles.selected : undefined}>
-              <Td><Link to={`?${address({ source: sourceIdentity(source), entity: null, q: null })}`} aria-current={current ? 'true' : undefined} preventScrollReset>{source.key}</Link>
+              <Td><Link data-return-key={'registration-' + sourceIdentity(source)} to={`?${address({ source: sourceIdentity(source), entity: null, q: null })}`} aria-current={current ? 'true' : undefined} preventScrollReset>{source.key}</Link>
                 {(nameCounts.get(source.key) ?? 0) > 1 && <small className={styles.sourceId}>{source.record_id_hex ?? source.id_hex}</small>}
               </Td>
               <Td>{source.stage ?? 'Not recorded'}<br />{source.layer ?? 'Not recorded'}</Td>

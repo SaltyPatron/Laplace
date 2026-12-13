@@ -113,6 +113,10 @@ window.fetch = async (input, init) => {
   }
   if (path === '/v1/admin/access/workspaces') return Response.json({ workspaces: account.workspaces.map((w) => ({ ...w, members: 2 })), limit: 200 });
   if (path === '/v1/admin/access/clients') return Response.json({ clients: providers.map((p) => ({ provider: p.id, displayName: p.displayName, clientId: `${p.id}-public-client-id`, authority: 'https://identity.example.test', callbackPath: `/signin-${p.id}` })) });
+  if (path === '/v1/admin/ingest/runs') return Response.json({ rows: ['a','b',null].map((letter,index) => ({
+    run_id:'run-' + index, source_name:'Same name', source_id:letter?.repeat(32) ?? null, status:'complete',
+    throughput_status:'unmeasured', layer:null, started_at:null, ended_at:null,
+  })) });
   if (path === '/v1/admin/ingest/sources') return Response.json({ sources: ['document', 'repo', 'wordnet', 'unicode'], cliAvailable: true, host: 'fixture-server' });
   if (path === '/v1/admin/ingest/processes') return Response.json({ object: 'list', data: jobs });
   if (path === '/v1/admin/ingest/start') {

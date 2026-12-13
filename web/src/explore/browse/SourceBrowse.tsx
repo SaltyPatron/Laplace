@@ -42,14 +42,16 @@ function SourceWorkspace({ sourceKey, sourceId, tenant, quoteId }: { sourceKey: 
         {source.id_hex && <p><strong>Registration ID</strong><br /><code>{source.id_hex}</code></p>}
         {source.record_id_hex && <p><strong>Record ID</strong><br /><code>{source.record_id_hex}</code></p>}
         <dl className={styles.sourceFacts}>
-          {source.stage && <div><dt>Stage</dt><dd>{source.stage}</dd></div>}
-          {source.layer && <div><dt>Layer</dt><dd>{source.layer}</dd></div>}
+          <div><dt>Stage</dt><dd>{source.stage || 'Unknown'}</dd></div>
+          <div><dt>Layer</dt><dd>{source.layer || 'Unknown'}</dd></div>
           <div><dt>Registrations for record</dt><dd>{source.registration_count?.toLocaleString() ?? 'Unknown'}</dd></div>
           <div><dt>Registration trust</dt><dd>{source.trust?.toLocaleString(undefined, { maximumFractionDigits: 6 }) ?? 'Unknown'}</dd></div>
           <div><dt>Direct parts of registration</dt><dd>{source.trunk_parts?.toLocaleString() ?? 'Unknown'}</dd></div>
         </dl>
         {source.role && <Muted>{source.role}</Muted>}
-        <p>{permissions.includes('platform.read') && <Link to={`/operator?section=ingest&source=${encodeURIComponent(source.key)}`}>View ingestion receipts</Link>}
+        <p>{permissions.includes('platform.read') && (source.id_hex
+          ? <Link to={'/operator?section=ingest&source_id=' + source.id_hex}>Find runs by source ID</Link>
+          : <Link to={'/operator?section=ingest&source=' + encodeURIComponent(source.key)}>Search runs by name</Link>)}
           {source.id_hex && <>{permissions.includes('platform.read') && ' · '}<EntityLink idHex={source.id_hex} label="Inspect source entity" /></>}</p>
       </>}
     </Panel>
@@ -62,7 +64,12 @@ function SourceRows({ source, tenant, quoteId }: { source: ExploreSourceRow; ten
   const roster = useReadResource({
     key: JSON.stringify(['source-roster', tenant, quoteId, source.id_hex, limit]), enabled: false,
     read: async (signal) => {
-      const result = await exploreSourceRoster(source.id_hex!, limit, { tenant, quoteId, signal });
+      const deadline = AbortSignal.timeout(30000);
+      const result = await exploreSourceRoster(source.id_hex!, limit, { tenant, quoteId, signal:AbortSignal.any([signal, deadline]) })
+        .catch(error => {
+          if (deadline.aborted) throw new Error('The sample timed out after 30 seconds. You can request a smaller sample or retry.');
+          throw error;
+        });
       return captureRows(result.rows, `A sample of up to ${limit} assertions from ${source.key}; not the complete source or a global search.`, { source_id: source.id_hex, source_name: source.key, requested_limit: limit });
     },
   });

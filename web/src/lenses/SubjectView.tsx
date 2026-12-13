@@ -140,7 +140,7 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
         navigate('/chat', { state: { subject: id, revision: useAppStore.getState().authorityRevision } });
       }}>Ask about it</Button>
       <RouterLink data-return-key={`api-${id}`} state={{subject:id,revision:useAppStore.getState().authorityRevision}} to={`/developers?id=${id}`}>API read &amp; JSON</RouterLink>
-      <RouterLink to={`/explore/mesh/${id}`}>Mesh</RouterLink>
+      <RouterLink data-return-key={'mesh-' + id} to={`/explore/mesh/${id}`}>Mesh</RouterLink>
       <RouterLink to={`/explore/shape?x=${id}&y=`}>Compare shape</RouterLink>
     </div>}
     {identity.data?.exists && <details>

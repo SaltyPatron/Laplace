@@ -116,6 +116,8 @@ try {
   await expect(page.locator('[data-collection-master] tbody tr')).toHaveCount(2);
   await page.locator('[data-collection-master]').getByRole('link', { name: 'Source A', exact: true }).click();
   await expect(page.locator('[data-collection-detail]')).toContainText('Assertions');
+  await expect(page.locator('[data-collection-detail]')).not.toContainText('Fixture subject');
+  await page.getByRole('button', {name:'Load sample'}).click();
   await expect(page.locator('[data-collection-detail]')).toContainText('Fixture subject');
   const selectedAddress = page.url();
   await page.reload();
@@ -186,7 +188,12 @@ try {
   for (const width of [1440, 768, 390]) {
     await page.setViewportSize({ width, height: 1000 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `overflow at ${width}`);
-    await expect(primary.getByRole('link', { name: 'Look up', exact: true })).toHaveCount(1);
+    if (width <= 640) {
+      await expect(primary).toBeHidden();
+      await page.getByRole('button',{name:'Open navigation'}).click();
+    }
+    await expect(primary.getByRole('link', { name: 'Look up', exact: true })).toBeVisible();
+    if (width <= 640) await page.keyboard.press('Escape');
     const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
     accessibility.push({ width, violations: result.violations.map(item => ({ id: item.id, nodes: item.nodes.map(node => node.target) })) });
   }
@@ -198,10 +205,10 @@ try {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(base + 'explore/sources');
   failCatalog = true;
-  await page.getByRole('button', { name: 'Refresh catalogue', exact: true }).click();
+  await page.getByRole('button', { name: 'Reload catalogue', exact: true }).click();
   await expect(page.getByText('Catalogue fixture unavailable', { exact: false }).first()).toBeVisible();
   failCatalog = false;
-  await page.getByRole('button', { name: 'Refresh catalogue', exact: true }).click();
+  await page.getByRole('button', { name: 'Reload catalogue', exact: true }).click();
   await expect(page.locator('[data-collection-master] tbody tr')).toHaveCount(4);
   mark('Catalogue failures remain distinguishable from empty results and can be retried');
   await page.goto(base + 'explore/source/Source%20A');

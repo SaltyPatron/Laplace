@@ -9,7 +9,7 @@ export function EntityLink({ idHex, label }: { idHex: string; label: string }) {
   const fallbackLabel = idHex ? `Entity · ${idHex.slice(0, 12)}` : 'Entity';
 
   return (
-    <RouterLink to={entityDestination(idHex, location)} className={styles.link} preventScrollReset
+    <RouterLink data-return-key={'entity-' + idHex} to={entityDestination(idHex, location)} className={styles.link} preventScrollReset
       onClick={() => { if (label && /^[0-9a-f]{32}$/i.test(idHex)) remember(idHex.toLowerCase(), label); }}>
       {label || fallbackLabel}
     </RouterLink>

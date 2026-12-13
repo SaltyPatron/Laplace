@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
+import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { Canvas, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -199,6 +199,9 @@ function codepointLabel(cp: number): string {
 export function UnicodeGlomeView(){
   const palette = useVisualizationPalette();
   const { containerRef: layoutRef, isFullscreen, cssFullscreen, toggleFullscreen } = useInPlaceFullscreen<HTMLDivElement>();
+ const [params,setParams] = useSearchParams();
+ const code = params.get('cp');
+ const [retry,setRetry] = useState(0);
  const [cloud,setCloud]=useState<UnicodeCloudResponse|null>(null),[buffer,setBuffer]=useState<ArrayBuffer|null>(null),[err,setErr]=useState<string|null>(null),[mode]=useState<'real'|'hash'>('real'),[point,setPoint]=useState<UnicodePointResponse|null>(null);
  const [cacheState,setCacheState]=useState<'checking'|'hit'|'stored'|'unavailable'>('checking');
  const [storage,setStorage]=useState<{usage:number;quota:number}|null>(null);
@@ -209,14 +212,34 @@ export function UnicodeGlomeView(){
      kind, meta.perfcache_receipt_hex, meta.positions_bytes,
      () => exploreUnicodePositions(meta.perfcache_receipt_hex, {signal:controller.signal}),
    );
+   if(controller.signal.aborted)return;
    setCacheState(artifact.source==='cache'?'hit':'stored');
    if(!controller.signal.aborted){ setBuffer(artifact.value); setStorage(await clientStorageEstimate()); }
  }catch(e){if(!controller.signal.aborted)setErr(e instanceof Error?e.message:String(e));}})();return()=>controller.abort();},[]);
  const pos=useMemo(()=>{if(!cloud||!buffer)return null;const floats=new Float32Array(buffer),lane=cloud.count*3,offset=mode==='real'?0:lane;return floats.subarray(offset,offset+lane);},[cloud,buffer,mode]);
  const [query,setQuery]=useState(''),[findError,setFindError]=useState<string|null>(null),[finding,setFinding]=useState(false);
- const pick=useMemo(() => (cp:number) => {
-   void exploreUnicodePoint(cp).then(setPoint).catch(e=>setErr(e instanceof Error?e.message:String(e)));
- }, []);
+ const pick = (cp:number) => {
+   if (String(cp) === code) setRetry(n=>n+1);
+   else { const next = new URLSearchParams(params); next.set('cp',String(cp)); setParams(next); }
+ };
+ useEffect(() => {
+   setPoint(null);
+   setFinding(false);
+   setFindError(null);
+   if (code == null) { setQuery(''); return; }
+   const cp = Number(code);
+   if (!/^[0-9]{1,7}$/.test(code) || cp > 0x10ffff) { setFindError('Invalid Unicode codepoint.'); return; }
+   const controller = new AbortController();
+   setQuery(codepointLabel(cp));
+   setFinding(true);
+   void exploreUnicodePoint(cp,{signal:controller.signal}).then(result => {
+     if (result.codepoint !== cp) throw new Error('The returned codepoint differs from the selection.');
+     if (!controller.signal.aborted) setPoint(result);
+   }).catch(error => {
+     if (!controller.signal.aborted) setFindError(error instanceof Error ? error.message : String(error));
+   }).finally(() => { if (!controller.signal.aborted) setFinding(false); });
+   return () => controller.abort();
+ },[code,retry]);
  const pointFlags = useMemo(
    () => point ? inspectUnicodeFacets({ codepoint: Number(point.codepoint), tier: 0, flags: point.flags }) : null,
    [point],
@@ -226,12 +249,9 @@ export function UnicodeGlomeView(){
    const cp=parseCodepointQuery(query);
    if(cp==null){setFindError('Type one character (A), a code point (U+0041 or 0x41), or #65.');return;}
    if(cloud&&cp>=cloud.count){setFindError(`${codepointLabel(cp)} is outside the ${cloud.count.toLocaleString()} positions in this T0 ROM.`);return;}
-   setFindError(null);setFinding(true);
-   try{setPoint(await exploreUnicodePoint(cp));}
-   catch(e){setFindError(e instanceof Error?e.message:String(e));}
-   finally{setFinding(false);}
+   pick(cp);
  };
- return <div className={styles.root}><header><div><span>Tier-0 instrument</span><h2>Unicode Glome</h2><p>Every position in the active Unicode T0 ROM. The view projects each codepoint's real 4-D Super-Fibonacci S³ placement into the 3-D unit ball.</p></div><form className={styles.find} role="search" aria-label="Find a character" onSubmit={(e)=>void find(e)}><Field label="Find a character" help="A character, U+0041, 0x41 or #65" error={findError}><Input value={query} onChange={(e)=>{setQuery(e.target.value);setFindError(null);}} placeholder="A or U+0041" autoComplete="off" spellCheck={false}/></Field><Button type="submit" disabled={finding||!query}>{finding?'Finding…':'Find'}</Button></form></header>{err?<ErrorText>{err}</ErrorText>:null}{!pos?<LoadingText>Loading the complete T0 ROM GPU buffers…</LoadingText>:<div ref={layoutRef} className={cssFullscreen ? `${styles.layout} ${styles.layoutFullscreen}` : styles.layout} data-fullscreen={isFullscreen ? 'true' : undefined}><div className={styles.canvasWrap}><div className={styles.canvasBar}><Button type="button" variant="ghost" size="sm" aria-pressed={isFullscreen} onClick={toggleFullscreen}>{isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}</Button></div><div className={styles.canvas}><Canvas
+ return <div className={styles.root}><header><div><span>Tier-0 instrument</span><h2>Unicode Glome</h2><p>Every position in the active Unicode T0 ROM. The view projects each codepoint's real 4-D Super-Fibonacci S³ placement into the 3-D unit ball.</p></div><form className={styles.find} role="search" aria-label="Find a character" onSubmit={(e)=>void find(e)}><Field label="Find a character" help="A character, U+0041, 0x41 or #65" error={findError}><Input value={query} onChange={(e)=>{setQuery(e.target.value);setFindError(null);}} placeholder="A or U+0041" autoComplete="off" spellCheck={false}/></Field><Button type="submit" disabled={finding||!query}>{finding?'Finding…':'Find'}</Button></form></header>{err?<ErrorText>{err}</ErrorText>:null}{!pos?(err ? null : <LoadingText>Loading Unicode positions…</LoadingText>):<div ref={layoutRef} className={cssFullscreen ? `${styles.layout} ${styles.layoutFullscreen}` : styles.layout} data-fullscreen={isFullscreen ? 'true' : undefined}><div className={styles.canvasWrap}><div className={styles.canvasBar}><Button type="button" variant="ghost" size="sm" aria-pressed={isFullscreen} onClick={toggleFullscreen}>{isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}</Button></div><div className={styles.canvas}><Canvas
   frameloop="demand"
   dpr={1}
   camera={{position:[0,0,2.35],fov:48}}
