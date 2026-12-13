@@ -146,13 +146,18 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
     {identity.data?.exists && <details>
       <summary>Physicalities and ordered parts</summary>
       {identity.data.physicalities?.length ? <ol>{identity.data.physicalities.map((p, index) =>
-        <li key={index}>Tier {p.tier ?? 'unavailable'}{p.type != null && <> · Type {p.type}</>} · {p.n_constituents} parts · derived coordinates ({[p.x,p.y,p.z,p.m].join(', ')})</li>)}</ol>
+        <li key={index}>Tier {p.tier ?? 'unavailable'}{p.type != null && <> · Type {p.type}</>} · {p.n_constituents} parts · derived coordinates ({[p.x,p.y,p.z,p.m].join(', ')})
+          {p.vertices && <ol>{p.vertices.map(part =>
+            <li key={part.ordinal} value={part.ordinal}><RouterLink to={`/explore/entity/${part.child_id_hex}`}>{part.child_label || part.child_id_hex}</RouterLink> × {part.run_length} · {vertexContext(part.flags)}</li>)}</ol>}
+        </li>)}</ol>
         : <p>No physicality rows supplied by this read.</p>}
       <p>Open Appears in to inspect the position and role in a parent path.</p>
+      {!identity.data.physicalities?.some(p => p.vertices) && <>
       {(identity.data.physicalities?.length ?? 0) > 1 && <p>Vertices are shown as returned. The read does not identify their individual parent paths.</p>}
       {identity.data.constituents?.length ? <ol>{identity.data.constituents.map((part, index) =>
         <li key={index} value={part.ordinal}><RouterLink to={`/explore/entity/${part.child_id_hex}`}>{part.child_label || part.child_id_hex}</RouterLink> × {part.run_length} · {vertexContext(part.flags)}</li>)}</ol>
         : <p>No ordered parts supplied.</p>}
+      </>}
     </details>}
     {stmt && stmt.parts.length > 0 && (
       <section className={styles.panel} aria-label="Statement composition">

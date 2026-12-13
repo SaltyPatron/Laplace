@@ -32,6 +32,10 @@ for (const width of [390, 720, 1440]) {
   test(`original receipt, reload and inspector at ${width}px`, async ({ page }) => {
     await page.setViewportSize({width, height: 900});
     await stubApi(page, {signedIn:true});
+    await page.route('**/v1/auth/me',route => route.fulfill({json:{
+      authenticated:true,providers:[],user:{id:'member',tenantId:'shared',email:'member@example.test'},
+    }}));
+    await page.route('**/v1/auth/conversations',route => route.fulfill({json:{conversations:[]}}));
     const writes: string[] = [];
     page.on('request', request => {
       if (request.method() === 'POST' && new URL(request.url()).pathname.startsWith('/v1/')) writes.push(new URL(request.url()).pathname);
@@ -54,8 +58,29 @@ for (const width of [390, 720, 1440]) {
     await page.goBack();
     await page.goForward();
     await expect(page.getByText(/No native steps/)).toBeVisible();
+    const reads: string[] = [];
+    await page.route('**/v1/auth/conversations/receipts/**',route => {
+      const session = new URL(route.request().url()).searchParams.get('session');
+      reads.push(session ?? '');
+      if (session === 'missing') return route.fulfill({status:404,json:{}});
+      const second = session === 'session-b';
+      return route.fulfill({json:{response:second?'A second answer.':'A rain cloud.',
+        proof:{...proof,session:second?'session-b':'session-a',response_id:second?'d'.repeat(32):proof.response_id}}});
+    });
     await page.reload();
+    await expect(page.getByText('A rain cloud.',{exact:true})).toBeVisible();
+    await expect(page.getByText(/No native steps/)).toBeVisible();
+    const href = (session:string,response:string) => '/explore/walk?' + new URLSearchParams({
+      session,turn_id:proof.turn_id,response_id:response.repeat(32),
+    });
+    await page.goto(href('session-b','d'));
+    await expect(page.getByText('A second answer.',{exact:true})).toBeVisible();
+    await page.goto(href('session-b','c'));
     await expect(page.getByText(/Original receipt unavailable/)).toBeVisible();
+    await expect(page.getByText('A second answer.',{exact:true})).toHaveCount(0);
+    await page.goto(href('missing','c'));
+    await expect(page.getByText(/Original receipt unavailable/)).toBeVisible();
+    expect(reads).toEqual(['session-a','session-b','session-b','missing']);
     expect(writes).toEqual(before);
     await page.goto('/explore?peek='+'a'.repeat(32));
     await expect(page.locator('[data-inspector]')).toBeVisible();

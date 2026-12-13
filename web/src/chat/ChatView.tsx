@@ -1,4 +1,4 @@
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -183,7 +183,7 @@ export function ChatView() {
       <section className={styles.main}>
 
         {subject && <div className={styles.toolbar}>
-          <Muted>Draft reference <code>{subject}</code>{/^[a-f0-9]{32}$/i.test(origin?.parent) && Number.isSafeInteger(origin?.ordinal) && origin.ordinal > 0 && <> in parent <code>{origin.parent}</code> at vertex {origin.ordinal}</>} is editable. This chat does not bind inference to an entity ID.</Muted>
+          <Muted>Draft reference <code>{subject}</code>{/^[a-f0-9]{32}$/i.test(origin?.parent) && Number.isSafeInteger(origin?.ordinal) && origin.ordinal > 0 && <> in parent <code>{origin.parent}</code>{Number.isInteger(origin.tier) && <> on tier {origin.tier}</>} at vertex {origin.ordinal}</>} is editable. This chat does not bind inference to an entity ID.</Muted>
           <Button variant="ghost" onClick={() => navigate(-1)}>Return to subject</Button>
         </div>}
         <div className={styles.toolbar}>
@@ -278,6 +278,8 @@ export function ChatView() {
               </Select>
             </label>
           )}
+
+          {session && authUser && <Link to={`/explore/walk?${new URLSearchParams({session})}`}>Session receipts</Link>}
 
           {lastUserPrompt && (
             <Button

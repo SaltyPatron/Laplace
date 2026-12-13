@@ -125,6 +125,28 @@ internal sealed class PostgresIdentityStore : IIdentityStore
         reader.GetFieldValue<DateTimeOffset>(5), reader.GetFieldValue<DateTimeOffset>(6),
         reader.IsDBNull(7) ? null : reader.GetFieldValue<DateTimeOffset>(7));
 
+    public async Task StoreReceiptAsync(string tenant, Guid user, string session, string turn, string response, byte[] envelope, CancellationToken ct)
+    {
+        await using var command = NpgsqlCatalog.Command(_dataSource, "identity.put_receipt", tenant, user, session, turn, response, envelope);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task<byte[]?> ReadReceiptAsync(string tenant, Guid user, string session, string turn, string response, CancellationToken ct)
+    {
+        await using var command = NpgsqlCatalog.Command(_dataSource, "identity.receipt", tenant, user, session, turn, response);
+        return await command.ExecuteScalarAsync(ct) as byte[];
+    }
+
+    public async Task<IReadOnlyList<ReceiptReference>> RecentReceiptsAsync(string tenant, Guid user, string session, CancellationToken ct)
+    {
+        await using var command = NpgsqlCatalog.Command(_dataSource, "identity.recent_receipts", tenant, user, session);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var receipts = new List<ReceiptReference>();
+        while (await reader.ReadAsync(ct))
+            receipts.Add(new(reader.GetString(0), reader.GetString(1), reader.GetFieldValue<DateTimeOffset>(2)));
+        return receipts;
+    }
+
     public async Task UpsertConversationAsync(
         string tenantId, Guid userId, string sessionKey, string? title, CancellationToken ct)
     {

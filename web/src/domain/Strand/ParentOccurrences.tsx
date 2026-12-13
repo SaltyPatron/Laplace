@@ -25,16 +25,18 @@ export function ParentOccurrences({child, parent}: {child: string; parent: strin
       <ReadStatus label="Parent path" resource={result} />
       {result.status === 'ready' && result.data && <>
         <p><Link to={`/explore/entity/${parent}?lens=made-of`}>Parent {parent}</Link> → <code>{child}</code></p>
-        <p>{result.data.tier == null ? 'No single tier identified for these vertices.' : `Parent tier ${result.data.tier}`}</p>
-        <ol>{result.data.hits.map(({part, start, end}) => {
+        {result.data.map(({tier,hits}) => <section key={tier ?? 'unknown'}>
+        <p>{tier == null ? 'Parent tier unavailable' : `Parent tier ${tier}`}</p>
+        <ol>{hits.map(({part, start, end}) => {
           const context = `vertex ${part.ordinal} · logical position ${start === end ? start : start + '–' + end} · ${vertexContext(part.flags)}`;
           return <li key={part.ordinal} value={part.ordinal}>{context}{' '}
             <Button size="sm" variant="ghost" onClick={() => {
-              setExploreSeedPrompt(`Explain entity ${child} in parent ${parent} at ${context}.`);
-              navigate('/chat', {state:{subject:child, parent, ordinal:part.ordinal, revision:authorityRevision}});
+              setExploreSeedPrompt(`Explain entity ${child} in parent ${parent}${tier == null ? '' : ' at tier ' + tier} at ${context}.`);
+              navigate('/chat', {state:{subject:child, parent, tier, ordinal:part.ordinal, revision:authorityRevision}});
             }}>Ask about this occurrence</Button>
           </li>;
         })}</ol>
+        </section>)}
       </>}
     </>}
   </div>;

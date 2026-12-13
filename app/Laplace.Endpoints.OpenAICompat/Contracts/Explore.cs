@@ -138,7 +138,9 @@ public sealed record ExplorePhysicalityRow(
     [property: JsonPropertyName("m")] double M,
     [property: JsonPropertyName("radius")] double Radius,
     [property: JsonPropertyName("n_constituents")] long Constituents,
-    [property: JsonPropertyName("tier")] short? Tier = null);
+    [property: JsonPropertyName("tier")] short? Tier = null,
+    [property: JsonPropertyName("vertices"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<ExploreConstituentRow>? Vertices = null);
 
 public sealed record ExploreConsensusRow(
     [property: JsonPropertyName("direction")] string Direction,

@@ -212,6 +212,7 @@ export interface ExploreNotFoundResponse {
   did_you_mean?: string | null;
 }
 export interface ExplorePhysicalityRow {
+  vertices?: ExploreConstituentRow[] | null;
   tier?: number | null;
   type?: number | null;
   x: number;

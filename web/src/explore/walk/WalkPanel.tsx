@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button, ErrorText, Field, Input, Muted, Panel, Stack } from '@ui';
-import { apiPost, PaymentRequiredError, type ApiOptions } from '../../api/client';
+import type { ForwardPassProof } from '../../api/forwardProof';
+import { apiGet, apiPost, PaymentRequiredError, type ApiOptions } from '../../api/client';
 import { useAppStore } from '../../store';
 import { useExploreStore } from '../store';
 import { GatePrompt } from '../components/GatePrompt';
@@ -41,7 +42,7 @@ interface ForwardTraceStep {
 }
 
 export function WalkPanel() {
-  const { tenant, quoteId, session, messages } = useAppStore();
+  const { tenant, quoteId, session, messages, authUser, authorityRevision } = useAppStore();
   const [search] = useSearchParams();
   const requestedTurn = Number(search.get('turn') ?? '-1');
   const exploreQuote = useExploreStore((s) => s.quoteId);
@@ -122,7 +123,9 @@ export function WalkPanel() {
             <ForwardPassProofPanel proof={matches[0].proof} />
           </>
         ) : (
-          <p role="status">Original receipt unavailable. Open the producing conversation and follow its receipt link. No query was run.</p>
+          authUser && !search.has('turn') && search.has('session') && matches.length === 0
+            ? <StoredReceipts key={JSON.stringify([tenant,authorityRevision,search.toString()])} search={search} />
+            : <Unavailable />
         )}
       </Stack>
     );
@@ -220,4 +223,61 @@ export function WalkPanel() {
       ) : null}
     </Panel>
   );
+}
+
+type Original = {response:string; proof:ForwardPassProof};
+type Reference = {turnId:string; responseId:string; recordedAt:string};
+
+function Unavailable() {
+  return <p role="status">Original receipt unavailable. No inference was run.</p>;
+}
+
+function StoredReceipts({search}: {search:URLSearchParams}) {
+  const session = search.get('session') ?? '';
+  const turn = search.get('turn_id');
+  const response = search.get('response_id');
+  const [result,setResult] = useState<Original | Reference[] | null>();
+  const [attempt,setAttempt] = useState(0);
+  const tenant = useAppStore(s => s.tenant);
+  const list = turn == null && response == null;
+  const valid = /^[a-z0-9._@-]{1,128}$/i.test(session)
+    && ['session','turn_id','response_id'].every(k => search.getAll(k).length <= 1)
+    && (list || (/^[a-f0-9]{32}$/i.test(turn ?? '') && /^[a-f0-9]{32}$/i.test(response ?? '')));
+  useEffect(() => {
+    if (!valid) return;
+    const controller = new AbortController();
+    const path = '/v1/auth/conversations/receipts' + (list ? '' : `/${turn}/${response}`);
+    // A synchronous unmount (including StrictMode) should issue no request.
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return;
+      void apiGet<Original | Reference[]>(path + '?' + new URLSearchParams({session}), {tenant,signal:controller.signal})
+      .then(data => {
+        if (controller.signal.aborted) return;
+        if (Array.isArray(data)) {
+          setResult(list && data.every(r => /^[a-f0-9]{32}$/i.test(r.turnId) && /^[a-f0-9]{32}$/i.test(r.responseId)) ? data : null);
+          return;
+        }
+        const proof = data?.proof;
+        setResult(!list && proof?.witnessed && proof.session === session && proof.turn_id === turn &&
+          proof.response_id === response && Array.isArray(proof.steps) && typeof data.response === 'string' ? data : null);
+      }).catch(() => { if (!controller.signal.aborted) setResult(null); });
+    });
+    return () => controller.abort();
+  }, [tenant,valid,session,list,turn,response,attempt]);
+  if (!valid) return <Unavailable />;
+  if (result === undefined) return <p role="status">Reading saved receipts…</p>;
+  if (!result) return <><Unavailable /><Button onClick={() => { setResult(undefined); setAttempt(n => n+1); }}>Retry receipt read</Button></>;
+  if (Array.isArray(result)) return <Panel title="Session receipts">
+    <Muted>Up to 50 recent receipts for this conversation. Opening a receipt never runs the prompt again.</Muted>
+    {result.length ? <ol>{result.map(r => <li key={r.turnId}>
+      <Link to={`/explore/walk?${new URLSearchParams({session,turn_id:r.turnId,response_id:r.responseId})}`}>
+        {new Date(r.recordedAt).toLocaleString()} · {r.turnId.slice(0,12)}
+      </Link>
+    </li>)}</ol> : <p>No saved receipts were returned for this session.</p>}
+  </Panel>;
+  return <>
+    <Link to={`/explore/walk?${new URLSearchParams({session})}`}>Session receipts</Link>
+    <p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{result.response}</p>
+    <ForwardPassProofPanel proof={result.proof} />
+  </>;
 }

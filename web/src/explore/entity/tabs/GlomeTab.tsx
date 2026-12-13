@@ -30,16 +30,19 @@ export function GlomeTab({
   onNeighborModeChange: (mode: NeighborMode) => void;
   onLoadNeighbors: () => void;
 }) {
-  // A composite cannot be its own child. Suppress corrupt/stale recursive entries at
-  // the visualization boundary while retaining every legitimate constituent.
-  const packed = useMemo(
-    () => (entity.packed_vertices ?? []).filter((v) => v.child_id_hex !== entity.id_hex),
-    [entity.packed_vertices, entity.id_hex],
-  );
-  const realized = useMemo(
-    () => (entity.realized_vertices ?? []).filter((v) => v.child_id_hex !== entity.id_hex),
-    [entity.realized_vertices, entity.id_hex],
-  );
+  const [tier, setTier] = useState<number | null>(null);
+  const multi = entity.physicalities.length > 1;
+  const active = multi ? entity.physicalities.find(p => p.tier === tier && p.vertices) : undefined;
+  const packed = useMemo(() => (multi ? active?.vertices ?? [] : entity.packed_vertices ?? [])
+    .filter(v => v.child_id_hex !== entity.id_hex), [active, multi, entity.packed_vertices, entity.id_hex]);
+  const realized = useMemo(() => {
+    const vertices = entity.realized_vertices ?? [];
+    if (!multi) return vertices.filter(v => v.child_id_hex !== entity.id_hex);
+    // Coordinates belong to the child ID. The chosen path supplies order and multiplicity.
+    const positions = new Map(vertices.map(v => [v.child_id_hex, v]));
+    if (!packed.every(v => positions.has(v.child_id_hex))) return [];
+    return packed.map(v => ({...positions.get(v.child_id_hex)!, ordinal:v.ordinal}));
+  }, [entity.realized_vertices, entity.id_hex, multi, packed]);
   const maxOrd = useMemo(() => {
     let m = 0;
     for (const v of packed) m = Math.max(m, v.ordinal);
@@ -59,15 +62,14 @@ export function GlomeTab({
 
   useEffect(() => {
     setSelectedOrdinal(null);
-  }, [entity.id_hex]);
+  }, [entity.id_hex, tier]);
 
   const placementPrimary = useMemo(
-    () => physicalitiesToNodes(entity.physicalities, entity.label, entity.id_hex),
-    [entity.physicalities, entity.label, entity.id_hex],
+    () => physicalitiesToNodes(active ? [active] : multi ? [] : entity.physicalities, entity.label, entity.id_hex),
+    [active, multi, entity.physicalities, entity.label, entity.id_hex],
   );
 
   const placementConstituents = useMemo((): GlomeNode[] => {
-    if (placementPrimary.length > 1) return [];
     const parentId = placementPrimary[0]?.id;
     return realized.map((v) => ({
       id: `real-${v.ordinal}-${v.child_id_hex}`,
@@ -107,10 +109,18 @@ export function GlomeTab({
 
   return (
     <Panel title="Physicality trajectory" fill expandable>
+      {multi && <label>Physicality tier{' '}
+        <select value={active?.tier ?? ''} onChange={event => setTier(event.target.value === '' ? null : Number(event.target.value))}>
+          <option value="">Select a path</option>
+          {entity.physicalities.map((p,index) => <option key={index} value={p.tier ?? ''} disabled={p.tier == null || !p.vertices}>
+            Tier {p.tier ?? 'unavailable'} · {p.n_constituents} parts
+          </option>)}
+        </select>
+      </label>}
       <Stack gap={3} className={styles.body} tabIndex={0} role="group" aria-label="Physicality trajectory navigation"
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-          if (placementPrimary.length > 1 || maxOrd < 1 || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+          if (maxOrd < 1 || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
           event.preventDefault();
           const direction = event.key === 'ArrowRight' ? 1 : -1;
           setSelectedOrdinal((previous) => Math.max(1, Math.min(maxOrd, (previous ?? (direction > 0 ? 0 : 1)) + direction)));
@@ -120,9 +130,11 @@ export function GlomeTab({
           <section className={styles.pane}>
             <header className={styles.paneHead}>
               <h3 className={styles.paneTitle}>Placement</h3>
-              <p className={styles.paneCaption}>{placementPrimary.length > 1 ? 'Multiple physicalities returned. Individual paths cannot be assigned to these vertices.' : 'Derived 4-D placement and ordered trajectory'}</p>
+              <p className={styles.paneCaption}>Derived 4-D placement and ordered trajectory</p>
             </header>
-            {placementNodes.length === 0 ? (
+            {multi && !active ? <p>Select a recorded tier to view its path. Tiers without ordered vertices are unavailable.</p>
+              : packed.length > 0 && realized.length === 0 ? <p>Complete coordinates for this path are unavailable.</p>
+              : placementNodes.length === 0 ? (
               <div className={styles.emptyPane}>No physicality coord for this entity.</div>
             ) : (
               <GlomeCanvas
@@ -149,7 +161,7 @@ export function GlomeTab({
             min={1}
             max={Math.max(1, maxOrd)}
             value={selectedOrdinal ?? 1}
-            disabled={maxOrd < 1 || placementPrimary.length > 1}
+            disabled={maxOrd < 1}
             onChange={(e) => setSelectedOrdinal(Number(e.target.value))}
           />
           <div className={styles.chip}>

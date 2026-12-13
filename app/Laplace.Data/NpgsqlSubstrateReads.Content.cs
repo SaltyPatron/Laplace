@@ -22,6 +22,26 @@ public static partial class NpgsqlSubstrateReads
         ORDER BY p.tier
         """;
 
+    public readonly record struct PathVertex(short Tier, int Ordinal, string ChildId, int Run, long StoredFlags);
+
+    // The entity-wide trajectory has no path discriminator. On multi-path
+    // entities decode each individual packed point in its owning tier. Calling
+    // vertex_ids on the entire geometry would discard repetitions and order.
+    public static Task<IReadOnlyList<PathVertex>> PathVerticesAsync(
+        NpgsqlConnection conn, byte[] id, CancellationToken ct) =>
+        NpgsqlRead.ReadRowsAsync(conn, """
+            SELECT p.tier, v.ordinality::integer,
+                   encode(public.blake3_send((public.laplace_vertex_ids(v.geom))[1]), 'hex'),
+                   public.laplace_path_length(v.geom)::integer, public.ST_M(v.geom)::bigint
+            FROM public.physicality p
+            CROSS JOIN LATERAL public.ST_DumpPoints(p.path) WITH ORDINALITY AS v
+            WHERE p.entity = public.blake3_from_bytea($1)
+            ORDER BY p.tier, v.ordinality
+            """,
+            static r => new PathVertex(r.GetInt16(0), r.GetInt32(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4)),
+            p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id }),
+            ct: ct, label: "physicality_vertices");
+
     public readonly record struct TrajectoryRow(
         int Ordinal, string ChildIdHex, string ChildLabel, int RunLength, long Flags,
         double CarrierX, double CarrierY, double CarrierZ, double CarrierM,

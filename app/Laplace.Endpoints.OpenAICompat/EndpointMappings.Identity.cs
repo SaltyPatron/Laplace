@@ -118,6 +118,23 @@ internal static class IdentityEndpoints
         .Produces(StatusCodes.Status204NoContent)
         .Produces<ErrorResponse>(StatusCodes.Status401Unauthorized);
 
+        app.MapGet("/v1/auth/conversations/receipts", async (
+            string session, HttpContext context, IIdentityStore store, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+            if (!TryIdentity(context.User, out var userId, out var tenantId)) return Unauthorized();
+            if (!ConversationContent.IsValidIdentifier(session)) return Results.NotFound();
+            return Results.Json(await store.RecentReceiptsAsync(tenantId, userId, session, ct));
+        }).WithTags("identity").Produces<ReceiptReference[]>();
+
+        app.MapGet("/v1/auth/conversations/receipts/{turn}/{response}", async (
+            string session, string turn, string response, HttpContext context, IIdentityStore store, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+            if (!TryIdentity(context.User, out var userId, out var tenantId)) return Unauthorized();
+            return await OriginalReceipt.ReadAsync(context, store, tenantId, userId, session, turn, response, ct);
+        }).WithTags("identity").Produces<OriginalReceipt>().Produces(StatusCodes.Status404NotFound);
+
         app.MapGet("/v1/auth/conversations", async (
             HttpContext context, IIdentityStore store, CancellationToken ct) =>
         {

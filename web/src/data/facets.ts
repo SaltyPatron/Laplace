@@ -7,6 +7,7 @@
  * A facet with no backend read at all throws FacetUnavailable, and the lens says so instead of inventing data.
  */
 import { useAppStore } from '../store';
+import { orderedPaths } from './occurrence';
 import { apiGet, type ApiOptions } from '../api/client';
 import { exploreContainers, exploreEntity, exploreNeighbors, exploreNextTo, exploreOccursWith } from '../explore/api';
 import type { ExploreEntityResponse, ExploreSpiderRow, LabeledEvidenceItem } from '../explore/types';
@@ -174,10 +175,13 @@ async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptio
     case 'made-of': {
       const e = await entity(id, opts);
       const from = ref(e.id_hex, e.label, e.tier ?? 0, e.type);
-      const items = e.constituents.map<Strand>((c) => ({
+      const paths = orderedPaths(e);
+      if (!paths) throw new Error('Ordered vertices by tier are unavailable for this entity.');
+      const items = paths.flatMap(path => path.parts.map<Strand>((c) => ({
+        pathTier: path.tier,
         from, to: ref(c.child_id_hex, c.child_label), kind: 'contains', strength: c.run_length, uncertainty: null,
         state: 'structural', spiders: [], position: c.ordinal, run: c.run_length,
-      }));
+      })));
       return envelope(from, facet, items);
     }
     case 'appears-in': {

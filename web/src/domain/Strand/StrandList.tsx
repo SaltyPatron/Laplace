@@ -43,7 +43,7 @@ function StrandRow({ strand, side, highlight }: { strand: Strand; side: 'to' | '
   return <li className={styles.row}>
     <div className={styles.main}>
       <EntityChip id={other.id} label={other.label} highlight={highlight} />
-      {strand.position != null && <span className={styles.muted}>Vertex {strand.position}</span>}
+      {strand.position != null && <span className={styles.muted}>{strand.pathTier != null && <>Tier {strand.pathTier} · </>}Vertex {strand.position}</span>}
       {strand.distances && <span className={styles.muted}>Derived distances · Geodesic {strand.distances.geodesic ?? 'unavailable'} · Fréchet {strand.distances.frechet ?? 'unavailable'}</span>}
       {strand.kind.startsWith('attested:') && !strand.spiders.length && <span className={styles.muted}>Source details unavailable</span>}
       {strand.run && strand.run > 1 && <span className={styles.muted}>× {strand.run}</span>}

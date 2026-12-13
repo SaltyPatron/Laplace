@@ -150,6 +150,7 @@ internal static partial class InferenceEndpoints
                         await billing.RecordRoyaltiesAsync(gate.Quote, BillingOrchestrator.FromWitnessShares(streamShares), ct);
 
                     var streamProof = await BuildForwardProofAsync(receipt, scope.SessionKey, substrate, ct);
+                    await OriginalReceipt.RecordAsync(request.HttpContext, identityStore, scope, receipt.Response, streamProof, ct);
                     await ServerSentEvents.WriteJsonAsync(response, new ChatCompletionChunk(
                         completionId, "chat.completion.chunk", created, payload.Model,
                         [new ChatChunkChoice(0, new ChatDelta(), "stop")],
@@ -183,6 +184,7 @@ internal static partial class InferenceEndpoints
 
             var firstMs = turn.Response.Length > 0 ? totalClock.Elapsed.TotalMilliseconds : (double?)null;
             var forwardProof = await BuildForwardProofAsync(turn, scope.SessionKey, substrate, ct);
+            await OriginalReceipt.RecordAsync(request.HttpContext, identityStore, scope, turn.Response, forwardProof, ct);
             return Results.Json(new ChatCompletionResponse(
                 Id: $"chatcmpl-{Guid.NewGuid():N}",
                 Object: "chat.completion",

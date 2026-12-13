@@ -207,6 +207,18 @@ public sealed class BrowserIdentityTests : IClassFixture<GoldenFactory>
             await store.UpsertConversationAsync(
                 account.TenantId, account.UserId, $"s-{suffix}", "Persistent chat", CancellationToken.None);
 
+            var key = $"s-{suffix}";
+            var turn = Guid.NewGuid().ToString("N");
+            var response = Guid.NewGuid().ToString("N");
+            var other = Guid.NewGuid();
+            await store.StoreReceiptAsync(account.TenantId, account.UserId, key, turn, response, [7, 8], CancellationToken.None);
+            await store.StoreReceiptAsync(account.TenantId, account.UserId, key, turn, response, [9], CancellationToken.None);
+            Assert.Equal(new byte[] { 7, 8 }, await store.ReadReceiptAsync(account.TenantId, account.UserId, key, turn, response, CancellationToken.None));
+            Assert.Null(await store.ReadReceiptAsync(account.TenantId, other, key, turn, response, CancellationToken.None));
+            Assert.Null(await store.ReadReceiptAsync(account.TenantId, account.UserId, key, turn, other.ToString("N"), CancellationToken.None));
+            Assert.Empty(await store.RecentReceiptsAsync(account.TenantId, other, key, CancellationToken.None));
+            Assert.Equal(turn, Assert.Single(await store.RecentReceiptsAsync(account.TenantId, account.UserId, key, CancellationToken.None)).TurnId);
+
             var retainedSession = await store.GetWebSessionAsync($"ws-{suffix}", CancellationToken.None);
             Assert.NotNull(retainedSession);
             Assert.Equal(account.UserId, retainedSession!.UserId);
@@ -240,6 +252,40 @@ public sealed class BrowserIdentityTests : IClassFixture<GoldenFactory>
             cleanup.Parameters.AddWithValue("user_id", account?.UserId ?? Guid.Empty);
             cleanup.Parameters.AddWithValue("tenant_id", account?.TenantId ?? "");
             await cleanup.ExecuteNonQueryAsync();
+        }
+    }
+
+    [Fact]
+    public async Task ReceiptEnvelopeBindsOwnerWorkspaceSessionTurnAndResponse()
+    {
+        var store = new MemoryIdentityStore();
+        using var services = new ServiceCollection().AddLogging()
+            .AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider()).BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+        var user = Guid.NewGuid();
+        var scope = new InferenceEndpoints.TurnScope("workspace", user.ToString(), user, "session");
+        var turn = new string('a',32);
+        var response = new string('b',32);
+        var proof = new Laplace.Api.Contracts.ForwardPassProof(scope.SessionKey, scope.Participant, "prompt",
+            response, turn, 1, 0, true, null, "complete", [], "trace");
+        await OriginalReceipt.RecordAsync(context, store, scope, "answer", proof, CancellationToken.None);
+        Assert.NotNull(store.Envelope);
+        var result = await OriginalReceipt.ReadAsync(context, store, scope.Tenant, user, scope.SessionKey, turn, response, CancellationToken.None);
+        context.Response.Body = new MemoryStream();
+        await result.ExecuteAsync(context);
+        context.Response.Body.Position = 0;
+        var read = await JsonSerializer.DeserializeAsync<OriginalReceipt>(context.Response.Body, JsonSerializerOptions.Web);
+        Assert.Equal("answer", read?.Response);
+        Assert.Equal(turn, read?.Proof.TurnId);
+
+        // Even a misplaced ciphertext from an incorrect database row cannot be opened.
+        foreach (var (tenant, owner, session, key, reply) in new[] {
+            ("other", user, "session", turn, response), ("workspace", Guid.NewGuid(), "session", turn, response),
+            ("workspace", user, "other", turn, response), ("workspace", user, "session", response, response),
+            ("workspace", user, "session", turn, turn) })
+        {
+            var denied = await OriginalReceipt.ReadAsync(context, store, tenant, owner, session, key, reply, CancellationToken.None);
+            Assert.Equal(404, Assert.IsAssignableFrom<IStatusCodeHttpResult>(denied).StatusCode);
         }
     }
 
@@ -280,6 +326,17 @@ public sealed class BrowserIdentityTests : IClassFixture<GoldenFactory>
             Task.FromResult<IReadOnlyList<StoredWebSession>>(_sessions.Values
                 .Where(session => session.UserId == userId && session.RevokedAt is null)
                 .ToArray());
+
+        public byte[]? Envelope { get; private set; }
+        public Task StoreReceiptAsync(string tenant, Guid user, string session, string turn, string response, byte[] envelope, CancellationToken ct)
+        {
+            Envelope = envelope;
+            return Task.CompletedTask;
+        }
+        public Task<byte[]?> ReadReceiptAsync(string tenant, Guid user, string session, string turn, string response, CancellationToken ct) =>
+            Task.FromResult(Envelope);
+        public Task<IReadOnlyList<ReceiptReference>> RecentReceiptsAsync(string tenant, Guid user, string session, CancellationToken ct) =>
+            throw new NotSupportedException();
 
         public Task UpsertConversationAsync(
             string tenantId, Guid userId, string sessionKey, string? title, CancellationToken ct) =>

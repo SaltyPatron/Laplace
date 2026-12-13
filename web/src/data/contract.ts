@@ -49,6 +49,7 @@ export interface Spider {
   count: number;
   lineage?: string;
   score?: number;
+  pathTier?: number | null;
   position?: number;
 }
 
@@ -66,6 +67,7 @@ export interface Strand {
   /** Container for precedes / follows / co-occurs. */
   via?: EntityRef;
   /** Ordinal and run length for made-of strands. */
+  pathTier?: number | null;
   position?: number;
   run?: number;
   /** Surfaces behind the strand, e.g. the sentences behind a co-occurrence. */

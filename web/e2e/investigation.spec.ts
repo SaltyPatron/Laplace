@@ -215,3 +215,32 @@ test('comparison keeps same-label subjects distinct through swap, saved view and
   await expect(page).toHaveURL(/matchup\/bank\/Bank$/);
   await expect.poll(()=>pairs.at(-1)).toEqual([id,other]);
 });
+
+test('two physicalities of one parent restart positions and carry the selected tier to Ask', async ({page}) => {
+  const parent = 'f'.repeat(32);
+  const vertex = (ordinal:number, child_id_hex:string, run_length:number) => ({
+    ordinal,child_id_hex,run_length,flags:run_length,child_label:child_id_hex === id ? '255':'sample',
+  });
+  const paths = [
+    {tier:2,n_constituents:3,vertices:[vertex(1,id,2),vertex(2,parent.slice(1)+'0',1)]},
+    {tier:6,n_constituents:3,vertices:[vertex(1,parent.slice(1)+'0',2),vertex(2,id,1)]},
+  ];
+  await page.route('**/v1/explore/entities/*',route => {
+    const key = new URL(route.request().url()).pathname.split('/').pop();
+    return route.fulfill({json:{entity:{id_hex:key,label:'subject',exists:true,
+      physicalities:key === parent ? paths : [],constituents:[],consensus_in:[],consensus_out:[],
+    }}});
+  });
+  await page.route('**/v1/explore/entities/*/containers?**',route => route.fulfill({json:{containers:{
+    id_hex:id,total_count:1,containers:[{entity_id_hex:parent,entity_label:'two paths',hops:1}],
+  }}}));
+  await page.goto('/explore/entity/'+id+'?lens=appears-in');
+  await page.getByText('Inspect positions').click();
+  await expect(page.getByText('Parent tier 2').locator('..')).toContainText('vertex 1 · logical position 1–2');
+  const second = page.getByText('Parent tier 6').locator('..');
+  await expect(second).toContainText('vertex 2 · logical position 3');
+  await second.getByText('Ask about this occurrence').click();
+  await expect(page.getByPlaceholder('Ask about anything the witnesses attest to…')).toHaveValue(/tier 6 at vertex 2/);
+  await page.goto('/explore/entity/'+parent+'?lens=made-of');
+  await expect(page.getByText('Tier 6 · Vertex 2',{exact:true})).toBeVisible();
+});

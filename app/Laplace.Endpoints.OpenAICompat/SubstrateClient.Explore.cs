@@ -367,6 +367,17 @@ internal sealed partial class SubstrateClient
             var trajectory = await NpgsqlSubstrateReads.TrajectoryAsync(conn, id, ct);
             var constituents = trajectory.Select(v => new ExploreConstituentRow(
                 v.Ordinal, v.ChildIdHex, v.ChildLabel, v.RunLength, v.Flags)).ToArray();
+            if (physicalities.Count > 1)
+            {
+                var labelsByChild = trajectory.ToLookup(v => v.ChildIdHex, v => v.ChildLabel);
+                var paths = (await NpgsqlSubstrateReads.PathVerticesAsync(conn, id, ct)).ToLookup(v => v.Tier);
+                physicalities = physicalities.Select(p => p with
+                {
+                    Vertices = p.Tier is short pathTier ? paths[pathTier].Select(v => new ExploreConstituentRow(
+                        v.Ordinal, v.ChildId, labelsByChild[v.ChildId].FirstOrDefault() ?? v.ChildId,
+                        v.Run, v.StoredFlags)).ToArray() : null
+                }).ToArray();
+            }
             var packed = trajectory.Select(v => new ExplorePackedVertexRow(
                 v.Ordinal, v.CarrierX, v.CarrierY, v.CarrierZ, v.CarrierM,
                 v.ChildIdHex, v.RunLength, v.Flags)).ToArray();

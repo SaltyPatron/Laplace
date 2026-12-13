@@ -13,11 +13,28 @@ export function vertexContext(flags: number) {
 
 export function occurrences(parent: ExploreEntityResponse, childId: string) {
   if (!parent.exists) throw new Error('The parent has no recorded path.');
-  if (parent.physicalities.length > 1)
-    throw new Error('Several physicalities were returned without a per-vertex path ID. Positions cannot be assigned reliably.');
+  const paths = orderedPaths(parent);
+  if (!paths) throw new Error('The read does not identify the vertices of each parent path.');
+  const matches = paths.map(path => ({tier:path.tier, hits: positions(path, childId)}))
+    .filter(path => path.hits.length);
+  if (!matches.length) throw new Error('The selected ID does not occur directly in the returned parent paths.');
+  return matches;
+}
+
+export function orderedPaths(parent: Pick<ExploreEntityResponse,'physicalities'|'constituents'>) {
+  if (parent.physicalities.length <= 1) {
+    const p = parent.physicalities[0];
+    return [{tier:p?.tier, length:p?.n_constituents, parts:parent.constituents}];
+  }
+  if (parent.physicalities.some(p => p.tier == null || !Array.isArray(p.vertices)) ||
+      new Set(parent.physicalities.map(p => p.tier)).size !== parent.physicalities.length) return null;
+  return parent.physicalities.map(p => ({tier:p.tier, length:p.n_constituents, parts:p.vertices!}));
+}
+
+function positions(path: {tier?:number|null; length?:number; parts:ExploreEntityResponse['constituents']}, childId:string) {
   const hits = [];
   let end = 0;
-  for (const [i, part] of parent.constituents.entries()) {
+  for (const [i, part] of path.parts.entries()) {
     if (part.ordinal !== i + 1 || !Number.isSafeInteger(part.run_length) || part.run_length < 1)
       throw new Error('The parent returned an incomplete sequence.');
     const start = end + 1;
@@ -25,9 +42,7 @@ export function occurrences(parent: ExploreEntityResponse, childId: string) {
     if (!Number.isSafeInteger(end)) throw new Error('Sequence position exceeds exact browser precision.');
     if (part.child_id_hex.toLowerCase() === childId.toLowerCase()) hits.push({part, start, end});
   }
-  if (!hits.length) throw new Error('The selected ID does not occur directly in the returned parent path.');
-  const single = parent.physicalities.length === 1 ? parent.physicalities[0] : undefined;
-  if (single?.tier != null && single.n_constituents !== end)
+  if (path.tier != null && path.length !== end)
     throw new Error('Expanded runs disagree with the recorded path length.');
-  return { hits, tier: single?.tier, parentId: parent.id_hex };
+  return hits;
 }

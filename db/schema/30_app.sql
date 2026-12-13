@@ -107,6 +107,23 @@ CREATE INDEX IF NOT EXISTS conversation_sessions_user_recent
     ON app.conversation_sessions (user_id, last_turn_at DESC)
     WHERE archived_at IS NULL;
 
+-- Private copies of completed chat receipts. No substrate observations are
+-- created on read. Removing a session or membership removes its copies.
+CREATE TABLE IF NOT EXISTS app.conversation_receipts (
+    tenant_id text NOT NULL,
+    session_key text NOT NULL,
+    user_id uuid NOT NULL,
+    turn_id text NOT NULL CHECK (turn_id ~ '^[0-9a-f]{32}$'),
+    response_id text NOT NULL CHECK (response_id ~ '^[0-9a-f]{32}$'),
+    protected_receipt bytea NOT NULL,
+    recorded_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, session_key, turn_id),
+    FOREIGN KEY (tenant_id, session_key) REFERENCES app.conversation_sessions ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, user_id) REFERENCES app.tenant_memberships ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS conversation_receipts_recent
+    ON app.conversation_receipts (tenant_id, user_id, session_key, recorded_at DESC);
+
 CREATE TABLE IF NOT EXISTS app.workspace_invitations (
     invitation_id uuid PRIMARY KEY,
     tenant_id     text NOT NULL REFERENCES app.tenants(tenant_id) ON DELETE CASCADE,
