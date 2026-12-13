@@ -60,3 +60,11 @@ export function recordAdmissions(
   try { sessionStorage.setItem(PREFIX + scope, JSON.stringify(next)); } catch { /* storage unavailable: keep in memory */ }
   return next;
 }
+
+export function forgetAdmission(scope: string, id: string): boolean {
+  try {
+    const rows = readAdmissionHistory(scope).filter(row => row.file_id !== id);
+    sessionStorage.setItem(PREFIX + scope, JSON.stringify(rows));
+    return true;
+  } catch { return false; }
+}

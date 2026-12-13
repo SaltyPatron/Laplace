@@ -322,3 +322,61 @@ test('billing reconciles a single quote and separates partial and complete alloc
   await expect(page.getByText(/Visible shares balance/)).toContainText('quote-1');
   await expect(page.getByText(/Partial allocation/)).toContainText('quote-2');
 });
+
+test('receipt removal requires review and refuses a changed copy', async ({page}) => {
+  await stubApi(page);
+  const user = {id:'owner', tenantId:'shared',email:'owner@example.test'};
+  const id = 'a'.repeat(32);
+  await page.route('**/v1/auth/me',r=>r.fulfill({json:{authenticated:true,user,providers:[]}}));
+  await page.route('**/v1/account',r=>r.fulfill({json:{userId:user.id,tenantId:user.tenantId,
+    workspaces:[{tenantId:'shared',displayName:'Test',role:'owner'}],configuration:{},subscriptions:[]}}));
+  await page.route('**/v1/auth/sessions',r=>r.fulfill({json:{sessions:[]}}));
+  let removes = 0;
+  await page.route('**/v1/account/receipts/*',r=>{
+    const remove = r.request().url().endsWith('/remove');
+    const body = r.request().postDataJSON();
+    expect(body).toMatchObject({tenantId:'shared',userId:'owner',id,kind:'file'});
+    if (remove) {
+      expect(body.version).toBe('123');
+      if (++removes === 1) return r.fulfill({status:409,json:{error:{message:'Receipt changed'}}});
+    }
+    return r.fulfill({json:{id,kind:'file',version:'123',recordedAt:'2026-12-01T00:00:00Z',removed:remove}});
+  });
+  await page.goto('/settings?section=security');
+  await page.getByLabel('File ID',{exact:true}).fill(id);
+  const review = page.getByRole('button',{name:'Review receipt'});
+  const remove = page.getByRole('button',{name:'Permanently remove receipt'});
+  await review.click();
+  await expect(remove).toBeVisible();
+  expect(removes).toBe(0);
+  await remove.click();
+  await expect(review).toBeEnabled();
+  await review.click();
+  await remove.click();
+  await expect(page.getByText('Removed your file receipt',{exact:false})).toBeVisible();
+  expect(removes).toBe(2);
+});
+
+test('pool pressure remains visible when activity fails and maintenance requires confirmation', async ({page}) => {
+  await stubApi(page);
+  await page.route('**/v1/auth/me',r=>r.fulfill({json:{authenticated:true,user:{id:'owner',tenantId:'shared'},providers:[]}}));
+  await page.route('**/v1/access',r=>r.fulfill({json:{authenticated:true,workspace:{tenantId:'shared',role:'owner'},platform:{permissions:['platform.maintain','platform.read']},roles:[]}}));
+  let samples = 0;
+  await page.route('**/v1/admin/pools',r=>r.fulfill({json:{sampledAt:new Date().toISOString(),
+    pools:[{used:++samples === 1 ? 8 : 3,maximum:8}]}}));
+  const calls: string[] = [];
+  await page.route('**/v1/op',r=>{
+    const {name} = r.request().postDataJSON();
+    calls.push(name);
+    return name === 'ops.index_health' ? r.fulfill({json:{name,rows:[]}}) :
+      r.fulfill({status:503,json:{error:{message:'Database busy'}}});
+  });
+  await page.goto('/operator?section=activity');
+  await expect(page.getByText('At capacity',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Refresh pools'}).click();
+  await expect(page.getByText('Below capacity')).toBeVisible();
+  await page.goto('/operator?section=repair');
+  await page.getByRole('button',{name:'Refresh statistics (ANALYZE)'}).click();
+  await page.getByRole('dialog').getByRole('button',{name:'Cancel'}).click();
+  expect(calls).not.toContain('ops.analyze_substrate');
+});
