@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useRef, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button, ErrorText, Field, Input, Modal, Muted, Panel, ReadStatus, Select, TextArea, useReadResource } from '@ui';
 import { ResultWorkspace, type ResultColumn } from '../ui/composites/ResultWorkspace/ResultWorkspace';
@@ -6,7 +6,7 @@ import { captureRows } from '../ui/lib/resultRows';
 import { admitContentRaw, listContent, readContent, readContentBytes } from './api';
 import { usePlatformAccess } from '../auth/access';
 import { admissionScope, useAppStore } from '../store';
-import { verifyReadback, textBytes, type ContentMode } from './content';
+import { verifyReadback, supportedReceipt, textBytes, type ContentMode } from './content';
 import { type UploadItem } from './uploadQueue';
 import { readAdmissionHistory, recordAdmissions, type AdmissionRecord } from './admissionHistory';
 import { useUploadQueue } from './UploadProvider';
@@ -45,15 +45,16 @@ function DataWorkspace({ tenant }: { tenant: string }) {
     key: JSON.stringify(['user-content-list', scope]),
     read: (signal) => listContent(50, { tenant, signal }),
   });
+  const serverIds = new Set(serverHistory.data?.items.map(item => item.file_id.toLowerCase()));
   const combinedHistory = useMemo(() => {
     const byId = new Set(history.map((row) => row.file_id.toLowerCase()));
     const serverOnly = (serverHistory.data?.items ?? [])
       .filter((item) => !byId.has(item.file_id.toLowerCase()))
       .map((item) => ({
         file_id: item.file_id,
-        content_id: '',
+        content_id: item.receipt?.content_id ?? '',
         name: item.label || item.file_id.slice(0, 12),
-        path: '',
+        path: item.receipt?.path ?? '',
         mode: 'text' as ContentMode,
         bytes: item.bytes,
         admitted_at: '',
@@ -124,13 +125,15 @@ function DataWorkspace({ tenant }: { tenant: string }) {
       <ResultWorkspace scopeKey={scope} label="Artifact selection" snapshot={snapshot} columns={columns} rowLabel={(item) => item.name} rowKey={(item) => item.id} />
     </Panel>
     <Panel title="Admission history" actions={<Button variant="ghost" size="sm" onClick={() => void serverHistory.refresh()}>Refresh history</Button>}>
-      <Muted>Admitted artifacts recorded for tenant <strong>{tenant}</strong> from server witness closure and this browser tab.</Muted>
+      <Muted>Admitted artifacts recorded for tenant <strong>{tenant}</strong> from this tab and up to 50 recent server receipts. Read a file to check current availability.</Muted>
       <ReadStatus label="Server admission history" resource={serverHistory} />
-      {combinedHistory.length === 0 ? <p>Nothing admitted yet for this tenant.</p> : <ul className={styles.history} aria-label="Admission history">
+      {combinedHistory.length === 0 ? (serverHistory.status === 'ready' ? <p>No admission receipts returned.</p> : null) : <ul className={styles.history} aria-label="Admission history">
         {combinedHistory.map((row) => <li key={row.file_id}>
-          <div className={styles.historyHead}><strong>{row.name}</strong><span className={styles.historyStatus}>admitted</span></div>
+          <div className={styles.historyHead}><strong>{row.name}</strong><span className={styles.historyStatus}>{row.fromServer ? 'Server receipt' :
+            serverIds.has(row.file_id.toLowerCase()) ? 'Server and tab receipts' : 'Tab receipt'}</span></div>
           <Muted>
             {row.admitted_at ? <><time dateTime={row.admitted_at}>{new Date(row.admitted_at).toLocaleString()}</time>{' · '}</> : row.tier != null ? `tier ${row.tier} · ` : null}
+            <code className={styles.receipt}>{row.file_id}</code>{' · '}
             {row.bytes.toLocaleString()} bytes
             {!row.fromServer ? ` · ${row.mode}${row.path && row.path !== row.name ? ` · ${row.path}` : ''}` : ''}
           </Muted>
@@ -143,7 +146,7 @@ function DataWorkspace({ tenant }: { tenant: string }) {
       </ul>}
     </Panel>
     <Panel title="Open admitted content"><form className={styles.toolbar} onSubmit={(event) => { event.preventDefault(); openReceipt(lookup); }}>
-      <Field label="File, document or content ID" help="Use a returned ID. Readback uses the current tenant's content endpoint."><Input required pattern="[0-9a-fA-F]{32}" value={lookup} onChange={(event) => setLookup(event.target.value)} /></Field><Button type="submit">Read content</Button>
+      <Field label="File ID" help="Use a returned ID. Readback uses the current tenant's content endpoint."><Input required pattern="[0-9a-fA-F]{32}" value={lookup} onChange={(event) => setLookup(event.target.value)} /></Field><Button type="submit">Read content</Button>
     </form></Panel>
     {requested && <ContentInspector key={JSON.stringify([scope, requested])} id={requested} tenant={tenant} admission={history.find(row => row.file_id === requested)} />}
     <Modal open={retry != null} onClose={() => setRetry(null)} title="Requeue an unconfirmed admission?" actions={<><Button variant="ghost" onClick={() => setRetry(null)}>Go back</Button><Button onClick={() => { if (retry) queue.requeue(retry.id); setRetry(null); }}>Requeue without starting</Button></>}>
@@ -151,7 +154,7 @@ function DataWorkspace({ tenant }: { tenant: string }) {
     </Modal>
   </div>;
 }
-function ContentInspector({ id, tenant, admission }: { id: string; tenant: string; admission?: AdmissionRecord }) {
+function ContentInspector({ id, tenant, admission: local }: { id: string; tenant: string; admission?: AdmissionRecord }) {
   const [error, setError] = useState<string | null>(null);
   const valid = /^[0-9a-f]{32}$/i.test(id);
   const readback = useReadResource({
@@ -159,30 +162,40 @@ function ContentInspector({ id, tenant, admission }: { id: string; tenant: strin
     read: (signal) => readContent(id, { tenant, signal }),
   });
   const content = readback.data;
+  const admission = local ?? content?.receipt;
+  const [downloading, setDownloading] = useState(false);
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => controller.current?.abort(), [controller]);
   async function download() {
-    if (!content || !admission) return;
+    if (!content || !admission || downloading) return;
+    const request = new AbortController();
+    controller.current = request;
+    setDownloading(true);
+    setError(null);
     try {
       const revision = useAppStore.getState().authorityRevision;
-      const bytes = await readContentBytes(id, { tenant });
+      const bytes = await readContentBytes(id, { tenant, signal: request.signal });
       await verifyReadback(admission, content, bytes);
-      if (useAppStore.getState().authorityRevision !== revision) return;
+      if (request.signal.aborted || useAppStore.getState().authorityRevision !== revision) return;
       const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
       // The substrate records a file's name inside its metadata, not as a download name: the file's ID names it.
       const anchor = document.createElement('a'); anchor.href = url; anchor.download = content.file_id;
       document.body.appendChild(anchor); anchor.click(); anchor.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); setError(null);
-    } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
+    } catch (failure) {
+      if (!request.signal.aborted) setError(failure instanceof Error ? failure.message : String(failure));
+    } finally { setDownloading(false); }
   }
-  return <Panel title="Admitted content readback" expandable actions={<Button variant="ghost" disabled={!valid} onClick={() => void readback.refresh()}>Refresh content</Button>}>
+  return <Panel title="Admitted content readback" expandable actions={<Button variant="ghost" disabled={!valid || downloading || readback.busy} onClick={() => void readback.refresh()}>Refresh content</Button>}>
     {!valid ? <ErrorText>This address is not a 32-character hexadecimal ID.</ErrorText> : <ReadStatus label="Admitted content" resource={readback} />}
     {admission && <Muted>Content {admission.content_id} · file decomposition {admission.file_decomposition ?? 'unknown'} · {admission.bytes} bytes at admission</Muted>}
     {readback.error && <p>Original bytes unavailable. No file verification was performed.</p>}
-    {content && <div className={styles.stack}>
+    {content && readback.status === 'ready' && <div className={styles.stack}>
       <h3>File {content.file_id}</h3><Muted>{content.bytes} bytes · stated by {content.source}</Muted>
-      <div className={styles.toolbar}>{admission?.file_decomposition === 'content-path-v1' && admission.sha256
-        ? <Button onClick={() => void download()}>Verify bytes and download</Button>
-        : <Muted>Verification unavailable without a supported admission receipt in this tab.</Muted>}<Link to={`/explore/entity/${content.content_id}`}>Explore content structure</Link><Link to={`/explore/entity/${content.source_id}`}>Inspect source</Link></div>
+      <div className={styles.toolbar}>{admission && supportedReceipt(admission)
+        ? <Button disabled={downloading} onClick={() => void download()}>{downloading ? 'Verifying bytes…' : 'Verify bytes and download'}</Button>
+        : <Muted>Verification requires a successful read and a supported receipt.</Muted>}<Link to={`/explore/entity/${content.content_id}`}>Explore content structure</Link><Link to={`/explore/entity/${content.source_id}`}>Inspect source</Link></div>
       {content.text !== null ? <pre className={styles.preview}>{content.text.slice(0, 131072).replace(/[\uD800-\uDBFF]$/, '')}</pre> : <Muted>No text preview was returned. Verification requires a separate raw response.</Muted>}
-      {content.text && content.text.length > 131072 && <Muted>Long text preview truncated. Verification uses the complete raw response.</Muted>}
+      {(content.preview_truncated || (content.text && content.text.length > 131072)) && <Muted>Long text preview truncated. Verification uses the complete raw response.</Muted>}
       <details><summary>Identifiers and source context</summary><pre className={styles.preview}>{JSON.stringify({ file_id: content.file_id, content_id: content.content_id, metadata_id: content.metadata_id, source_id: content.source_id, source: content.source }, null, 2)}</pre></details>
     </div>}{error && <ErrorText role="alert">{error}</ErrorText>}
   </Panel>;

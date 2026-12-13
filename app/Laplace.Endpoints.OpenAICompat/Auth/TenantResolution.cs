@@ -109,6 +109,9 @@ internal sealed class ApiKeyTenantResolver : ITenantResolver
             return await _header.ResolveAsync(context, ct);
         }
         var record = await _apiKeys.ValidateAsync(presented, ct);
+        if (record != null)
+            context.Items["laplace.api_key_scope"] = Convert.ToHexStringLower(
+                System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("admissions/" + record.KeyHash)));
         return record is null ? new TenantContext("", "invalid_key", TenantContext.NoClaims)
             : new TenantContext(record.Tenant, "api_key", new Dictionary<string, string> { ["key_prefix"] = record.KeyPrefix });
     }

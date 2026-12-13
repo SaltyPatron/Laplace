@@ -5,7 +5,7 @@ export interface ContentPayload {
   content_base64: string;
 }
 /**
- * An upload as the substrate holds it: the file [content, path], the witness trunk [participant, file] that
+ * An upload as the substrate holds it: the file [metadata, content], the witness trunk [participant, file] that
  * holds it (source_id), the participant (source), the relative path it is named by, and its bytes.
  */
 export interface ContentReceipt {
@@ -17,6 +17,7 @@ export interface ContentReceipt {
 /** A participant's file read back: its parts, the witness trunk that holds it, and its content. */
 export interface ContentReadback {
   file_id: string; content_id: string; metadata_id: string; source_id: string; source: string;
+  receipt?: ContentReceipt; preview_truncated?: boolean;
   content_base64: string; text: string | null; bytes: number;
 }
 export function encodeContent(bytes: Uint8Array): string {
@@ -58,12 +59,17 @@ export function contentReceipt(value: unknown): ContentReceipt {
   return value as ContentReceipt;
 }
 
+export function supportedReceipt(receipt: Partial<ContentReceipt>) {
+  return (receipt.file_decomposition === 'native-metadata-content-v1' || receipt.file_decomposition === 'content-path-v1') &&
+    !!receipt.sha256 && /^[a-f0-9]{64}$/.test(receipt.sha256) && !!receipt.metadata_id;
+}
+
 /** Check the independent admission digest against the complete raw response. */
 export async function verifyReadback(
   receipt: Pick<ContentReceipt, 'file_id' | 'content_id' | 'source_id' | 'bytes' | 'sha256' | 'file_decomposition'> & { metadata_id?: string },
   content: ContentReadback, bytes: ArrayBuffer,
 ) {
-  if (receipt.file_decomposition !== 'content-path-v1' || !receipt.sha256 || !receipt.metadata_id)
+  if (!supportedReceipt(receipt))
     throw new Error('Unsupported or incomplete file receipt.');
   if (receipt.file_id !== content.file_id || receipt.content_id !== content.content_id ||
       receipt.metadata_id !== content.metadata_id || receipt.source_id !== content.source_id ||

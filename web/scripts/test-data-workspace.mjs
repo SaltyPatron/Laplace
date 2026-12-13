@@ -149,14 +149,14 @@ test('raw admission sends the original Blob and metadata without materializing a
     assert.equal(mode, 'text'); assert.equal(submitted, body);
     assert.deepEqual(new Uint8Array(await submitted.arrayBuffer()), bytes);
     assert.deepEqual(meta, { name: 'exact.txt', path: 'exact.txt' });
-    return receipt;
+    return { ...receipt, path: meta.path, bytes: bytes.length };
   });
   assert.equal(queue.getSnapshot().items[0].status, 'admitted');
 });
 
 test('raw admission retains the committed receipt and stops the remaining selection', async () => {
   const queue = new UploadQueue(); const held = deferred(); let calls = 0;
-  queue.add(file('one')); queue.add(file('two'));
+  queue.add(file('x.txt')); queue.add(file('two'));
   const pending = queue.startRaw(async () => { calls++; return held.promise; });
   await Promise.resolve(); queue.stop(); held.resolve(receipt); await pending;
   assert.equal(calls, 1); assert.equal(queue.getSnapshot().items[0].receipt, receipt);

@@ -35,7 +35,8 @@ public sealed record UserContentWriteResponse(
     [property: JsonPropertyName("path")] string Path,
     [property: JsonPropertyName("bytes")] long Bytes,
     [property: JsonPropertyName("sha256")] string Sha256,
-    [property: JsonPropertyName("file_decomposition")] string FileDecomposition);
+    [property: JsonPropertyName("file_decomposition")] string FileDecomposition,
+    [property: JsonPropertyName("name")] string? Name = null);
 
 /// <summary>A participant's file read back: its parts, the witness trunk that holds it, and its content.</summary>
 public sealed record UserContentExportResponse(
@@ -46,13 +47,16 @@ public sealed record UserContentExportResponse(
     [property: JsonPropertyName("source")] string Source,
     [property: JsonPropertyName("content_base64")] string ContentBase64,
     [property: JsonPropertyName("text")] string? Text,
-    [property: JsonPropertyName("bytes")] long Bytes);
+    [property: JsonPropertyName("bytes")] long Bytes,
+    [property: JsonPropertyName("receipt")] UserContentWriteResponse? Receipt = null,
+    [property: JsonPropertyName("preview_truncated")] bool PreviewTruncated = false);
 
 public sealed record UserContentListItem(
     [property: JsonPropertyName("file_id")] string FileId,
     [property: JsonPropertyName("label")] string Label,
-    [property: JsonPropertyName("tier")] short Tier,
-    [property: JsonPropertyName("bytes")] long Bytes);
+    [property: JsonPropertyName("tier")] short? Tier,
+    [property: JsonPropertyName("bytes")] long Bytes,
+    [property: JsonPropertyName("receipt")] UserContentWriteResponse? Receipt = null);
 
 public sealed record UserContentListResponse(
     [property: JsonPropertyName("source")] string Source,

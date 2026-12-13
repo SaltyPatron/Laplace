@@ -124,6 +124,21 @@ CREATE TABLE IF NOT EXISTS app.conversation_receipts (
 CREATE INDEX IF NOT EXISTS conversation_receipts_recent
     ON app.conversation_receipts (tenant_id, user_id, session_key, recorded_at DESC);
 
+-- Admission receipts contain identities and an independent byte digest only.
+-- No artifact payload or duplicate substrate paths are stored in the app database.
+CREATE TABLE IF NOT EXISTS app.content_receipts (
+    tenant_id text NOT NULL REFERENCES app.tenants ON DELETE CASCADE,
+    principal text NOT NULL,
+    user_id uuid,
+    file_id text NOT NULL CHECK (file_id ~ '^[0-9a-f]{32}$'),
+    protected_receipt bytea NOT NULL,
+    recorded_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, principal, file_id),
+    FOREIGN KEY (tenant_id, user_id) REFERENCES app.tenant_memberships ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS content_receipts_recent
+    ON app.content_receipts (tenant_id, principal, recorded_at DESC, file_id);
+
 CREATE TABLE IF NOT EXISTS app.workspace_invitations (
     invitation_id uuid PRIMARY KEY,
     tenant_id     text NOT NULL REFERENCES app.tenants(tenant_id) ON DELETE CASCADE,

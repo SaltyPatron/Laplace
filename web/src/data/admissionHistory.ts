@@ -3,10 +3,7 @@ import type { ContentMode, ContentReceipt } from './content';
 /**
  * Admissions confirmed by a receipt in this browser tab, per account + tenant scope.
  *
- * The server exposes no listing of a workspace's admitted artifacts (only
- * POST /v1/content/{mode}[/raw] and GET /v1/content/{id}), so this history is
- * session-local: it survives navigation and reloads of this tab
- * (sessionStorage), and nothing else. It is never a complete inventory.
+ * Server receipts are read separately. Entries here only reflect this tab.
  */
 export interface AdmissionRecord {
   metadata_id?: string;
