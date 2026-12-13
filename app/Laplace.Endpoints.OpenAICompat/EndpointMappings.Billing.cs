@@ -76,6 +76,9 @@ internal static class BillingEndpoints
                 return EndpointJson.BadRequest("invalid_request_error", $"Unknown plan '{planId}'.");
 
             var tenant = await ResolveTenantAsync(payload.Tenant, request, resolver, ct);
+            if (tenant is null)
+                return AuthorizationError(StatusCodes.Status403Forbidden, "tenant_mismatch",
+                    "Request a quote for the active workspace.");
 
             var (quote, error) = await CreateMeteredQuoteAsync(billing, tenant, plan.ServiceId, 1, ct);
             if (error is not null) return error;
@@ -196,6 +199,9 @@ internal static class BillingEndpoints
                 return EndpointJson.BadRequest("invalid_request_error", "Field 'units' must be >= 1.");
 
             var tenant = await ResolveTenantAsync(payload.Tenant, request, resolver, ct);
+            if (tenant is null)
+                return AuthorizationError(StatusCodes.Status403Forbidden, "tenant_mismatch",
+                    "Request a quote for the active workspace.");
 
             BillingQuote quote;
             try
@@ -245,6 +251,9 @@ internal static class BillingEndpoints
 
             var estimate = calc.Estimate(dims);
             var tenant = await ResolveTenantAsync(payload.Tenant, request, resolver, ct);
+            if (tenant is null)
+                return AuthorizationError(StatusCodes.Status403Forbidden, "tenant_mismatch",
+                    "Request a quote for the active workspace.");
 
             var (quote, error) = await CreateMeteredQuoteAsync(billing, tenant, "synthesis", estimate.BillableUnits, ct);
             if (error is not null) return error;
@@ -281,6 +290,9 @@ internal static class BillingEndpoints
 
             var estimate = calc.Estimate(new TraceReportRequest(payload.Depth, payload.Beam, payload.Academic));
             var tenant = await ResolveTenantAsync(payload.Tenant, request, resolver, ct);
+            if (tenant is null)
+                return AuthorizationError(StatusCodes.Status403Forbidden, "tenant_mismatch",
+                    "Request a quote for the active workspace.");
 
             var (quote, error) = await CreateMeteredQuoteAsync(billing, tenant, "explain.trace", estimate.BillableUnits, ct);
             if (error is not null) return error;
@@ -320,6 +332,9 @@ internal static class BillingEndpoints
                 IncludeConvergence: payload.IncludeConvergence,
                 Academic: payload.Academic));
             var tenant = await ResolveTenantAsync(payload.Tenant, request, resolver, ct);
+            if (tenant is null)
+                return AuthorizationError(StatusCodes.Status403Forbidden, "tenant_mismatch",
+                    "Request a quote for the active workspace.");
 
             var (quote, error) = await CreateMeteredQuoteAsync(billing, tenant, estimate.ServiceId, estimate.BillableUnits, ct);
             if (error is not null) return error;
@@ -361,6 +376,9 @@ internal static class BillingEndpoints
                 IncludeEvidence: payload.IncludeEvidence,
                 Interactive: payload.Interactive));
             var tenant = await ResolveTenantAsync(payload.Tenant, request, resolver, ct);
+            if (tenant is null)
+                return AuthorizationError(StatusCodes.Status403Forbidden, "tenant_mismatch",
+                    "Request a quote for the active workspace.");
 
             var (quote, error) = await CreateMeteredQuoteAsync(billing, tenant, estimate.ServiceId, estimate.BillableUnits, ct);
             if (error is not null) return error;
@@ -407,6 +425,9 @@ internal static class BillingEndpoints
                 Commercial: payload.Commercial,
                 PrivateExport: payload.PrivateExport));
             var tenant = await ResolveTenantAsync(payload.Tenant, request, resolver, ct);
+            if (tenant is null)
+                return AuthorizationError(StatusCodes.Status403Forbidden, "tenant_mismatch",
+                    "Request a quote for the active workspace.");
 
             var (quote, error) = await CreateMeteredQuoteAsync(billing, tenant, estimate.ServiceId, estimate.BillableUnits, ct);
             if (error is not null) return error;
@@ -435,10 +456,13 @@ internal static class BillingEndpoints
         .Produces<RecipeQuoteResponse>()
         .Produces<ErrorResponse>(StatusCodes.Status400BadRequest);
 
-        app.MapGet("/v1/billing/quotes/{quoteId}", async (string quoteId, IBillingOrchestrator billing, CancellationToken ct) =>
+        app.MapGet("/v1/billing/quotes/{quoteId}", async (string quoteId, HttpRequest request,
+            ITenantResolver resolver, IBillingOrchestrator billing, CancellationToken ct) =>
         {
+            var tenant = (await resolver.ResolveAsync(request.HttpContext, ct)).TenantId;
+            request.HttpContext.Response.Headers.CacheControl = "private, no-store";
             var quote = await billing.TryGetQuoteAsync(quoteId, ct);
-            if (quote is null)
+            if (quote is null || !string.Equals(quote.Tenant, tenant, StringComparison.Ordinal))
                 return EndpointJson.BadRequest("quote_not_found", "Quote does not exist.");
 
             return Results.Json(new QuoteStatusResponse(
@@ -858,15 +882,21 @@ internal static class BillingEndpoints
 
 
 
-    private static async Task<string> ResolveTenantAsync(string? payloadTenant, HttpRequest request, ITenantResolver resolver, CancellationToken ct) =>
-        string.IsNullOrWhiteSpace(payloadTenant)
-            ? (await resolver.ResolveAsync(request.HttpContext, ct)).TenantId
-            : payloadTenant.Trim();
+    private static async Task<string?> ResolveTenantAsync(
+        string? payloadTenant, HttpRequest request, ITenantResolver resolver, CancellationToken ct)
+    {
+        var actor = await resolver.ResolveAsync(request.HttpContext, ct);
+        return QuoteTenant(actor, payloadTenant, request.Headers.ContainsKey(HeaderTenantResolver.TenantHeader));
+    }
 
-
-
-
-
+    internal static string? QuoteTenant(TenantContext actor, string? requested, bool hasTenantHeader)
+    {
+        if (string.IsNullOrWhiteSpace(requested)) return actor.TenantId;
+        var target = requested.Trim();
+        // Local header mode accepts a payload tenant only when no header selected one.
+        if (actor.AuthKind == "header" && !hasTenantHeader) return target;
+        return string.Equals(target, actor.TenantId, StringComparison.Ordinal) ? target : null;
+    }
 
     private static async Task<(BillingQuote? quote, IResult? error)> CreateMeteredQuoteAsync(
         IBillingOrchestrator billing, string tenant, string serviceId, long billableUnits, CancellationToken ct)

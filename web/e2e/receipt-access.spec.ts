@@ -417,3 +417,36 @@ test('expired browser session clears private context without replaying the rejec
   expect(checks).toBe(2);
   expect(writes).toBe(1);
 });
+
+test('an interrupted event checkout resumes its own unconsumed quote without another preflight', async ({page}) => {
+  await stubApi(page,{signedIn:true});
+  const id='9a496dc2-e711-4c70-90c8-7798a27b62f2';
+  const quote = {quote_id:'q_host', tenant:'test', service_id:'competition.host', units:1,
+    consumed:false, status:'pending_payment', expires_at:'2099-01-01T00:00:00Z',stripe_checkout_url:'/checkout-fixture'};
+  let starts = 0, preflights = 0, reads = 0;
+  await page.route('**/v1/competitions/formats',r=>r.fulfill({json:{formats:[],pairings:[],free_entrants:1,host_service:quote.service_id}}));
+  await page.route('**/v1/competitions/'+id,r=>r.fulfill({json:{id,title:'Cup',session:null,format:'round-robin',pairing:'random',status:'registration',
+    entrants:['A','B'].map((name,i)=>({id:String(i),name,seed:i+1})),matches:[],host:true,retention:{frozen:false,delete_on:null}}}));
+  await page.route('**/v1/competitions/'+id+'/start',r=>{
+    starts++;
+    if(starts>1) expect(r.request().headers()['x-laplace-quote-id']).toBe(quote.quote_id);
+    return r.fulfill({status:402,json:{error:{message:'Payment required'}}});
+  });
+  await page.route('**/v1/billing/preflight',r=>{preflights++;return r.fulfill({json:quote});});
+  await page.route('**/v1/billing/quotes/q_host',r=>{reads++;return r.fulfill({json:quote});});
+  await page.route('**/checkout-fixture',r=>r.fulfill({contentType:'text/html',body:'checkout'}));
+  for (let attempt=0;attempt<2;attempt++) {
+    await page.goto('/events/'+id);
+    const start = page.getByRole('button',{name:'Start event'});
+    await expect(start).toBeEnabled();
+    expect(starts).toBe(attempt);
+    await start.click();
+    await expect(page).toHaveURL('/checkout-fixture');
+  }
+  expect({starts,preflights,reads}).toEqual({starts:2,preflights:1,reads:1});
+  quote.tenant='other';
+  await page.goto('/events/'+id);
+  await page.getByRole('button',{name:'Start event'}).click();
+  await expect(page.getByText(/Check the existing hosting charge/)).toBeVisible();
+  expect(preflights).toBe(1);
+});

@@ -60,19 +60,19 @@ http	contextual	GET /v1/auth/conversations/receipts/{turn}/{response}	web/src/ex
 http	contextual	GET /v1/auth/login/{provider}	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#50	Check principal, membership and endpoint guards
 http	contextual	GET /v1/auth/me	web/src/App.tsx#79	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#19	Check principal, membership and endpoint guards
 http	contextual	GET /v1/auth/sessions	web/src/auth/SettingsView.tsx#94	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#87	Check principal, membership and endpoint guards
-http	contextual	GET /v1/authority/packages	web/src/data/AuthorityPackages.tsx#17	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#669	Check method and server authority
+http	contextual	GET /v1/authority/packages	web/src/data/AuthorityPackages.tsx#17	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#693	Check method and server authority
 http	contextual	GET /v1/billing/catalog	web/src/billing/BillingView.tsx#48	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#12	Check principal, membership and endpoint guards
-http	contextual	GET /v1/billing/entitlements	web/src/billing/BillingView.tsx#63	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#103	Check principal, membership and endpoint guards
+http	contextual	GET /v1/billing/entitlements	web/src/billing/BillingView.tsx#63	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#106	Check principal, membership and endpoint guards
 http	contextual	GET /v1/billing/keys	web/src/auth/SettingsView.tsx#93	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.BillingIdentity.cs#70	Check principal, membership and endpoint guards
-http	contextual	GET /v1/billing/patreon/callback	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#534	Check principal, membership and endpoint guards
-http	contextual	GET /v1/billing/patreon/connect	web/src/billing/BillingView.tsx#133	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#516	Check principal, membership and endpoint guards
-http	contextual	GET /v1/billing/patreon/status	web/src/billing/BillingView.tsx#97	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#506	Check principal, membership and endpoint guards
-http	contextual	GET /v1/billing/payees	web/src/billing/RoyaltiesSection.tsx#52	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#576	Check principal, membership and endpoint guards
+http	contextual	GET /v1/billing/patreon/callback	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#558	Check principal, membership and endpoint guards
+http	contextual	GET /v1/billing/patreon/connect	web/src/billing/BillingView.tsx#133	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#540	Check principal, membership and endpoint guards
+http	contextual	GET /v1/billing/patreon/status	web/src/billing/BillingView.tsx#97	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#530	Check principal, membership and endpoint guards
+http	contextual	GET /v1/billing/payees	web/src/billing/RoyaltiesSection.tsx#52	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#600	Check principal, membership and endpoint guards
 http	contextual	GET /v1/billing/plans	web/src/billing/BillingView.tsx#44	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#55	Check principal, membership and endpoint guards
 http	contextual	GET /v1/billing/products	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#35	Check principal, membership and endpoint guards
-http	contextual	GET /v1/billing/quotes/{quoteId}	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#438	Check principal, membership and endpoint guards
-http	contextual	GET /v1/billing/royalties	web/src/billing/RoyaltiesSection.tsx#47	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#472	Check principal, membership and endpoint guards
-http	contextual	GET /v1/billing/usage	web/src/billing/BillingView.tsx#54	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#460	Check principal, membership and endpoint guards
+http	contextual	GET /v1/billing/quotes/{quoteId}	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#459	Check principal, membership and endpoint guards
+http	contextual	GET /v1/billing/royalties	web/src/billing/RoyaltiesSection.tsx#47	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#496	Check principal, membership and endpoint guards
+http	contextual	GET /v1/billing/usage	web/src/billing/BillingView.tsx#54	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#484	Check principal, membership and endpoint guards
 http	contextual	GET /v1/capabilities	web/src/data/facets.ts#4	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Core.cs#53	Check method and server authority
 http	contextual	GET /v1/competitions	web/src/compete/api.ts#29	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Competitions.cs#47	Check method and server authority
 http	contextual	GET /v1/competitions/formats	web/src/compete/api.ts#28	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Competitions.cs#37	Check method and server authority
@@ -143,24 +143,24 @@ http	contextual	POST /v1/arena/highway-step	web/src/arena/api.ts#224	app/Laplace
 http	contextual	POST /v1/arena/verify	web/src/arena/api.ts#231	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Arena.cs#129	Check method and server authority
 http	contextual	POST /v1/audit/report	web/src/explore/catalog/AuditPanel.tsx#28	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Reports.cs#29	Check method and server authority
 http	contextual	POST /v1/auth/logout	web/src/auth/AccountControls.tsx#69	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#79	Check principal, membership and endpoint guards
-http	contextual	POST /v1/authority/packages	web/src/data/AuthorityPackages.tsx#17	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#701	Check method and server authority
-http	contextual	POST /v1/billing/audit/quote	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#310	Check principal, membership and endpoint guards
-http	contextual	POST /v1/billing/catalog/sync	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#174	Check principal, membership and endpoint guards
+http	contextual	POST /v1/authority/packages	web/src/data/AuthorityPackages.tsx#17	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#725	Check method and server authority
+http	contextual	POST /v1/billing/audit/quote	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#322	Check principal, membership and endpoint guards
+http	contextual	POST /v1/billing/catalog/sync	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#177	Check principal, membership and endpoint guards
 http	contextual	POST /v1/billing/checkout/status	web/src/auth/SettingsView.tsx#377	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Account.cs#275	Check principal, membership and endpoint guards
-http	contextual	POST /v1/billing/entitlements/consume	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#121	Check principal, membership and endpoint guards
-http	contextual	POST /v1/billing/explain/quote	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#272	Check principal, membership and endpoint guards
+http	contextual	POST /v1/billing/entitlements/consume	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#124	Check principal, membership and endpoint guards
+http	contextual	POST /v1/billing/explain/quote	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#281	Check principal, membership and endpoint guards
 http	contextual	POST /v1/billing/keys	web/src/auth/SettingsView.tsx#93	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Account.cs#257	Check principal, membership and endpoint guards
 http	contextual	POST /v1/billing/keys/redeem	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.BillingIdentity.cs#19	Check principal, membership and endpoint guards
 http	contextual	POST /v1/billing/keys/revoke	web/src/auth/SettingsView.tsx#124	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.BillingIdentity.cs#79	Check principal, membership and endpoint guards
-http	contextual	POST /v1/billing/payees	web/src/billing/RoyaltiesSection.tsx#52	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#610	Check principal, membership and endpoint guards
+http	contextual	POST /v1/billing/payees	web/src/billing/RoyaltiesSection.tsx#52	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#634	Check principal, membership and endpoint guards
 http	contextual	POST /v1/billing/plans/{planId}/subscribe	web/src/billing/BillingView.tsx#152	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#70	Check principal, membership and endpoint guards
 http	contextual	POST /v1/billing/portal	web/src/auth/SettingsView.tsx#220	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Account.cs#292	Check principal, membership and endpoint guards
-http	contextual	POST /v1/billing/preflight	web/src/chat/useChatTurns.ts#44	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#188	Check principal, membership and endpoint guards
-http	contextual	POST /v1/billing/recipe/quote	web/src/foundry/api.ts#25	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#394	Check principal, membership and endpoint guards
-http	contextual	POST /v1/billing/synthesis/quote	web/src/foundry/api.ts#33	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#227	Check principal, membership and endpoint guards
-http	contextual	POST /v1/billing/visualization/quote	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#349	Check principal, membership and endpoint guards
-http	contextual	POST /v1/billing/webhooks/patreon	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#558	Check principal, membership and endpoint guards
-http	contextual	POST /v1/billing/webhooks/stripe	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#151	Check principal, membership and endpoint guards
+http	contextual	POST /v1/billing/preflight	web/src/chat/useChatTurns.ts#44	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#191	Check principal, membership and endpoint guards
+http	contextual	POST /v1/billing/recipe/quote	web/src/foundry/api.ts#25	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#412	Check principal, membership and endpoint guards
+http	contextual	POST /v1/billing/synthesis/quote	web/src/foundry/api.ts#33	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#233	Check principal, membership and endpoint guards
+http	contextual	POST /v1/billing/visualization/quote	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#364	Check principal, membership and endpoint guards
+http	contextual	POST /v1/billing/webhooks/patreon	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#582	Check principal, membership and endpoint guards
+http	contextual	POST /v1/billing/webhooks/stripe	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#154	Check principal, membership and endpoint guards
 http	contextual	POST /v1/chat/completions	web/src/chat/useChatTurns.ts#112	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Inference.cs#20	Check method and server authority
 http	contextual	POST /v1/code/completions	web/src/code/api.ts#20	app/Laplace.Endpoints.OpenAICompat/CodeEndpoints.cs#11	Check method and server authority
 http	contextual	POST /v1/code/search	web/src/code/api.ts#54	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Inference.EmbeddingsAndRerank.cs#183	Check method and server authority
@@ -168,7 +168,7 @@ http	contextual	POST /v1/competitions	web/src/compete/api.ts#29	app/Laplace.Endp
 http	contextual	POST /v1/competitions/sessions	web/src/compete/api.ts#37	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Competitions.cs#81	Check method and server authority
 http	contextual	POST /v1/competitions/{id:guid}/entrants	web/src/compete/api.ts#43	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Competitions.cs#198	Check method and server authority
 http	contextual	POST /v1/competitions/{id:guid}/entrants/batch	web/src/compete/api.ts#46	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Competitions.cs#214	Check method and server authority
-http	contextual	POST /v1/competitions/{id:guid}/start	web/src/compete/api.ts#76	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Competitions.cs#285	Check method and server authority
+http	contextual	POST /v1/competitions/{id:guid}/start	web/src/compete/api.ts#88	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Competitions.cs#285	Check method and server authority
 http	contextual	POST /v1/content/code	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.UserContent.cs#27	Check principal, membership and endpoint guards
 http	contextual	POST /v1/content/code/raw	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.UserContent.cs#35	Check principal, membership and endpoint guards
 http	contextual	POST /v1/content/media/raw	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.UserContent.cs#38	Check principal, membership and endpoint guards
@@ -209,7 +209,7 @@ http	integration	POST /chess/train/start	Direct API or dynamic client	app/Laplac
 http	integration	POST /chess/train/stop	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#61	Check method and server authority
 http	integration	POST /diagnostics/client	web/src/diagnostics/client.ts#3	app/Laplace.Endpoints.OpenAICompat/ClientDiagnostics.cs#14	Intentionally excluded from OpenAPI. Rate limited client diagnostic
 http	integration	POST /v1/analyze/machine-cost	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Reports.cs#94	Check method and server authority
-http	integration	POST /v1/authority/packages/{packageId}/grant	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#740	Check method and server authority
+http	integration	POST /v1/authority/packages/{packageId}/grant	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#764	Check method and server authority
 http	operator	GET /v1/admin/access/capabilities	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Access.cs#32	Check PlatformPolicy or billing operator rules
 http	operator	GET /v1/admin/access/clients	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Access.cs#67	Check PlatformPolicy or billing operator rules
 http	operator	GET /v1/admin/access/events	web/src/admin/AccessManagement.tsx#28	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Access.cs#40	Check PlatformPolicy or billing operator rules

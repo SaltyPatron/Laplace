@@ -268,7 +268,9 @@ public sealed class EndpointContractTests : IClassFixture<SignedWebhookFactory>
         Assert.True(webhookJson.RootElement.GetProperty("verified").GetBoolean());
         Assert.Equal("quote_approved", webhookJson.RootElement.GetProperty("status").GetString());
 
-        using var fetchedQuote = await _client.GetAsync($"/v1/billing/quotes/{quoteId}");
+        using var quoteRequest = new HttpRequestMessage(HttpMethod.Get, $"/v1/billing/quotes/{quoteId}");
+        quoteRequest.Headers.Add("X-Laplace-Tenant", "webhook-quote-tenant");
+        using var fetchedQuote = await _client.SendAsync(quoteRequest);
         Assert.Equal(HttpStatusCode.OK, fetchedQuote.StatusCode);
         using var fetchedJson = JsonDocument.Parse(await fetchedQuote.Content.ReadAsStringAsync());
         Assert.Equal("approved", fetchedJson.RootElement.GetProperty("status").GetString());

@@ -746,7 +746,11 @@ public sealed partial class GoldenShapeTests : IClassFixture<GoldenFactory>
     public async Task Golden_Quote_Lifecycle()
     {
         var quoteId = await ApproveQuoteAsync("audit.report", "golden-quote-tenant", "evt_golden_quote");
-        using var fetched = await _client.GetAsync($"/v1/billing/quotes/{quoteId}");
+        using var other = await GetWithTenantAsync($"/v1/billing/quotes/{quoteId}", "other-tenant");
+        Assert.Equal(HttpStatusCode.BadRequest, other.StatusCode);
+        GoldenJson.Match("quote-not-found-400", await other.Content.ReadAsStringAsync());
+        using var fetched = await GetWithTenantAsync($"/v1/billing/quotes/{quoteId}", "golden-quote-tenant");
+        Assert.True(fetched.Headers.CacheControl?.NoStore);
         Assert.Equal(HttpStatusCode.OK, fetched.StatusCode);
         GoldenJson.Match("quote-get-200", await fetched.Content.ReadAsStringAsync());
 
