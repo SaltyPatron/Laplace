@@ -258,3 +258,23 @@ test('event links omit private state and frozen events stop accepting changes',a
   await expect(page.getByText(/This event is read-only/)).toBeVisible();
   await expect(page.getByRole('button',{name:'Register',exact:true})).toHaveCount(0);
 });
+
+test('code shows native rows and rejects verification of a different candidate',async ({page})=>{
+  await stubApi(page,{signedIn:true});
+  const file='1'.repeat(32),unit='2'.repeat(32);
+  await page.route('**/v1/code/search',r=>r.fulfill({json:{query_entity_id:'a'.repeat(32),indexed_files:1,indexed_chunks:1,rows:[
+    {file_id:file,unit_id:unit,path:'demo/src/main.c',kind:'tier-2',language:'c',matched_key_count:3,word_overlap:0,frechet_distance:0.35,centroid_distance:0.1,snippet:'int main()'}
+  ]}}));
+  await page.route('**/v1/code/completions',r=>r.fulfill({json:{id:'run1',code:'sample',candidate_id:file,verified:true,attempts:[
+    {attempt:1,candidate_id:unit,verified:true,tool:'cc',exit_code:0,tool_available:true}
+  ]}}));
+  await page.goto('/code');
+  await page.getByLabel('Query',{exact:true}).fill('main');
+  await page.getByText('Search code',{exact:true}).click();
+  await expect(page.getByText('int main()')).toBeVisible();
+  await expect(page.getByText(/Matched keys 3/)).toContainText('Word overlap 0');
+  await expect(page.getByText('demo/src/main.c')).toBeVisible();
+  await page.getByLabel('Code prompt / specification').fill('example');
+  await page.getByText('Run Code OODA pass').click();
+  await expect(page.getByText(/no matching successful attempt/)).toBeVisible();
+});

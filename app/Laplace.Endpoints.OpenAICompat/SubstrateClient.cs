@@ -271,7 +271,8 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
                 FilePath: r.FilePath,
                 Kind: $"tier-{r.UnitTier}",
                 Name: string.IsNullOrEmpty(fileName) ? r.UnitIdHex[..Math.Min(12, r.UnitIdHex.Length)] : fileName,
-                Ordinal: matchedCount,
+                UnitIdHex: r.UnitIdHex,
+                MatchedKeyCount: matchedCount,
                 Snippet: r.Snippet,
                 Language: ext);
         }).ToArray();
