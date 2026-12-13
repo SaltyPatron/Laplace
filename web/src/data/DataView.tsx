@@ -6,7 +6,7 @@ import { captureRows } from '../ui/lib/resultRows';
 import { admitContentRaw, listContent, readContent, readContentBytes } from './api';
 import { usePlatformAccess } from '../auth/access';
 import { admissionScope, useAppStore } from '../store';
-import { verifyReadback, supportedReceipt, textBytes, type ContentMode } from './content';
+import { firstDifference, verifyReadback, supportedReceipt, textBytes, type ContentMode } from './content';
 import { type UploadItem } from './uploadQueue';
 import { readAdmissionHistory, recordAdmissions, type AdmissionRecord } from './admissionHistory';
 import { VerifiedPreview } from './VerifiedPreview';
@@ -200,10 +200,37 @@ function ContentInspector({ id, tenant, admission: local }: { id: string; tenant
       <div className={styles.toolbar}>{admission && supportedReceipt(admission)
         ? <><Button disabled={downloading} onClick={() => void download(true)}>Verify and preview bytes</Button><Button disabled={downloading} onClick={() => void download()}>{downloading ? 'Verifying bytes…' : 'Verify bytes and download'}</Button></>
         : <Muted>Verification requires a successful read and a supported receipt.</Muted>}<Link to={`/explore/entity/${content.content_id}`}>Explore content structure</Link><Link to={`/explore/entity/${content.source_id}`}>Inspect source</Link></div>
-      {preview && <><VerifiedPreview buffer={preview}/><Button variant="ghost" onClick={()=>setPreview(undefined)}>Close preview</Button></>}
+      {preview && <><VerifiedPreview buffer={preview}/><OriginalComparison recovered={preview} /><Button variant="ghost" onClick={()=>setPreview(undefined)}>Close preview</Button></>}
       {content.text !== null ? <pre className={styles.preview}>{content.text.slice(0, 131072).replace(/[\uD800-\uDBFF]$/, '')}</pre> : <Muted>No text preview was returned. Verification requires a separate raw response.</Muted>}
       {(content.preview_truncated || (content.text && content.text.length > 131072)) && <Muted>Long text preview truncated. Verification uses the complete raw response.</Muted>}
       <details><summary>Identifiers and source context</summary><pre className={styles.preview}>{JSON.stringify({ file_id: content.file_id, content_id: content.content_id, metadata_id: content.metadata_id, source_id: content.source_id, source: content.source }, null, 2)}</pre></details>
     </div>}{error && <ErrorText role="alert">{error}</ErrorText>}
   </Panel>;
+}
+
+function OriginalComparison({ recovered }: { recovered: ArrayBuffer }) {
+  const current = useRef<AbortController | null>(null);
+  const [message, setMessage] = useState('');
+  useEffect(() => () => current.current?.abort(), [recovered]);
+  async function compare(file: File) {
+    current.current?.abort();
+    const request = new AbortController();
+    current.current = request;
+    setMessage('Comparing local bytes…');
+    try {
+      const difference = await firstDifference(file, recovered, request.signal);
+      if (!request.signal.aborted)
+        setMessage(difference === null ? `All ${file.size} bytes match the local original.` :
+          `Different files. First difference at byte offset ${difference}. Local size ${file.size}, retrieved size ${recovered.byteLength}.`);
+    } catch {
+      if (!request.signal.aborted) setMessage('Could not finish reading the local file. Select it again.');
+    }
+  }
+  return <><Field label="Compare local original" help="The selected file stays in this browser. Comparison checks every byte against the retrieved copy.">
+    <Input type="file" onChange={event => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (file) void compare(file);
+    }} />
+  </Field><span role="status">{message}</span></>;
 }
