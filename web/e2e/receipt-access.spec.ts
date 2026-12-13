@@ -304,3 +304,21 @@ test('external route review is invalidated by edits and dispatch requires a seco
   await expect(page.getByText(/External response/)).toBeVisible();
   expect(calls).toBe(1);
 });
+
+test('billing reconciles a single quote and separates partial and complete allocations',async ({page})=>{
+  await stubApi(page,{signedIn:true});
+  await page.route('**/v1/auth/me',r=>r.fulfill({json:{authenticated:true,providers:[],user:{id:'member',tenantId:'shared',email:'member@example.test'}}}));
+  await page.route('**/v1/billing/usage',r=>r.fulfill({json:{tenant:'shared',total_amount_cents:1,entries:[{
+    tenant:'shared',quoteId:'quote-1',serviceId:'recipe',units:1,amountCents:1}]}}));
+  await page.route('**/v1/billing/quotes/quote-1',r=>r.fulfill({json:{tenant:'shared',quote_id:'quote-1',service_id:'recipe',units:1,amount_cents:1,currency:'usd',consumed:true,status:'paid'}}));
+  await page.route('**/v1/billing/royalties',r=>r.fulfill({json:{tenant:'shared',total_royalty_cents:1,entries:[10000,4000].map((bp,i)=>({
+    quote_id:'quote-'+(i+1),payer_tenant:'shared',service_id:'recipe',source_id:'a'.repeat(32),share_bp:bp,hit_count:1,royalty_cents:1-i
+  }))}}));
+  await page.goto('/billing');
+  await page.getByText('quote-1',{exact:true}).click();
+  await expect(page.getByText('One matching usage entry')).toBeVisible();
+  await page.getByText('Load royalties ledger').click();
+  await page.getByText('Reconcile visible shares by quote').click();
+  await expect(page.getByText(/Visible shares balance/)).toContainText('quote-1');
+  await expect(page.getByText(/Partial allocation/)).toContainText('quote-2');
+});

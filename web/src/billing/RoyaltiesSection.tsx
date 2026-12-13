@@ -90,7 +90,7 @@ export function RoyaltiesSection({
       {!signedIn ? <Muted>Sign in to view source royalties attributed to this workspace.</Muted> : (
         <>
           <div className={styles.sectionHead}>
-            <Muted>Integer-conserved basis points attributed to attested sources across executed quotes (Σ share_bp = 10000).</Muted>
+            <Muted>Each quote has its own allocation. A source owner may see only part of it. Ledger entries do not establish payment.</Muted>
             <Button variant="ghost" onClick={() => setShowRoyalties((v) => !v)}>
               {showRoyalties ? 'Hide royalties ledger' : 'Load royalties ledger'}
             </Button>
@@ -103,15 +103,27 @@ export function RoyaltiesSection({
                   <Muted>No royalty entries recorded for this workspace.</Muted>
                 ) : (
                   <>
-                    <p>
-                      Total attributed: {formatCents(royaltiesRead.data.total_royalty_cents)} · Σ share_bp:{' '}
-                      {royaltiesRead.data.entries.reduce((acc, entry) => acc + Number(entry.share_bp), 0).toLocaleString()} bp
-                    </p>
+                    <p>Total attributed {formatCents(royaltiesRead.data.total_royalty_cents)}</p>
+                    <details><summary>Reconcile visible shares by quote</summary>
+                      <ul>{Array.from(royaltiesRead.data.entries.reduce((groups,row)=>{
+                        const key=JSON.stringify([row.payer_tenant,row.quote_id]);
+                        const group=groups.get(key) ?? {payer:row.payer_tenant,id:row.quote_id,sum:0,valid:true,sources:new Set<string>()};
+                        const bp=Number(row.share_bp);
+                        group.valid &&= row.share_bp!=null && Number.isInteger(bp) && bp>=0 && !group.sources.has(row.source_id);
+                        group.sources.add(row.source_id);
+                        group.sum+=bp;
+                        groups.set(key,group);
+                        return groups;
+                      },new Map<string,{payer:string;id:string;sum:number;valid:boolean;sources:Set<string>}>()),
+                      ([key,g])=><li key={key}><code>{g.id}</code> · {g.payer} · {g.sum} / 10000 bp · {
+                        !g.valid || g.sum>10000 ? 'Check allocation' : g.sum===10000 ? 'Visible shares balance' : 'Partial allocation'
+                      }</li>)}</ul>
+                    </details>
                     <TableScroll className={styles.catalogScroll}>
                       <Table className={styles.catalog}>
                         <thead>
                           <tr>
-                            <Th>Source</Th>
+                            <Th>Quote</Th><Th>Source</Th>
                             <Th>Owner</Th>
                             <Th>Service</Th>
                             <Th>Payer</Th>
@@ -124,8 +136,8 @@ export function RoyaltiesSection({
                         <tbody>
                           {royaltiesRead.data.entries.map((entry, idx) => (
                             <tr key={`${entry.quote_id}:${entry.source_id}:${idx}`}>
-                              <Td><code>{entry.source_id}</code></Td>
-                              <Td>{entry.source_owner_tenant ?? 'open_license (0¢)'}</Td>
+                              <Td><code>{entry.quote_id}</code></Td><Td><code>{entry.source_id}</code></Td>
+                              <Td>{entry.source_owner_tenant ?? 'Owner unavailable'}</Td>
                               <Td>{serviceName(entry.service_id)}</Td>
                               <Td>{entry.payer_tenant}</Td>
                               <Td>{entry.share_bp} / 10000</Td>

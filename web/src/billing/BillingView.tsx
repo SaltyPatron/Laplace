@@ -5,6 +5,7 @@ import {
   apiGet, apiGetCached, apiPost, type BillingCatalogResponse, type BillingPlansResponse,
   type EntitlementsResponse, type PlanSubscribeResponse, type UsageResponse,
 } from '../api/client';
+import type { components } from '../api/types.gen';
 import { AccountControls } from '../auth/AccountControls';
 import { useAppStore } from '../store';
 import { formatCents, formatCurrencyCents as amount } from './amounts';
@@ -49,7 +50,12 @@ function BillingWorkspace({ tenant }: { tenant: string }) {
   const usageRead = useReadResource({
     key: JSON.stringify(['billing-usage', tenant, authUser?.id]),
     enabled: signedIn,
-    read: (signal) => apiGet<UsageResponse>('/v1/billing/usage', { tenant, signal }),
+    read: async signal => {
+      const response=await apiGet<UsageResponse>('/v1/billing/usage',{tenant,signal});
+      if ((response.tenant && response.tenant!==tenant) || response.entries.some(e=>e.tenant && e.tenant!==tenant))
+        throw new Error('Usage belongs to a different workspace.');
+      return response;
+    },
   });
   const entitlementsRead = useReadResource({
     key: JSON.stringify(['billing-entitlements', tenant, authUser?.id]),
@@ -69,6 +75,16 @@ function BillingWorkspace({ tenant }: { tenant: string }) {
   const current = accountRead.data?.workspaces.find((workspace) => workspace.tenantId === tenant);
   const canManage = signedIn && accountRead.status === 'ready' && accountRead.data?.tenantId === tenant
     && (current?.role === 'owner' || current?.role === 'admin');
+  const [selected,setSelected]=useState('');
+  const quote=useReadResource({
+    key:JSON.stringify(['usage-quote',tenant,authUser?.id,selected]),
+    enabled:signedIn && !!selected,
+    read:async signal=>{
+      const response=await apiGet<components['schemas']['QuoteStatusResponse']>('/v1/billing/quotes/'+encodeURIComponent(selected),{tenant,signal});
+      if(response.tenant!==tenant || response.quote_id!==selected) throw new Error('Unexpected quote identity.');
+      return response;
+    },
+  });
   const [checkout, setCheckout] = useState<PlanSubscribeResponse | null>(null);
   const [error, setError] = useState('');
   const [pendingPlan, setPendingPlan] = useState<string | null>(null);
@@ -98,7 +114,7 @@ function BillingWorkspace({ tenant }: { tenant: string }) {
     || accountRead.data.configuration?.commercialCatalogApproved === true;
 
   function refreshBilling() {
-    setCheckout(null); setError(''); setPatreonError('');
+    setSelected(''); setCheckout(null); setError(''); setPatreonError('');
     void plansRead.refresh(); void servicesRead.refresh();
     if (signedIn) {
       void usageRead.refresh();
@@ -131,8 +147,10 @@ function BillingWorkspace({ tenant }: { tenant: string }) {
     setError('');
     setCheckout(null);
     try {
+      const revision=useAppStore.getState().authorityRevision;
       const result = await apiPost<PlanSubscribeResponse>(
         `/v1/billing/plans/${encodeURIComponent(planId)}/subscribe`, { tenant }, { tenant });
+      if(useAppStore.getState().authorityRevision!==revision) return;
       setCheckout(result);
       if (result.stripe_checkout_url) window.location.assign(result.stripe_checkout_url);
     } catch (failure) {
@@ -283,14 +301,20 @@ function BillingWorkspace({ tenant }: { tenant: string }) {
       <p>Recorded total: {usageCurrency ? amount(usage.total_amount_cents, usageCurrency) : formatCents(usage.total_amount_cents)}</p>
       <TableScroll className={styles.catalogScroll}>
         <Table className={styles.catalog}>
-          <thead><tr><Th>Service</Th><Th>Units</Th><Th>Recorded amount</Th><Th>Executed</Th></tr></thead>
+          <thead><tr><Th>Service</Th><Th>Units</Th><Th>Recorded amount</Th><Th>Executed</Th><Th>Quote</Th></tr></thead>
           <tbody>{usage.entries.map((entry, index) => <tr key={index}>
             <Td title={entry.serviceId}>{serviceName(entry.serviceId)}</Td><Td>{entry.units}</Td>
-            <Td>{amount(entry.amountCents, services.find((service) => service.service_id === entry.serviceId)?.currency ?? usageCurrency ?? 'usd')}</Td>
+            <Td>{formatCents(entry.amountCents)}</Td>
             <Td>{entry.executedAt ? new Date(entry.executedAt).toLocaleString() : 'Not reported'}</Td>
+            <Td>{entry.quoteId ? <Button variant="ghost" onClick={()=>setSelected(entry.quoteId)}>{entry.quoteId}</Button> : 'Unavailable'}</Td>
           </tr>)}</tbody>
         </Table>
       </TableScroll>
+      {selected && <section aria-label="Quote reconciliation">
+        <Button variant="ghost" onClick={()=>setSelected('')}>Close quote</Button>
+        <ReadStatus label="Recorded quote" resource={quote}/>
+        {quote.data && quote.status==='ready' && <QuoteDetail entry={quote.data} usage={usage}/>}
+      </section>}
       <Muted>Laplace records admitted work and its quoted amount. Stripe invoices remain the authoritative paid total.</Muted>
     </> : <Muted>No usage recorded for this workspace.</Muted>)}
     <RoyaltiesSection
@@ -306,4 +330,15 @@ function BillingWorkspace({ tenant }: { tenant: string }) {
 function remaining(allowance: number | string, used: number | string): string {
   try { return (BigInt(allowance) - BigInt(used)).toLocaleString(); }
   catch { return '—'; }
+}
+
+function QuoteDetail({entry,usage}:{entry:components['schemas']['QuoteStatusResponse'];usage:UsageResponse}){
+  const rows=usage.entries.filter(row=>row.quoteId===entry.quote_id);
+  const matches=rows.length===1 && entry.consumed===true && rows[0].serviceId===entry.service_id
+    && String(rows[0].amountCents)===String(entry.amount_cents) && String(rows[0].units)===String(entry.units);
+  return <>
+    <p><code>{entry.quote_id}</code> · {entry.service_id} · {entry.units} units · {amount(entry.amount_cents,entry.currency)}</p>
+    <p>{entry.status} · {entry.consumed?'Consumed':'Not consumed'} · expiry {entry.expires_at ? new Date(entry.expires_at).toLocaleString() : 'unavailable'}</p>
+    <p role="status">{matches ? 'One matching usage entry' : `Check this quote against its ${rows.length} visible usage entries.`}</p>
+  </>;
 }

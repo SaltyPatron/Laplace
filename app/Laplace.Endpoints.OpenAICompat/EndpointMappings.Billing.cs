@@ -472,9 +472,12 @@ internal static class BillingEndpoints
         app.MapGet("/v1/billing/royalties", async (string? source_id, HttpRequest request, IBillingOrchestrator billing, ITenantResolver resolver, CancellationToken ct) =>
         {
             var tenant = (await resolver.ResolveAsync(request.HttpContext, ct)).TenantId;
-            var rows = !string.IsNullOrWhiteSpace(source_id)
-                ? await billing.GetRoyaltiesBySourceAsync(source_id.Trim(), ct)
-                : await billing.GetRoyaltiesByTenantAsync(tenant, ct);
+            // A source is a filter within the payer/owner ledger, never an authorization boundary.
+            var visible = await billing.GetRoyaltiesByTenantAsync(tenant, ct);
+            var rows = visible.Where(row =>
+                (row.PayerTenant == tenant || row.SourceOwnerTenant == tenant) &&
+                (string.IsNullOrWhiteSpace(source_id) ||
+                    StringComparer.OrdinalIgnoreCase.Equals(row.SourceIdHex, source_id.Trim()))).ToArray();
             return Results.Json(new RoyaltiesResponse(
                 Tenant: tenant,
                 SourceId: string.IsNullOrWhiteSpace(source_id) ? null : source_id.Trim().ToLowerInvariant(),
