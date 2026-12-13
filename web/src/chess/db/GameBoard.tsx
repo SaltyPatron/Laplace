@@ -68,8 +68,8 @@ function realtimeGapMs(clocks: (number | null)[], i: number): number {
  * when every ply has one.
  */
 /** `openingsAt(ply)`: the named openings holding the position shown at that ply (0 = start), once read. */
-export function GameBoard({ game, openingsAt }: {
-  game: ChessGameResponse; openingsAt?: (ply: number) => OpeningLine[] | undefined;
+export function GameBoard({ game, openingsAt, initialPly=0 }: {
+  initialPly?:number; game: ChessGameResponse; openingsAt?: (ply: number) => OpeningLine[] | undefined;
 }) {
   const { plies } = game;
   const startFen = game.start_fen ?? START_FEN;
@@ -78,7 +78,8 @@ export function GameBoard({ game, openingsAt }: {
   const clocks = useMemo(() => plies.map((p) => clockSeconds(p.clock)), [plies]);
   const hasClocks = plies.length > 0 && clocks.every((seconds) => seconds != null);
 
-  const [ply, setPly] = useState(0);
+  const [ply, setPly] = useState(initialPly);
+  const replay=useRef<HTMLDivElement>(null);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<Speed>(hasClocks ? 'clock' : 'normal');
   const [flip, setFlip] = useState(false);
@@ -115,7 +116,9 @@ export function GameBoard({ game, openingsAt }: {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || !(e.target instanceof HTMLElement)
+          || !replay.current?.contains(e.target) || e.target.closest('input,textarea,select,[contenteditable=true],[role=slider]')
+          || (e.key===' ' && e.target.closest('button,a'))) return;
       if (e.key === 'ArrowRight') { e.preventDefault(); step(1); }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
       else if (e.key === 'Home') { e.preventDefault(); setPlaying(false); setPly(0); }
@@ -147,7 +150,7 @@ export function GameBoard({ game, openingsAt }: {
   const botClock = clockFor(!flip);
 
   return (
-    <div className={layout.replay}>
+    <div className={layout.replay} ref={replay} tabIndex={0} role="group" aria-label="Game replay. Use left and right arrows to move.">
       <div className={styles.boardCol}>
         <div className={styles.clockRow}>
           <span className={styles.sideName}>{topName}</span>
@@ -218,7 +221,7 @@ export function GameBoard({ game, openingsAt }: {
           />
           <Muted className={styles.speedNote}>
             {speed === 'clock'
-              ? 'each move waits the time its player actually spent, from the recorded clocks'
+              ? 'playback approximates elapsed time from available clocks'
               : 'fixed interval between moves'}
           </Muted>
         </div>
@@ -227,7 +230,8 @@ export function GameBoard({ game, openingsAt }: {
       <div className={styles.movesCol}>
         <div className={styles.movesHead}>
           <span>{ply === 0 ? 'Starting position' : `${current!.white_moved ? 'White' : 'Black'} played ${current!.san}`}</span>
-          {current ? (
+          <Link to={`/chess/games/${game.id}?ply=${ply}`}>Link to ply {ply}</Link>
+          {current?.position && /^[0-9a-f]{32}$/i.test(current.position) ? (
             <Link className={styles.playerLink} to={`/explore/entity/${current.position}`}>
               open this position ›
             </Link>

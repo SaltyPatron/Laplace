@@ -6,7 +6,8 @@ const day = (when: string) => new Date(when).toLocaleDateString(undefined, { day
 
 /** Says when a workspace's events are read-only, and when they will be deleted. */
 export function FrozenNotice({ retention }: { retention: Retention }) {
-  if (!retention.frozen || !retention.delete_on) return null;
+  if (!retention.frozen) return null;
+  if (!retention.delete_on) return <p role="status">This event is read-only. No deletion date was returned.</p>;
   return (
     <p role="status" className={styles.notice}>
       This workspace’s plan has ended, so its events are read-only. They will be deleted on {day(retention.delete_on)} unless the plan is renewed.

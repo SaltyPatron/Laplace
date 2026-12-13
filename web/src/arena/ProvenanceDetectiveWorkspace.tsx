@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   Badge,
   Button,
@@ -29,6 +29,8 @@ export function ProvenanceDetectiveWorkspace() {
   const [revealOnly, setRevealOnly] = useState(false);
 
   async function loadChallenge(chosenSeed = seed) {
+    if (busy || verifying) return;
+    setChallenge(null);
     setBusy(true);
     setErr(null);
     setVerdict(null);
@@ -36,22 +38,14 @@ export function ProvenanceDetectiveWorkspace() {
     setSelectedWitness('');
     try {
       const ch = await arenaChallenge('provenance_detective', chosenSeed, { tenant, quoteId });
+      if (!ch.detective?.candidates.length) throw new Error('No playable round returned. Try another seed.');
       setChallenge(ch);
-      if (ch.detective?.candidates.length) {
-        setSelectedWitness(ch.detective.candidates[0].witness_id);
-      }
     } catch (e) {
       setErr(describeFailure(e).message);
     } finally {
       setBusy(false);
     }
   }
-
-  useEffect(() => {
-    void loadChallenge(seed);
-    // Load initial Provenance Detective case once on mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   async function submitVerdict(reveal = false) {
     if (verifying || !challenge) return;
@@ -87,12 +81,12 @@ export function ProvenanceDetectiveWorkspace() {
             <Input value={seed} onChange={(e) => setSeed(e.target.value)} placeholder="YYYYMMDD" />
           </Field>
           <div className={styles.formSubmit}>
-            <Button onClick={() => void loadChallenge(seed)} loading={busy} disabled={busy}>
+            <Button onClick={() => void loadChallenge(seed)} loading={busy} disabled={busy || verifying || !seed.trim()}>
               Load Case
             </Button>
           </div>
         </div>
-        {challenge && <Muted>{challenge.instructions}</Muted>}
+        {challenge && <Muted>Seed {challenge.seed} · {challenge.instructions}</Muted>}
         {err && <ErrorText role="alert">{err}</ErrorText>}
       </Panel>
 

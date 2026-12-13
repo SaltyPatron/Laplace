@@ -51,8 +51,10 @@ export function chessLaplaceGames(
 }
 
 /** One game: its tags and its replayed plies. */
-export function chessGame(id: string, opts: ApiOptions = {}) {
-  return apiGet<ChessGameResponse>(`/chess/db/game?id=${encodeURIComponent(id)}`, opts);
+export async function chessGame(id: string, opts: ApiOptions = {}) {
+  const game=await apiGet<ChessGameResponse>(`/chess/db/game?id=${encodeURIComponent(id)}`, opts);
+  if(game.id?.toLowerCase()!==id.toLowerCase()) throw new Error('Game identity does not match the selected record.');
+  return game;
 }
 
 /** Admin-only: persist and witness a curated FIDE-to-provider player link. */

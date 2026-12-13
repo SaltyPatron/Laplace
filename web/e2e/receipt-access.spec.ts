@@ -224,3 +224,37 @@ test('developer discovery closes its MCP session without executing tools',async 
   expect(calls).toEqual(['initialize','notifications/initialized','tools/list','close']);
   await expect(page.locator('body')).not.toContainText('private-session');
 });
+
+test('all arena mode URLs survive reload without starting a game',async ({page})=>{
+  await stubApi(page,{signedIn:true});
+  const requests:string[]=[];
+  page.on('request',r=>{if(r.url().includes('/v1/arena/')) requests.push(r.url())});
+  await page.goto('/arena');
+  for(const mode of ['graphle','highway-race','provenance-detective','blind-matchup','combine']){
+    const tab=page.locator('#arena-tab-'+mode.replaceAll('-','_'));
+    await tab.click();
+    await expect(page).toHaveURL(new RegExp('/arena/'+mode+'$'));
+    await page.reload();
+    await expect(tab).toHaveAttribute('aria-selected','true');
+    await expect(page.getByRole('tabpanel')).toHaveCount(1);
+  }
+  expect(requests).toEqual([]);
+});
+
+test('event links omit private state and frozen events stop accepting changes',async ({page})=>{
+  await stubApi(page,{signedIn:true});
+  const id='9a496dc2-e711-4c70-90c8-7798a27b62f2';
+  let host=true,frozen=false;
+  await page.route('**/v1/competitions/formats',r=>r.fulfill({json:{formats:[],pairings:[],free_entrants:4}}));
+  await page.route('**/v1/competitions/'+id,r=>r.fulfill({json:{id,title:'Cup',session:null,format:'round-robin',pairing:'random',status:'registration',entrants:[],matches:[],host,retention:{frozen,delete_on:null}}}));
+  await page.goto('/events/'+id+'?private=1#section');
+  await expect(page.getByLabel('Share this link')).toHaveValue(new RegExp('/events/'+id+'$'));
+  host=false;
+  await page.reload();
+  await expect(page.getByRole('button',{name:'Register',exact:true})).toBeVisible();
+  await expect(page.getByLabel('Share this link')).toHaveCount(0);
+  frozen=true;
+  await page.reload();
+  await expect(page.getByText(/This event is read-only/)).toBeVisible();
+  await expect(page.getByRole('button',{name:'Register',exact:true})).toHaveCount(0);
+});

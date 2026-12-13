@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import { Badge, Muted, Tab, TabList } from '@ui';
 import { BlindMatchupWorkspace } from './BlindMatchupWorkspace';
 import { CombineWorkspace } from './CombineWorkspace';
@@ -18,9 +19,12 @@ const ARENA_TABS: { id: ArenaTab; label: string; summary: string }[] = [
 ];
 
 export function ArenaView() {
-  const [tab, setTab] = useState<ArenaTab>('combine');
+  const navigate = useNavigate();
+  const slug = useParams()['*']?.replace(/\/$/, '').replaceAll('-', '_');
+  const match = ARENA_TABS.find(t => t.id === slug);
+  const tab = match?.id ?? 'combine';
   const [visited, setVisited] = useState<Record<ArenaTab, boolean>>({
-    combine: true,
+    combine: false,
     highway_race: false,
     graphle: false,
     provenance_detective: false,
@@ -28,17 +32,19 @@ export function ArenaView() {
   });
   const activeTab = ARENA_TABS.find((t) => t.id === tab) ?? ARENA_TABS[0];
 
-  const selectTab = (next: ArenaTab) => {
-    setTab(next);
-    setVisited((prev) => (prev[next] ? prev : { ...prev, [next]: true }));
-  };
+  useEffect(() => {
+    setVisited(prev => prev[tab] ? prev : {...prev,[tab]:true});
+  }, [tab]);
+  const selectTab = (next:ArenaTab) => navigate('/arena/' + next.replaceAll('_','-'));
 
   return (
     <div className={styles.page}>
       <header className={styles.hero}>
         <div>
           <h2>Knowledge Arena &amp; Constructive Discovery</h2>
+          {slug && !match && <p role="status">Unknown mode. Showing Craft.</p>}
           <Muted>{activeTab.summary}</Muted>
+          <Muted>Links open the selected mode. Rounds stay here until you reload or leave Arena. Open evidence in another tab to keep a round.</Muted>
         </div>
         <Badge>Live substrate · 4D geometry · Fisher consensus</Badge>
       </header>
