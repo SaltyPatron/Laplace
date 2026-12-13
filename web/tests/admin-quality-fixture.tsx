@@ -39,6 +39,7 @@ let refreshOutput: () => void = () => {};
 const events: unknown[] = [];
 const workspaceEvents: unknown[] = [];
 const jobs: unknown[] = [];
+let bytesRead = 1024;
 let failAccount = query.get('accountError') === '1';
 const invitations: { invitationId: string; role: string; expiresAt: string }[] = [];
 const keys = [{ key_prefix: 'lp_demo', label: 'Analytics integration', created_at: new Date().toISOString(), revoked_at: null as string | null }];
@@ -114,6 +115,19 @@ window.fetch = async (input, init) => {
   if (path === '/v1/admin/access/workspaces') return Response.json({ workspaces: account.workspaces.map((w) => ({ ...w, members: 2 })), limit: 200 });
   if (path === '/v1/admin/access/clients') return Response.json({ clients: providers.map((p) => ({ provider: p.id, displayName: p.displayName, clientId: `${p.id}-public-client-id`, authority: 'https://identity.example.test', callbackPath: `/signin-${p.id}` })) });
   if (path === '/v1/admin/ingest/sources') return Response.json({ sources: ['document', 'repo', 'wordnet', 'unicode'], cliAvailable: true, host: 'fixture-server' });
+  if (path === '/v1/admin/ingest/runs' && method === 'GET') {
+    const running = {
+      run_id: '754a5a19-e814-45bf-a258-faa3745f1ff4', source_name: 'document',
+      status: 'running', phase: 'reading', started_at: '2026-01-01T12:00:00Z', ended_at: null,
+      input_units_done: bytesRead, input_units_total: 4096,
+      files_done: 0, files_total: 1, entities: 7, physicalities: 6, attestations: 2,
+    };
+    const orphan = {
+      ...running, run_id: '0842a157-131d-4254-8e4d-4cc303fefaf6', source_name: 'wordnet',
+      status: 'orphaned', phase: 'interrupted', input_units_done: null, files_done: null,
+    };
+    return Response.json({ object: 'op.result', name: 'app.ingest_runs', rows: [running, orphan] });
+  }
   if (path === '/v1/admin/ingest/processes') return Response.json({ object: 'list', data: jobs });
   if (path === '/v1/admin/ingest/start') {
     if (rejectChanges) return Response.json({ error: { message: 'Source folder was not found on this server.' } }, { status: 400 });
@@ -134,6 +148,7 @@ function Fixture() {
     <span>Browser verification fixture</span><button onClick={() => { rejectChanges = !rejectChanges; }}>Toggle rejected changes</button>
     <button onClick={() => { platformRole = null; }}>Revoke platform role</button><button onClick={() => { failAccess = false; }}>Restore access read</button>
     <button onClick={() => { failAccount = false; }}>Restore account read</button>
+    <button onClick={() => { bytesRead = 3072; }}>Advance ingestion</button>
     <output aria-label="Submitted changes">{mutations}</output></div>}
     <div style={{ maxWidth: '100%', margin: '0 auto' }}>
       <AccountControls user={anonymous ? null : user} providers={providers} returnUrl="/operator" />

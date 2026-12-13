@@ -14,9 +14,9 @@ const REFRESH_MS = 3000;
 function formatBytes(bytes: number | null): string {
   if (bytes == null) return '—';
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
 }
 
 function Status({ value }: { value: string | null }) {
@@ -25,28 +25,34 @@ function Status({ value }: { value: string | null }) {
     : <span>Not recorded</span>;
 }
 
+function progress(done: number | null, total: number | null) {
+  if (done == null || total == null || done < 0 || total <= 0 || done > total) return null;
+  // Only the exact final count can display 100%.
+  const percentage = done === total ? '100%' : done > 0 && done / total < 0.001
+    ? '<0.1%' : `${Math.floor(done / total * 1000) / 10}%`;
+  return { done, total, percentage };
+}
+
 function RunProgress({ run }: { run: IngestRun }) {
-  const done = run.input_units_done ?? 0;
-  const total = run.input_units_total ?? 0;
-  const filesDone = run.files_done ?? 0;
-  const filesTotal = run.files_total ?? 0;
-  const bytesDeterminate = total > 0 && done <= total;
-  const filesDeterminate = filesTotal > 0 && filesDone <= filesTotal;
-  const pct = bytesDeterminate
-    ? Math.max(0, Math.min(100, (done / total) * 100))
-    : filesDeterminate
-      ? Math.max(0, Math.min(100, (filesDone / filesTotal) * 100))
-      : null;
+  const bytes = progress(run.input_units_done, run.input_units_total);
+  const files = run.file_counters_measured === false ? null : progress(run.files_done, run.files_total);
+  const current = bytes ?? files;
+  const active = OPEN_INGEST_STATES.has(run.status.toLowerCase());
+  const fileText = run.file_counters_measured === false || run.files_done == null
+    ? null : files ? progressText(files.done, files.total) : countText(run.files_done);
+  const byteText = bytes ? `${formatBytes(bytes.done)} / ${formatBytes(bytes.total)}`
+    : run.input_units_done == null ? null : `${formatBytes(run.input_units_done)} read`;
   return (
     <div className={styles.runProgress}>
       <div className={styles.progressHeading}>
-        <strong>{total > 0 || done > 0 ? `${formatBytes(run.input_units_done)} / ${formatBytes(run.input_units_total)}` : progressText(run.files_done, run.files_total)}</strong>
-        {pct != null && <span>{pct.toFixed(pct >= 10 ? 0 : 1)}%</span>}
+        <strong>{bytes ? byteText : files ? `Files ${fileText}` : byteText ?? (active ? 'Waiting for counts' : 'No byte count')}</strong>
+        {current && <span>{current.percentage}</span>}
       </div>
-      {bytesDeterminate
-        ? <progress className={styles.progressBar} max={total} value={done} aria-label="Byte progress" />
-        : filesDeterminate && <progress className={styles.progressBar} max={filesTotal} value={filesDone} aria-label="File progress" />}
-      <span className={styles.progressPct}>Files {progressText(run.files_done, run.files_total)}</span>
+      {current
+        ? <progress className={styles.progressBar} max={current.total} value={current.done} aria-label={bytes ? 'Byte progress' : 'File progress'} />
+        : active && <progress className={styles.progressBar} aria-label="Ingestion in progress" />}
+      {files && !bytes && byteText && <span className={styles.progressPct}>{byteText}</span>}
+      {(bytes || !files) && fileText && <span className={styles.progressPct}>Files {fileText}</span>}
     </div>
   );
 }
@@ -118,7 +124,7 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
       render: (run) => (
         <div className={styles.runIdentity}>
           <Link className={styles.source} to={`/explore/source/${encodeURIComponent(run.source_name)}`}>{run.source_name}</Link>
-          <span className={styles.progressPct}>Layer {run.layer ?? '—'}</span>
+          {run.layer != null && <span className={styles.progressPct}>Layer {run.layer}</span>}
           <code className={styles.runId} title={run.run_id}>{run.run_id}</code>
         </div>
       ),
@@ -152,10 +158,10 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
       label: 'Performance',
       render: (run) => (
         <div className={styles.runPerformance}>
-          <div><Status value={run.throughput_status} /></div>
+          {run.throughput_status && <div><Status value={run.throughput_status} /></div>}
           <strong>{run.throughput_rows_per_s == null ? 'Rate not recorded' : `${countText(run.throughput_rows_per_s)} rows/s`}</strong>
-          <span className={styles.progressPct}>{run.throughput_compared ? 'Compared with baseline' : 'No baseline comparison'}</span>
-          <span>{ingestDuration(run.started_at, run.ended_at)}</span>
+          {run.throughput_compared && <span className={styles.progressPct}>Compared with baseline</span>}
+          {(run.ended_at || OPEN_INGEST_STATES.has(run.status.toLowerCase())) && <span>{ingestDuration(run.started_at, run.ended_at)}</span>}
           <time className={styles.progressPct} dateTime={run.started_at ?? undefined}>
             {run.started_at ? new Date(run.started_at).toLocaleString() : 'Start not recorded'}
           </time>
@@ -184,7 +190,7 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
                 Close journal…
               </Button>
             )
-            : <span className={styles.progressPct}>{run.ended_at ? `Ended ${new Date(run.ended_at).toLocaleString()}` : OPEN_INGEST_STATES.has(run.status.toLowerCase()) ? 'In progress' : 'Admitted'}</span>}
+            : <span className={styles.progressPct}>{run.ended_at ? `Ended ${new Date(run.ended_at).toLocaleString()}` : OPEN_INGEST_STATES.has(run.status.toLowerCase()) ? 'In progress' : 'End time unavailable'}</span>}
         </div>
       ),
     },
@@ -194,26 +200,26 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
 
   return (
     <>
-      <Panel title="Ingest runs & admitted witnesses" expandable>
+      <Panel title="Ingestion runs" expandable>
         <div className={styles.toolbar}>
           <label className={styles.liveLabel}>
             <Toggle checked={live} onCheckedChange={setLive} aria-label="Live refresh" />
             Live · {REFRESH_MS / 1000}s
           </label>
           <label className={styles.limitLabel}>
-            Witnesses
+            Runs
             <Select className={styles.limitSelect} value={limit} onChange={(event) => setLimit(Number(event.target.value))}>
               {[10, 25, 50, 100, 500].map((value) => <option key={value} value={value}>{value}</option>)}
             </Select>
           </label>
           <Button variant="ghost" onClick={() => void runsRead.refresh()}>Refresh</Button>
         </div>
-        <ReadStatus label="Admitted witnesses" resource={runsRead} />
+        <ReadStatus label="Ingestion runs" resource={runsRead} />
         {open != null && <Muted>{open} open · {runsRead.data?.rows.length ?? 0} returned.</Muted>}
         {runsRead.data && (
           <ResultWorkspace
             scopeKey={JSON.stringify(['ingest-runs', tenant])}
-            label="Admitted witness receipts"
+            label="Run history"
             snapshot={runsRead.data}
             columns={columns}
             rowLabel={(run) => `${run.source_name} run ${run.run_id}`}
@@ -223,7 +229,7 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
             compact
           />
         )}
-        <Muted>Run row counts are committed inserts after presence/dedup checks. File receipts report composed/staged per-file output and dispositions, including already-complete files.</Muted>
+        <Muted>Progress measures input processed. Row counts include only committed inserts. File receipts include skipped files and staged work.</Muted>
       </Panel>
 
       {expandedRun && (
@@ -307,7 +313,7 @@ function RunFiles({ runId, tenant, live, countersMeasured, onClose }: { runId: s
       {filesRead.data && (
         <ResultWorkspace
           scopeKey={JSON.stringify(['ingest-files', tenant, runId])}
-          label="Ingested file receipts"
+          label="File history"
           snapshot={filesRead.data}
           columns={columns}
           rowLabel={(file) => file.file_label}

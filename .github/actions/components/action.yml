@@ -6,6 +6,13 @@ inputs:
   token:
     description: Checkout token with read access to the component repositories
     required: true
+  operations-revision:
+    description: Reuse the exact lock selected by the staging build
+    required: false
+outputs:
+  operations-revision:
+    description: Immutable Operations revision that supplied the component lock
+    value: ${{ steps.lock.outputs.revision }}
 runs:
   using: composite
   steps:
@@ -14,9 +21,13 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.token }}
+        OPERATIONS_REVISION: ${{ inputs.operations-revision }}
       run: |
         set -euo pipefail
-        gh api -H 'Accept: application/vnd.github.raw' repos/SaltyPatron/Laplace-Operations/contents/components.lock.tsv \
+        revision=${OPERATIONS_REVISION:-$(gh api repos/SaltyPatron/Laplace-Operations/commits/main --jq .sha)}
+        [[ $revision =~ ^[0-9a-f]{40}$ ]]
+        echo "revision=$revision" >> "$GITHUB_OUTPUT"
+        gh api -H 'Accept: application/vnd.github.raw' "repos/SaltyPatron/Laplace-Operations/contents/components.lock.tsv?ref=$revision" \
           | awk -F'\t' '!/^#/ && NF == 3 { print $1 "=" $3 }' | tee -a "$GITHUB_OUTPUT"
         for k in native postgres engine mcp uci; do grep -q "^$k=" "$GITHUB_OUTPUT" || { echo "::error::components.lock.tsv has no $k"; exit 1; }; done
     - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683

@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -10,7 +9,7 @@ using Microsoft.Extensions.Options;
 
 namespace Laplace.Endpoints.OpenAICompat;
 
-internal static class McpEndpoints
+internal static partial class McpEndpoints
 {
     public static void MapMcpEndpoints(this WebApplication app)
     {
@@ -60,128 +59,144 @@ internal static class McpEndpoints
 
         try
         {
-            if (!await IsAuthorizedAsync(context, tenantResolver, authOptions.Value, ct))
-        {
-            context.Response.Headers.WWWAuthenticate = "Bearer realm=\"laplace-mcp\"";
-            context.Response.StatusCode = 401;
-            return;
-        }
-
-        if (request.Headers.TryGetValue("MCP-Protocol-Version", out var versions)
-            && (versions.Count != 1 || !SupportedProtocolVersions.Contains(versions[0] ?? "")))
-        {
-            await WriteJsonRpcErrorAsync(context, 400, "unsupported MCP protocol version");
-            return;
-        }
-
-        var sessionId = request.Headers["Mcp-Session-Id"].ToString();
-        if (request.Method == "DELETE")
-        {
-            context.Response.StatusCode = string.IsNullOrEmpty(sessionId) ? 400
-                : await sessions.RemoveAsync(sessionId, ct) ? 204 : 404;
-            return;
-        }
-
-        var accepted = request.GetTypedHeaders().Accept;
-        if (accepted is { Count: > 0 }
-            && !accepted.Any(a =>
-                a.Quality != 0
-                && (a.MediaType == "*/*"
-                    || a.MediaType == "application/*"
-                    || a.MediaType == "application/json"
-                    || a.MediaType == "text/event-stream")))
-        {
-            await WriteJsonRpcErrorAsync(context, 406, "Accept must allow application/json or text/event-stream");
-            return;
-        }
-
-        if (!request.HasJsonContentType())
-        {
-            await WriteJsonRpcErrorAsync(context, 415, "Content-Type must be application/json");
-            return;
-        }
-
-        JsonObject? message;
-        try
-        {
-            message = await JsonNode.ParseAsync(request.Body, cancellationToken: ct) as JsonObject;
-        }
-        catch (JsonException)
-        {
-            await WriteJsonRpcErrorAsync(context, 400, "invalid JSON", -32700);
-            return;
-        }
-
-        if (message is null || message["jsonrpc"]?.ToJsonString() != "\"2.0\"")
-        {
-            await WriteJsonRpcErrorAsync(context, 400, "expected one JSON-RPC 2.0 message");
-            return;
-        }
-
-        var initialize = message["method"]?.ToJsonString() == "\"initialize\"" && message["id"] is not null;
-        McpSession? session;
-        if (initialize)
-        {
-            session = await sessions.CreateAsync(ct: ct);
-            if (session is null)
+            var owner = await AuthenticateAsync(context, tenantResolver, authOptions.Value, ct);
+            if (owner is null)
             {
-                context.Response.StatusCode = 503;
+                context.Response.Headers.WWWAuthenticate = "Bearer realm=\"laplace-mcp\"";
+                context.Response.StatusCode = 401;
                 return;
             }
-            context.Response.Headers["Mcp-Session-Id"] = session.Id;
-        }
-        else if (string.IsNullOrEmpty(sessionId))
-        {
-            await WriteJsonRpcErrorAsync(context, 400, "Mcp-Session-Id header is required after initialize");
-            return;
-        }
-        else if ((session = await sessions.FindOrCreateAsync(sessionId, ct)) is null)
-        {
-            context.Response.StatusCode = 404;
-            return;
-        }
 
-        if (session.Closed)
-        {
-            context.Response.StatusCode = 404;
-            return;
-        }
-        session.Touch();
-        string? reply;
-        string? method = message["method"] is JsonValue mv && mv.TryGetValue<string>(out var m) ? m : null;
-        try
-        {
-            var (handled, directReply) = await TryHandleFirmwareToolCallAsync(context, session, message, method, ct);
-            if (handled)
+            if (request.Headers.TryGetValue("X-Laplace-Workspace", out var expected)
+                && (expected.Count != 1 || !string.Equals(expected[0], owner.Workspace, StringComparison.Ordinal)))
             {
-                reply = directReply;
+                await WriteJsonRpcErrorAsync(context, 409, "workspace_changed");
+                return;
             }
-            else
+
+            if (request.Headers.TryGetValue("MCP-Protocol-Version", out var versions)
+                && (versions.Count != 1 || !SupportedProtocolVersions.Contains(versions[0] ?? "")))
             {
-                reply = await Task.Run(() => session.Server.Handle(message.ToJsonString()), ct);
-                if (string.Equals(method, "tools/list", StringComparison.Ordinal) && reply is not null)
-                    reply = EnrichToolsListReply(reply);
+                await WriteJsonRpcErrorAsync(context, 400, "unsupported MCP protocol version");
+                return;
             }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            return;
-        }
-        catch (Exception ex)
-        {
-            context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("mcp")
-                .LogError("MCP handler failed: {ErrorType}", ex.GetType().Name);
-            reply = McpServer.ErrorReply(message["id"]?.DeepClone(), -32603, "tool dispatch failed");
-        }
-        session.Touch();
-        if (reply is null)
-        {
-            context.Response.StatusCode = 202;
-            return;
-        }
-        context.Response.StatusCode = 200;
-        context.Response.ContentType = "application/json";
-        await context.Response.WriteAsync(reply, ct);
+
+            var sessionId = request.Headers["Mcp-Session-Id"].ToString();
+            if (request.Method == "DELETE")
+            {
+                context.Response.StatusCode = string.IsNullOrEmpty(sessionId) ? 400
+                    : await sessions.RemoveAsync(sessionId, ct, owner) ? 204 : 404;
+                return;
+            }
+
+            var accepted = request.GetTypedHeaders().Accept;
+            if (accepted is { Count: > 0 }
+                && !accepted.Any(a =>
+                    a.Quality != 0
+                    && (a.MediaType == "*/*"
+                        || a.MediaType == "application/*"
+                        || a.MediaType == "application/json"
+                        || a.MediaType == "text/event-stream")))
+            {
+                await WriteJsonRpcErrorAsync(context, 406, "Accept must allow application/json or text/event-stream");
+                return;
+            }
+
+            if (!request.HasJsonContentType())
+            {
+                await WriteJsonRpcErrorAsync(context, 415, "Content-Type must be application/json");
+                return;
+            }
+
+            JsonObject? message;
+            try
+            {
+                message = await JsonNode.ParseAsync(request.Body, cancellationToken: ct) as JsonObject;
+            }
+            catch (JsonException)
+            {
+                await WriteJsonRpcErrorAsync(context, 400, "invalid JSON", -32700);
+                return;
+            }
+
+            if (message is null || message["jsonrpc"]?.ToJsonString() != "\"2.0\"")
+            {
+                await WriteJsonRpcErrorAsync(context, 400, "expected one JSON-RPC 2.0 message");
+                return;
+            }
+
+            var initialize = message["method"]?.ToJsonString() == "\"initialize\"" && message["id"] is not null;
+            McpSession? session;
+            if (initialize)
+            {
+                session = await sessions.CreateAsync(owner, ct);
+                if (session is null)
+                {
+                    context.Response.StatusCode = 503;
+                    return;
+                }
+                context.Response.Headers["Mcp-Session-Id"] = session.Id;
+            }
+            else if (string.IsNullOrEmpty(sessionId))
+            {
+                await WriteJsonRpcErrorAsync(context, 400, "Mcp-Session-Id header is required after initialize");
+                return;
+            }
+            else if ((session = sessions.Find(sessionId, owner)) is null)
+            {
+                context.Response.StatusCode = 404;
+                return;
+            }
+
+            await session.Gate.WaitAsync(ct);
+            try
+            {
+                if (session.Closed)
+                {
+                    context.Response.StatusCode = 404;
+                    return;
+                }
+                session.Touch();
+                string? reply;
+                string? method = message["method"] is JsonValue mv && mv.TryGetValue<string>(out var m) ? m : null;
+                try
+                {
+                    var (handled, directReply) = await TryHandleToolCallAsync(context, session, owner, message, method, ct);
+                    if (handled)
+                    {
+                        reply = directReply;
+                    }
+                    else
+                    {
+                        reply = await Task.Run(() => session.Server.Handle(message.ToJsonString()), ct);
+                        if (string.Equals(method, "tools/list", StringComparison.Ordinal) && reply is not null)
+                            reply = EnrichToolsListReply(reply);
+                    }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("mcp")
+                        .LogError("MCP handler failed: {ErrorType}", ex.GetType().Name);
+                    reply = McpServer.ErrorReply(message["id"]?.DeepClone(), -32603, "tool dispatch failed");
+                }
+                if (reply is null)
+                {
+                    context.Response.StatusCode = 202;
+                    return;
+                }
+                context.Response.StatusCode = 200;
+                context.Response.ContentType = "application/json";
+                await context.Response.WriteAsync(reply, ct);
+            }
+            finally
+            {
+                session.Touch();
+                session.Gate.Release();
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -189,32 +204,50 @@ internal static class McpEndpoints
         }
     }
 
-    private static async Task<bool> IsAuthorizedAsync(
+    private static async Task<McpSessionOwner?> AuthenticateAsync(
         HttpContext context,
         ITenantResolver tenantResolver,
         LaplaceAuthOptions authOptions,
         CancellationToken ct)
     {
-        var mcpToken = LaplaceInstall.TryReadConfig("LAPLACE_MCP_TOKEN");
-        var bearer = ExtractBearer(context.Request.Headers.Authorization.ToString());
-        if (!string.IsNullOrWhiteSpace(mcpToken) && bearer is not null && FixedTimeEquals(bearer, mcpToken.Trim()))
-            return true;
+        var headers = context.Request.Headers;
+        bool auth = headers.ContainsKey("Authorization");
+        bool api = headers.ContainsKey("X-Api-Key");
+        bool op = headers.ContainsKey("X-Laplace-Operator-Token");
+        if (headers.Authorization.Count > 1 || headers["X-Api-Key"].Count > 1 ||
+            headers["X-Laplace-Operator-Token"].Count > 1 || (auth && api) || (op && (auth || api)))
+            return null;
 
-        if (!string.IsNullOrWhiteSpace(authOptions.OperatorToken))
-        {
-            var expected = authOptions.OperatorToken.Trim();
-            var opHeader = context.Request.Headers["X-Laplace-Operator-Token"].ToString();
-            if ((!string.IsNullOrEmpty(opHeader) && FixedTimeEquals(opHeader.Trim(), expected))
-                || (bearer is not null && FixedTimeEquals(bearer, expected)))
-                return true;
-        }
+        var bearer = ExtractBearer(headers.Authorization.ToString());
+        var workspace = headers[HeaderTenantResolver.TenantHeader].ToString().Trim();
+        if (workspace.Length == 0) workspace = HeaderTenantResolver.DefaultTenant;
+        if (!ConversationContent.IsValidIdentifier(workspace)) return null;
+        var mcpToken = LaplaceInstall.TryReadConfig("LAPLACE_MCP_TOKEN");
+        if (!string.IsNullOrWhiteSpace(mcpToken) && bearer is not null && FixedTimeEquals(bearer, mcpToken.Trim()))
+            return new(workspace, "mcp", "installation");
+        var operatorValue = op ? headers["X-Laplace-Operator-Token"].ToString().Trim() : bearer;
+        if (!string.IsNullOrWhiteSpace(authOptions.OperatorToken) && operatorValue is not null
+            && FixedTimeEquals(operatorValue, authOptions.OperatorToken.Trim()))
+            return new(workspace, "operator", "installation");
+        if (op) return null;
 
         var tenant = await tenantResolver.ResolveAsync(context, ct);
-        if (tenant.AuthKind == "invalid_key")
-            return false;
-        if (tenant.AuthKind is "api_key" or "browser" or "dev")
-            return true;
-        return !authOptions.RequiresIdentity && tenant.AuthKind == "header";
+        if (!ConversationContent.IsValidIdentifier(tenant.TenantId)) return null;
+        if (tenant.AuthKind == "api_key")
+        {
+            // Existing keys have no principal ID yet. Bind to the entire validated
+            // credential, never a display prefix or a caller-supplied tool argument.
+            var key = ApiKeyTenantResolver.PresentedKey(context.Request);
+            return key is null ? null : new(tenant.TenantId, tenant.AuthKind,
+                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))));
+        }
+        if (auth || api) return null;
+        if (tenant.AuthKind == "browser" && tenant.Claims.TryGetValue("user_id", out var user)
+            && !string.IsNullOrWhiteSpace(user))
+            return new(tenant.TenantId, tenant.AuthKind, user);
+        if (tenant.AuthKind == "dev" || (!authOptions.RequiresIdentity && tenant.AuthKind == "header"))
+            return new(tenant.TenantId, tenant.AuthKind, tenant.TenantId);
+        return null;
     }
 
     private static string? ExtractBearer(string? authorization)
@@ -236,103 +269,6 @@ internal static class McpEndpoints
         await context.Response.WriteAsync(McpServer.ErrorReply(null, code, message), context.RequestAborted);
     }
 
-    private static async Task<(bool Handled, string? Reply)> TryHandleFirmwareToolCallAsync(
-        HttpContext context,
-        McpSession session,
-        JsonObject message,
-        string? method,
-        CancellationToken ct)
-    {
-        var rpcId = message["id"];
-        if (rpcId is null || !string.Equals(method, "tools/call", StringComparison.Ordinal))
-            return (false, null);
-
-        if (message["params"] is not JsonObject paramsObj
-            || paramsObj["name"] is not JsonValue nameVal
-            || !nameVal.TryGetValue<string>(out var toolName)
-            || toolName is not ("chat" or "turn"))
-            return (false, null);
-
-        if (paramsObj["arguments"] is not JsonObject toolArgs
-            || !toolArgs.TryGetPropertyValue("firmware", out var fwNode)
-            || fwNode is null)
-            return (false, null);
-
-        if (fwNode is not JsonValue fwVal || !fwVal.TryGetValue<string>(out var fwRaw))
-            return (true, ToolResultReply(rpcId,
-                $"Invalid 'firmware' parameter: expected a string firmware profile ({ValidFirmwareList()}).",
-                isError: true));
-
-        if (string.IsNullOrEmpty(fwRaw))
-            return (false, null);
-
-        if (!FirmwareCatalog.TryResolve(fwRaw, out var firmware))
-            return (true, ToolResultReply(rpcId,
-                $"Unknown firmware '{fwRaw}'. Valid firmware profiles: {ValidFirmwareList()}.",
-                isError: true));
-
-        if (!string.Equals(toolName, "chat", StringComparison.Ordinal))
-            return (false, null);
-
-        var prompt = ReadOptionalString(toolArgs, "prompt");
-        if (string.IsNullOrWhiteSpace(prompt))
-            return (true, ToolResultReply(rpcId, "chat error: missing required parameter 'prompt'", isError: true));
-
-        var turns = context.RequestServices.GetService<IConversationTurns>();
-        if (turns is null)
-            return (true, ToolResultReply(rpcId, "chat error: conversation turn service is unavailable", isError: true));
-        if (turns.Unavailable is { } why)
-            return (true, ToolResultReply(rpcId, $"chat error: {why}", isError: true));
-
-        string sessionKey = ReadOptionalString(toolArgs, "session") ?? session.Id;
-        string participant = ReadOptionalString(toolArgs, "user") ?? "mcp-local";
-        bool readOnly = toolArgs["read_only"] is JsonValue roVal && roVal.TryGetValue<bool>(out var ro) && ro;
-
-        var clock = Stopwatch.StartNew();
-        try
-        {
-            var receipt = await turns.TurnAsync(
-                new EngineTurnRequest(
-                    FirmwarePath: firmware.Path,
-                    ModelName: firmware.Id,
-                    Prompt: prompt,
-                    Messages: null,
-                    SystemPrompt: null,
-                    User: participant,
-                    Session: sessionKey,
-                    ReadOnly: readOnly),
-                envelopePreset: "standard",
-                envelopeEstimatedUs: 0,
-                step: null,
-                ct: ct);
-
-            var abi = receipt.AbiResult;
-            var obj = new JsonObject
-            {
-                ["reply"] = receipt.Response,
-                ["prompt_id"] = receipt.PromptId,
-                ["response_id"] = receipt.ResponseId ?? string.Empty,
-                ["turn_id"] = receipt.TurnId,
-                ["disposition"] = receipt.Disposition,
-                ["firmware"] = firmware.Id,
-                ["firmware_id"] = abi is { } a && a.FirmwareId != Hash128.Zero
-                    ? a.FirmwareId.ToHex()
-                    : string.IsNullOrEmpty(firmware.IdHex) ? null : firmware.IdHex,
-                ["top_salience"] = abi?.TopSalience ?? receipt.Steps.FirstOrDefault()?.Grounds ?? 0.0,
-                ["mean_confidence"] = abi?.MeanConfidence ?? receipt.Steps.FirstOrDefault()?.Confidence ?? 0.0,
-                ["wall_us"] = abi?.Work.wall_us ?? 0UL,
-                ["db_probes"] = abi?.Work.db_probes ?? 0UL,
-                ["rows_scanned"] = abi?.Work.rows_scanned ?? 0UL,
-                ["elapsed_ms"] = Math.Round(clock.Elapsed.TotalMilliseconds, 2),
-            };
-            return (true, ToolResultReply(rpcId, obj.ToJsonString(JsonSerializerOptions.Default), isError: false));
-        }
-        catch (InvalidOperationException ex)
-        {
-            return (true, ToolResultReply(rpcId, $"chat error: {ex.Message}", isError: true));
-        }
-    }
-
     private static string EnrichToolsListReply(string reply)
     {
         try
@@ -348,7 +284,7 @@ internal static class McpEndpoints
                 if (item is not JsonObject tool)
                     continue;
                 var name = tool["name"] is JsonValue nv && nv.TryGetValue<string>(out var n) ? n : null;
-                if (name is not ("chat" or "turn"))
+                if (name != "chat")
                     continue;
                 if (tool["inputSchema"] is not JsonObject schema)
                     continue;
@@ -357,6 +293,9 @@ internal static class McpEndpoints
                     props = new JsonObject();
                     schema["properties"] = props;
                 }
+                props.Remove("user"); // Authenticated by the transport.
+                props["seed"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0 };
+                props["temperature"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 2 };
                 props["firmware"] = new JsonObject
                 {
                     ["type"] = "string",

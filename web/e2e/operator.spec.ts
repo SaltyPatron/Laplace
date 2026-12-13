@@ -48,6 +48,18 @@ test('observer sees journal and services without mutation controls', async ({ pa
   await page.goto(`${fixture}?role=observer&page=${encodeURIComponent('/operator?section=ingest')}`);
   await expect(page.getByRole('heading', { name: 'Ingestion runs', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'New ingestion run' })).toHaveCount(0);
+  const journal = page.getByRole('region', { name: 'Ingestion runs', exact: true });
+  await expect(journal.getByText('orphaned', { exact: true })).toBeVisible();
+  await expect(journal.getByText('End time unavailable', { exact: true })).toBeVisible();
+  await expect(journal.getByText('Admitted', { exact: true })).toHaveCount(0);
+  const progress = journal.getByRole('progressbar', { name: 'Byte progress' });
+  await expect(progress).toHaveAttribute('max', '4096');
+  await expect(progress).toHaveAttribute('value', '1024');
+  await page.getByRole('button', { name: 'Advance ingestion' }).click();
+  await expect(progress).toHaveAttribute('value', '3072', { timeout: 10000 });
+  await expect(journal.getByText('75%', { exact: true })).toBeVisible();
+  await expect(journal.getByText('Files 0 / 1', { exact: true })).toBeVisible();
+  await expect(page.getByRole('status', { name: 'Submitted changes' })).toHaveText('0');
   await page.getByRole('button', { name: 'Services', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Refresh MCP' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Start MCP…' })).toHaveCount(0);

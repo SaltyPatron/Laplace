@@ -372,18 +372,23 @@ public sealed class HttpTransportTests
     }
 
     [Fact]
-    public async Task SessionRehydration_PreservesUnknownSessionIdAfterRestart_AndRejectsRemovedSessionId()
+    public async Task SessionOwnership_RejectsUnknownRemovedAndForeignSessions()
     {
-        await using var sessions = new McpSessions(new(Token, "https://hart-server:8443", Port: 0, MaxSessions: 4), () => new Tools());
-        const string clientSessionId = "0123456789abcdef0123456789abcdef";
-
-        var rehydrated = await sessions.FindOrCreateAsync(clientSessionId);
-        Assert.NotNull(rehydrated);
-        Assert.Equal(clientSessionId, rehydrated!.Id);
-        Assert.Same(rehydrated, sessions.Find(clientSessionId));
-
-        Assert.True(await sessions.RemoveAsync(clientSessionId, default));
-        Assert.Null(await sessions.FindOrCreateAsync(clientSessionId));
+        await using var sessions = new McpSessions(new(Token, "https://hart-server:8443", Port: 0, MaxSessions: 1), () => new Tools());
+        var agent = new McpSessionOwner("one", "api_key", "a");
+        var own = Assert.IsType<McpSession>(await sessions.CreateAsync(agent));
+        Assert.Null(sessions.Find("unknown", agent));
+        Assert.Null(sessions.Find(own.Id));
+        foreach (var other in new[] { agent with { Workspace = "two" }, agent with { Subject = "b" }, agent with { Kind = "browser" } })
+        {
+            Assert.Null(sessions.Find(own.Id, other));
+            Assert.False(await sessions.RemoveAsync(own.Id, default, other));
+            Assert.Null(await sessions.CreateAsync(other));
+        }
+        Assert.Same(own, sessions.Find(own.Id, agent));
+        Assert.True(await sessions.RemoveAsync(own.Id, default, agent));
+        Assert.Null(sessions.Find(own.Id, agent));
+        Assert.NotEqual(own.Id, (await sessions.CreateAsync(agent))!.Id);
     }
 
     [Fact]

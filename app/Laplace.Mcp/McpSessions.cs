@@ -1,13 +1,19 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using Laplace.Engine.Core;
 
 namespace Laplace.Mcp;
 
-public sealed class McpSession(IMcpTools tools, string? id = null)
+// Transport ownership is independent of the user/session names in tool arguments.
+public sealed record McpSessionOwner(string Workspace, string Kind, string Subject)
 {
-    public string Id { get; } = !string.IsNullOrWhiteSpace(id)
-        ? id
-        : Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    public string Participant => SubstrateCanonicalIds.OfVersioned("mcp", Workspace, Kind, Subject).ToHex();
+}
+
+public sealed class McpSession(IMcpTools tools, McpSessionOwner? owner = null)
+{
+    public string Id { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    internal McpSessionOwner? Owner { get; } = owner;
     public McpServer Server { get; } = new(tools);
     public SemaphoreSlim Gate { get; } = new(1, 1);
     public bool Closed { get; private set; }
@@ -23,16 +29,17 @@ public sealed class McpSession(IMcpTools tools, string? id = null)
     }
 }
 
-public sealed class McpSessions(McpHttpOptions options, Func<IMcpTools> factory) : IAsyncDisposable
+public sealed class McpSessions(McpHttpOptions options, Func<McpSessionOwner?, IMcpTools> factory) : IAsyncDisposable
 {
+    public McpSessions(McpHttpOptions options, Func<IMcpTools> factory) : this(options, _ => factory()) { }
     private readonly ConcurrentDictionary<string, McpSession> _sessions = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, byte> _removed = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _creation = new(1, 1);
 
-    public McpSession? Find(string id) => _sessions.TryGetValue(id, out var session)
+    public McpSession? Find(string id, McpSessionOwner? owner = null) => _sessions.TryGetValue(id, out var session)
+        && session.Owner == owner && !session.Closed
         && !(session.Gate.CurrentCount > 0 && session.Expired(TimeSpan.FromMinutes(options.IdleMinutes))) ? session : null;
 
-    public async Task<McpSession?> CreateAsync(string? requestedId = null, CancellationToken ct = default)
+    public async Task<McpSession?> CreateAsync(McpSessionOwner? owner = null, CancellationToken ct = default)
     {
         await _creation.WaitAsync(ct);
         try
@@ -42,55 +49,21 @@ public sealed class McpSessions(McpHttpOptions options, Func<IMcpTools> factory)
                 {
                     try
                     {
-                        if (_sessions.TryRemove(pair.Key, out _)) await pair.Value.CloseAsync();
+                        if (pair.Value.Expired(TimeSpan.FromMinutes(options.IdleMinutes)) && _sessions.TryRemove(pair.Key, out _)) await pair.Value.CloseAsync();
                     }
                     finally { pair.Value.Gate.Release(); }
                 }
-            if (requestedId is not null && _sessions.TryGetValue(requestedId, out var existing))
-            {
-                existing.Touch();
-                return existing;
-            }
-            if (_sessions.Count >= options.MaxSessions)
-            {
-                if (requestedId is not null)
-                {
-                    var oldest = _sessions.OrderBy(p => p.Value.LastUseTicks).FirstOrDefault();
-                    if (oldest.Key is not null && await oldest.Value.Gate.WaitAsync(0, ct))
-                    {
-                        try
-                        {
-                            if (_sessions.TryRemove(oldest.Key, out _)) await oldest.Value.CloseAsync();
-                        }
-                        finally { oldest.Value.Gate.Release(); }
-                    }
-                }
-                if (_sessions.Count >= options.MaxSessions) return null;
-            }
-            var session = new McpSession(factory(), requestedId);
-            _removed.TryRemove(session.Id, out _);
+            if (_sessions.Count >= options.MaxSessions) return null;
+            var session = new McpSession(factory(owner), owner);
             _sessions[session.Id] = session;
             return session;
         }
         finally { _creation.Release(); }
     }
 
-    public async Task<McpSession?> FindOrCreateAsync(string id, CancellationToken ct = default)
+    public async Task<bool> RemoveAsync(string id, CancellationToken ct, McpSessionOwner? owner = null)
     {
-        if (string.IsNullOrWhiteSpace(id) || id.Length > 128 || _removed.ContainsKey(id))
-            return null;
-        if (Find(id) is { } active)
-        {
-            active.Touch();
-            return active;
-        }
-        return await CreateAsync(id, ct);
-    }
-
-    public async Task<bool> RemoveAsync(string id, CancellationToken ct)
-    {
-        _removed[id] = 1;
-        if (!_sessions.TryGetValue(id, out var session)) return false;
+        if (!_sessions.TryGetValue(id, out var session) || session.Owner != owner) return false;
         await session.Gate.WaitAsync(ct);
         try
         {
@@ -103,7 +76,7 @@ public sealed class McpSessions(McpHttpOptions options, Func<IMcpTools> factory)
 
     public async ValueTask DisposeAsync()
     {
-        foreach (var key in _sessions.Keys) await RemoveAsync(key, CancellationToken.None);
+        foreach (var pair in _sessions) await RemoveAsync(pair.Key, CancellationToken.None, pair.Value.Owner);
         _creation.Dispose();
     }
 }

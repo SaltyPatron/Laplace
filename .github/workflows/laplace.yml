@@ -101,6 +101,8 @@ concurrency:
 # remain independently callable; the promotion queue is not a machine lock.
 jobs:
   deliver:
+    outputs:
+      operations-revision: ${{ steps.component-lock.outputs.operations-revision }}
     name: Staging — build, migrate, publish, read back on hart-server
     concurrency:
       group: laplace-site-hart-server
@@ -129,6 +131,7 @@ jobs:
         run: bash scripts/ci/prepare-checkout.sh
 
       - name: Check out the verified component closure
+        id: component-lock
         uses: ./.github/actions/components
         with:
           token: ${{ secrets.LAPLACE_CHECKOUT }}
@@ -268,36 +271,25 @@ jobs:
     runs-on: [self-hosted, laplace, Laplace, staging]
     timeout-minutes: 20
     steps:
-      - name: Authenticate to GCP by workload identity (no stored key)
-        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+      - name: Use the cloud controller from the staging lock revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          workload_identity_provider: projects/398413378767/locations/global/workloadIdentityPools/github/providers/github-actions
-          service_account: laplace-pipeline@project-f5812b96-f924-41a4-94c.iam.gserviceaccount.com
-      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
-      - name: Start the instance if it is stopped
-        run: |
-          set -euo pipefail
-          state=$(gcloud compute instances describe hart-cloud --zone us-east1-b --format='value(status)')
-          echo "hart-cloud: $state"
-          case "$state" in
-            RUNNING) ;;
-            TERMINATED|STOPPED|SUSPENDED) gcloud compute instances start hart-cloud --zone us-east1-b --quiet ;;
-            *) for i in $(seq 1 30); do sleep 10; state=$(gcloud compute instances describe hart-cloud --zone us-east1-b --format='value(status)'); [ "$state" = RUNNING ] && break; done
-               [ "$state" = RUNNING ] || gcloud compute instances start hart-cloud --zone us-east1-b --quiet ;;
-          esac
-          echo "hart-cloud: $(gcloud compute instances describe hart-cloud --zone us-east1-b --format='value(status)')"
-          # The build job queues until the host's runner registers (GitHub holds a queued job for a day); no poll of the
-          # runner API here, which the workflow token may not read.
-      - name: Hold the host for this run
-        # The host stops itself when idle (Laplace-Operations setup.sh idlestop), and a job queued behind its
-        # concurrency group or waiting for the runner is not running on it yet: on 2026-10-10 the host stopped under
-        # run 38023100147 after thirty idle minutes. The lease in the instance's metadata, this run's id and an expiry
-        # beyond the qualification timeout, is what the idle stop reads. Release follows qualification,
-        # whatever its result, and the expiry ends the lease if the run is interrupted.
-        run: |
-          set -euo pipefail
-          gcloud compute instances add-metadata hart-cloud --zone us-east1-b --quiet \
-            --metadata "laplace-lease=${{ github.run_id }} $(( $(date +%s) + 300 * 60 ))"
+          repository: SaltyPatron/Laplace-Operations
+          ref: ${{ needs.deliver.outputs.operations-revision }}
+          token: ${{ secrets.LAPLACE_CHECKOUT }}
+          path: .cloud-controller
+          persist-credentials: false
+          sparse-checkout: cloud
+      - name: Load the declared instance and workload identity
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .cloud-controller/cloud/installation.json >> "$GITHUB_ENV"
+      - uses: ./.cloud-controller/cloud
+        with:
+          operation: acquire
+          project: ${{ env.LAPLACE_GCP_PROJECT }}
+          instance: ${{ env.LAPLACE_CLOUD_INSTANCE }}
+          zone: ${{ env.LAPLACE_CLOUD_ZONE }}
+          provider: ${{ env.LAPLACE_GCP_WIF_PROVIDER }}
+          service-account: ${{ env.LAPLACE_GCP_SERVICE_ACCOUNT }}
 
   production-build:
     name: Cloud qualification — build, load extensions and exercise the selected runtime
@@ -311,9 +303,9 @@ jobs:
       queue: max
     env:
       LAPLACE_CONNINFO: ""
-      # No upgrade path: a changed extension recreates this host's substrate (deploy/linux/site.sh recreate_substrate).
-      # A qualification host's databases are disposable.
-      LAPLACE_SUBSTRATE_RECREATE: version-including-application
+      # Qualification reconciles compatible bindings. A storage change requiring
+      # replacement belongs to the explicitly selected database operation.
+      LAPLACE_SUBSTRATE_RECREATE: ""
       LAPLACE_NATIVE: ${{ github.workspace }}/.ci-dependencies/Laplace-Native
       LAPLACE_OPERATIONS: ${{ github.workspace }}/.ci-dependencies/Laplace-Operations
       LAPLACE_RECIPE_ENGINE_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-Engine
@@ -333,6 +325,7 @@ jobs:
       - name: Check out the verified component closure
         uses: ./.github/actions/components
         with:
+          operations-revision: ${{ needs.deliver.outputs.operations-revision }}
           token: ${{ secrets.LAPLACE_CHECKOUT }}
 
       - name: Provide the pinned Rust compiler for the Tree-sitter generator
@@ -380,27 +373,31 @@ jobs:
 
   cloud-host-release:
     name: Cloud qualification — release the host to stop when idle
-    needs: [cloud-host, production-build]
+    needs: [deliver, cloud-host, production-build]
     if: always() && needs.cloud-host.result == 'success'
     # The lease is taken and released from hart-server's runner; the cloud host itself may be stopped.
     runs-on: [self-hosted, laplace, Laplace, staging]
     timeout-minutes: 10
     steps:
-      - name: Authenticate to GCP by workload identity (no stored key)
-        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+      - name: Use the cloud controller from the staging lock revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          workload_identity_provider: projects/398413378767/locations/global/workloadIdentityPools/github/providers/github-actions
-          service_account: laplace-pipeline@project-f5812b96-f924-41a4-94c.iam.gserviceaccount.com
-      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
-      - name: Release this run's lease (a newer run's lease is left to that run)
-        run: |
-          set -euo pipefail
-          lease=$(gcloud compute instances describe hart-cloud --zone us-east1-b --format='value(metadata.items.laplace-lease)' || true)
-          echo "lease: ${lease:-none}"
-          case "$lease" in
-            "${{ github.run_id }} "*) gcloud compute instances remove-metadata hart-cloud --zone us-east1-b --quiet --keys laplace-lease; echo "released" ;;
-            *) echo "not this run's: left" ;;
-          esac
+          repository: SaltyPatron/Laplace-Operations
+          ref: ${{ needs.deliver.outputs.operations-revision }}
+          token: ${{ secrets.LAPLACE_CHECKOUT }}
+          path: .cloud-controller
+          persist-credentials: false
+          sparse-checkout: cloud
+      - name: Load the declared instance and workload identity
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .cloud-controller/cloud/installation.json >> "$GITHUB_ENV"
+      - uses: ./.cloud-controller/cloud
+        with:
+          operation: release
+          project: ${{ env.LAPLACE_GCP_PROJECT }}
+          instance: ${{ env.LAPLACE_CLOUD_INSTANCE }}
+          zone: ${{ env.LAPLACE_CLOUD_ZONE }}
+          provider: ${{ env.LAPLACE_GCP_WIF_PROVIDER }}
+          service-account: ${{ env.LAPLACE_GCP_SERVICE_ACCOUNT }}
 
   production:
     name: Production — received, published and restarted on the hosting host (hart-prod)

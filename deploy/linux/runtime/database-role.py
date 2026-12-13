@@ -33,10 +33,14 @@ def main():
         raise ValueError("Expected a generated runtime credential")
     client = None if peer else ipaddress.ip_address(config['client_address'])
     inherited = os.environ.get('LAPLACE_HOST_LOCK_FD')
-    lock = os.fdopen(os.dup(int(inherited)), 'a') if inherited else open(config['lock'], 'a')
-    if not os.path.samestat(os.fstat(lock.fileno()), os.stat(config['lock'])):
-        raise ValueError('Inherited operation lock belongs to a different installation')
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with (os.fdopen(os.dup(int(inherited)), 'a') if inherited else open(config['lock'], 'a')) as lock:
+        if not os.path.samestat(os.fstat(lock.fileno()), os.stat(config['lock'])):
+            raise ValueError('Inherited operation lock belongs to a different installation')
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        provision(config, database, role, schema_owner, peer, client)
+
+
+def provision(config, database, role, schema_owner, peer, client):
     arguments = [config["psql"], "-X", "-w", "-v", "ON_ERROR_STOP=1", "-At",
                  "-h", config["admin_socket"], "-p", str(int(config["port"])), "-U", config["admin_role"], "-d", database]
     if config.get('admin_os_user'):

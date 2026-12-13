@@ -528,8 +528,13 @@ jobs:
                 echo "Cloud cleanup deferred: hart-cloud is $state. Its next leased job runs cleanup before lease release." >> "$GITHUB_STEP_SUMMARY"
                 exit 0
               fi
-              lease=$(gcloud compute instances describe hart-cloud --zone us-east1-b --format='value(metadata.items.laplace-lease)')
-              if [[ "$lease" =~ ^[0-9]+\ ([0-9]+)$ && ${BASH_REMATCH[1]} -gt $(date +%s) ]]; then
+              # Legacy deliveries, independent Actions runs and operators all
+              # hold leases. Unknown expiry is unsafe for concurrent cleanup.
+              busy=$(gcloud compute instances describe hart-cloud --zone us-east1-b --format=json |
+                jq -r 'any(.metadata.items[]? | select(.key | test("^laplace-lease(-|$)"));
+                  (.value | split(" ")) as $fields |
+                  (($fields | length) != 2 or (($fields[1] | tonumber?) // (now + 1)) > now))')
+              if [[ "$busy" != false ]]; then
                 echo 'run=false' >> "$GITHUB_OUTPUT"
                 echo 'Cloud cleanup belongs to its active qualification lease and runs before that lease is released.' >> "$GITHUB_STEP_SUMMARY"
                 exit 0

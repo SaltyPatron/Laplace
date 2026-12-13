@@ -533,7 +533,6 @@ def install_identities(config, lock):
         '--user', config['runtime_user'], '--prefix', config['prefix'], '--machine-file', config['machine_file'],
         '--lock', config['host_lock'], '--bao-address', config['bao_address'], '--application-record', config['record'],
         '--root-certificate', config['root_certificate']])
-    SYNC.validate_substrate_receipt(prefix, fresh['native_receipt'])
     machine, api, mcp_env = Path(config['machine_file']), prefix / 'app/laplace-api.env', prefix / 'app/laplace-mcp.env'
     dropins = [Path(f'/etc/systemd/system/laplace-{service}.service.d/runtime-identity.conf') for service in ('api', 'mcp')]
     for path in dropins:

@@ -14,7 +14,8 @@ namespace Laplace.Mcp;
 public sealed partial class SubstrateTools : IMcpTools
 {
     private const int DefaultRowCap = 128;
-    private const string McpTenant = "mcp-local";
+    private readonly McpSessionOwner? _owner;
+    private string McpTenant => _owner?.Participant ?? "mcp-local";
     private const string FeedbackTrustClass = "UserPromptContent";
 
     private readonly NpgsqlDataSource _db;
@@ -37,8 +38,9 @@ public sealed partial class SubstrateTools : IMcpTools
             LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
-    public SubstrateTools(NpgsqlDataSource db, NpgsqlDataSource dbReadOnly)
+    public SubstrateTools(NpgsqlDataSource db, NpgsqlDataSource dbReadOnly, McpSessionOwner? owner = null)
     {
+        _owner = owner;
         ArgumentNullException.ThrowIfNull(db);
         ArgumentNullException.ThrowIfNull(dbReadOnly);
         _db = db;
@@ -119,7 +121,7 @@ public sealed partial class SubstrateTools : IMcpTools
                 ("read_only", "boolean", "do not witness turn when true", false)),
             (s, a) => s.ChatTurn(a)),
         new("witness", "Record a note as content this agent gives (the write lane).",
-            "Writes content through native `laplace witness` as mcp-local.",
+            "Writes content through native `laplace witness` as the current MCP participant.",
             () => Schema(("text", "string", "the note, as it is", true)),
             (s, a) => s.WitnessFact(a)),
         new("feedback", "Confirm or refute one claim (a statement this agent witnesses).",
@@ -283,10 +285,12 @@ public sealed partial class SubstrateTools : IMcpTools
         return result;
     }
 
-    private static byte[]? SessionBytes(string? sessionKey)
+    private byte[]? SessionBytes(string? sessionKey)
     {
         var key = string.IsNullOrWhiteSpace(sessionKey) ? null : sessionKey.Trim();
-        return key is null ? null : SubstrateCanonicalIds.ConversationSession(McpTenant, key).ToBytes();
+        if (key is null) return null;
+        // Engine lp_program_session_handle composes the ordered [participant, session] pair.
+        return Hash128.Merkle(0, [Hash128.Text(McpTenant), Hash128.Text(key)]).ToBytes();
     }
 
     private (string, bool) TurnAsync(string prompt, string session, string participant, bool readOnly)

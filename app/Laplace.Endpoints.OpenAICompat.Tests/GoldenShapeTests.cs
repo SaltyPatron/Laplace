@@ -16,7 +16,7 @@ namespace Laplace.Endpoints.OpenAICompat.Tests;
 
 
 
-public sealed class GoldenShapeTests : IClassFixture<GoldenFactory>
+public sealed partial class GoldenShapeTests : IClassFixture<GoldenFactory>
 {
     private readonly HttpClient _client;
     private readonly GoldenFactory _factory;

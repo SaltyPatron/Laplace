@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Laplace.Engine.Core;
 using Xunit;
 
 namespace Laplace.Endpoints.OpenAICompat.Tests;
@@ -11,6 +12,15 @@ internal sealed class RecordingConversationTurns : IConversationTurns
 {
     public ConcurrentQueue<(string Participant, string Session, string Prompt)> Turns { get; } = new();
     public string? Unavailable => null;
+    public ConcurrentQueue<EngineTurnRequest> Requests { get; } = new();
+
+    public async Task<NativeTurnReceipt> TurnAsync(EngineTurnRequest request, string? envelopePreset,
+        ulong envelopeEstimatedUs, Action<NativeTurnStep>? step, CancellationToken ct)
+    {
+        Requests.Enqueue(request);
+        var result = await TurnAsync(request.User!, request.Session!, request.Prompt!, step, ct);
+        return request.ReadOnly ? result with { Witnessed = false, TurnId = null } : result;
+    }
 
     public Task<NativeTurnReceipt> TurnAsync(string participant, string session, string prompt,
         Action<NativeTurnStep>? step, CancellationToken ct)

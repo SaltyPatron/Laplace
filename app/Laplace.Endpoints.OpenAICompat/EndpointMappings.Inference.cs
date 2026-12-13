@@ -54,6 +54,8 @@ internal static partial class InferenceEndpoints
                 || payload.Elaborate || payload.Language is not null)
                 return EndpointJson.BadRequest("unsupported_parameter", UnsupportedDialMessage);
 
+            if (payload.Seed is < 0)
+                return EndpointJson.BadRequest("invalid_request_error", "Field 'seed' must be nonnegative when supplied.");
             if (payload.Temperature is { } temp && (!double.IsFinite(temp) || temp < 0.0 || temp > 2.0))
                 return EndpointJson.BadRequest("invalid_request_error", "Field 'temperature' must be a finite number between 0 and 2.");
             if (!ForwardProofHelper.TryParseStopSequences(payload.Stop, out var stopSequences, out var stopErr))
@@ -111,9 +113,9 @@ internal static partial class InferenceEndpoints
                 Session: scope.SessionKey,
                 ReadOnly: false,
                 MaxTokens: requestedMaxTokens ?? 0,
-                Temperature: payload.Temperature ?? 0.0,
+                Temperature: payload.Temperature ?? -1.0,
                 StopSequences: stopSequences,
-                Seed: payload.Seed ?? 0L,
+                Seed: payload.Seed ?? -1L,
                 Authority: auth.Scope,
                 Envelope: envRes.Envelope);
 
@@ -227,6 +229,8 @@ internal static partial class InferenceEndpoints
                 || payload.Echo || payload.Logprobs is not null)
                 return EndpointJson.BadRequest("unsupported_parameter", UnsupportedDialMessage);
 
+            if (payload.Seed is < 0)
+                return EndpointJson.BadRequest("invalid_request_error", "Field 'seed' must be nonnegative when supplied.");
             if (payload.Temperature is { } temp && (!double.IsFinite(temp) || temp < 0.0 || temp > 2.0))
                 return EndpointJson.BadRequest("invalid_request_error", "Field 'temperature' must be a finite number between 0 and 2.");
             if (!ForwardProofHelper.TryParseStopSequences(payload.Stop, out var stopSequences, out var stopErr))
@@ -283,9 +287,9 @@ internal static partial class InferenceEndpoints
                 Session: scope.SessionKey,
                 ReadOnly: false,
                 MaxTokens: payload.MaxTokens ?? 0,
-                Temperature: payload.Temperature ?? 0.0,
+                Temperature: payload.Temperature ?? -1.0,
                 StopSequences: stopSequences,
-                Seed: payload.Seed ?? 0L,
+                Seed: payload.Seed ?? -1L,
                 Authority: auth.Scope,
                 Envelope: envRes.Envelope);
 
@@ -384,7 +388,7 @@ internal static partial class InferenceEndpoints
     private static ForwardTurnStep Step(NativeTurnStep step)
         => new(step.Step, step.Kind, step.Id, step.Text, step.Grounds, step.Continuity, step.Confidence);
 
-    private static (string FirmwareId, string? FirmwarePath, IResult? Error) ResolveFirmwareSelection(
+    internal static (string FirmwareId, string? FirmwarePath, IResult? Error) ResolveFirmwareSelection(
         string? requestedFirmware,
         string requestedModel)
     {

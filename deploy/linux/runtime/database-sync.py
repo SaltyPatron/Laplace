@@ -9,7 +9,6 @@ from pathlib import Path
 import pwd
 import re
 import shlex
-import struct
 import subprocess
 import tempfile
 import sys
@@ -20,6 +19,11 @@ import urllib.request
 def atomic(path, text, mode, uid, gid):
     if path.is_symlink():
         raise ValueError("Refusing to replace a symbolic-link configuration file")
+    if path.is_file():
+        current = path.stat()
+        if ((current.st_uid, current.st_gid, current.st_mode & 0o7777) == (uid, gid, mode)
+                and path.read_bytes() == text.encode()):
+            return False
     fd, temporary = tempfile.mkstemp(prefix=".substrate-", dir=path.parent)
     try:
         with os.fdopen(fd, "w") as output:
@@ -29,6 +33,7 @@ def atomic(path, text, mode, uid, gid):
         os.chmod(temporary, mode)
         os.chown(temporary, uid, gid)
         os.replace(temporary, path)
+        return True
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -38,7 +43,7 @@ def assignments(path, values):
     stat = path.stat()
     lines = [line for line in path.read_text().splitlines() if line.partition("=")[0] not in values]
     lines.extend(key + "=" + shlex.quote(str(value)) for key, value in values.items())
-    atomic(path, "\n".join(lines) + "\n", stat.st_mode & 0o777, stat.st_uid, stat.st_gid)
+    return atomic(path, "\n".join(lines) + "\n", stat.st_mode & 0o777, stat.st_uid, stat.st_gid)
 
 
 @contextmanager
@@ -88,20 +93,55 @@ def activate(user, prefix, base):
         raise ValueError("Selected substrate failed installed application verification; configuration will be restored")
 
 
-def validate_substrate_receipt(prefix, candidate_receipt):
-    """Substrate contents may differ; the loaded Tier-0 coordinate contract may not."""
-    selected = None
+def validate_fingerprint(candidate_receipt):
+    if not re.fullmatch(r"[0-9a-f]{64}", candidate_receipt) or candidate_receipt == "0" * 64:
+        raise ValueError("Selected substrate returned an invalid Tier-0 fingerprint")
+
+
+def validate_substrate_receipt(prefix, candidate_receipt, *, user=None):
+    """Match the installed application's ROM before publishing any credentials."""
+    validate_fingerprint(candidate_receipt)
+    artifacts = {}
     for line in (prefix / "app/laplace-api.env").read_text().splitlines():
         key, sep, value = line.partition("=")
         if sep and key in ("LAPLACE_TIER0", "LAPLACE_PERFCACHE_BIN"):
             value = value.strip()
-            selected = shlex.split(value)[0] if value.startswith(('"', "'")) else value
-            if key == "LAPLACE_TIER0":
-                break
+            if key in artifacts:
+                raise ValueError("Duplicate Tier-0 artifact declaration")
+            if value.startswith(('"', "'")):
+                value, = shlex.split(value)
+            artifacts[key] = value
+    selected = artifacts.get("LAPLACE_TIER0")
     if not selected or not Path(selected).is_absolute() or not Path(selected).is_file():
         raise ValueError("The installed API must declare its Tier-0 artifact before substrate selection")
-    if not re.fullmatch(r"[0-9a-f]{64}", candidate_receipt) or candidate_receipt == "0" * 64:
-        raise ValueError("Selected substrate returned an invalid Tier-0 fingerprint")
+    if any(not Path(path).is_absolute() or not Path(path).samefile(selected) for path in artifacts.values()):
+        raise ValueError("Conflicting Tier-0 artifact declarations")
+    # Match verify.sh using the deployed Engine's native lp_tier0_fingerprint.
+    # Do not import service secrets into the probe or execute package code as root.
+    if not prefix.is_absolute():
+        raise ValueError("Expected an absolute runtime prefix")
+    # site.sh installs the build host's Engine under bin and publishes the
+    # verified application bundle (app + share) to the serving host.
+    cli = prefix / "app/cli"
+    engine = next((p for p in (cli / "laplace", cli / "native/recipe-engine/bin/laplace",
+                                prefix / "bin/laplace") if p.is_file() and os.access(p, os.X_OK)), None)
+    if engine is None:
+        raise ValueError("Missing installed Engine for Tier-0 verification")
+    command = [str(engine), "text", "a"]
+    environment = {"PATH": os.defpath, "LAPLACE_TIER0": selected,
+                   "LD_LIBRARY_PATH": str(cli if cli in engine.parents else prefix / "lib")}
+    if os.geteuid() == 0:
+        if not user or pwd.getpwnam(user).pw_uid == 0:
+            raise ValueError("Tier-0 verification needs an unprivileged runtime user")
+        command = ["runuser", "-u", user, "--", "env", "-i",
+                   *(f"{k}={v}" for k, v in environment.items()), *command]
+        environment = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}
+    probe = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=30)
+    measured = re.findall(r"^tier 0 +([0-9a-f]{64})$", probe.stdout, re.MULTILINE)
+    if probe.returncode or len(measured) != 1:
+        raise ValueError("Installed Engine failed to fingerprint the selected Tier-0 artifact")
+    if measured[0] != candidate_receipt:
+        raise ValueError("Selected substrate is incompatible with the installed Tier-0 fingerprint")
     return candidate_receipt
 
 
@@ -166,10 +206,12 @@ def main():
             text=True, capture_output=True, timeout=20)
         if check.returncode or not check.stdout.startswith(role + "|"):
             raise ValueError("Substrate database authentication/native receipt check failed: " + check.stderr.strip())
+        fingerprint = check.stdout.strip().split("|", 1)[1]
+        validate_fingerprint(fingerprint)
         if args.select and (not args.machine_file.is_file() or not (args.prefix / "app/laplace-api.env").is_file()):
             raise ValueError("Existing machine declaration and application environment are required")
-        if args.select:
-            validate_substrate_receipt(args.prefix, check.stdout.strip().split("|", 1)[1])
+        if args.select or (args.prefix / "app/laplace-api.env").is_file():
+            validate_substrate_receipt(args.prefix, fingerprint, user=args.user)
         prefix = f"{host}:{port}:{database}:{role}:"
         previous = pgpass.read_text().splitlines() if pgpass.exists() else []
         lines = [line for line in previous if not line.startswith(prefix)]
@@ -191,23 +233,40 @@ def main():
         paths = [pgpass]
         if args.select:
             paths += [args.machine_file, args.prefix / "app/laplace-api.env"]
+        activated = updated = False
         def recover():
-            if args.select or (args.restart_on_change and changed):
+            if activated:
                 activate(args.user, args.prefix, args.verification_base)
         with configuration_transaction(paths, recover):
             atomic(pgpass, "\n".join(lines) + "\n", 0o600, account.pw_uid, account.pw_gid)
             if args.select:
-                assignments(args.machine_file, {"LAPLACE_PGHOST": host, "LAPLACE_PGPORT": port,
-                    "LAPLACE_DBNAME": database, "LAPLACE_DATABASE_ROLE": role, "LAPLACE_DB_SSLMODE": "Require",
-                    "LAPLACE_CONNINFO": f"host={host} port={port} user={role} dbname={database} sslmode=require"})
-                assignments(args.prefix / "app/laplace-api.env", {"LAPLACE_DB":
-                    f"Host={host};Port={port};Username={role};Database={database};SSL Mode=Require"})
-                activate(args.user, args.prefix, args.verification_base)
-            elif args.restart_on_change and changed:
+                mode = "VerifyFull" if args.root_certificate else "Require"
+                tls = f"SSL Mode={mode}"
+                native = f"sslmode={env['PGSSLMODE']}"
+                if args.root_certificate:
+                    if not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(args.root_certificate)):
+                        raise ValueError("Invalid runtime root certificate path")
+                    tls += f";Root Certificate={args.root_certificate}"
+                    native += f" sslrootcert={args.root_certificate}"
+                connection = f"Host={host};Port={port};Username={role};Database={database};{tls}"
+                api = args.prefix / "app/laplace-api.env"
+                # Preserve the host's configured Npgsql pool budget across a switch.
+                for line in api.read_text().splitlines():
+                    if line.startswith("LAPLACE_DB="):
+                        pool = re.search(r";Maximum Pool Size=([0-9]+)\b", line, re.I)
+                        if pool:
+                            connection += f";Maximum Pool Size={pool[1]}"
+                updated = assignments(args.machine_file, {"LAPLACE_PGHOST": host, "LAPLACE_PGPORT": port,
+                    "LAPLACE_DBNAME": database, "LAPLACE_DATABASE_ROLE": role, "LAPLACE_DB_SSLMODE": mode,
+                    "LAPLACE_DATABASE_RUNTIME_DB": connection,
+                    "LAPLACE_CONNINFO": f"host={host} port={port} user={role} dbname={database} {native}"})
+                updated |= assignments(api, {"LAPLACE_DB": connection})
+            if updated or (changed and (args.select or args.restart_on_change)):
+                activated = True
                 activate(args.user, args.prefix, args.verification_base)
         print(json.dumps({"host": args.host, "substrate_host": host, "database": database, "role": role,
             "authenticated": True, "native_receipt": check.stdout.strip().split("|", 1)[1],
-            "selection_updated": args.select, "credentials_changed": changed,
+            "selection_updated": updated, "credentials_changed": changed,
             "application_credential": bool(args.application_record)}))
     finally:
         try:

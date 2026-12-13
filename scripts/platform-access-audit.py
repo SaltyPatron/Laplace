@@ -76,10 +76,16 @@ def credential():
 def read_route(opener, base, route, token=None):
     if route not in ROUTES:
         raise AuditError("Unsupported platform access audit route.")
+    return read_admin(opener, base, "access/" + route, token)
+
+
+def read_admin(opener, base, route, token=None):
+    if route not in (*("access/" + item for item in ROUTES), "ingest/runs?limit=25", "ingest/processes"):
+        raise AuditError("Unsupported operator readback.")
     headers = {"Accept": "application/json"}
     if token is not None:
         headers["X-Laplace-Operator-Token"] = token
-    request = urllib.request.Request(base + "/v1/admin/access/" + route,
+    request = urllib.request.Request(base + "/v1/admin/" + route,
                                      headers=headers, method="GET")
     try:
         with opener.open(request, timeout=15) as response:
