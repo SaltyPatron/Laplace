@@ -359,7 +359,7 @@ internal sealed partial class SubstrateClient
     {
         var rows = await NpgsqlSubstrateReads.EntityPhysicalitiesAsync(conn, id, ct);
         return [.. rows.Select(p => new ExplorePhysicalityRow(
-            Type: p.Type, X: p.X, Y: p.Y, Z: p.Z, M: p.M,
+            Type: null, Tier: p.Tier, X: p.X, Y: p.Y, Z: p.Z, M: p.M,
             Radius: p.Radius, Constituents: p.Constituents))];
     }
 
@@ -463,36 +463,6 @@ internal sealed partial class SubstrateClient
             SynsetLabel = DisambiguateDisplayLabel(
                 r.SynsetLabel, r.SynsetIdHex, ambiguous)
         })];
-    }
-
-    private static async Task<IReadOnlyList<ExploreConstituentRow>> ReadConstituentsAsync(
-        NpgsqlConnection conn, byte[] id, CancellationToken ct)
-    {
-        var rows = await NpgsqlSubstrateReads.ConstituentsAsync(conn, id, ct);
-        return [.. rows.Select(c => new ExploreConstituentRow(
-            Ordinal: c.Ordinal,
-            ChildIdHex: c.ChildIdHex,
-            ChildLabel: c.ChildLabel,
-            RunLength: c.RunLength,
-            Flags: c.Flags))];
-    }
-
-    private static async Task<IReadOnlyList<ExplorePackedVertexRow>> ReadPackedVerticesAsync(
-        NpgsqlConnection conn, byte[] id, CancellationToken ct)
-    {
-        var rows = await NpgsqlSubstrateReads.PackedTrajectoryVerticesAsync(conn, id, ct);
-        return [.. rows.Select(v => new ExplorePackedVertexRow(
-            Ordinal: v.Ordinal, X: v.X, Y: v.Y, Z: v.Z, M: v.M,
-            ChildIdHex: v.ChildIdHex, RunLength: v.RunLength, Flags: v.Flags))];
-    }
-
-    private static async Task<IReadOnlyList<ExploreRealizedVertexRow>> ReadRealizedVerticesAsync(
-        NpgsqlConnection conn, byte[] id, CancellationToken ct)
-    {
-        var rows = await NpgsqlSubstrateReads.RealizedTrajectoryVerticesAsync(conn, id, ct);
-        return [.. rows.Select(v => new ExploreRealizedVertexRow(
-            Ordinal: v.Ordinal, X: v.X, Y: v.Y, Z: v.Z, M: v.M,
-            ChildIdHex: v.ChildIdHex, ChildLabel: v.ChildLabel, Radius: v.Radius))];
     }
 
     private static async Task<IReadOnlyList<LabeledEvidenceItem>> ReadEvidenceItemsAsync(

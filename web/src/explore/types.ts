@@ -212,7 +212,8 @@ export interface ExploreNotFoundResponse {
   did_you_mean?: string | null;
 }
 export interface ExplorePhysicalityRow {
-  type: number;
+  tier?: number | null;
+  type?: number | null;
   x: number;
   y: number;
   z: number;

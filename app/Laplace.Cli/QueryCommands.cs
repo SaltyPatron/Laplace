@@ -327,7 +327,7 @@ internal static class QueryCommands
             {
                 foreach (var p in placements)
                 {
-                    Console.WriteLine($"    type={p.Type}  coord=({p.X:F4},{p.Y:F4},{p.Z:F4},{p.M:F4})"
+                    Console.WriteLine($"    tier={p.Tier}  coord=({p.X:F4},{p.Y:F4},{p.Z:F4},{p.M:F4})"
                         + $"  r={p.Radius:F6}  n_constituents={p.Constituents}");
                 }
             }

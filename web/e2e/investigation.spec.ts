@@ -100,3 +100,62 @@ test('a fresh read sees changed data and a changed capability without a page rel
     await expect(page.getByRole('heading',{level:1,name:next})).toBeVisible();
   }
 });
+
+test('same child in two parents retains role, tier, logical runs and exact Ask context', async ({page}) => {
+  const left = 'b'.repeat(32), right = 'c'.repeat(32);
+  const parentReads: string[] = [];
+  await page.route('**/v1/explore/entities/*', route => {
+    const key = new URL(route.request().url()).pathname.split('/').pop()!;
+    if (key !== id) parentReads.push(key);
+    const entity = {
+      id_hex:key,label:key === id ? '255' : key, exists:true,
+      physicalities:[{tier:key === left ? 2 : 4, n_constituents:4}],
+      constituents:key === id ? [] : [
+        {ordinal:1, child_id_hex:id, run_length:2, flags:2 + (key === left ? 4 : 3) * 2 ** 30 + 7 * 2 ** 35},
+        {ordinal:2, child_id_hex:'d'.repeat(32), run_length:1, flags:1},
+        {ordinal:3, child_id_hex:id, run_length:1, flags:1},
+      ],
+    };
+    return route.fulfill({json:{entity}});
+  });
+  await page.route('**/v1/explore/entities/*/containers?**',route => route.fulfill({json:{containers:{
+    id_hex:id, total_count:2, containers:[left,right].map((key,i) => ({
+      entity_id_hex:key,entity_label:'parent '+i,tier:2+i*2,hops:1,
+    })),
+  }}}));
+  await page.goto('/explore/entity/'+id+'?lens=appears-in');
+  const buttons = page.getByText('Inspect positions',{exact:true});
+  await expect(buttons).toHaveCount(2);
+  expect(parentReads).toEqual([]);
+  await buttons.first().click();
+  await expect(page.getByText(/logical position 1–2 · role metadata · recorded position 7/)).toBeVisible();
+  await expect(page.getByText(/logical position 4 · role unspecified/)).toBeVisible();
+  await buttons.first().click();
+  await expect(page.getByText(/logical position 1–2 · role tuple/)).toBeVisible();
+  await expect(page.getByText('Parent tier 4')).toBeVisible();
+  expect(parentReads).toEqual([left,right]);
+  await page.getByText('Ask about this occurrence').last().click();
+  await expect(page.getByPlaceholder('Ask about anything the witnesses attest to…')).toHaveValue(new RegExp(id+'.*'+right+'.*vertex 3'));
+});
+
+test('parent paging survives Ask and browser history', async ({page}) => {
+  await page.route('**/v1/explore/entities/'+id,route => route.fulfill({json:{entity:{
+    id_hex:id,label:'255',exists:true,physicalities:[],constituents:[],
+  }}}));
+  await page.route('**/v1/explore/entities/*/containers?**', route => {
+    const offset = Number(new URL(route.request().url()).searchParams.get('offset'));
+    return route.fulfill({json:{containers:{id_hex:id, total_count:51, offset,
+      containers:Array.from({length:Math.min(50,51-offset)},(_,i) => ({
+        entity_id_hex:(1+offset+i).toString(16).padStart(32,'0'),entity_label:'Context '+(offset+i),tier:2,hops:1,
+      })),
+    }}});
+  });
+  await page.goto('/explore/entity/'+id+'?lens=appears-in');
+  await page.getByRole('button',{name:'Next',exact:true}).click();
+  await expect(page.getByText('Context 50',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Ask about it'}).click();
+  await page.getByText('Return to subject').click();
+  await expect(page.getByText('Context 50',{exact:true})).toBeVisible();
+  await page.goBack();
+  await expect(page.getByText('Context 0',{exact:true})).toBeVisible();
+});

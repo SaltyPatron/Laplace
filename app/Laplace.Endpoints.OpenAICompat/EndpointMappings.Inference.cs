@@ -155,7 +155,7 @@ internal static partial class InferenceEndpoints
                         [new ChatChunkChoice(0, new ChatDelta(), "stop")],
                         Laplace: new ChunkProvenance(
                             Witnesses: receipt.AbiResult?.Shares.Count,
-                            Performance: BuildPerformance(receipt.Response, totalClock, firstResultMs, receipt.Steps.Count),
+                            Performance: BuildPerformance(receipt, totalClock, firstResultMs),
                             ForwardProof: streamProof)), ct);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -181,7 +181,7 @@ internal static partial class InferenceEndpoints
             if (gate.Quote is not null && turn.AbiResult?.Shares is { Count: > 0 } shares)
                 settledRoyalties = await billing.RecordRoyaltiesAsync(gate.Quote, BillingOrchestrator.FromWitnessShares(shares), ct);
 
-            var firstMs = turn.Steps.Count > 0 ? totalClock.Elapsed.TotalMilliseconds : (double?)null;
+            var firstMs = turn.Response.Length > 0 ? totalClock.Elapsed.TotalMilliseconds : (double?)null;
             var forwardProof = await BuildForwardProofAsync(turn, scope.SessionKey, substrate, ct);
             return Results.Json(new ChatCompletionResponse(
                 Id: $"chatcmpl-{Guid.NewGuid():N}",
@@ -193,11 +193,11 @@ internal static partial class InferenceEndpoints
                 Metadata: new ChatMetadata(
                     Witnesses: turn.AbiResult?.Shares.Count,
                     ReplyRows: turn.Response.Length == 0 ? 0 : 1,
-                    GeneratedTokens: turn.Steps.Count,
+                    GeneratedTokens: OutputTokens(turn),
                     Session: scope.SessionKey,
                     Laplace: new LaplaceChatMetadata(
                         Array.Empty<ProvenanceLine>(), forwardProof),
-                    Performance: BuildPerformance(turn.Response, totalClock, firstMs, turn.Steps.Count))));
+                    Performance: BuildPerformance(turn, totalClock, firstMs))));
         })
         .WithTags("openai")
         .Accepts<ChatCompletionsRequest>("application/json")

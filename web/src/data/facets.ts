@@ -184,6 +184,7 @@ async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptio
       const limit = q.limit ?? 50;
       const offset = q.cursor ? Math.max(0, Number.parseInt(q.cursor, 10) || 0) : 0;
       const [e, read] = await Promise.all([entity(id, opts), exploreContainers(id, 1, limit, opts, offset)]);
+      if (read.containers.id_hex.toLowerCase() !== id.toLowerCase()) throw new Error('Unexpected container subject.');
       const from = ref(e.id_hex, e.label, e.tier ?? 0, e.type);
       const items = read.containers.containers.map<Strand>((c) => {
         const spiders: Spider[] = c.source_id_hex
@@ -201,7 +202,7 @@ async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptio
       });
       const total = read.containers.total_count ?? null;
       const nextOffset = offset + items.length;
-      const hasMore = total != null ? nextOffset < total : items.length >= limit;
+      const hasMore = items.length > 0 && (total != null ? nextOffset < total : items.length >= limit);
       const env = envelope(from, facet, items, hasMore, total);
       return {
         ...env,

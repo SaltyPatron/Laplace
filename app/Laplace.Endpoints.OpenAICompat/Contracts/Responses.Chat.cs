@@ -32,7 +32,7 @@ public sealed record ChatMetadata(
     [property: JsonPropertyName("performance"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ChatPerformance? Performance = null);
 
 public sealed record ChatPerformance(
-    [property: JsonPropertyName("substrate_ms")] double SubstrateMs,
+    [property: JsonPropertyName("substrate_ms")] double? SubstrateMs,
     [property: JsonPropertyName("elapsed_ms")] double ElapsedMs,
     [property: JsonPropertyName("output_utf8_bytes")] int OutputUtf8Bytes,
     [property: JsonPropertyName("output_codepoints")] int OutputCodepoints,

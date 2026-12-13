@@ -183,7 +183,7 @@ export function ChatView() {
       <section className={styles.main}>
 
         {subject && <div className={styles.toolbar}>
-          <Muted>Reference <code>{subject}</code> is included as editable text. This chat does not bind inference to an entity ID.</Muted>
+          <Muted>Draft reference <code>{subject}</code>{/^[a-f0-9]{32}$/i.test(origin?.parent) && Number.isSafeInteger(origin?.ordinal) && origin.ordinal > 0 && <> in parent <code>{origin.parent}</code> at vertex {origin.ordinal}</>} is editable. This chat does not bind inference to an entity ID.</Muted>
           <Button variant="ghost" onClick={() => navigate(-1)}>Return to subject</Button>
         </div>}
         <div className={styles.toolbar}>

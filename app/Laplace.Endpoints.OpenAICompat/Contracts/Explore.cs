@@ -131,13 +131,14 @@ public sealed record SalientFactRow(
     [property: JsonPropertyName("witnesses")] long Witnesses);
 
 public sealed record ExplorePhysicalityRow(
-    [property: JsonPropertyName("type")] short Type,
+    [property: JsonPropertyName("type")] short? Type,
     [property: JsonPropertyName("x")] double X,
     [property: JsonPropertyName("y")] double Y,
     [property: JsonPropertyName("z")] double Z,
     [property: JsonPropertyName("m")] double M,
     [property: JsonPropertyName("radius")] double Radius,
-    [property: JsonPropertyName("n_constituents")] int Constituents);
+    [property: JsonPropertyName("n_constituents")] long Constituents,
+    [property: JsonPropertyName("tier")] short? Tier = null);
 
 public sealed record ExploreConsensusRow(
     [property: JsonPropertyName("direction")] string Direction,

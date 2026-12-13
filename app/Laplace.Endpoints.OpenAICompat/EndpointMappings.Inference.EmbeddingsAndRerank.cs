@@ -377,15 +377,20 @@ internal static partial class InferenceEndpoints
         return (await ForwardProofHelper.HydrateWitnessLabelsAsync(proof, substrate, ct).ConfigureAwait(false)) ?? proof;
     }
 
+    private static int? OutputTokens(NativeTurnReceipt turn) =>
+        turn.AbiResult?.Work.tokens_out is uint count && count <= int.MaxValue ? (int)count : null;
+
     private static ChatPerformance BuildPerformance(
-        string output, Stopwatch totalClock, double? firstResultMs, int? generatedTokens = null)
+        NativeTurnReceipt turn, Stopwatch totalClock, double? firstResultMs)
     {
+        var output = turn.Response;
+        var generatedTokens = OutputTokens(turn);
         double elapsedMs = totalClock.Elapsed.TotalMilliseconds;
         double? tokensPerSecond = generatedTokens is { } count && elapsedMs > 0
             ? count * 1000.0 / elapsedMs
             : null;
         return new ChatPerformance(
-            SubstrateMs: elapsedMs,
+            SubstrateMs: turn.AbiResult?.Work.wall_us / 1000.0,
             ElapsedMs: elapsedMs,
             FirstResultMs: firstResultMs,
             OutputUtf8Bytes: Encoding.UTF8.GetByteCount(output),

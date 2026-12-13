@@ -1,5 +1,6 @@
+import { vertexContext } from '../data/occurrence';
 import { lazy, Suspense, useId, useMemo, useState } from 'react';
-import { Link as RouterLink, useNavigate } from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
 import { PaymentRequiredError, plainMessage, requestIdOf } from '../api/client';
 import { GatePrompt } from '../explore/components/GatePrompt';
 import { useExploreStore } from '../explore/store';
@@ -25,7 +26,24 @@ function useQuote() {
 function FacetBody({ id, lens }: { id: string; lens: FacetLens }) {
   const { tenant } = useAppStore();
   const quoteId = useQuote();
-  const [cursor, setCursor] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const [localCursor, setLocalCursor] = useState<string | null>(null);
+  // Only direct parent offsets are shareable. Opaque cursors stay in this view.
+  const isParent = lens.facet === 'appears-in';
+  const offset = params.get('parentOffset');
+  const page = isParent && params.get('parentOf') === id && offset && /^[1-9]\d{0,9}$/.test(offset) && Number(offset) <= 2147483597 ? offset : null;
+  const cursor = localCursor ?? page;
+  function goToOffset(value: number) {
+    const next = new URLSearchParams(params);
+    if (value > 0) {
+      next.set('parentOf', id);
+      next.set('parentOffset', String(value));
+    } else {
+      next.delete('parentOf');
+      next.delete('parentOffset');
+    }
+    setParams(next);
+  }
   const [prevCursors, setPrevCursors] = useState<(string | null)[]>([]);
   const limit = lens.facet === 'appears-in' ? 50 : 100;
   const read = useReadResource({
@@ -40,7 +58,7 @@ function FacetBody({ id, lens }: { id: string; lens: FacetLens }) {
     return <LoadingText>Reading…</LoadingText>;
   }
   const facet = read.data;
-  const hasPaging = prevCursors.length > 0 || facet.cursor != null;
+  const hasPaging = page != null || prevCursors.length > 0 || facet.cursor != null;
   return <>
     <p className={styles.summary}>
       {facet.total != null ? `${facet.total.toLocaleString()} ${facet.total === 1 ? 'result' : 'results'}` : `${facet.items.length.toLocaleString()}+ results`}
@@ -48,15 +66,18 @@ function FacetBody({ id, lens }: { id: string; lens: FacetLens }) {
     </p>
     <StrandList subjectId={id} subjectLabel={facet.entity.label} strands={facet.items} groupByKind={lens.groupByKind} empty={lens.empty} />
     {hasPaging && <div className={styles.pager}>
-      <Button variant="ghost" disabled={prevCursors.length === 0} onClick={() => {
+      <Button variant="ghost" disabled={!page && prevCursors.length === 0} onClick={() => {
+        if (!localCursor && page) return goToOffset(Number(page) - limit);
         const previous = prevCursors[prevCursors.length - 1] ?? null;
         setPrevCursors((stack) => stack.slice(0, -1));
-        setCursor(previous);
+        setLocalCursor(previous);
       }}>Previous</Button>
       <Button variant="ghost" disabled={!facet.cursor} onClick={() => {
         if (!facet.cursor) return;
-        setPrevCursors((stack) => [...stack, cursor]);
-        setCursor(facet.cursor);
+        if (isParent && !localCursor && facet.cursor === String(Number(page) + limit))
+          return goToOffset(Number(facet.cursor));
+        setPrevCursors((stack) => [...stack, localCursor]);
+        setLocalCursor(facet.cursor);
       }}>Next</Button>
     </div>}
   </>;
@@ -123,11 +144,12 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
     {identity.data?.exists && <details>
       <summary>Physicalities and ordered parts</summary>
       {identity.data.physicalities?.length ? <ol>{identity.data.physicalities.map((p, index) =>
-        <li key={index}>Type {p.type ?? 'unknown'} · {p.n_constituents} parts · derived coordinates ({[p.x,p.y,p.z,p.m].join(', ')})</li>)}</ol>
+        <li key={index}>Tier {p.tier ?? 'unavailable'}{p.type != null && <> · Type {p.type}</>} · {p.n_constituents} parts · derived coordinates ({[p.x,p.y,p.z,p.m].join(', ')})</li>)}</ol>
         : <p>No physicality rows supplied by this read.</p>}
-      <p>Occurrence tier, role and parent path are unavailable in this response.</p>
+      <p>Open Appears in to inspect the position and role in a parent path.</p>
+      {(identity.data.physicalities?.length ?? 0) > 1 && <p>Vertices are shown as returned. The read does not identify their individual parent paths.</p>}
       {identity.data.constituents?.length ? <ol>{identity.data.constituents.map((part, index) =>
-        <li key={index} value={part.ordinal}><RouterLink to={`/explore/entity/${part.child_id_hex}`}>{part.child_label || part.child_id_hex}</RouterLink> × {part.run_length}</li>)}</ol>
+        <li key={index} value={part.ordinal}><RouterLink to={`/explore/entity/${part.child_id_hex}`}>{part.child_label || part.child_id_hex}</RouterLink> × {part.run_length} · {vertexContext(part.flags)}</li>)}</ol>
         : <p>No ordered parts supplied.</p>}
     </details>}
     {stmt && stmt.parts.length > 0 && (

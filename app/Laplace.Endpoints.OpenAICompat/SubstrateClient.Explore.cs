@@ -358,18 +358,20 @@ internal sealed partial class SubstrateClient
 
             var evidenceCount = await ReadEvidenceCountAsync(conn, id, ct);
 
-            IReadOnlyList<ExplorePhysicalityRow> physicalities =
-                detail is { Present: true, X: { } fx, Y: { } fy, Z: { } fz, M: { } fm } df
-                    ? [new ExplorePhysicalityRow(0, fx, fy, fz, fm, df.Radius ?? 0.0, Math.Max(1, df.PathLen ?? 1))]
-                    : await ReadPhysicalitiesAsync(conn, id, ct);
+            var physicalities = await ReadPhysicalitiesAsync(conn, id, ct);
 
             var consensusOut = await ReadConsensusAsync(conn, id, "out", consensusLimit, ct);
             var consensusIn = await ReadConsensusAsync(conn, id, "in", consensusLimit, ct);
             var senses = await ReadSensesAsync(conn, id, ct);
             var lexicon = await ReadLexiconEntryAsync(conn, id, preferredLang, ct);
-            var constituents = await ReadConstituentsAsync(conn, id, ct);
-            var packed = await ReadPackedVerticesAsync(conn, id, ct);
-            var realized = await ReadRealizedVerticesAsync(conn, id, ct);
+            var trajectory = await NpgsqlSubstrateReads.TrajectoryAsync(conn, id, ct);
+            var constituents = trajectory.Select(v => new ExploreConstituentRow(
+                v.Ordinal, v.ChildIdHex, v.ChildLabel, v.RunLength, v.Flags)).ToArray();
+            var packed = trajectory.Select(v => new ExplorePackedVertexRow(
+                v.Ordinal, v.CarrierX, v.CarrierY, v.CarrierZ, v.CarrierM,
+                v.ChildIdHex, v.RunLength, v.Flags)).ToArray();
+            var realized = trajectory.Select(v => new ExploreRealizedVertexRow(
+                v.Ordinal, v.X, v.Y, v.Z, v.M, v.ChildIdHex, v.ChildLabel, v.Radius)).ToArray();
             var evidence = await ReadEvidenceItemsAsync(conn, id, evidenceLimit, ct);
 
             var claimHexSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

@@ -1,3 +1,4 @@
+import { ParentOccurrences } from './ParentOccurrences';
 import { useMemo, useState } from 'react';
 import type { Strand, StrandState } from '../../data/contract';
 import { relationOf } from '../../data/contract';
@@ -57,6 +58,7 @@ function StrandRow({ strand, side, highlight }: { strand: Strand; side: 'to' | '
         {strand.spiders.length} {strand.spiders.length === 1 ? 'source' : 'sources'}{games ? ` · ${games} ${games === 1 ? 'game' : 'games'}` : ''}
       </UnstyledButton>}
     </div>
+    {strand.kind === 'contained-in' && <ParentOccurrences child={strand.from.id} parent={strand.to.id} />}
     {open && <ul className={styles.spiders}>{strand.spiders.map((s) => <li key={s.witness.id}>
       <EntityChip id={s.witness.id} label={s.witness.label} />
       <span className={styles.muted}>trust {s.trust} · {s.count} {s.count === 1 ? 'game' : 'games'}{s.score != null ? ` · score ${s.score.toFixed(2)}` : ''}</span>

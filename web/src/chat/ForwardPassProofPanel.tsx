@@ -188,7 +188,7 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
             </div>
             <div><dt>DB probes</dt><dd>{dbProbes != null ? Number(dbProbes).toLocaleString() : '—'}</dd></div>
             <div><dt>wall time (wall_us)</dt><dd>{formatWallUs(wallUs != null ? Number(wallUs) : null)}</dd></div>
-            <div><dt>rows scanned</dt><dd>{compat.work?.rows_scanned != null ? Number(compat.work.rows_scanned).toLocaleString() : '—'}</dd></div>
+            <div><dt>Engine rows reported</dt><dd>{compat.work?.rows_scanned != null ? Number(compat.work.rows_scanned).toLocaleString() : '—'}</dd></div>
             <div><dt>hops / tokens out</dt><dd>{compat.work?.hops != null || compat.work?.tokens_out != null ? `${compat.work?.hops ?? '—'} hops · ${compat.work?.tokens_out ?? '—'} tokens` : '—'}</dd></div>
           </dl>
         </section>

@@ -6,20 +6,45 @@ namespace Laplace.Data;
 public static partial class NpgsqlSubstrateReads
 {
     public readonly record struct EntityPlacementRow(
-        short Type, double X, double Y, double Z, double M, double Radius, int Constituents);
+        short Tier, double X, double Y, double Z, double M, double Radius, long Constituents);
 
     private static EntityPlacementRow MapPlacement(NpgsqlDataReader r) => new(
         r.GetInt16(0), r.GetDouble(1), r.GetDouble(2), r.GetDouble(3),
-        r.GetDouble(4), r.GetDouble(5), r.GetInt32(6));
+        r.GetDouble(4), r.GetDouble(5), r.GetInt64(6));
 
+    // Only the coordinate belongs to the entity. Each path has its own tier
+    // and native logical length, including repeats.
     private const string EntityPhysicalitiesSql = """
-        SELECT 0::smallint,
-               f.x, f.y, f.z, f.m,
-               f.radius,
-               greatest(coalesce(f.path_len, 1), 1)
-        FROM public.laplace_entity_facets(ARRAY[$1::bytea], 0) f
-        WHERE f.present AND f.x IS NOT NULL
+        SELECT p.tier, f.x, f.y, f.z, f.m, f.radius, public.laplace_path_length(p.path)
+        FROM public.physicality p
+        CROSS JOIN public.laplace_entity_facets(ARRAY[$1::bytea], 0) f
+        WHERE p.entity = public.blake3_from_bytea($1) AND f.present AND f.x IS NOT NULL
+        ORDER BY p.tier
         """;
+
+    public readonly record struct TrajectoryRow(
+        int Ordinal, string ChildIdHex, string ChildLabel, int RunLength, long Flags,
+        double CarrierX, double CarrierY, double CarrierZ, double CarrierM,
+        double X, double Y, double Z, double M, double Radius);
+
+    public static Task<IReadOnlyList<TrajectoryRow>> TrajectoryAsync(
+        NpgsqlConnection conn, byte[] id, CancellationToken ct)
+    {
+        const string sql = """
+            SELECT ordinal, encode(child_id, 'hex'), coalesce(child_label, encode(child_id, 'hex')),
+                   run_length, flags, carrier_x, carrier_y, carrier_z, carrier_m,
+                   coord_x, coord_y, coord_z, coord_m, radius
+            FROM public.laplace_trajectory_vertices($1::bytea, 160)
+            ORDER BY ordinal
+            """;
+        return NpgsqlRead.ReadRowsAsync(conn, sql,
+            static r => new TrajectoryRow(
+                r.GetInt32(0), r.GetString(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4),
+                r.GetDouble(5), r.GetDouble(6), r.GetDouble(7), r.GetDouble(8),
+                r.GetDouble(9), r.GetDouble(10), r.GetDouble(11), r.GetDouble(12), r.GetDouble(13)),
+            p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id }),
+            ct: ct, label: "entity_trajectory");
+    }
 
     public static Task<IReadOnlyList<EntityPlacementRow>> EntityPhysicalitiesAsync(
         NpgsqlConnection conn, byte[] id, CancellationToken ct,

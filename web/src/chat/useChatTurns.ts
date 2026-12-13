@@ -121,7 +121,7 @@ export function useChatTurns(
           updateLastAssistant((m) => ({
             ...m,
             performance: {
-              substrateMs: asNum(p.substrate_ms),
+              substrateMs: asOptionalNum(p.substrate_ms),
               elapsedMs: asNum(p.elapsed_ms),
               firstResultMs: asOptionalNum(p.first_result_ms),
               outputUtf8Bytes: asNum(p.output_utf8_bytes),
@@ -270,7 +270,7 @@ export function useChatTurns(
       const sessionKey = (response.metadata as { session?: string } | undefined)?.session;
 
       const rawPerformance = (response.metadata as { performance?: {
-        substrate_ms: string | number;
+        substrate_ms?: string | number | null;
         elapsed_ms: string | number;
         first_result_ms?: string | number;
         output_utf8_bytes: string | number;
@@ -281,7 +281,7 @@ export function useChatTurns(
       } } | undefined)?.performance;
 
       const performance: ChatPerformance | undefined = rawPerformance ? {
-        substrateMs: asNum(rawPerformance.substrate_ms),
+        substrateMs: asOptionalNum(rawPerformance.substrate_ms),
         elapsedMs: asNum(rawPerformance.elapsed_ms),
         firstResultMs: asOptionalNum(rawPerformance.first_result_ms),
         outputUtf8Bytes: asNum(rawPerformance.output_utf8_bytes),

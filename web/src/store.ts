@@ -20,7 +20,7 @@ export interface ChatMessage {
 }
 
 export interface ChatPerformance {
-  substrateMs: number;
+  substrateMs?: number;
   elapsedMs: number;
   firstResultMs?: number;
   outputUtf8Bytes: number;
