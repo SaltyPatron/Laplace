@@ -253,9 +253,9 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
         </section>
 
         <section>
-          <h4>Steps</h4>
+          <h4>{!compat.steps.length ? 'Summary only' : proof.steps_origin === 'native' ? 'Recorded steps' : 'Steps · origin unknown'}</h4>
           {compat.steps.length === 0 ? (
-            <p className={styles.empty}>Nothing was emitted.</p>
+            <p className={styles.empty}>No native steps were supplied for this turn.</p>
           ) : (
             <div className={styles.tableWrap}>
               <Table>
@@ -280,7 +280,7 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
         </section>
 
         <section>
-          <h4>The Engine's trace of this turn</h4>
+          <h4>{proof.trace_origin === 'formatted_summary' ? 'Formatted work summary' : 'Summary · origin unknown'}</h4>
           <pre className={styles.trace}>{compat.trace}</pre>
         </section>
       </div>

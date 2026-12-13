@@ -5,10 +5,12 @@ export interface ContentPayload {
   content_base64: string;
 }
 /**
- * An upload as the substrate holds it: the file [metadata, content], the witness trunk [participant, file] that
+ * An upload as the substrate holds it: the file [content, path], the witness trunk [participant, file] that
  * holds it (source_id), the participant (source), the relative path it is named by, and its bytes.
  */
 export interface ContentReceipt {
+  sha256?: string;
+  file_decomposition?: string;
   file_id: string; content_id: string; metadata_id: string;
   source_id: string; source: string; path: string; bytes: number;
 }
@@ -54,4 +56,20 @@ export function contentReceipt(value: unknown): ContentReceipt {
   if (typeof row.source !== 'string' || typeof row.path !== 'string' || typeof row.bytes !== 'number' || !Number.isSafeInteger(row.bytes) || row.bytes < 0)
     throw new Error('The server returned an incomplete admission receipt.');
   return value as ContentReceipt;
+}
+
+/** Check the independent admission digest against the complete raw response. */
+export async function verifyReadback(
+  receipt: Pick<ContentReceipt, 'file_id' | 'content_id' | 'source_id' | 'bytes' | 'sha256' | 'file_decomposition'> & { metadata_id?: string },
+  content: ContentReadback, bytes: ArrayBuffer,
+) {
+  if (receipt.file_decomposition !== 'content-path-v1' || !receipt.sha256 || !receipt.metadata_id)
+    throw new Error('Unsupported or incomplete file receipt.');
+  if (receipt.file_id !== content.file_id || receipt.content_id !== content.content_id ||
+      receipt.metadata_id !== content.metadata_id || receipt.source_id !== content.source_id ||
+      !bytes.byteLength || receipt.bytes !== bytes.byteLength || content.bytes !== bytes.byteLength)
+    throw new Error('Readback IDs or byte length differ from the admission receipt.');
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  if (Array.from(digest, b => b.toString(16).padStart(2, '0')).join('') !== receipt.sha256)
+    throw new Error('Raw bytes differ from the admission digest. Download stopped.');
 }

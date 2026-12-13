@@ -107,6 +107,27 @@ export function WalkPanel() {
     }
   }
 
+  // An ordinal alone can point to a different conversation after a switch.
+  if (['turn', 'session', 'turn_id', 'response_id'].some(key => search.has(key))) {
+    const matches = chatTurns.filter(({ proof }) =>
+      proof.witnessed && proof.session && proof.turn_id && proof.response_id &&
+      proof.session === search.get('session') && proof.turn_id === search.get('turn_id') &&
+      proof.response_id === search.get('response_id'));
+    return (
+      <Stack>
+        <Link to="/chat">Back to chat</Link>
+        {matches.length === 1 ? (
+          <>
+            <p>{matches[0].response}</p>
+            <ForwardPassProofPanel proof={matches[0].proof} />
+          </>
+        ) : (
+          <p role="status">Original receipt unavailable. Open the producing conversation and follow its receipt link. No query was run.</p>
+        )}
+      </Stack>
+    );
+  }
+
   const emitted = trace.filter((s) => s.event === 'emit');
   return (
     <Panel title="Reasoning trace">

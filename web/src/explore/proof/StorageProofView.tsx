@@ -28,8 +28,7 @@ export function StorageProofView() {
   const [searchParams, setSearchParams] = useSearchParams();
   const queryParam = searchParams.get('q') ?? '';
   const idParam = searchParams.get('id') ?? '';
-  const [resolvedIdSurface, setResolvedIdSurface] = useState<string>('');
-  const query = queryParam || resolvedIdSurface;
+  const query = queryParam;
   const [draft, setDraft] = useState(query);
   const [proof, setProof] = useState<StorageProofResponse | null>(null);
   const [selectedOrdinal, setSelectedOrdinal] = useState<number | null>(null);
@@ -40,27 +39,6 @@ export function StorageProofView() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [occupiedRanks, setOccupiedRanks] = useState(250_000);
-
-  useEffect(() => {
-    if (queryParam || !idParam.trim()) {
-      setResolvedIdSurface('');
-      return;
-    }
-    let cancelled = false;
-    const cleanId = idParam.trim().toLowerCase();
-    void explorePreview(cleanId)
-      .then((res) => {
-        if (cancelled) return;
-        const lbl = res.label && res.label.toLowerCase() !== cleanId && !res.label.startsWith('Entity · ')
-          ? res.label
-          : cleanId;
-        setResolvedIdSurface(lbl);
-      })
-      .catch(() => {
-        if (!cancelled) setResolvedIdSurface(cleanId);
-      });
-    return () => { cancelled = true; };
-  }, [queryParam, idParam]);
 
   useEffect(() => {
     setDraft(query);
@@ -200,10 +178,11 @@ export function StorageProofView() {
       data-storage-proof-root={proof?.root_id_hex ?? ''}
       data-storage-proof-rom={proof?.perfcache_receipt_hex ?? ''}
     >
+      {idParam && <p role="status">An entity ID cannot verify a stored file. Open its admission receipt in My Data.</p>}
       <header className={styles.hero}>
         <div>
           <span className={styles.eyebrow}>Executable storage proof · T0 ROM {STORAGE_PROOF_SURFACE_VERSION}</span>
-          <h2>Storage Proof · deterministic content structure in one bounded 4-D world</h2>
+          <h2>Text demonstration · deterministic storage structure</h2>
           <p>
             This surface executes the real decomposition/composition kernels and reports their
             calculated invariants: canonical Merkle convergence, S³ Tier-0 placement, bounded
@@ -223,7 +202,7 @@ export function StorageProofView() {
           <div className={styles.formActions}>
             <span>Shareable: /proof?q=…</span>
             <UnstyledButton type="submit" disabled={!draft.trim() || busy}>
-              {busy ? 'Computing…' : 'Prove storage'}
+              {busy ? 'Computing…' : 'Compute text proof'}
             </UnstyledButton>
           </div>
         </form>

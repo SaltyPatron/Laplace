@@ -131,6 +131,8 @@ export interface ForwardPassProof {
   disposition: string;
   steps: ForwardTurnStep[];
   trace: string;
+  steps_origin?: 'native' | 'summary_only';
+  trace_origin?: 'formatted_summary' | 'unavailable';
   firmware?: string | null;
   firmware_id?: string | null;
   program_id?: string | null;

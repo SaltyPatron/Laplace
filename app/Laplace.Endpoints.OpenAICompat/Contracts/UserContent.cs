@@ -33,7 +33,9 @@ public sealed record UserContentWriteResponse(
     [property: JsonPropertyName("source_id")] string SourceId,
     [property: JsonPropertyName("source")] string Source,
     [property: JsonPropertyName("path")] string Path,
-    [property: JsonPropertyName("bytes")] long Bytes);
+    [property: JsonPropertyName("bytes")] long Bytes,
+    [property: JsonPropertyName("sha256")] string Sha256,
+    [property: JsonPropertyName("file_decomposition")] string FileDecomposition);
 
 /// <summary>A participant's file read back: its parts, the witness trunk that holds it, and its content.</summary>
 public sealed record UserContentExportResponse(

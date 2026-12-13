@@ -132,7 +132,7 @@ internal sealed class EngineConversationTurns : IConversationTurns
                 ? new string('0', 32)
                 : result.PromptId.ToHex();
 
-            var steps = MapNativeSteps(result, response, responseIdHex);
+            var steps = MapNativeSteps(result);
             foreach (var s in steps)
                 step?.Invoke(s);
 
@@ -171,8 +171,7 @@ internal sealed class EngineConversationTurns : IConversationTurns
         }
     }
 
-    private static IReadOnlyList<NativeTurnStep> MapNativeSteps(
-        EngineTurnResponse result, string response, string responseIdHex)
+    internal static IReadOnlyList<NativeTurnStep> MapNativeSteps(EngineTurnResponse result)
     {
         if (result.Steps is { Count: > 0 } nativeSteps)
         {
@@ -181,7 +180,7 @@ internal sealed class EngineConversationTurns : IConversationTurns
             {
                 mapped.Add(new NativeTurnStep(
                     Step: ns.Step,
-                    Kind: string.IsNullOrEmpty(ns.Kind) ? "answers" : ns.Kind,
+                    Kind: ns.Kind ?? string.Empty,
                     Id: ns.EntityId == Hash128.Zero ? new string('0', 32) : ns.EntityId.ToHex(),
                     Text: ns.Text,
                     Grounds: ns.Grounds,
@@ -191,20 +190,7 @@ internal sealed class EngineConversationTurns : IConversationTurns
             return mapped;
         }
 
-        if (string.IsNullOrEmpty(response))
-            return Array.Empty<NativeTurnStep>();
-
-        return
-        [
-            new NativeTurnStep(
-                Step: 1,
-                Kind: result.OodaRoundsRun > 0 ? "ooda" : "answers",
-                Id: string.IsNullOrEmpty(responseIdHex) ? new string('0', 32) : responseIdHex,
-                Text: response,
-                Grounds: result.TopSalience,
-                Continuity: 0,
-                Confidence: result.MeanConfidence),
-        ];
+        return Array.Empty<NativeTurnStep>();
     }
 
     private SemaphoreSlim Gate(string participant, string session) =>

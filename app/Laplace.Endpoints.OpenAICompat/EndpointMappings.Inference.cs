@@ -139,6 +139,13 @@ internal static partial class InferenceEndpoints
                             Laplace: new ChunkProvenance(Step: Step(step))), ct);
                     }, ct);
 
+                    if (receipt.Steps.Count == 0 && !string.IsNullOrEmpty(receipt.Response))
+                    {
+                        firstResultMs ??= totalClock.Elapsed.TotalMilliseconds;
+                        await ServerSentEvents.WriteJsonAsync(response, new ChatCompletionChunk(
+                            completionId, "chat.completion.chunk", created, payload.Model,
+                            [new ChatChunkChoice(0, new ChatDelta(Content: receipt.Response), null)]), ct);
+                    }
                     if (gate.Quote is not null && receipt.AbiResult?.Shares is { Count: > 0 } streamShares)
                         await billing.RecordRoyaltiesAsync(gate.Quote, BillingOrchestrator.FromWitnessShares(streamShares), ct);
 
@@ -301,6 +308,10 @@ internal static partial class InferenceEndpoints
                         ServerSentEvents.WriteJsonAsync(response, new CompletionChunk(
                             completionId, "text_completion", created, payload.Model,
                             [new CompletionChoice(step.Text, 0, null, null)]), ct), ct);
+                    if (receipt.Steps.Count == 0 && !string.IsNullOrEmpty(receipt.Response))
+                        await ServerSentEvents.WriteJsonAsync(response, new CompletionChunk(
+                            completionId, "text_completion", created, payload.Model,
+                            [new CompletionChoice(receipt.Response, 0, null, null)]), ct);
                     if (gate.Quote is not null && receipt.AbiResult?.Shares is { Count: > 0 } streamShares)
                         await billing.RecordRoyaltiesAsync(gate.Quote, BillingOrchestrator.FromWitnessShares(streamShares), ct);
                     await ServerSentEvents.WriteJsonAsync(response, new CompletionChunk(

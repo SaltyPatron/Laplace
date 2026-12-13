@@ -153,7 +153,8 @@ internal static class UserContentEndpointMappings
 
             return Results.Ok(new UserContentWriteResponse(
                 fileIdHex, contentIdHex, metadataIdHex, witnessIdHex,
-                participant!, relative, bytes.LongLength));
+                participant!, relative, bytes.LongLength,
+                Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)), "content-path-v1"));
         }
         catch (InvalidOperationException failure)
         {
@@ -199,7 +200,11 @@ internal static class UserContentEndpointMappings
         await using var conn = await substrate.DataSource.OpenConnectionAsync(ct);
         await using var cmd = new NpgsqlCommand(
             """
-            SELECT public.laplace_label_text($1::bytea, true),
+            SELECT ARRAY(
+                       SELECT c.child::bytea
+                       FROM public.laplace_constituents(ARRAY[public.blake3_from_bytea($1)]) c
+                       ORDER BY c.ordinal LIMIT 3
+                   ),
                    (
                        SELECT count(*)
                        FROM public.laplace_held_closure(
@@ -229,16 +234,30 @@ internal static class UserContentEndpointMappings
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct))
             return null;
-        string? label = reader.IsDBNull(0) ? null : reader.GetString(0);
-        long heldCount = reader.IsDBNull(1) ? 0 : reader.GetInt64(1);
-        if (label is null || heldCount == 0)
+        if (reader.IsDBNull(1) || reader.GetInt64(1) == 0)
+            return null;
+        var parts = reader.GetFieldValue<byte[][]>(0);
+        if (parts.Length != 2 || parts.Any(part => part.Length != 16))
+            return null;
+        var contentId = Hash128.FromBytes(parts[0]);
+        var metadataId = Hash128.FromBytes(parts[1]);
+        if (HashComposer.ComputeMerkleId(3, [contentId, metadataId]) != Hash128.FromBytes(fileBytes))
             return null;
 
-        byte[] contentBytes = Encoding.UTF8.GetBytes(label);
+        // A rendered value is only a candidate. Reject truncated, normalized or
+        // non-text payloads unless their bytes match the admitted content ID.
+        await reader.CloseAsync();
+        await using var render = new NpgsqlCommand("SELECT public.laplace_label_text($1::bytea, true)", conn);
+        render.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Bytea, parts[0]);
+        if (await render.ExecuteScalarAsync(ct) is not string candidate)
+            return null;
+        byte[] contentBytes = StrictUtf8.GetBytes(candidate);
+        if (Hash128.Blake3(contentBytes) != contentId)
+            return null;
         return new UploadedFile(
             FileId: idHex.ToLowerInvariant(),
-            ContentId: Hash128.Blake3(contentBytes).ToHex(),
-            MetadataId: idHex.ToLowerInvariant(),
+            ContentId: contentId.ToHex(),
+            MetadataId: metadataId.ToHex(),
             WitnessId: witnessId.ToHex(),
             Participant: participant,
             Content: contentBytes);

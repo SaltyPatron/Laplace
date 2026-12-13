@@ -79,7 +79,11 @@ export function ChatTranscript({
                   {wallUs != null ? ` · ${wallUs} µs` : ''}
                   {shares.count > 0 ? ` · Σ share_bp ${shares.sumBp}/${shares.expectedBp}` : ''}
                 </summary>
-                <Link className={styles.forwardProofLink} to={`/explore/walk?turn=${i}`}>Open the full trace page</Link>
+                {proof.witnessed && proof.session && proof.turn_id && proof.response_id && (
+                  <Link className={styles.forwardProofLink} to={`/explore/walk?${new URLSearchParams({
+                    session: proof.session, turn_id: proof.turn_id, response_id: proof.response_id,
+                  })}`}>Open original receipt</Link>
+                )}
                 <ForwardPassProofPanel proof={proof} />
               </details>
             );

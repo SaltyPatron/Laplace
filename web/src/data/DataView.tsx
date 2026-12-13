@@ -5,7 +5,7 @@ import { ResultWorkspace, type ResultColumn } from '../ui/composites/ResultWorks
 import { captureRows } from '../ui/lib/resultRows';
 import { admitContentRaw, listContent, readContent, readContentBytes } from './api';
 import { useAppStore } from '../store';
-import { textBytes, type ContentMode } from './content';
+import { verifyReadback, textBytes, type ContentMode } from './content';
 import { type UploadItem } from './uploadQueue';
 import { readAdmissionHistory, recordAdmissions, type AdmissionRecord } from './admissionHistory';
 import { useUploadQueue } from './UploadProvider';
@@ -143,13 +143,13 @@ function DataWorkspace({ tenant }: { tenant: string }) {
     <Panel title="Open admitted content"><form className={styles.toolbar} onSubmit={(event) => { event.preventDefault(); openReceipt(lookup); }}>
       <Field label="File, document or content ID" help="Use a returned ID. Readback uses the current tenant's content endpoint."><Input required pattern="[0-9a-fA-F]{32}" value={lookup} onChange={(event) => setLookup(event.target.value)} /></Field><Button type="submit">Read content</Button>
     </form></Panel>
-    {requested && <ContentInspector key={JSON.stringify([scope, requested])} id={requested} tenant={tenant} />}
+    {requested && <ContentInspector key={JSON.stringify([scope, requested])} id={requested} tenant={tenant} admission={history.find(row => row.file_id === requested)} />}
     <Modal open={retry != null} onClose={() => setRetry(null)} title="Requeue an unconfirmed admission?" actions={<><Button variant="ghost" onClick={() => setRetry(null)}>Go back</Button><Button onClick={() => { if (retry) queue.requeue(retry.id); setRetry(null); }}>Requeue without starting</Button></>}>
       <p>{retry?.name}: the previous request did not return an admission receipt. It may already have changed server state. Inspect that state before choosing to submit the same artifact again.</p>
     </Modal>
   </div>;
 }
-function ContentInspector({ id, tenant }: { id: string; tenant: string }) {
+function ContentInspector({ id, tenant, admission }: { id: string; tenant: string; admission?: AdmissionRecord }) {
   const [error, setError] = useState<string | null>(null);
   const valid = /^[0-9a-f]{32}$/i.test(id);
   const readback = useReadResource({
@@ -158,9 +158,11 @@ function ContentInspector({ id, tenant }: { id: string; tenant: string }) {
   });
   const content = readback.data;
   async function download() {
-    if (!content) return;
+    if (!content || !admission) return;
     try {
       const bytes = await readContentBytes(id, { tenant });
+      await verifyReadback(admission, content, bytes);
+      if (useAppStore.getState().tenant !== tenant) return;
       const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
       // The substrate records a file's name inside its metadata, not as a download name: the file's ID names it.
       const anchor = document.createElement('a'); anchor.href = url; anchor.download = content.file_id;
@@ -169,11 +171,15 @@ function ContentInspector({ id, tenant }: { id: string; tenant: string }) {
   }
   return <Panel title="Admitted content readback" expandable actions={<Button variant="ghost" disabled={!valid} onClick={() => void readback.refresh()}>Refresh content</Button>}>
     {!valid ? <ErrorText>This address is not a 32-character hexadecimal ID.</ErrorText> : <ReadStatus label="Admitted content" resource={readback} />}
+    {admission && <Muted>Content {admission.content_id} · file decomposition {admission.file_decomposition ?? 'unknown'} · {admission.bytes} bytes at admission</Muted>}
+    {readback.error && <p>Original bytes unavailable. No file verification was performed.</p>}
     {content && <div className={styles.stack}>
       <h3>File {content.file_id}</h3><Muted>{content.bytes} bytes · stated by {content.source}</Muted>
-      <div className={styles.toolbar}><Button onClick={() => void download()}>Download exact bytes</Button><Link to={`/explore/entity/${content.content_id}`}>Explore content structure</Link><Link to={`/explore/entity/${content.source_id}`}>Inspect source</Link></div>
-      {content.text !== null ? <pre className={styles.preview}>{content.text.slice(0, 131072).replace(/[\uD800-\uDBFF]$/, '')}</pre> : <Muted>No text preview was returned. Download exact bytes streams the binary response separately.</Muted>}
-      {content.text && content.text.length > 131072 && <Muted>Long text preview truncated. Download exact bytes retrieves the complete reconstructed content separately.</Muted>}
+      <div className={styles.toolbar}>{admission?.file_decomposition === 'content-path-v1' && admission.sha256
+        ? <Button onClick={() => void download()}>Verify bytes and download</Button>
+        : <Muted>Verification unavailable without a supported admission receipt in this tab.</Muted>}<Link to={`/explore/entity/${content.content_id}`}>Explore content structure</Link><Link to={`/explore/entity/${content.source_id}`}>Inspect source</Link></div>
+      {content.text !== null ? <pre className={styles.preview}>{content.text.slice(0, 131072).replace(/[\uD800-\uDBFF]$/, '')}</pre> : <Muted>No text preview was returned. Verification requires a separate raw response.</Muted>}
+      {content.text && content.text.length > 131072 && <Muted>Long text preview truncated. Verification uses the complete raw response.</Muted>}
       <details><summary>Identifiers and source context</summary><pre className={styles.preview}>{JSON.stringify({ file_id: content.file_id, content_id: content.content_id, metadata_id: content.metadata_id, source_id: content.source_id, source: content.source }, null, 2)}</pre></details>
     </div>}{error && <ErrorText role="alert">{error}</ErrorText>}
   </Panel>;

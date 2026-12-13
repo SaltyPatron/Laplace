@@ -41,7 +41,7 @@ export function EntityHeader({
           <RouterLink to={`/explore/entity/${preview.id_hex}`}>Full entity</RouterLink>
         </Button>
         <Button asChild variant="ghost" size="sm">
-          <RouterLink to={`/proof?q=${encodeURIComponent(preview.label)}`}>Prove storage</RouterLink>
+          <RouterLink to={`/proof?q=${encodeURIComponent(preview.label)}`}>Demonstrate label text</RouterLink>
         </Button>
         <details className={styles.sourceEvidence} onToggle={event => setInspectionOpen(event.currentTarget.open)}>
           <summary>Inspect and export</summary>
@@ -52,7 +52,7 @@ export function EntityHeader({
         </Button>
         <Button asChild>
           <RouterLink to={`/proof?q=${encodeURIComponent(preview.label)}`}>
-            Prove storage
+            Demonstrate label text
           </RouterLink>
         </Button>
         <Button disabled={!unlocked || exportBusy} loading={exportBusy} onClick={onExport}>

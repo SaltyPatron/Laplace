@@ -107,7 +107,14 @@ public sealed record ForwardPassProof(
     [property: JsonPropertyName("mean_confidence"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? MeanConfidence = null,
     [property: JsonPropertyName("ooda"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OodaProofReceipt? Ooda = null,
     [property: JsonPropertyName("work"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorkReceipt? Work = null,
-    [property: JsonPropertyName("witness_shares"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WitnessShareReceipt>? WitnessShares = null);
+    [property: JsonPropertyName("witness_shares"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WitnessShareReceipt>? WitnessShares = null)
+{
+    [JsonPropertyName("steps_origin")]
+    public string StepsOrigin => Steps.Count > 0 ? "native" : "summary_only";
+
+    [JsonPropertyName("trace_origin")]
+    public string TraceOrigin => string.IsNullOrEmpty(Trace) ? "unavailable" : "formatted_summary";
+}
 
 /// <summary>One step of the turn: what it emitted, by which kind of proposal, and what it added to the response.</summary>
 public sealed record ForwardTurnStep(
