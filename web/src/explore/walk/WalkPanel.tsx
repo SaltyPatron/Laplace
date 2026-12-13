@@ -8,6 +8,7 @@ import { useExploreStore } from '../store';
 import { GatePrompt } from '../components/GatePrompt';
 import { relationWords } from '../../domain/Strand/StrandList';
 import { ForwardPassProofPanel } from '../../chat/ForwardPassProofPanel';
+import { SessionReceipts, matchesReceipt } from './ReceiptComparison';
 import styles from './WalkPanel.module.css';
 
 /** Exact receipt shape emitted by /v1/explain/report's canonical forward pass. */
@@ -110,6 +111,8 @@ export function WalkPanel() {
 
   // An ordinal alone can point to a different conversation after a switch.
   if (['turn', 'session', 'turn_id', 'response_id'].some(key => search.has(key))) {
+    if (['session','turn_id','response_id'].some(k => search.getAll(k).length > 1) || search.has('turn'))
+      return <Unavailable />;
     const matches = chatTurns.filter(({ proof }) =>
       proof.witnessed && proof.session && proof.turn_id && proof.response_id &&
       proof.session === search.get('session') && proof.turn_id === search.get('turn_id') &&
@@ -254,12 +257,10 @@ function StoredReceipts({search}: {search:URLSearchParams}) {
       .then(data => {
         if (controller.signal.aborted) return;
         if (Array.isArray(data)) {
-          setResult(list && data.every(r => /^[a-f0-9]{32}$/i.test(r.turnId) && /^[a-f0-9]{32}$/i.test(r.responseId)) ? data : null);
+          setResult(list && new Set(data.map(r=>r.turnId)).size === data.length && data.every(r => /^[a-f0-9]{32}$/i.test(r.turnId) && /^[a-f0-9]{32}$/i.test(r.responseId)) ? data : null);
           return;
         }
-        const proof = data?.proof;
-        setResult(!list && proof?.witnessed && proof.session === session && proof.turn_id === turn &&
-          proof.response_id === response && Array.isArray(proof.steps) && typeof data.response === 'string' ? data : null);
+        setResult(!list && matchesReceipt(data,session,turn!,response!) ? data : null);
       }).catch(() => { if (!controller.signal.aborted) setResult(null); });
     });
     return () => controller.abort();
@@ -268,12 +269,7 @@ function StoredReceipts({search}: {search:URLSearchParams}) {
   if (result === undefined) return <p role="status">Reading saved receipts…</p>;
   if (!result) return <><Unavailable /><Button onClick={() => { setResult(undefined); setAttempt(n => n+1); }}>Retry receipt read</Button></>;
   if (Array.isArray(result)) return <Panel title="Session receipts">
-    <Muted>Up to 50 recent receipts for this conversation. Opening a receipt never runs the prompt again.</Muted>
-    {result.length ? <ol>{result.map(r => <li key={r.turnId}>
-      <Link to={`/explore/walk?${new URLSearchParams({session,turn_id:r.turnId,response_id:r.responseId})}`}>
-        {new Date(r.recordedAt).toLocaleString()} · {r.turnId.slice(0,12)}
-      </Link>
-    </li>)}</ol> : <p>No saved receipts were returned for this session.</p>}
+    <SessionReceipts session={session} tenant={tenant} items={result} />
   </Panel>;
   return <>
     <Link to={`/explore/walk?${new URLSearchParams({session})}`}>Session receipts</Link>

@@ -56,6 +56,13 @@ public sealed record ProvenanceLine(
     [property: JsonPropertyName("witnesses"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? Witnesses);
 
 
+public sealed record TurnAuthorityReceipt(
+    [property: JsonPropertyName("mode")] string Mode,
+    [property: JsonPropertyName("tenant")] string Tenant,
+    [property: JsonPropertyName("witness_count")] int? WitnessCount,
+    [property: JsonPropertyName("min_trust")] double MinTrust,
+    [property: JsonPropertyName("requested_scope")] string? RequestedScope);
+
 public sealed record OodaProofReceipt(
     [property: JsonPropertyName("verified")] bool Verified,
     [property: JsonPropertyName("unverified")] bool Unverified,
@@ -109,6 +116,11 @@ public sealed record ForwardPassProof(
     [property: JsonPropertyName("work"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorkReceipt? Work = null,
     [property: JsonPropertyName("witness_shares"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WitnessShareReceipt>? WitnessShares = null)
 {
+    [JsonPropertyName("firmware"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Firmware { get; init; }
+    [JsonPropertyName("authority_scope"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TurnAuthorityReceipt? AuthorityScope { get; init; }
+
     [JsonPropertyName("steps_origin")]
     public string StepsOrigin => Steps.Count > 0 ? "native" : "summary_only";
 

@@ -21,13 +21,6 @@ interface CompatibleShare {
 }
 
 interface CompatibleProof extends Omit<ForwardPassProof, 'witness_shares'> {
-  ooda?: {
-    verified?: boolean | null;
-    unverified?: boolean | null;
-    rounds_run?: number | string | null;
-    culprit_id?: string | null;
-    culprit_contrast?: number | string | null;
-  } | null;
   work?: (NonNullable<ForwardPassProof['work']> & {
     preset?: string | null;
     estimated_us?: number | string | null;
@@ -45,10 +38,11 @@ function formatWallUs(wallUs: number | null | undefined): string {
   return wallUs >= 1000 ? `${(wallUs / 1000).toFixed(2)} ms (${wallUs.toLocaleString()} µs)` : `${wallUs.toLocaleString()} µs`;
 }
 
-function formatScope(scope: string | AuthorityScopeReceipt | null | undefined): string {
+export function formatScope(scope: string | AuthorityScopeReceipt | null | undefined): string {
   if (!scope) return 'Not recorded';
   if (typeof scope === 'string') return scope;
-  return [scope.mode, scope.tenant, scope.principal, scope.witness_count != null ? `${scope.witness_count} witnesses` : null]
+  return [scope.mode, scope.requested_scope, scope.tenant, scope.principal,
+    scope.min_trust != null ? 'minimum trust ' + scope.min_trust : null, scope.witness_count != null ? `${scope.witness_count} witnesses` : null]
     .filter(Boolean)
     .join(' · ') || 'Not recorded';
 }
@@ -267,10 +261,10 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
                     <tr key={step.step}>
                       <td>{step.step}</td>
                       <td>{step.kind}</td>
-                      <td title={step.id}>{step.text}</td>
-                      <td>{step.grounds.toFixed(2)}</td>
-                      <td>{step.continuity}</td>
-                      <td>{step.confidence.toFixed(3)}</td>
+                      <td>{step.text}{step.id && <details><summary>Emitted ID</summary><code>{step.id}</code></details>}</td>
+                      <td>{step.grounds ?? 'Unavailable'}</td>
+                      <td>{step.continuity ?? 'Unavailable'}</td>
+                      <td>{step.confidence ?? 'Unavailable'}</td>
                     </tr>
                   ))}
                 </tbody>

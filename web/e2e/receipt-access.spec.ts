@@ -121,3 +121,32 @@ test('same workspace identity change retires pending access, selections and chat
   await expect(page.getByText('Access needed', {exact:true})).toBeVisible();
   await expect(page.getByRole('link',{name:'Admin',exact:true})).toHaveCount(0);
 });
+
+test('two saved turns compare authority, firmware, measured zero and absent work without inference', async ({page}) => {
+  await stubApi(page, {signedIn:true});
+  await page.route('**/v1/auth/me',route => route.fulfill({json:{
+    authenticated:true,providers:[],user:{id:'member',tenantId:'shared',email:'member@example.test'},
+  }}));
+  const items = ['a','b'].map(x => ({turnId:x.repeat(32),responseId:'c'.repeat(32),recordedAt:'2026-10-10T01:01:01Z'}));
+  await page.route('**/v1/access',r => r.fulfill({json:{authenticated:true,workspace:{tenantId:'shared',role:'member'},platform:{permissions:[]},roles:[]}}));
+  await page.route('**/v1/account',r => r.fulfill({json:{tenantId:'shared',workspaces:[]}}));
+  let posts = 0;
+  page.on('request',req => { if (req.method() === 'POST') posts++; });
+  await page.route('**/v1/auth/conversations/receipts?**',r => r.fulfill({json:items}));
+  for (const [index,item] of items.entries()) {
+    await page.route('**/receipts/'+item.turnId+'/**',r => r.fulfill({json:{
+      response:'cloud',proof:{witnessed:true,session:'test',prompt_id:'d'.repeat(32),turn_id:item.turnId,
+        response_id:item.responseId,firmware:index?'second':'first',steps:[],work:{db_probes:index ? 21 : 0},
+        authority_scope:{mode:'Witness allowlist',requested_scope:'lexical',min_trust:0.55}},
+    }}));
+  }
+  await page.goto('/explore/walk?session=test');
+  for (const item of items) await page.getByLabel('Compare turn '+item.turnId).check();
+  await page.getByText('Compare saved turns').click();
+  await expect(page.getByText(/Same prompt ID/)).toBeVisible();
+  await expect(page.getByRole('row',{name:/Database probes/}).getByRole('cell')).toHaveText(['0','21']);
+  await expect(page.getByRole('row',{name:/OODA rounds/}).getByRole('cell')).toHaveText(['Not recorded','Not recorded']);
+  await expect(page.getByRole('row',{name:/Authority/})).toContainText('lexical');
+  await expect(page.getByRole('row',{name:'Firmware first second'})).toBeVisible();
+  expect(posts).toBe(0);
+});

@@ -84,6 +84,7 @@ export interface WitnessShareReceipt {
 }
 
 export interface WorkCountersReceipt {
+  preset?: string | null;
   wall_us?: number | null;
   db_probes?: number | null;
   rows_scanned?: number | null;
@@ -95,6 +96,8 @@ export interface WorkCountersReceipt {
 }
 
 export interface AuthorityScopeReceipt {
+  requested_scope?: string | null;
+  min_trust?: number | null;
   mode?: string | null;
   tenant?: string | null;
   principal?: string | null;
@@ -142,6 +145,13 @@ export interface ForwardPassProof {
   authority_scope?: string | AuthorityScopeReceipt | null;
   top_salience?: number | null;
   mean_confidence?: number | null;
+  ooda?: {
+    verified?: boolean | null;
+    unverified?: boolean | null;
+    rounds_run?: number | string | null;
+    culprit_id?: string | null;
+    culprit_contrast?: number | string | null;
+  } | null;
   ooda_verified?: number | null;
   ooda_unverified?: number | null;
   ooda_rounds_run?: number | null;

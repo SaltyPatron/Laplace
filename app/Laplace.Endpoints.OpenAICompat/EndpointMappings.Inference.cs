@@ -117,6 +117,13 @@ internal static partial class InferenceEndpoints
                 Authority: auth.Scope,
                 Envelope: envRes.Envelope);
 
+            var requestedScope = string.IsNullOrWhiteSpace(payload.Scope)
+                ? request.Headers[AuthorityScopePolicy.ScopeHeader].ToString().Trim() : payload.Scope.Trim();
+            var authorityReceipt = new TurnAuthorityReceipt(
+                auth.Scope.Scoped ? "Witness allowlist" : "Workspace default", tenantContext.TenantId,
+                auth.Scope.Scoped ? auth.Scope.Witnesses?.Count : null, auth.Scope.MinTrust,
+                requestedScope.Length > 0 ? requestedScope : null);
+
             var totalClock = Stopwatch.StartNew();
             if (payload.Stream)
             {
@@ -149,7 +156,8 @@ internal static partial class InferenceEndpoints
                     if (gate.Quote is not null && receipt.AbiResult?.Shares is { Count: > 0 } streamShares)
                         await billing.RecordRoyaltiesAsync(gate.Quote, BillingOrchestrator.FromWitnessShares(streamShares), ct);
 
-                    var streamProof = await BuildForwardProofAsync(receipt, scope.SessionKey, substrate, ct);
+                    var streamProof = (await BuildForwardProofAsync(receipt, scope.SessionKey, substrate, ct)) with
+                    { Firmware = firmwareId, AuthorityScope = authorityReceipt };
                     await OriginalReceipt.RecordAsync(request.HttpContext, identityStore, scope, receipt.Response, streamProof, ct);
                     await ServerSentEvents.WriteJsonAsync(response, new ChatCompletionChunk(
                         completionId, "chat.completion.chunk", created, payload.Model,
@@ -183,7 +191,8 @@ internal static partial class InferenceEndpoints
                 settledRoyalties = await billing.RecordRoyaltiesAsync(gate.Quote, BillingOrchestrator.FromWitnessShares(shares), ct);
 
             var firstMs = turn.Response.Length > 0 ? totalClock.Elapsed.TotalMilliseconds : (double?)null;
-            var forwardProof = await BuildForwardProofAsync(turn, scope.SessionKey, substrate, ct);
+            var forwardProof = (await BuildForwardProofAsync(turn, scope.SessionKey, substrate, ct)) with
+            { Firmware = firmwareId, AuthorityScope = authorityReceipt };
             await OriginalReceipt.RecordAsync(request.HttpContext, identityStore, scope, turn.Response, forwardProof, ct);
             return Results.Json(new ChatCompletionResponse(
                 Id: $"chatcmpl-{Guid.NewGuid():N}",
