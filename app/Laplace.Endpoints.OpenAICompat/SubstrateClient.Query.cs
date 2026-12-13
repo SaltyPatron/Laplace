@@ -33,8 +33,7 @@ internal sealed partial class SubstrateClient
             _dataSource, ct, TranslateReadError);
         var row = rows.Single();
         return new HighwayPopulationStatus(
-            row.RegistryReady, row.HistoricalPopulationComplete, row.CompletedAt,
-            row.PendingPairs, row.PendingRefreshes);
+            row.RegistryReady, null, null, null, null, row.HasMatchingMask);
     }
 
     /// <summary>Resolve Native identities and return labels in the same batch read.</summary>

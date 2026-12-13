@@ -197,7 +197,8 @@ test('stage drills into a source with its assertions', async ({ page }) => {
   await page.getByText('wordnet', { exact: true }).click();
   await expect(page).toHaveURL(/\/explore\/source\/wordnet$/);
   await expect(page.getByRole('heading', { name: 'Assertions' })).toBeVisible();
-  // the roster samples real testimony rows with entity links
+  await expect(page.getByRole('link', { name: 'whale', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Load sample', exact: true }).click();
   await expect(page.getByRole('link', { name: 'whale', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'cetacean', exact: true })).toBeVisible();
 });
@@ -205,6 +206,37 @@ test('stage drills into a source with its assertions', async ({ page }) => {
 test('unseeded cadence source has an availability label on the stage page', async ({ page }) => {
   await page.route('**/v1/explore/catalog', (route) => route.fulfill({ json: catalog }));
   await page.goto('/explore/stage/relations');
-  await expect(page.getByText('not yet ingested').first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('No registration linked').first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('link', { name: /cadence/ })).toHaveCount(0);
+});
+
+test('Sources groups by record, keeps registration links and waits for an explicit sample', async ({ page }) => {
+  const source = catalog.sources[0];
+  const second = 'b'.repeat(32);
+  const record = 'c'.repeat(32);
+  const role = 'Detailed ingestion notes '.repeat(80);
+  const common = { ...source, role, record_id_hex: record, registration_count: 2, trunk_parts: 2, trust: 0 };
+  let rosterReads = 0;
+  await page.route('**/v1/explore/catalog', route => route.fulfill({ json: { ...catalog, sources: [
+    common, { ...common, id_hex: second },
+    { ...source, id_hex: 'd'.repeat(32), record_id_hex: 'e'.repeat(32), registration_count: 1 },
+  ] } }));
+  await page.route('**/v1/explore/sources/*/roster?**', route => {
+    rosterReads++;
+    return route.abort();
+  });
+  await page.goto('/explore/sources');
+  await expect(page.getByText(/2 of 2 records/)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'wordnet', exact: true })).toHaveCount(2);
+  await expect(page.getByText(/Detailed ingestion notes/)).toHaveCount(0);
+  await page.getByRole('textbox', { name: 'Filter sources' }).fill(second);
+  await expect(page.getByRole('link', { name: 'wordnet', exact: true })).toHaveCount(1);
+  await page.getByRole('link', { name: 'wordnet', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Registration', exact: true })).toHaveValue(second);
+  await expect(page.getByText('Registration trust').locator('..')).toHaveText('Registration trust0');
+  await expect(page.getByRole('button', { name: 'Load sample' })).toBeVisible();
+  expect(rosterReads).toBe(0);
+  await page.getByRole('button', { name: 'Load sample' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Source assertions' })).toBeVisible();
+  expect(rosterReads).toBe(1);
 });

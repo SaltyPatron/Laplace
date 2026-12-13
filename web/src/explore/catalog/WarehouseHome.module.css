@@ -1,5 +1,7 @@
 @layer components {
   .home {
+    min-width: 0;
+    overflow-wrap: anywhere;
     display: flex;
     flex-direction: column;
     gap: var(--space-5);
@@ -9,6 +11,7 @@
     margin: 0 0 var(--space-2);
   }
 
+  .registrations { display: block; width: 100%; min-width: 0; padding: var(--space-2); }
   .facets { display: flex; flex-wrap: wrap; gap: var(--space-3); }
   .facets > * { flex: 1 1 14rem; }
   .facets:empty { display: none; }
@@ -70,6 +73,7 @@
 
   .tableTools {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);

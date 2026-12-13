@@ -61,12 +61,12 @@ export function HighwayLanding() {
           <span className={styles.empty}>reading live population state…</span>
         ) : (
           <>
-            <span className={highway.historical_population_complete ? styles.live : styles.missing}>
-              {highway.historical_population_complete ? 'historical population complete' : 'historical population incomplete'}
-            </span>
-            <span>{highway.registry_ready ? 'registry ready' : 'registry unavailable'}</span>
-            <span>{highway.pending_pairs.toLocaleString()} pending pairs</span>
-            <span>{highway.pending_refreshes.toLocaleString()} pending refreshes</span>
+            <span>{highway.registry_ready ? 'Registry ready' : 'Registry unavailable'}</span>
+            <span>{highway.has_matching_mask == null ? 'Mask check unavailable' :
+              highway.has_matching_mask ? 'Found a NOUN or claim mask' : 'No NOUN or claim mask found'}</span>
+            <span>Full coverage unknown</span>
+            {highway.pending_pairs != null && <span>{highway.pending_pairs.toLocaleString()} pending pairs</span>}
+            {highway.pending_refreshes != null && <span>{highway.pending_refreshes.toLocaleString()} pending refreshes</span>}
           </>
         )}
       </section>

@@ -58,10 +58,10 @@ export function LeaderboardsPanel({
   const populatedBands = bands.filter((b) => b.consensus_rows > 0);
   const consensus = catalog.data?.consensus;
   const SUMMARY_METRICS: Record<string, string> = {
-    entities: 'Entities',
-    attestations: 'Attestations',
-    consensus: 'Consensus claims',
-    registered_witness_rows: 'Registered sources',
+    entities: 'Estimated entities',
+    attestations: 'Estimated attestations',
+    consensus: 'Estimated consensus claims',
+    registered_witness_rows: 'Witness registrations',
   };
   const summaryCounts = counts
     .filter((c) => Object.prototype.hasOwnProperty.call(SUMMARY_METRICS, c.metric))
@@ -99,14 +99,14 @@ export function LeaderboardsPanel({
               <>
                 {consensus.avgWitnesses != null && (
                   <StatCard
-                    label="Avg sources / claim"
+                    label="Avg matches / claim"
                     value={Number(consensus.avgWitnesses).toFixed(2)}
                   />
                 )}
-                {catalog.data.multi_source_entity_count != null && (
+                {catalog.data.multi_match_claim_count != null && (
                   <StatCard
-                    label="Multi-source entities"
-                    value={Number(catalog.data.multi_source_entity_count).toLocaleString()}
+                    label="Claims with ≥2 matches"
+                    value={Number(catalog.data.multi_match_claim_count).toLocaleString()}
                   />
                 )}
               </>

@@ -8,7 +8,7 @@ import {
 import styles from './ForwardPassProofPanel.module.css';
 import { Chip, Muted, Table } from '@ui';
 
-type OodaAction = 'ANSWER' | 'CONTESTED' | 'ABSTAIN' | 'REFUSE';
+type OodaAction = 'UNKNOWN' | 'ANSWER' | 'CONTESTED' | 'ABSTAIN' | 'REFUSE';
 
 interface CompatibleShare {
   witness?: string | null;
@@ -46,11 +46,11 @@ function formatWallUs(wallUs: number | null | undefined): string {
 }
 
 function formatScope(scope: string | AuthorityScopeReceipt | null | undefined): string {
-  if (!scope) return 'Workspace default';
+  if (!scope) return 'Not recorded';
   if (typeof scope === 'string') return scope;
   return [scope.mode, scope.tenant, scope.principal, scope.witness_count != null ? `${scope.witness_count} witnesses` : null]
     .filter(Boolean)
-    .join(' · ') || 'Workspace default';
+    .join(' · ') || 'Not recorded';
 }
 
 function resolveOodaAction(
@@ -59,16 +59,17 @@ function resolveOodaAction(
   stepCount: number,
 ): { action: OodaAction; variant: 'engineOk' | 'draw' | 'refute' } {
   const raw = (disposition ?? '').trim();
+  if (!raw) return { action: 'UNKNOWN', variant: 'draw' };
   if (/refus|denied|blocked|forbid/i.test(raw)) {
     return { action: 'REFUSE', variant: 'refute' };
   }
-  if (/abstain|unresolved|nothing emitted|no claim/i.test(raw) || (!raw && stepCount === 0)) {
+  if (/abstain|unresolved|nothing emitted|no claim/i.test(raw)) {
     return { action: 'ABSTAIN', variant: 'draw' };
   }
-  if (oodaUnverified === true || /contest|unverified|disput|ambig|tie|ask/i.test(raw)) {
+  if (oodaUnverified === true || /contest|unverified|disput|ambig|\b(?:tie|ask)\b/i.test(raw)) {
     return { action: 'CONTESTED', variant: 'draw' };
   }
-  return { action: 'ANSWER', variant: 'engineOk' };
+  return stepCount > 0 ? { action: 'ANSWER', variant: 'engineOk' } : { action: 'UNKNOWN', variant: 'draw' };
 }
 
 /** The receipt of the turn that produced this response, as the Engine wrote it, and the Engine's trace. */
@@ -84,7 +85,8 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
     normalizedShares.map((s) => ({ witness: s.witnessHex, share_bp: s.bp })),
   );
   const totalPct = ((shareSummary.sumBp / SHARE_BP_TOTAL) * 100).toFixed(2);
-  const totalGames = normalizedShares.reduce((acc, s) => acc + (Number(s.games) || 0), 0);
+  const totalGames = normalizedShares.length && normalizedShares.every(s => s.games != null)
+    ? normalizedShares.reduce((acc, s) => acc + Number(s.games), 0) : null;
 
   const wallUs = compat.work?.wall_us ?? compat.wall_us;
   const dbProbes = compat.work?.db_probes ?? compat.db_probes;
@@ -95,20 +97,20 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
   const culpritContrast = compat.ooda?.culprit_contrast != null
     ? Number(compat.ooda.culprit_contrast)
     : compat.culprit_contrast;
-  const envelopeName = compat.envelope ?? compat.work?.preset ?? 'standard';
+  const envelopeName = compat.envelope ?? compat.work?.preset ?? 'Not recorded';
   const oodaAction = resolveOodaAction(
     compat.disposition,
     typeof oodaUnverified === 'boolean' ? oodaUnverified : (oodaUnverified ?? 0) > 0,
     compat.steps.length,
   );
-  const verifiedCount = typeof oodaVerified === 'number' ? oodaVerified : (oodaVerified ? 1 : 0);
-  const unverifiedCount = typeof oodaUnverified === 'number' ? oodaUnverified : (oodaUnverified ? 1 : 0);
+  const verifiedCount = oodaVerified == null ? '—' : String(oodaVerified);
+  const unverifiedCount = oodaUnverified == null ? '—' : String(oodaUnverified);
 
   return (
     <details open className={styles.proof} data-forward-pass-proof="ordinary-chat-turn">
       <summary>
         Forward pass proof
-        <Chip variant={oodaAction.variant} data-ooda-action={oodaAction.action}>ACTION: {oodaAction.action}</Chip>
+        <Chip variant={oodaAction.variant} data-ooda-action={oodaAction.action}>Inferred action: {oodaAction.action}</Chip>
         <span>{compat.disposition || 'no disposition'}</span>
         {compat.firmware && <span>firmware: {compat.firmware}</span>}
         <span>exact producing turn · no replay</span>
@@ -123,12 +125,12 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
 
       <div className={styles.body}>
         <div className={styles.law}>
-          RESOLVE → COUPLE → ORIENT → ROUTE → SCAN → COMPOSE → PROPOSE → STEER → SELECT → REALIZE → WITNESS
+          Pipeline reference · RESOLVE → COUPLE → ORIENT → ROUTE → SCAN → COMPOSE → PROPOSE → STEER → SELECT → REALIZE → WITNESS
         </div>
 
         <dl className={styles.receipt}>
-          <div><dt>ACTION disposition</dt><dd><Chip variant={oodaAction.variant}>{oodaAction.action}</Chip> <code>{compat.disposition || '—'}</code></dd></div>
-          <div><dt>firmware</dt><dd><code>{compat.firmware ?? 'program'}</code>{compat.firmware_id ? <> · <code title={compat.firmware_id}>{compact(compat.firmware_id)}</code></> : null}</dd></div>
+          <div><dt>Inferred action and recorded disposition</dt><dd><Chip variant={oodaAction.variant}>{oodaAction.action}</Chip> <code>{compat.disposition || '—'}</code></dd></div>
+          <div><dt>firmware</dt><dd><code>{compat.firmware ?? 'Not recorded'}</code>{compat.firmware_id ? <> · <code title={compat.firmware_id}>{compact(compat.firmware_id)}</code></> : null}</dd></div>
           <div><dt>compute envelope</dt><dd><code>{envelopeName}</code></dd></div>
           <div><dt>authority scope</dt><dd>{formatScope(compat.authority_scope)}</dd></div>
           <div><dt>session</dt><dd><code>{compat.session}</code> of <code>{compat.participant}</code></dd></div>
@@ -142,7 +144,7 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
         <section>
           <div className={styles.sectionHeader}>
             <h4>Gödel OODA (ACTION / BELIEF / RISK), Salience &amp; Work Counters</h4>
-            <Chip variant={oodaAction.variant}>ACTION: {oodaAction.action}</Chip>
+            <Chip variant={oodaAction.variant}>Inferred action: {oodaAction.action}</Chip>
           </div>
           <dl className={styles.metricsGrid}>
             <div>
@@ -159,11 +161,11 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
             </div>
             <div>
               <dt>BELIEF · consensus counts</dt>
-              <dd>{normalizedShares.length} witness{normalizedShares.length === 1 ? '' : 'es'} · {totalGames.toLocaleString()} games · {compat.steps.length} step{compat.steps.length === 1 ? '' : 's'}</dd>
+              <dd>{normalizedShares.length} witness{normalizedShares.length === 1 ? '' : 'es'} · {totalGames?.toLocaleString() ?? '—'} games · {compat.steps.length} step{compat.steps.length === 1 ? '' : 's'}</dd>
             </div>
             <div>
               <dt>RISK · OODA rounds</dt>
-              <dd>{oodaRounds != null ? oodaRounds : 0}</dd>
+              <dd>{oodaRounds ?? '—'}</dd>
             </div>
             <div>
               <dt>RISK · OODA verified / unverified</dt>
@@ -240,7 +242,7 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
                 <tfoot>
                   <tr>
                     <td colSpan={4}><strong>Total</strong></td>
-                    <td><strong>{totalGames.toLocaleString()}</strong></td>
+                    <td><strong>{totalGames?.toLocaleString() ?? '—'}</strong></td>
                     <td><strong>{shareSummary.sumBp}</strong></td>
                     <td><strong>{totalPct}%</strong></td>
                   </tr>

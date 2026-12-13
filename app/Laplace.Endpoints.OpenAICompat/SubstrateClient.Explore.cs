@@ -72,13 +72,10 @@ internal sealed partial class SubstrateClient
                     MaxWitnesses: s.MaxWitnesses);
             }
 
-            var multiSource = await TryReadMultiSourceCountAsync(conn, budgetSeconds: 5, ct);
+            var multiMatch = await TryReadMultiMatchCountAsync(conn, budgetSeconds: 5, ct);
             var topRelations = await ReadTopRelationsAsync(conn, 20, ct);
 
-            // Per-source counts come from the bounded estimate form only. The exact
-            // ops.source_counts() is an unbounded GROUP BY over attestations, and a
-            // client CommandTimeout does not stop the backend from running it and
-            // holding its lock. The estimate has no content count, so Content is null.
+            // Witness registrations describe structure. Neither readings nor parts counts assertions.
             var sources = new List<ExploreSourceRow>();
             var liveByKey = new Dictionary<string, ExploreSourceRow>(StringComparer.OrdinalIgnoreCase);
             foreach (var row in await NpgsqlSubstrateReads.SourceCountsApproxAsync(
@@ -88,14 +85,15 @@ internal sealed partial class SubstrateClient
                 var (stage, layer, role) = WitnessCatalog.DescribeSource(cli, row.Source);
                 var mapped = new ExploreSourceRow(
                     Key: row.Source,
-                    Evidence: row.Evidence,
-                    Content: row.Content,
+                    Evidence: null,
+                    Content: null,
                     Stage: stage,
                     Layer: layer,
                     Role: role,
-                    IdHex: row.IdHex);
+                    IdHex: row.IdHex, RecordIdHex: row.RecordIdHex,
+                    RegistrationCount: row.Registrations, TrunkParts: row.TrunkParts, Trust: row.Trust);
                 sources.Add(mapped);
-                liveByKey[row.Source] = mapped;
+                liveByKey[row.IdHex ?? row.Source] = mapped;
             }
 
             var stages = WitnessCatalog.BuildStages(liveByKey);
@@ -103,7 +101,9 @@ internal sealed partial class SubstrateClient
             return new ExploreCatalogResponse(
                 Counts: counts,
                 Consensus: consensus,
-                MultiSourceEntityCount: multiSource,
+                MultiSourceEntityCount: null,
+                MultiMatchClaimCount: multiMatch,
+                CapturedAt: DateTimeOffset.UtcNow,
                 TopRelations: topRelations,
                 Sources: sources,
                 Stages: stages,

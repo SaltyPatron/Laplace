@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useAppStore } from '../../store';
 import { ReadResource, type ReadLoader } from '../lib/readResource';
 
 interface SharedReadEntry {
@@ -48,7 +49,13 @@ export interface ReadResourceOptions<T> {
 
 /** Shared read state for independent panes. No whole-page Promise.all dependency. */
 export function useReadResource<T>({ key, read, enabled = true, refreshMs = 0 }: ReadResourceOptions<T>) {
-  const entry = useMemo(() => sharedEntry<T>(key), [key]);
+  // Scope the shared cache even for panels whose own keys contain only query parameters.
+  const scope = useAppStore(state => JSON.stringify([
+    state.tenant, state.authUser?.id, state.devPrincipal, state.servicePrincipal?.kind,
+    state.servicePrincipal?.tenantId, state.servicePrincipal?.label, state.authReady,
+  ]));
+  const cacheKey = JSON.stringify([scope, key]);
+  const entry = useMemo(() => sharedEntry<T>(cacheKey), [cacheKey]);
   const resource = entry.resource;
   const readRef = useRef(read);
   useLayoutEffect(() => { readRef.current = read; }, [read]);
@@ -67,12 +74,12 @@ export function useReadResource<T>({ key, read, enabled = true, refreshMs = 0 }:
       if (entry.consumers !== 0) return;
       entry.releaseTimer = setTimeout(() => {
         entry.releaseTimer = null;
-        if (entry.consumers !== 0 || sharedReads.get(key) !== entry) return;
+        if (entry.consumers !== 0 || sharedReads.get(cacheKey) !== entry) return;
         entry.resource.cancel();
-        sharedReads.delete(key);
+        sharedReads.delete(cacheKey);
       }, SHARED_READ_GRACE_MS);
     };
-  }, [entry, key]);
+  }, [entry, cacheKey]);
 
   useEffect(() => {
     if (!enabled) return;

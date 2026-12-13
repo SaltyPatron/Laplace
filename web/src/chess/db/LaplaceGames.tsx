@@ -71,10 +71,10 @@ export function LaplaceGames() {
       </header>
 
       <div className={styles.statGrid}>
-        <StatCard label="Games recorded" value={(data?.total ?? 0).toLocaleString()} />
-        <StatCard label="White wins in this batch" value={count('1-0').toLocaleString()} />
-        <StatCard label="Draws in this batch" value={count('1/2-1/2').toLocaleString()} />
-        <StatCard label="Black wins in this batch" value={count('0-1').toLocaleString()} />
+        <StatCard label="Games recorded" value={data?.total?.toLocaleString() ?? '—'} />
+        <StatCard label="White wins in this batch" value={data ? count('1-0').toLocaleString() : '—'} />
+        <StatCard label="Draws in this batch" value={data ? count('1/2-1/2').toLocaleString() : '—'} />
+        <StatCard label="Black wins in this batch" value={data ? count('0-1').toLocaleString() : '—'} />
       </div>
 
       <Panel title="Filter this game batch">

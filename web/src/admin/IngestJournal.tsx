@@ -30,8 +30,8 @@ function RunProgress({ run }: { run: IngestRun }) {
   const total = run.input_units_total ?? 0;
   const filesDone = run.files_done ?? 0;
   const filesTotal = run.files_total ?? 0;
-  const bytesDeterminate = total > 0 && done <= total;
-  const filesDeterminate = filesTotal > 0 && filesDone <= filesTotal;
+  const bytesDeterminate = run.input_units_done != null && done >= 0 && total > 0 && done <= total;
+  const filesDeterminate = run.files_done != null && filesDone >= 0 && filesTotal > 0 && filesDone <= filesTotal;
   const pct = bytesDeterminate
     ? Math.max(0, Math.min(100, (done / total) * 100))
     : filesDeterminate
@@ -137,13 +137,13 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
     { key: 'input_units_done', label: 'Progress', render: (run) => <RunProgress run={run} /> },
     {
       key: 'entities',
-      label: 'New rows',
+      label: 'Run counters',
       render: (run) => (
         <div className={styles.outputCounts}>
-          <span><strong>{countText(run.entities)}</strong><small>entities inserted</small></span>
-          <span><strong>{countText(run.physicalities)}</strong><small>physicalities inserted</small></span>
-          <span><strong>{run.attestations_measured === false ? 'Not measured' : countText(run.attestations)}</strong><small>attestations inserted</small></span>
-          {run.attestations_measured !== false && run.entities === 0 && run.physicalities === 0 && run.attestations === 0 && <em>No new rows reported</em>}
+          <span><strong>{countText(run.entities)}</strong><small>entities reported</small></span>
+          <span><strong>{countText(run.physicalities)}</strong><small>physicalities reported</small></span>
+          <span><strong>{run.attestations_measured !== true ? 'Not measured' : countText(run.attestations)}</strong><small>attestations reported</small></span>
+          {run.attestations_measured === true && run.entities === 0 && run.physicalities === 0 && run.attestations === 0 && <em>All reported counters are zero</em>}
         </div>
       ),
     },
@@ -184,7 +184,7 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
                 Close journal…
               </Button>
             )
-            : <span className={styles.progressPct}>{run.ended_at ? `Ended ${new Date(run.ended_at).toLocaleString()}` : OPEN_INGEST_STATES.has(run.status.toLowerCase()) ? 'In progress' : 'Admitted'}</span>}
+            : <span className={styles.progressPct}>{run.ended_at ? `Ended ${new Date(run.ended_at).toLocaleString()}` : OPEN_INGEST_STATES.has(run.status.toLowerCase()) ? 'In progress' : 'End time unavailable'}</span>}
         </div>
       ),
     },
@@ -194,26 +194,27 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
 
   return (
     <>
-      <Panel title="Ingest runs & admitted witnesses" expandable>
+      <Panel title="Ingestion runs" expandable>
+        <Muted>Only journaled runs appear here. <Link to="/explore/sources">Browse source registrations</Link></Muted>
         <div className={styles.toolbar}>
           <label className={styles.liveLabel}>
             <Toggle checked={live} onCheckedChange={setLive} aria-label="Live refresh" />
             Live · {REFRESH_MS / 1000}s
           </label>
           <label className={styles.limitLabel}>
-            Witnesses
+            Runs
             <Select className={styles.limitSelect} value={limit} onChange={(event) => setLimit(Number(event.target.value))}>
               {[10, 25, 50, 100, 500].map((value) => <option key={value} value={value}>{value}</option>)}
             </Select>
           </label>
           <Button variant="ghost" onClick={() => void runsRead.refresh()}>Refresh</Button>
         </div>
-        <ReadStatus label="Admitted witnesses" resource={runsRead} />
+        <ReadStatus label="Ingestion runs" resource={runsRead} />
         {open != null && <Muted>{open} open · {runsRead.data?.rows.length ?? 0} returned.</Muted>}
         {runsRead.data && (
           <ResultWorkspace
             scopeKey={JSON.stringify(['ingest-runs', tenant])}
-            label="Admitted witness receipts"
+            label="Ingestion receipts"
             snapshot={runsRead.data}
             columns={columns}
             rowLabel={(run) => `${run.source_name} run ${run.run_id}`}
@@ -232,7 +233,7 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
           runId={expandedRun}
           tenant={tenant}
           live={live}
-          countersMeasured={runsRead.data?.rows.find((run) => run.run_id === expandedRun)?.file_counters_measured !== false}
+          countersMeasured={runsRead.data?.rows.find((run) => run.run_id === expandedRun)?.file_counters_measured === true}
           onClose={() => setParam('run', null)}
         />
       )}

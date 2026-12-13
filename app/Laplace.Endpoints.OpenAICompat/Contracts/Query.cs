@@ -72,10 +72,11 @@ public sealed record RelationBandsResponse(
 
 public sealed record HighwayPopulationStatus(
     [property: JsonPropertyName("registry_ready")] bool RegistryReady,
-    [property: JsonPropertyName("historical_population_complete")] bool HistoricalPopulationComplete,
+    [property: JsonPropertyName("historical_population_complete")] bool? HistoricalPopulationComplete,
     [property: JsonPropertyName("completed_at")] DateTimeOffset? CompletedAt,
-    [property: JsonPropertyName("pending_pairs")] long PendingPairs,
-    [property: JsonPropertyName("pending_refreshes")] long PendingRefreshes);
+    [property: JsonPropertyName("pending_pairs")] long? PendingPairs,
+    [property: JsonPropertyName("pending_refreshes")] long? PendingRefreshes,
+    [property: JsonPropertyName("has_matching_mask")] bool? HasMatchingMask = null);
 
 /// <summary>One governed relation: its id is the identifier, the name its canonical realization.</summary>
 public sealed record RelationTypeView(

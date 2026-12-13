@@ -10,7 +10,8 @@ public sealed record SubstrateAuditReport(
     IReadOnlyList<SubstrateCount> Counts,
     ConsensusHealth? Consensus,
     long? MultiSourceEntityCount,
-    IReadOnlyList<VisualizationEdge> TopRelations);
+    IReadOnlyList<VisualizationEdge> TopRelations,
+    long? MultiMatchClaimCount = null);
 
 public sealed record VisualizationNode(
     string IdHex,
