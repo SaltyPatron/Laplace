@@ -1,6 +1,6 @@
 import { reportClientFailure } from '../diagnostics/client';
 import type { ForwardPassProof, ForwardTurnStep, WitnessShareReceipt, WorkCountersReceipt } from './forwardProof';
-import { laplaceHeaders, PaymentRequiredError, ApiError, type ApiOptions, type ErrorResponse, type PaymentRequiredResponse } from './client';
+import { apiFetch, laplaceHeaders, PaymentRequiredError, ApiError, type ApiOptions, type ErrorResponse, type PaymentRequiredResponse } from './client';
 
 
 
@@ -74,7 +74,7 @@ export async function* streamChat(
 ): AsyncGenerator<ChatChunk> {
   let requestId: string | undefined;
   try {
-  const res = await fetch(path, {
+  const res = await apiFetch(path, {
     method: 'POST',
     headers: laplaceHeaders(opts),
     body: JSON.stringify(payload),
@@ -84,7 +84,7 @@ export async function* streamChat(
   // caller keeps it so its next turn is admitted into the same session.
   requestId = res.headers.get('x-correlation-id') ?? res.headers.get('x-request-id') ?? undefined;
   const sessionKey = res.headers.get('X-Laplace-Session');
-  if (sessionKey && onSession) onSession(sessionKey);
+  if (res.ok && sessionKey && onSession) onSession(sessionKey);
   if (!res.ok) {
     let body: unknown = null;
     try {

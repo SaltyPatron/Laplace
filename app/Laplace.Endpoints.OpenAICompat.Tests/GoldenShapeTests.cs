@@ -890,10 +890,12 @@ public sealed partial class GoldenShapeTests : IClassFixture<GoldenFactory>
         GoldenJson.Match("recipe-quote-200", await response.Content.ReadAsStringAsync());
     }
 
-    [Fact]
-    public async Task Golden_Explore_Catalog()
+    [Theory]
+    [InlineData("")]
+    [InlineData("?fresh=true")]
+    public async Task Golden_Explore_Catalog(string query)
     {
-        using var response = await _client.GetAsync("/v1/explore/catalog");
+        using var response = await _client.GetAsync("/v1/explore/catalog" + query);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         GoldenJson.Match("explore-catalog-200", await response.Content.ReadAsStringAsync());
     }

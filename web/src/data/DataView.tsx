@@ -10,6 +10,7 @@ import { firstDifference, verifyReadback, supportedReceipt, textBytes, type Cont
 import { type UploadItem } from './uploadQueue';
 import { readAdmissionHistory, recordAdmissions, type AdmissionRecord } from './admissionHistory';
 import { VerifiedPreview } from './VerifiedPreview';
+import { ReviewReceipt } from '../auth/ReceiptRemoval';
 import { AuthorityPackages } from './AuthorityPackages';
 import { useUploadQueue } from './UploadProvider';
 import styles from './DataView.module.css';
@@ -141,6 +142,7 @@ function DataWorkspace({ tenant }: { tenant: string }) {
           </Muted>
           <div className={styles.toolbar}>
             <Button variant="ghost" onClick={() => openReceipt(row.file_id)} aria-label={`Read ${row.name}`}>Read</Button>
+            {serverIds.has(row.file_id.toLowerCase()) && <ReviewReceipt target={{kind:'file',id:row.file_id}} />}
             {/^[0-9a-f]{32}$/i.test(row.content_id) && <Link to={`/explore/entity/${row.content_id.toLowerCase()}`} aria-label={`Open entity for ${row.name}`}>Open entity</Link>}
             {!row.content_id && /^[0-9a-f]{32}$/i.test(row.file_id) && <Link to={`/explore/entity/${row.file_id.toLowerCase()}`} aria-label={`Explore ${row.name}`}>Explore</Link>}
           </div>

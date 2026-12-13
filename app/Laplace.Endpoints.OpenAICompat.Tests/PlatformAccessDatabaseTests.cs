@@ -82,6 +82,76 @@ public sealed class PlatformAccessDatabaseTests : IClassFixture<GoldenFactory>
     }
 
     [Fact, Trait("Tier", "db")]
+    public async Task ReceiptRemovalIsBoundToOwnerWorkspaceSessionAndReviewedVersion()
+    {
+        await using var database = NpgsqlDataSource.Create(LaplaceInstall.AppConnectionString());
+        var owner = await Person(database);
+        var peer = await Person(database);
+        try
+        {
+            using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            {
+                services.AddKeyedSingleton<NpgsqlDataSource>(AppComposition.ApplicationDatabaseKey, database);
+                services.AddSingleton(owner);
+                services.AddAuthentication(o => o.DefaultAuthenticateScheme = "receipt-test")
+                    .AddScheme<AuthenticationSchemeOptions, IdentityHandler>("receipt-test", _ => { });
+            }));
+            using var client = host.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Laplace-Request", "1");
+            var id = Guid.NewGuid().ToString("N");
+            async Task Write(string sql, params object[] values)
+            {
+                await using var command = database.CreateCommand(sql);
+                foreach (var item in values) command.Parameters.AddWithValue(item);
+                await command.ExecuteNonQueryAsync();
+            }
+            await Write("INSERT INTO app.tenant_memberships(tenant_id,user_id,role) VALUES($1,$2,'member')",
+                owner.TenantId, peer.UserId);
+            const string insert = """
+                INSERT INTO app.content_receipts(tenant_id,user_id,principal,file_id,protected_receipt)
+                VALUES($1,$2,'user/' || $2::uuid::text,$3,$4)
+                """;
+            await Write(insert, owner.TenantId, peer.UserId, id, new byte[] {1});
+            var file = new AccountEndpoints.ReceiptRequest("file", id, owner.TenantId, owner.UserId, null, null);
+            const string review = "/v1/account/receipts/review";
+            const string remove = "/v1/account/receipts/remove";
+            Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync(review, file)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(review, file with { UserId = peer.UserId })).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(review, file with { TenantId = peer.TenantId })).StatusCode);
+            await Write(insert, owner.TenantId, owner.UserId, id, new byte[] {2});
+            async Task<AccountEndpoints.ReceiptRequest> Review(AccountEndpoints.ReceiptRequest request)
+            {
+                using var result = await client.PostAsJsonAsync(review, request);
+                result.EnsureSuccessStatusCode();
+                var body = await result.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+                return request with { Version = body.GetProperty("version").GetString() };
+            }
+            var prior = await Review(file);
+            await Write("UPDATE app.content_receipts SET recorded_at=recorded_at+interval '1 second' WHERE tenant_id=$1 AND user_id=$2",
+                owner.TenantId, owner.UserId);
+            Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(remove, prior)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(remove, await Review(file))).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync(review, file)).StatusCode);
+            await using var verify = database.CreateCommand("SELECT user_id FROM app.content_receipts WHERE tenant_id=$1 AND file_id=$2");
+            verify.Parameters.AddWithValue(owner.TenantId);
+            verify.Parameters.AddWithValue(id);
+            Assert.Equal(peer.UserId, await verify.ExecuteScalarAsync());
+            foreach (var session in new[] { "alpha", "beta" })
+            {
+                await Write("INSERT INTO app.conversation_sessions(tenant_id,user_id,session_key) VALUES($1,$2,$3)",
+                    owner.TenantId, owner.UserId, session);
+                await Write("INSERT INTO app.conversation_receipts(tenant_id,user_id,session_key,turn_id,response_id,protected_receipt) VALUES($1,$2,$3,$4,$4,$5)",
+                    owner.TenantId, owner.UserId, session, id, new byte[] {3});
+            }
+            var turn = file with { Kind = "turn", Session = "alpha" };
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(remove, await Review(turn))).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync(review, turn)).StatusCode);
+            Assert.NotNull((await Review(turn with { Session = "beta" })).Version);
+        }
+        finally { await Cleanup(database, owner, peer); }
+    }
+
+    [Fact, Trait("Tier", "db")]
     public async Task WorkspaceRoleChangesProtectTheLastOwnerAndCannotReachAnotherWorkspace()
     {
         await using var database = NpgsqlDataSource.Create(LaplaceInstall.AppConnectionString());

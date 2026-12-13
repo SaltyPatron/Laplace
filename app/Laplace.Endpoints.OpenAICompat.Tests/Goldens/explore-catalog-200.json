@@ -37,7 +37,11 @@
       "stage": "relations",
       "layer": "L2",
       "role": "synsets",
-      "id_hex": null
+      "id_hex": null,
+      "record_id_hex": null,
+      "registration_count": null,
+      "trunk_parts": null,
+      "trust": null
     }
   ],
   "stages": [
@@ -60,5 +64,7 @@
   "featured_refs": [
     "dog",
     "whale"
-  ]
+  ],
+  "captured_at": null,
+  "multi_match_claim_count": null
 }

@@ -102,11 +102,18 @@ for key in sorted(operations.keys() | handlers.keys()):
 file = 'app/Laplace.Mcp/SubstrateTools.cs'
 for match in re.finditer(r'^        new\("([^"]+)", "([^"]+)"', files[file], re.M):
     detail = 'Check tools/list for this principal'
-    if match[1] in ('chat', 'turn'):
-        detail += ' and HTTP firmware dispatch'
-    if match[1] == 'op':
-        detail += ' and installed operation policy'
-    add('tool', 'integration', match[1], match[2], location(file, match), detail)
+    policy = {
+        'chat': 'HTTP conversation authority, quote and firmware',
+        'ingest': 'ingestion.manage', 'reindex': 'ingestion.manage',
+        'pipeline': 'platform.read', 'source_status': 'platform.read',
+        'op': 'dynamic PlatformPolicy.ForOperation and installed signature',
+        'feedback': 'attestation capability for observation', 'witness': 'attestation capability for observation',
+        'ask': 'external provider credentials. Calling this tool may send content externally',
+    }.get(match[1])
+    if policy:
+        detail += '. API host checks ' + policy + ' (see EndpointMappings.Mcp.Chat.cs and tool implementation)'
+    audience = 'operator' if match[1] in ('ingest', 'reindex', 'pipeline', 'source_status') else 'integration'
+    add('tool', audience, match[1], match[2], location(file, match), detail)
 
 output = root / 'web/surface-inventory.tsv'
 content = 'kind\taudience\taddress\tdestination or candidate client\tdeclaration\tscope or disposition\n'

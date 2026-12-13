@@ -2,7 +2,7 @@ import { AccessOwner, usePlatformAccess } from './auth/access';
 import { usePalette } from './shell/CommandPalette';
 import { useEntityLabels } from './shell/inspector';
 import { useExploreStore } from './explore/store';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Link as RouterLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Button, ErrorText, LoadingText, Panel, TenantField } from '@ui';
 import { AppShell } from './shell/AppShell';
@@ -65,24 +65,52 @@ function Shell() {
   const location = useLocation();
   const viewScope = useAppStore(state => state.authorityRevision);
   const [authError, setAuthError] = useState<string | null>(null);
+  const checking = useRef(false);
   const [authAttempt, setAuthAttempt] = useState(0);
   useEffect(() => {
     let live = true;
     const controller = new AbortController();
+    const start = useAppStore.getState();
     setAuthError(null);
-    void apiGet<{ authenticated: boolean; user: AuthUser | null; providers: AuthProvider[]; devPrincipal?: string | null;
-      principal?: { kind: string; tenantId: string; label?: string | null } | null }>('/v1/auth/me', { signal: controller.signal })
-      .then((result) => {
-        if (!live) return;
-        const service: ServicePrincipal | null = result.authenticated && !result.user && result.principal
-          && (result.principal.kind === 'api_key' || result.principal.kind === 'operator')
-          ? { kind: result.principal.kind, tenantId: result.principal.tenantId, label: result.principal.label ?? null } : null;
-        setApiWorkspace(result.authenticated ? result.user?.tenantId ?? service?.tenantId ?? null : null);
-        setAuth(result.authenticated ? result.user : null, result.providers ?? [], result.devPrincipal ?? null, service);
-      })
-      .catch((error: unknown) => { if (live) setAuthError(describeFailure(error).message); });
+    // StrictMode can tear down a mount before it owns any work.
+    queueMicrotask(() => {
+      if (!live) return;
+      void apiGet<{ authenticated: boolean; user: AuthUser | null; providers: AuthProvider[]; devPrincipal?: string | null;
+        principal?: { kind: string; tenantId: string; label?: string | null } | null }>('/v1/auth/me', { signal: controller.signal })
+        .then((result) => {
+          if (!live || useAppStore.getState().authorityRevision !== start.authorityRevision) return;
+          const service: ServicePrincipal | null = result.authenticated && !result.user && result.principal
+            && (result.principal.kind === 'api_key' || result.principal.kind === 'operator')
+            ? { kind: result.principal.kind, tenantId: result.principal.tenantId, label: result.principal.label ?? null } : null;
+          if (start.authReady && result.authenticated && (
+            (result.user && start.authUser?.id === result.user.id && start.tenant === result.user.tenantId) ||
+            (service && service.kind === start.servicePrincipal?.kind && service.label === start.servicePrincipal.label &&
+              service.tenantId === start.tenant))) return;
+          setApiWorkspace(result.authenticated ? result.user?.tenantId ?? service?.tenantId ?? null : null);
+          setAuth(result.authenticated ? result.user : null, result.providers ?? [], result.devPrincipal ?? null, service);
+        })
+        .catch((error: unknown) => {
+          if (!live || useAppStore.getState().authorityRevision !== start.authorityRevision) return;
+          if (start.authReady) {
+            setApiWorkspace(null);
+            setAuth(null, start.authProviders);
+            useAppStore.setState({authReady:false});
+          }
+          setAuthError(describeFailure(error).message);
+        }).finally(() => { if (live) checking.current = false; });
+    });
     return () => { live = false; controller.abort(); };
   }, [setAuth, authAttempt]);
+  useEffect(() => {
+    if (!authReady || (!authUser && !servicePrincipal)) return;
+    const check = () => {
+      if (checking.current) return;
+      checking.current = true;
+      setAuthAttempt(attempt => attempt + 1);
+    };
+    window.addEventListener('laplace:check-session', check);
+    return () => window.removeEventListener('laplace:check-session', check);
+  }, [authReady, authUser, servicePrincipal]);
   const { canAdmin } = usePlatformAccess();
   if (!authReady) return authError
     ? <Panel title="Account unavailable"><ErrorText>{authError}</ErrorText>

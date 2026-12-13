@@ -16,30 +16,27 @@ internal sealed partial class SubstrateClient
 
     private static readonly WitnessCatalog WitnessCatalog = WitnessCatalog.Load();
 
-    // The catalog counts the whole admitted world and does not vary by tenant. One
-    // load fills it under _catalogGate and every caller reads it for the TTL.
+    // Only the shared world counts are reusable. A requested refresh always
+    // reads the database or joins a simultaneous successful refresh.
+    private sealed record CatalogSnapshot(ExploreCatalogResponse Response, DateTimeOffset Captured);
     private static readonly TimeSpan CatalogTtl = TimeSpan.FromMinutes(5);
     private readonly SemaphoreSlim _catalogGate = new(1, 1);
-    private ExploreCatalogResponse? _catalogCache;
-    private DateTimeOffset _catalogCachedAt;
+    private CatalogSnapshot? _catalog;
 
-    public async Task<ExploreCatalogResponse> ExploreCatalogAsync(CancellationToken ct)
+    public async Task<ExploreCatalogResponse> ExploreCatalogAsync(CancellationToken ct, bool fresh = false)
     {
-        var cached = _catalogCache;
-        if (cached is not null && DateTimeOffset.UtcNow - _catalogCachedAt < CatalogTtl)
-            return cached;
+        var initial = Volatile.Read(ref _catalog);
+        if (!fresh && initial != null && DateTimeOffset.UtcNow - initial.Captured < CatalogTtl)
+            return initial.Response;
 
-        // Expired counts need a successful refresh. A failed load must reach
-        // the caller's error path, rather than silently returning stale data.
         await _catalogGate.WaitAsync(ct);
         try
         {
-            if (_catalogCache is { } refilled && DateTimeOffset.UtcNow - _catalogCachedAt < CatalogTtl)
-                return refilled;
-
+            var current = _catalog;
+            if (current != null && !ReferenceEquals(initial, current) && DateTimeOffset.UtcNow - current.Captured < CatalogTtl)
+                return current.Response;
             var response = await LoadCatalogAsync(ct);
-            _catalogCache = response;
-            _catalogCachedAt = DateTimeOffset.UtcNow;
+            Volatile.Write(ref _catalog, new CatalogSnapshot(response, DateTimeOffset.UtcNow));
             return response;
         }
         finally

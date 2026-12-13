@@ -121,6 +121,7 @@ export function useReadResource<T>({ key, read, enabled = true, refreshMs = 0, s
 
   const refresh = useCallback(() => resource.load(readRef.current), [resource]);
   const reload = useCallback(() => resource.reload(readRef.current), [resource]);
-  return { ...snapshot, refresh, reload, cancel: resource.cancel,
+  const refreshWith = useCallback((read: ReadLoader<T>) => resource.reload(read), [resource]);
+  return { ...snapshot, refresh, reload, refreshWith, cancel: resource.cancel,
     busy: snapshot.status === 'loading' || snapshot.status === 'refreshing' };
 }

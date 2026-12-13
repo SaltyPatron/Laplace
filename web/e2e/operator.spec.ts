@@ -168,7 +168,7 @@ test('workspace load failures offer retry and phone settings remain navigable', 
 
 test('journal distinguishes identical names by recorded source ID', async ({page}) => {
   const id = 'b'.repeat(32);
-  await page.goto(fixture+'?page='+encodeURIComponent('/operator?section=ingest&source_id='+id));
+  await page.goto(fixture+'?runs=duplicates&page='+encodeURIComponent('/operator?section=ingest&source_id='+id));
   const links = page.getByRole('link',{name:'Same name',exact:true});
   await expect(links).toHaveCount(1);
   await expect(links).toHaveAttribute('href','/explore/source/'+id);

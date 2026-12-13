@@ -8,6 +8,7 @@ import { useExploreStore } from '../store';
 import { GatePrompt } from '../components/GatePrompt';
 import { relationWords } from '../../domain/Strand/StrandList';
 import { ForwardPassProofPanel } from '../../chat/ForwardPassProofPanel';
+import { ReviewReceipt } from '../../auth/ReceiptRemoval';
 import { SessionReceipts, matchesReceipt } from './ReceiptComparison';
 import styles from './WalkPanel.module.css';
 
@@ -100,6 +101,7 @@ export function WalkPanel() {
           <>
             <p>{matches[0].response}</p>
             <ForwardPassProofPanel proof={matches[0].proof} />
+            <ReviewReceipt target={{kind:'turn',session:matches[0].proof.session!,id:matches[0].proof.turn_id!}} />
           </>
         ) : (
           authUser && !search.has('turn') && search.has('session') && matches.length === 0
@@ -258,5 +260,6 @@ function StoredReceipts({search}: {search:URLSearchParams}) {
     <Link to={`/explore/walk?${new URLSearchParams({session})}`}>Session receipts</Link>
     <p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{result.response}</p>
     <ForwardPassProofPanel proof={result.proof} />
+    <ReviewReceipt target={{kind:'turn',session,id:turn!}} />
   </>;
 }

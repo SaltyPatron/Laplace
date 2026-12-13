@@ -69,6 +69,17 @@ function object(value: unknown): Record<string, unknown> | undefined {
     ? value as Record<string, unknown> : undefined;
 }
 
+// A failed credential check can retire a browser session. A 403 is only
+// an operation refusal. Never retry the original request from this hook.
+export async function apiFetch(path: string, init: RequestInit): Promise<Response> {
+  const generation = workspaceGeneration;
+  const response = await fetch(path, init);
+  if (response.status === 401 && generation === workspaceGeneration && !init.signal?.aborted &&
+      (path.startsWith('/v1/') || path.startsWith('/chess/')) && path !== '/v1/auth/me' && typeof window !== 'undefined')
+    window.dispatchEvent(new Event('laplace:check-session'));
+  return response;
+}
+
 async function parseError(res: Response): Promise<never> {
   const fallback = `${res.status} ${res.statusText}`.trim();
   let body: unknown;
@@ -87,7 +98,7 @@ async function request<T>(path: string, init: RequestInit, opts: ApiOptions): Pr
   try {
   const headers = new Headers(laplaceHeaders(opts));
   if (init.headers) new Headers(init.headers).forEach((value, key) => headers.set(key, value));
-  const res = await fetch(path, {
+  const res = await apiFetch(path, {
     ...init, headers, signal: opts.signal, credentials: 'same-origin',
   });
   if (!res.ok) await parseError(res);
@@ -104,7 +115,7 @@ async function request<T>(path: string, init: RequestInit, opts: ApiOptions): Pr
 
 export async function apiGetArrayBuffer(path: string, opts: ApiOptions = {}): Promise<ArrayBuffer> {
   try {
-  const res = await fetch(path, { headers: laplaceHeaders(opts), signal: opts.signal, credentials: 'same-origin' });
+  const res = await apiFetch(path, { headers: laplaceHeaders(opts), signal: opts.signal, credentials: 'same-origin' });
   if (!res.ok) await parseError(res);
   return await res.arrayBuffer();
   } catch (error) {

@@ -18,14 +18,16 @@ export function SourceBrowse({ selectedSource, selectedSourceId }: { selectedSou
   const sourceKey = selectedSource ?? routeSource;
   const { tenant, quoteId, authUser } = useAppStore();
   const sourceId = selectedSourceId ?? (/^[0-9a-f]{32}$/i.test(routeSource) ? routeSource : undefined);
-  return <SourceWorkspace key={JSON.stringify([tenant, authUser?.id, sourceId, sourceKey])} sourceKey={sourceKey} sourceId={sourceId} tenant={tenant} quoteId={quoteId} />;
+  return <SourceWorkspace key={JSON.stringify([tenant, authUser?.id, sourceId, sourceKey])} embedded={selectedSource !== undefined} sourceKey={sourceKey} sourceId={sourceId} tenant={tenant} quoteId={quoteId} />;
 }
 
-function SourceWorkspace({ sourceKey, sourceId, tenant, quoteId }: { sourceKey: string; sourceId?: string; tenant: string; quoteId: string }) {
+function SourceWorkspace({ embedded, sourceKey, sourceId, tenant, quoteId }: { embedded: boolean; sourceKey: string; sourceId?: string; tenant: string; quoteId: string }) {
   const setBreadcrumb = useExploreStore((state) => state.setBreadcrumb);
   const { permissions } = usePlatformAccess();
   const catalog = useReadResource({
-    staleMs: 15_000, key: JSON.stringify(['source-catalog', tenant, quoteId]),
+    // The parent collection already owns and refreshes this exact read.
+    enabled: !embedded,
+    key: JSON.stringify(['source-catalog', tenant, quoteId]),
     read: (signal) => exploreCatalog({ tenant, quoteId, signal }),
   });
   const matches = catalog.data?.sources.filter(item => sourceId ? item.id_hex === sourceId : item.key === sourceKey) ?? [];
@@ -34,8 +36,8 @@ function SourceWorkspace({ sourceKey, sourceId, tenant, quoteId }: { sourceKey: 
     setBreadcrumb({ stage: source?.stage ?? undefined, source: source?.key ?? sourceKey });
   }, [source?.stage, source?.key, sourceKey, setBreadcrumb]);
   return <Stack gap={4}>
-    <Panel title={source?.key || sourceKey || 'Source'} actions={<Button variant="ghost" onClick={() => void catalog.refresh()}>Reload catalogue</Button>}>
-      <ReadStatus label="Source catalog" resource={catalog} />
+    <Panel title={source?.key || sourceKey || 'Source'} actions={!embedded && <Button variant="ghost" disabled={catalog.busy} onClick={() => void catalog.refreshWith(signal => exploreCatalog({tenant, quoteId, signal}, true))}>Reload catalogue</Button>}>
+      {!embedded && <ReadStatus label="Source catalog" resource={catalog} />}
       {catalog.data && !matches.length && <><ErrorText>No source matches “{sourceId ?? sourceKey}” in this catalogue.</ErrorText><Link to="/explore/sources">Browse available sources</Link></>}
       {matches.length > 1 && <><p>Several source records have this name. Select the source identity:</p><ul>{matches.map(item => <li key={item.id_hex}><Link to={`/explore/source/${item.id_hex}`}>{item.key} · {item.id_hex}</Link></li>)}</ul></>}
       {source && <>

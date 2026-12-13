@@ -48,7 +48,7 @@ internal sealed class UnreachableSubstrateClient : ISubstrateClient
             ConsensusRelations: 0,
             PerfcacheReady: false));
 
-    public Task<ExploreCatalogResponse> ExploreCatalogAsync(CancellationToken ct) =>
+    public Task<ExploreCatalogResponse> ExploreCatalogAsync(CancellationToken ct, bool fresh = false) =>
         throw new SubstrateUnavailableException("substrate unreachable", new InvalidOperationException());
 
     public Task<ExploreResolveResponse?> ExploreResolveAsync(string reference, CancellationToken ct) =>
@@ -336,7 +336,7 @@ internal sealed class FakeSubstrateClient : ISubstrateClient
             ConsensusRelations: 6_100_000,
             PerfcacheReady: true));
 
-    public Task<ExploreCatalogResponse> ExploreCatalogAsync(CancellationToken ct) =>
+    public Task<ExploreCatalogResponse> ExploreCatalogAsync(CancellationToken ct, bool fresh = false) =>
         Task.FromResult(new ExploreCatalogResponse(
             Counts: [new SubstrateCount("entities", 1_000_000), new SubstrateCount("attestations", 5_000_000)],
             Consensus: new ConsensusHealth(5_000_000, 1_500_000, 3.33m, 4.2m, 9001),

@@ -342,8 +342,13 @@ test('receipt removal requires review and refuses a changed copy', async ({page}
     }
     return r.fulfill({json:{id,kind:'file',version:'123',recordedAt:'2026-12-01T00:00:00Z',removed:remove}});
   });
-  await page.goto('/settings?section=security');
-  await page.getByLabel('File ID',{exact:true}).fill(id);
+  await page.route('**/v1/content?limit=50',r=>r.fulfill({json:{source:'owner',items:[
+    {file_id:id,label:'original.txt',bytes:12,tier:null},
+  ]}}));
+  await page.goto('/data');
+  await page.getByRole('button',{name:'Review receipt removal'}).click();
+  await expect(page).toHaveURL('/settings?section=security');
+  await expect(page.getByLabel('File ID',{exact:true})).toHaveValue(id);
   const review = page.getByRole('button',{name:'Review receipt'});
   const remove = page.getByRole('button',{name:'Permanently remove receipt'});
   await review.click();
@@ -379,4 +384,36 @@ test('pool pressure remains visible when activity fails and maintenance requires
   await page.getByRole('button',{name:'Refresh statistics (ANALYZE)'}).click();
   await page.getByRole('dialog').getByRole('button',{name:'Cancel'}).click();
   expect(calls).not.toContain('ops.analyze_substrate');
+});
+
+test('expired browser session clears private context without replaying the rejected action', async ({page}) => {
+  await stubApi(page);
+  let checks = 0, writes = 0;
+  await page.route('**/v1/auth/me',r=>r.fulfill({json:++checks===1
+    ? {authenticated:true,user:{id:'old',tenantId:'tenant',email:'private@example.test'},providers:[]}
+    : {authenticated:false,user:null,providers:[]}}));
+  await page.route('**/v1/feedback',r=>{ writes++; return r.fulfill({status:401,json:{}}); });
+  await page.goto('/explore');
+  await expect.poll(async ()=>page.evaluate(async ()=>{
+    const module = '/src/store.ts';
+    const {useAppStore} = await import(module);
+    return useAppStore.getState().authUser?.id;
+  })).toBe('old');
+  expect(checks).toBe(1);
+  await page.evaluate(async () => {
+    const module = '/src/store.ts', transport = '/src/api/client.ts';
+    const {useAppStore} = await import(module);
+    const {apiPost} = await import(transport);
+    useAppStore.getState().setSession('private');
+    useAppStore.getState().setQuoteId('previous');
+    await apiPost('/v1/feedback',{}).catch(()=>{});
+  });
+  await expect.poll(async ()=>page.evaluate(async ()=>{
+    const module = '/src/store.ts';
+    const {useAppStore} = await import(module);
+    const {authUser,session,quoteId,authReady} = useAppStore.getState();
+    return {authUser,session,quoteId,authReady};
+  })).toEqual({authUser:null,session:null,quoteId:'',authReady:true});
+  expect(checks).toBe(2);
+  expect(writes).toBe(1);
 });

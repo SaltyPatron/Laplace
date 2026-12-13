@@ -23,8 +23,8 @@ export interface DecomposeResponse {
   nodes: { ordinal: number; id_hex: string; label: string; tier: number; text_offset: number; text_length: number }[];
 }
 
-export function exploreCatalog(opts: ApiOptions = {}) {
-  return apiGet<ExploreCatalogResponse>('/v1/explore/catalog', opts);
+export function exploreCatalog(opts: ApiOptions = {}, fresh = false) {
+  return apiGet<ExploreCatalogResponse>(fresh ? '/v1/explore/catalog?fresh=true' : '/v1/explore/catalog', opts);
 }
 
 export function exploreResolve(reference: string, opts: ApiOptions = {}) {

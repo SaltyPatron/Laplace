@@ -66,7 +66,10 @@ export interface AuthUser {
   provider?: string | null;
 }
 
+export type ReceiptTarget = { kind: 'file'; id: string } | { kind: 'turn'; id: string; session: string };
+
 interface AppState {
+  receiptTarget: ReceiptTarget | null;
   tenant: string;
   quoteId: string;
   model: string;
@@ -106,7 +109,7 @@ interface AppState {
 
 const initialTenant = localStorage.getItem('laplace.tenant') ?? 'local-dev';
 function resetAuthority(state: AppState) {
-  return { authorityRevision: state.authorityRevision + 1, chatPackage:null, session: null, messages: [],
+  return { receiptTarget:null, authorityRevision: state.authorityRevision + 1, chatPackage:null, session: null, messages: [],
     quoteId: '', pendingQuote: null, exploreSeedPrompt: null, querySeed: null };
 }
 
@@ -123,6 +126,7 @@ export const useAppStore = create<AppState>((set) => ({
   exploreSeedPrompt: null,
   querySeed: null,
   authorityRevision: 0,
+  receiptTarget: null,
   authReady: false,
   authUser: null,
   authProviders: [],

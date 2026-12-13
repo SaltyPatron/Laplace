@@ -15,7 +15,7 @@ export function WarehouseHome({ embedded = false }: { embedded?: boolean } = {})
   const [params, setParams] = useSearchParams();
   const { tenant, quoteId } = useAppStore();
   const catalog = useReadResource({
-    staleMs: 15_000, key: JSON.stringify(['source-catalog', tenant, quoteId]),
+    key: JSON.stringify(['source-catalog', tenant, quoteId]),
     read: signal => exploreCatalog({ tenant, quoteId, signal }),
   });
   const sourceQuery = params.get('sources') ?? '';
@@ -53,7 +53,7 @@ export function WarehouseHome({ embedded = false }: { embedded?: boolean } = {})
     <div className={styles.tableTools}>
       <Input value={sourceQuery} onChange={event => apply({ sources: event.target.value }, true)} placeholder="Filter sources…" aria-label="Filter sources" />
       <Button variant="ghost" onClick={() => apply({ sources: null, stage: null, layer: null, role: null })}>Clear filters</Button>
-      <Button variant="ghost" onClick={() => void catalog.refresh()}>Reload catalogue</Button>
+      <Button variant="ghost" disabled={catalog.busy} onClick={() => void catalog.refreshWith(signal => exploreCatalog({tenant, quoteId, signal}, true))}>Reload catalogue</Button>
     </div>
     <ReadStatus label="Source catalogue" resource={catalog} />
     {catalog.data && <>

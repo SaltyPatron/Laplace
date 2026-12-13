@@ -1,16 +1,30 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAppStore, type ReceiptTarget } from '../store';
 import { Button, ErrorText, Input, Panel, Select } from '@ui';
 import { apiPost } from '../api/client';
 import { forgetAdmission } from '../data/admissionHistory';
 import { useUploadQueue } from '../data/UploadProvider';
 
+export function ReviewReceipt({ target }: { target: ReceiptTarget }) {
+  const navigate = useNavigate();
+  const user = useAppStore(state => state.authUser);
+  if (!user) return null;
+  return <Button variant="ghost" onClick={() => {
+    useAppStore.setState({ receiptTarget: target });
+    navigate('/settings?section=security');
+  }}>Review receipt removal</Button>;
+}
+
 interface Receipt { kind: string; id: string; recordedAt: string; version: string | null; removed: boolean }
 
 export function ReceiptRemoval({ tenantId, userId }: { tenantId: string; userId: string }) {
   const { scope, queue } = useUploadQueue();
-  const [kind, setKind] = useState('file');
-  const [id, setId] = useState('');
-  const [session, setSession] = useState('');
+  const [target] = useState(() => useAppStore.getState().receiptTarget);
+  useEffect(() => { useAppStore.setState({receiptTarget: null}); }, []);
+  const [kind, setKind] = useState<string>(target?.kind ?? 'file');
+  const [id, setId] = useState(target?.id ?? '');
+  const [session, setSession] = useState(target?.kind === 'turn' ? target.session : '');
   const [review, setReview] = useState<Receipt | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -27,6 +41,13 @@ export function ReceiptRemoval({ tenantId, userId }: { tenantId: string; userId:
       if (receipt.id !== id.trim().toLowerCase() || receipt.kind !== kind || receipt.removed !== remove || (!remove && !receipt.version))
         throw new Error('Unable to confirm this receipt. Review the current record.');
       if (!remove) { setReview(receipt); return; }
+      if (kind === 'turn') {
+        useAppStore.setState(state => state.tenant === tenantId && state.authUser?.id === userId ? {
+          messages: state.messages.map(message =>
+            message.forwardProof?.session === session.trim() && message.forwardProof.turn_id === receipt.id
+              ? { ...message, forwardProof: undefined } : message),
+        } : state);
+      }
       let cleared = true;
       if (kind === 'file') {
         for (const item of queue.getSnapshot().items)
@@ -47,7 +68,7 @@ export function ReceiptRemoval({ tenantId, userId }: { tenantId: string; userId:
   return <Panel title="Remove a private receipt">
     <p>This permanently removes one saved receipt from your account in <strong>{tenantId}</strong>.
       You lose the ability to reopen that copy. Shared content, associations, observations, billing records,
-      backups, exports and copies in other tabs may remain.</p>
+      conversation text, backups, exports and copies in other tabs may remain.</p>
     {review ? <>
       <p>Remove the {kind} receipt <code>{review.id}</code> recorded {new Date(review.recordedAt).toLocaleString()}?</p>
       <Button variant="ghost" disabled={busy} onClick={() => setReview(null)}>Cancel</Button>

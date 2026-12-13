@@ -323,7 +323,7 @@ internal static class AccountEndpoints
         Npgsql.NpgsqlDataSource application, bool remove, CancellationToken ct)
     {
         if (BrowserAccount(http) is not { } account || account.Tenant != request.TenantId || account.User != request.UserId)
-            return Results.Forbid();
+            return Error(403, "receipt_owner_required", "Review receipts from your own workspace account.");
         if (request.Kind is not ("file" or "turn") || request.Id is not { Length: 32 } || !request.Id.All(Uri.IsHexDigit)
             || (request.Kind == "turn" && (string.IsNullOrWhiteSpace(request.Session) || request.Session.Length > 256))
             || (remove && request.Version is not { Length: > 0 and <= 24 }))
