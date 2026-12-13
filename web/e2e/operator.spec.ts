@@ -165,3 +165,18 @@ test('journal distinguishes identical names by recorded source ID', async ({page
   await expect(links).toHaveCount(2);
   await expect(page.getByText('Search by name',{exact:true})).toHaveAttribute('href','/explore/sources?sources=Same%20name');
 });
+
+test('rotation requires a saved replacement and explicit old key confirmation',async ({page})=>{
+  await page.goto(`${fixture}?page=${encodeURIComponent('/settings?section=clients')}`);
+  await page.getByRole('searchbox',{name:'Find an API client'}).fill('Analytics integration');
+  await page.getByText('Rotate key',{exact:true}).click();
+  await expect(page.getByLabel('Application name')).toHaveValue('Analytics integration replacement');
+  await page.getByText('Create API key',{exact:true}).click();
+  await expect(page.getByText('Review old key revocation')).toHaveCount(0);
+  await page.getByText('I have saved this key').click();
+  await page.getByText('Review old key revocation').click();
+  await expect(page.getByRole('dialog')).toContainText('Analytics integration');
+  await page.getByRole('dialog').getByText('Revoke key',{exact:true}).click();
+  await expect(page.getByText('Rotate key',{exact:true})).toHaveCount(1);
+  await expect(page.getByText('Analytics integration replacement',{exact:true})).toBeVisible();
+});

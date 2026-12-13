@@ -1,3 +1,4 @@
+import { DeveloperCatalog } from './DeveloperCatalog';
 import { useState } from 'react';
 import { Link, useSearchParams, useLocation, useNavigate } from 'react-router-dom';
 import { Button, Field, Input, Muted, Panel, ReadStatus, Stack, useReadResource } from '@ui';
@@ -81,5 +82,6 @@ function ReadForm({ initial }: { initial: string }) {
       </div>
       <pre>{JSON.stringify(result.data, null, 2)}</pre>
     </Panel>}
+    <DeveloperCatalog />
   </Stack></div>;
 }

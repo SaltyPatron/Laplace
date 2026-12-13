@@ -200,3 +200,27 @@ test('separate exploration rejects unknown metrics and distinguishes predecessor
   await expect(page.getByText(/17 witnesses/)).toHaveCount(0);
   expect(calls).toBe(2);
 });
+
+test('developer discovery closes its MCP session without executing tools',async ({page})=>{
+  await stubApi(page,{signedIn:true});
+  await page.route('**/openapi/v1.json',r=>r.fulfill({json:{info:{version:'v1'},paths:{'/v1/models':{get:{summary:'List models'}}}}}));
+  const calls:string[]=[];
+  await page.route('**/v1/mcp',r=>{
+    const request=r.request();
+    if(request.method()==='DELETE'){calls.push('close');return r.fulfill({status:204})}
+    const {method,id}=request.postDataJSON();
+    calls.push(method);
+    if(method==='initialize') return r.fulfill({headers:{'Mcp-Session-Id':'private-session'},json:{id,result:{protocolVersion:'2025-06-18',serverInfo:{version:'1'}}}});
+    expect(request.headers()['mcp-session-id']).toBe('private-session');
+    if(method==='notifications/initialized') return r.fulfill({status:202});
+    return r.fulfill({json:{id,result:{tools:[{name:'facts',description:'Facts',inputSchema:{type:'object'}}]}}});
+  });
+  await page.goto('/developers');
+  await page.getByText('Load HTTP catalog').click();
+  await expect(page.getByText('GET /v1/models')).toBeVisible();
+  await page.getByRole('combobox',{name:'Catalog'}).selectOption('MCP');
+  await page.getByText('Load MCP catalog').click();
+  await expect(page.locator('summary').filter({hasText:'facts'})).toBeVisible();
+  expect(calls).toEqual(['initialize','notifications/initialized','tools/list','close']);
+  await expect(page.locator('body')).not.toContainText('private-session');
+});

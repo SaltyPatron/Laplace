@@ -69,6 +69,9 @@ function WorkspaceSettings() {
   const [workspaceName, setWorkspaceName] = useState('');
   const [createdWorkspace, setCreatedWorkspace] = useState<Workspace | null>(null);
   const [rename, setRename] = useState('');
+  const [rotation,setRotation] = useState<ApiKey | null>(null);
+  const [replacement,setReplacement] = useState('');
+  const labelInput = useRef<HTMLInputElement>(null);
   const [keyLabel, setKeyLabel] = useState('');
   const [secret, setSecret] = useState<{ key: string; keyPrefix: string } | null>(null);
   const [inviteLink, setInviteLink] = useState('');
@@ -92,7 +95,7 @@ function WorkspaceSettings() {
   const visibleKeys = keys.value?.keys.filter((key) => (showRevoked || !key.revoked_at)
     && `${key.label ?? ''} ${key.key_prefix}`.toLocaleLowerCase().includes(clientSearch.trim().toLocaleLowerCase()));
 
-  useEffect(() => { setSecret(null); setInviteLink(''); }, [tenant, authUser?.id]);
+  useEffect(() => { setSecret(null); setInviteLink(''); setRotation(null); setReplacement(''); setKeyLabel(''); }, [tenant, authUser?.id]);
   useEffect(() => { setRename(active?.displayName ?? ''); }, [active?.displayName]);
 
   async function run(name: string, operation: () => Promise<void>) {
@@ -119,6 +122,9 @@ function WorkspaceSettings() {
       } else if (action.kind === 'key') {
         await apiPost('/v1/billing/keys/revoke', { key_prefix: action.value.key_prefix });
         if (secret?.keyPrefix === action.value.key_prefix) setSecret(null);
+        if (rotation?.key_prefix === action.value.key_prefix || replacement === action.value.key_prefix) {
+          setRotation(null); setReplacement('');
+        }
         setMessage('API key revoked. Applications using it no longer have access.');
       } else if (action.kind === 'invitation') {
         await apiDelete(`/v1/account/invitations/${action.value.invitationId}`);
@@ -253,14 +259,22 @@ function WorkspaceSettings() {
         </Panel>}
 
         {section === 'clients' && manages && <Panel title="API clients">
+          <Link to="/developers">Developer reads and contracts</Link>
+          {rotation && <div role="status">
+            <p>Replacing <code>{rotation.key_prefix}</code>. Creating a replacement leaves the old key active.</p>
+            {replacement && <p>Install <code>{replacement}</code> and verify a read from your application before revoking the old key.</p>}
+            {replacement && !secret && <Button disabled={!!busy} onClick={() => reviewAction({kind:'key',value:rotation})}>Review old key revocation</Button>}
+            {!secret && <Button variant="ghost" disabled={!!busy} onClick={()=>{setRotation(null);setReplacement('');setKeyLabel('')}}>Exit rotation without revoking</Button>}
+          </div>}
           <p>Give each application its own labeled API key. Keys act for this workspace and are shown only once. They do not grant platform administration.</p>
           <form className={styles.form} onSubmit={(event) => { event.preventDefault(); void run('key', async () => {
-            if (secret) return;
+            if (secret || replacement) return;
             const result = await apiPost<{ key: string; keyPrefix: string }>('/v1/billing/keys', { label: keyLabel });
+            if (rotation) setReplacement(result.keyPrefix);
             setSecret(result); setKeyLabel(''); refresh((n) => n + 1);
           }); }}>
-            <label className={styles.field}>Application name<Input required value={keyLabel} onChange={(e) => setKeyLabel(e.target.value)} maxLength={160} placeholder="Analytics pipeline, desktop client…" /></label>
-            <Button type="submit" loading={busy === 'key'} disabled={!!busy || !!secret || !keyLabel.trim()}>Create API key</Button>
+            <label className={styles.field}>Application name<Input ref={labelInput} required value={keyLabel} onChange={(e) => setKeyLabel(e.target.value)} maxLength={160} placeholder="Analytics pipeline, desktop client…" /></label>
+            <Button type="submit" loading={busy === 'key'} disabled={!!busy || !!secret || !!replacement || !keyLabel.trim()}>Create API key</Button>
           </form>
           {secret && <div className={styles.secret}>
             <CopyField key={secret.keyPrefix} label="Save this key now" value={secret.key} secret />
@@ -277,7 +291,11 @@ function WorkspaceSettings() {
           {keys.value && keys.value.keys.length > 0 && visibleKeys?.length === 0 && <Muted>No API clients match these filters.</Muted>}
           {visibleKeys?.map((key) => <div className={styles.row} key={key.key_prefix}>
             <div><strong>{key.label || 'Unlabeled key'}</strong><br /><code>{key.key_prefix}</code> · {key.revoked_at ? 'revoked' : 'active'}<br /><Muted>Created {date(key.created_at)}{key.revoked_at ? ` · Revoked ${date(key.revoked_at)}` : ''}</Muted></div>
-            {!key.revoked_at && <Button variant="ghost" disabled={!!busy} onClick={() => reviewAction({ kind: 'key', value: key })}>Revoke key</Button>}
+            {!key.revoked_at && !rotation && !secret && <Button variant="ghost" disabled={!!busy} onClick={()=>{
+              setRotation(key); setKeyLabel(((key.label || key.key_prefix).slice(0,145)+' replacement'));
+              labelInput.current?.focus();
+            }}>Rotate key</Button>}
+            {!key.revoked_at && !rotation && <Button variant="ghost" disabled={!!busy} onClick={() => reviewAction({ kind: 'key', value: key })}>Revoke key</Button>}
           </div>)}
           <details><summary>Connect your application</summary><p>Base URL: <code>{window.location.origin}/v1</code></p><p>Authentication: <code>Authorization: Bearer YOUR_API_KEY</code></p><p>Use a separate key for each application so it can be revoked independently. Keep secrets in your application's secret store.</p></details>
         </Panel>}
