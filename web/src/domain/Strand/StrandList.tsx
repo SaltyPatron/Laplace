@@ -1,3 +1,4 @@
+import { ParentOccurrences } from './ParentOccurrences';
 import { useMemo, useState } from 'react';
 import type { Strand, StrandState } from '../../data/contract';
 import { relationOf } from '../../data/contract';
@@ -42,6 +43,9 @@ function StrandRow({ strand, side, highlight }: { strand: Strand; side: 'to' | '
   return <li className={styles.row}>
     <div className={styles.main}>
       <EntityChip id={other.id} label={other.label} highlight={highlight} />
+      {strand.position != null && <span className={styles.muted}>{strand.pathTier != null && <>Tier {strand.pathTier} · </>}Vertex {strand.position}</span>}
+      {strand.distances && <span className={styles.muted}>Derived distances · Geodesic {strand.distances.geodesic ?? 'unavailable'} · Fréchet {strand.distances.frechet ?? 'unavailable'}</span>}
+      {strand.kind.startsWith('attested:') && !strand.spiders.length && <span className={styles.muted}>Source details unavailable</span>}
       {strand.run && strand.run > 1 && <span className={styles.muted}>× {strand.run}</span>}
       {strand.via && <span className={styles.muted}>in <EntityChip id={strand.via.id} label={strand.via.label} /></span>}
     </div>
@@ -57,6 +61,7 @@ function StrandRow({ strand, side, highlight }: { strand: Strand; side: 'to' | '
         {strand.spiders.length} {strand.spiders.length === 1 ? 'source' : 'sources'}{games ? ` · ${games} ${games === 1 ? 'game' : 'games'}` : ''}
       </UnstyledButton>}
     </div>
+    {strand.kind === 'contained-in' && <ParentOccurrences child={strand.from.id} parent={strand.to.id} />}
     {open && <ul className={styles.spiders}>{strand.spiders.map((s) => <li key={s.witness.id}>
       <EntityChip id={s.witness.id} label={s.witness.label} />
       <span className={styles.muted}>trust {s.trust} · {s.count} {s.count === 1 ? 'game' : 'games'}{s.score != null ? ` · score ${s.score.toFixed(2)}` : ''}</span>

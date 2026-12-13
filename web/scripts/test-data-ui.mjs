@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 // Real DataView/UploadProvider/ResultWorkspace interactions, with HTTP intercepted.
 // No fixture request is allowed to reach an installed substrate.
 import assert from 'node:assert/strict';
@@ -19,7 +20,7 @@ try {
   await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
   const page = await context.newPage(); const errors = []; page.on('pageerror', (error) => errors.push(error.message));
   const original = Buffer.from('\ufeff King != king\r\ne\u0301\n'); const calls = []; let held;
-  const receipt = { file_id: 'a'.repeat(32), content_id: 'c'.repeat(32), metadata_id: 'd'.repeat(32), source_id: 'e'.repeat(32), source: 'fixture', path: 'exact.txt', bytes: original.length };
+  const receipt = { file_decomposition: 'native-metadata-content-v1', sha256: createHash('sha256').update(original).digest('hex'), file_id: 'a'.repeat(32), content_id: 'c'.repeat(32), metadata_id: 'd'.repeat(32), source_id: 'e'.repeat(32), source: 'fixture', path: 'exact.txt', bytes: original.length };
   await page.route('**/v1/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/v1/content') return route.fulfill({ json: { source: 'fixture', items: [] } });
@@ -50,9 +51,38 @@ try {
   await page.getByRole('button', { name: 'Open data workspace', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Ingest 1 queued artifact', exact: true })).toBeEnabled(); assert.equal(calls.length, 1);
   await page.getByRole('button', { name: 'Read admitted bytes', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Download exact bytes', exact: true })).toBeEnabled();
-  const downloadPromise = page.waitForEvent('download'); await page.getByRole('button', { name: 'Download exact bytes', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Verify bytes and download', exact: true })).toBeEnabled();
+  await page.getByText('Verify and preview bytes',{exact:true}).click();
+  await page.getByRole('region',{name:'Verified bytes'}).getByText(/239 187 191/).waitFor();
+  await page.getByText('Close preview',{exact:true}).click();
+  const downloadPromise = page.waitForEvent('download'); await page.getByRole('button', { name: 'Verify bytes and download', exact: true }).click();
   const download = await downloadPromise; assert.deepEqual(await readFile(await download.path()), original);
+  // A different tab has no local receipt. Only server history can identify this file.
+  const fresh = await context.newPage();
+  let mismatch = true;
+  await fresh.route('**/v1/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/v1/content') return route.fulfill({json:{source:receipt.source,items:[
+      {file_id:receipt.file_id,label:'exact.txt',tier:null,bytes:original.length,receipt},
+    ]}});
+    if (path === '/v1/content/' + receipt.file_id) return route.fulfill({json:{
+      ...receipt,receipt,text:null,content_base64:'',
+    }});
+    if (path === '/v1/content/' + receipt.file_id + '/raw')
+      return route.fulfill({body:mismatch ? Buffer.alloc(original.length) : original});
+    return route.fulfill({status:404,json:{}});
+  });
+  await fresh.goto(server.resolvedUrls.local[0] + '__data_test');
+  await expect(fresh.getByText('Server receipt',{exact:true})).toBeVisible();
+  await fresh.getByRole('button',{name:'Read exact.txt'}).click();
+  const verify = fresh.getByRole('button',{name:'Verify bytes and download'});
+  await verify.click();
+  await expect(fresh.getByText(/Raw bytes differ/)).toBeVisible();
+  mismatch = false;
+  const nextDownload = fresh.waitForEvent('download');
+  await verify.click();
+  assert.deepEqual(await readFile(await (await nextDownload).path()), original);
+  await fresh.close();
   await page.getByRole('button', { name: 'Switch fixture tenant', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Ingest 0 queued artifacts', exact: true })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Read admitted bytes', exact: true })).toHaveCount(0);

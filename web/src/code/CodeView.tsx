@@ -2,7 +2,7 @@ import { useState } from 'react';
 import {
   Badge,
   Button,
-  Checkbox,
+  TableScroll,
   Chip,
   ErrorText,
   Field,
@@ -53,7 +53,8 @@ export function CodeView() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchPath, setSearchPath] = useState('');
-  const [reindex, setReindex] = useState(false);
+  const [offset,setOffset]=useState(0);
+  const [status,setStatus]=useState<number>();
   const [searchBusy, setSearchBusy] = useState(false);
   const [searchErr, setSearchErr] = useState<string | null>(null);
   const [searchData, setSearchData] = useState<CodeSearchResult | null>(null);
@@ -61,14 +62,16 @@ export function CodeView() {
   async function runCodeOoda() {
     if (!prompt.trim() || busy) return;
     setBusy(true);
+    setResult(null);
     setErr(null);
     try {
-      const { data } = await completeCode({
+      const { status: httpStatus,data } = await completeCode({
         model: 'laplace-code-001',
         prompt,
         code_language: language,
         max_attempts: Math.min(8, Math.max(1, Number(maxAttempts) || 4)),
       }, { tenant, quoteId });
+      setStatus(httpStatus);
       setResult(data);
     } catch (e) {
       setErr(describeFailure(e).message);
@@ -77,18 +80,21 @@ export function CodeView() {
     }
   }
 
-  async function runCodeSearch() {
+  async function runCodeSearch(start=0) {
     if (!searchQuery.trim() || searchBusy) return;
     setSearchBusy(true);
+    setSearchData(null);
     setSearchErr(null);
     try {
       const data = await searchCode({
         query: searchQuery,
         path: searchPath.trim() || null,
         limit: 20,
-        offset: 0,
-        reindex,
+        offset:start,
+        reindex:false,
       }, { tenant, quoteId });
+      if(!Array.isArray(data?.rows)) throw new Error('Missing code search rows.');
+      setOffset(start);
       setSearchData(data);
     } catch (e) {
       setSearchErr(describeFailure(e).message);
@@ -97,7 +103,12 @@ export function CodeView() {
     }
   }
 
-  const hits = searchData?.matches ?? searchData?.results ?? [];
+  const hits = searchData?.rows ?? [];
+  const verified=status===200 && result?.verified && !!result.candidate_id && result.attempts.some(
+    a=>a.candidate_id===result.candidate_id && a.verified && a.tool_available && !a.timed_out && Number(a.exit_code)===0);
+  function editQuery(){
+    setSearchData(null);setSearchErr(null);setOffset(0);
+  }
 
   return (
     <div className={styles.page}>
@@ -105,8 +116,7 @@ export function CodeView() {
         <div>
           <h2>Code OODA &amp; Repair</h2>
           <Muted>
-            Same OODA spine as conversation (<code>InternalMonologue 0.10</code> + <code>ToolchainVerification 0.90</code>):
-            generate candidates, compile/verify with the language toolchain, and localize failures across attempts.
+            Search recorded code or request a candidate. Review each tool, exit code and output before using it.
           </Muted>
         </div>
         <Badge>model: laplace-code-001</Badge>
@@ -117,7 +127,7 @@ export function CodeView() {
           <div className={styles.stack}>
             <div className={styles.row2}>
               <Field label="Tree-sitter language">
-                <Select aria-label="Tree-sitter language" value={language} onChange={(e) => setLanguage(e.target.value)}>
+                <Select aria-label="Tree-sitter language" value={language} disabled={busy} onChange={(e) => {setResult(null);setLanguage(e.target.value)}}>
                   {CODE_LANGUAGES.map((lang) => (
                     <option key={lang} value={lang}>{lang}</option>
                   ))}
@@ -129,7 +139,7 @@ export function CodeView() {
                   min={1}
                   max={8}
                   value={maxAttempts}
-                  onChange={(e) => setMaxAttempts(e.target.value)}
+                  disabled={busy} onChange={(e) => {setResult(null);setMaxAttempts(e.target.value)}}
                 />
               </Field>
             </div>
@@ -138,7 +148,7 @@ export function CodeView() {
                 rows={6}
                 value={prompt}
                 placeholder="Write a bounded-memory ring buffer in C…"
-                onChange={(e) => setPrompt(e.target.value)}
+                disabled={busy} onChange={(e) => {setResult(null);setPrompt(e.target.value)}}
               />
             </Field>
             <div>
@@ -151,9 +161,10 @@ export function CodeView() {
             {result && (
               <div className={styles.stack}>
                 <div className={styles.statusRow}>
-                  <Chip variant={result.verified ? 'engineOk' : 'engineMissing'}>
-                    {result.verified ? 'Verified (compile/test WIN)' : `Unverified (${result.failure_kind ?? 'failed'})`}
+                  <Chip variant={verified ? 'engineOk' : 'engineMissing'}>
+                    {verified ? 'Candidate passed recorded tool check' : `Unverified (${result.failure_kind ?? 'no matching successful attempt'})`}
                   </Chip>
+                  <span>HTTP {status} · receipt <code>{result.id}</code></span>
                   <span>language: <code>{result.code_language}</code></span>
                   {result.candidate_id && <span>candidate: <code>{result.candidate_id}</code></span>}
                 </div>
@@ -182,7 +193,7 @@ export function CodeView() {
                           <tr key={`${a.attempt}:${a.candidate_id}`}>
                             <Td>{a.attempt}</Td>
                             <Td>
-                              {a.verified ? 'WIN' : a.timed_out ? 'TIMEOUT' : !a.tool_available ? 'NO TOOL' : 'LOSS'}
+                              {a.timed_out ? 'TIMEOUT' : !a.tool_available ? 'NO TOOL' : a.verified && Number(a.exit_code)===0 ? 'PASS' : 'FAIL'}
                             </Td>
                             <Td><code>{a.tool}</code></Td>
                             <Td>{a.exit_code}</Td>
@@ -210,50 +221,41 @@ export function CodeView() {
             <Field label="Query">
               <Input
                 value={searchQuery}
-                placeholder="Symbol, identifier, or AST pattern…"
-                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Terms in ingested code…"
+                disabled={searchBusy} onChange={(e) => {editQuery();setSearchQuery(e.target.value)}}
               />
             </Field>
             <Field label="Path filter (optional)">
               <Input
                 value={searchPath}
                 placeholder="e.g. src/forward/"
-                onChange={(e) => setSearchPath(e.target.value)}
+                disabled={searchBusy} onChange={(e) => {editQuery();setSearchPath(e.target.value)}}
               />
             </Field>
-            <Checkbox checked={reindex} onChange={(e) => setReindex(e.target.checked)} label="Reindex workspace before search" />
+            <Muted>Search uses ingested files. Reindexing is unavailable over HTTP.</Muted>
             <div>
               <Button variant="ghost" onClick={() => void runCodeSearch()} loading={searchBusy} disabled={searchBusy || !searchQuery.trim()}>
                 Search code
               </Button>
             </div>
             {searchErr && <ErrorText role="alert">{searchErr}</ErrorText>}
-            {searchData && (
-              hits.length === 0 ? (
-                <Muted>No code matches returned for this query.</Muted>
-              ) : (
-                <Table>
-                  <thead>
-                    <tr><Th>Symbol / match</Th><Th>Path</Th><Th>μ / Witnesses</Th></tr>
-                  </thead>
-                  <tbody>
-                    {hits.map((m, idx) => (
-                      <tr key={`${m.id_hex ?? m.path ?? idx}:${idx}`}>
-                        <td>
-                          {m.id_hex ? <EntityLink idHex={m.id_hex} label={m.symbol ?? m.label ?? m.id_hex} /> : (m.symbol ?? m.label ?? '—')}
-                          {m.snippet && <pre className={styles.toolLog}>{m.snippet}</pre>}
-                        </td>
-                        <td><code>{m.path ?? '—'}</code></td>
-                        <td>
-                          {m.eff_mu != null ? `μ ${Number(m.eff_mu).toFixed(1)}` : '—'}
-                          {m.witnesses != null ? ` · ${m.witnesses}w` : ''}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </Table>
-              )
-            )}
+            {searchData && <>
+              <p>Query <EntityLink idHex={searchData.query_entity_id} label={searchData.query_entity_id}/> · offset {offset} · {searchData.indexed_files} files on this page</p>
+              {hits.length===0 ? <Muted>No code matches on this page.</Muted> : <TableScroll><Table>
+                <thead><tr><Th>Recorded unit</Th><Th>Source file</Th><Th>Page ranking</Th></tr></thead>
+                <tbody>{hits.map((m,i)=><tr key={m.file_id+':'+m.unit_id+':'+i}>
+                  <Td>{m.unit_id ? <EntityLink idHex={m.unit_id} label={m.unit_id}/> : 'Unit ID unavailable'}
+                    <p>{m.kind} · {m.language}</p>
+                    {m.snippet && <pre className={styles.toolLog}>{m.snippet}</pre>}</Td>
+                  <Td><EntityLink idHex={m.file_id} label={m.path || m.name || m.file_id}/><br/><code>{m.file_id}</code></Td>
+                  <Td>Matched keys {m.matched_key_count ?? '—'}<br/>Word overlap {m.word_overlap ?? '—'}<br/>Fréchet {m.frechet_distance ?? '—'}<br/>Centroid {m.centroid_distance ?? '—'}</Td>
+                </tr>)}</tbody>
+              </Table></TableScroll>}
+              <div className={styles.statusRow}>
+                <Button disabled={!offset || searchBusy} onClick={()=>void runCodeSearch(offset-20)}>Previous page</Button>
+                <Button disabled={hits.length<20 || searchBusy} onClick={()=>void runCodeSearch(offset+20)}>Next page</Button>
+              </div>
+            </>}
           </div>
         </Panel>
       </div>

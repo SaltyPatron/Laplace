@@ -60,26 +60,8 @@ internal static class ForwardProofHelper
         if (abi is null)
             return null;
 
-        IReadOnlyList<ForwardTurnStep> steps;
-        if (nativeSteps is { Count: > 0 })
-        {
-            steps = nativeSteps.Select(ToContractStep).ToArray();
-        }
-        else if (!string.IsNullOrWhiteSpace(abi.Text))
-        {
-            steps = [new ForwardTurnStep(
-                Step: 1,
-                Kind: abi.OodaVerified ? "ooda_verified" : "forward",
-                Id: abi.ResponseId == Hash128.Zero ? "" : abi.ResponseId.ToHex(),
-                Text: abi.Text,
-                Grounds: abi.TopSalience,
-                Continuity: abi.OodaRoundsRun,
-                Confidence: abi.MeanConfidence)];
-        }
-        else
-        {
-            steps = Array.Empty<ForwardTurnStep>();
-        }
+        var steps = (nativeSteps ?? EngineConversationTurns.MapNativeSteps(abi))
+            .Select(ToContractStep).ToArray();
 
         return new ForwardPassProof(
             Session: sessionKey,
@@ -87,15 +69,13 @@ internal static class ForwardProofHelper
             PromptId: abi.PromptId == Hash128.Zero ? "" : abi.PromptId.ToHex(),
             ResponseId: abi.ResponseId == Hash128.Zero ? null : abi.ResponseId.ToHex(),
             TurnId: abi.TurnId == Hash128.Zero ? null : abi.TurnId.ToHex(),
-            Ordinal: 0,
-            TurnsBefore: 0,
+            Ordinal: abi.Ordinal,
+            TurnsBefore: abi.TurnsBefore,
             Witnessed: abi.TurnId != Hash128.Zero,
             Reason: abi.Work.truncated != 0 ? $"truncated_{abi.Work.exhausted_reason}" : null,
-            Disposition: !string.IsNullOrWhiteSpace(abi.Disposition)
-                ? abi.Disposition
-                : abi.OodaVerified ? "verified" : abi.OodaUnverified ? "unverified" : "accepted",
+            Disposition: abi.Disposition ?? string.Empty,
             Steps: steps,
-            Trace: abi.Text ?? string.Empty,
+            Trace: string.Empty,
             FirmwareId: abi.FirmwareId == Hash128.Zero ? null : abi.FirmwareId.ToHex(),
             ProgramId: abi.ProgramId == Hash128.Zero ? null : abi.ProgramId.ToHex(),
             DecisionId: abi.DecisionId == Hash128.Zero ? null : abi.DecisionId.ToHex(),

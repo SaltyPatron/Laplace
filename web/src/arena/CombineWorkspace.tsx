@@ -31,6 +31,7 @@ export function CombineWorkspace() {
 
   async function submit() {
     if (!a.trim() || !b.trim() || busy) return;
+    setResult(null);
     setBusy(true);
     setErr(null);
     try {

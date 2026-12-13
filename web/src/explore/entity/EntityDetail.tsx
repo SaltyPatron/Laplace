@@ -242,6 +242,8 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
         { include_members: true, include_peers: true },
         { tenant, quoteId: quote },
       );
+      if (res.export.id_hex.toLowerCase() !== idHex.toLowerCase())
+        throw new Error('Export identity mismatch. Download stopped.');
       setExportReceipt(res.billing ?? null);
       const blob = new Blob([JSON.stringify(res.export, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -264,8 +266,8 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
   }
 
   function askSubstrate() {
-    setExploreSeedPrompt(`Tell me about "${preview?.label ?? selectedLabel ?? idHex}" in the substrate consensus graph.`);
-    nav('/chat');
+    setExploreSeedPrompt(`Tell me about "${preview?.label ?? selectedLabel ?? idHex}" (entity ${idHex}) in the substrate consensus graph.`);
+    nav('/chat', { state: { subject: idHex, revision: useAppStore.getState().authorityRevision } });
   }
 
   const glomeExtraNodes = useMemo((): GlomeNode[] => {
@@ -301,7 +303,7 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
         onCopyId={copyId}
         onExport={() => void downloadExport()}
         onAskSubstrate={askSubstrate}
-      /> : <header className={styles.header}><div><h2 title={idHex}>{selectedLabel ?? knownLabel ?? entity?.label ?? (previewError ? idHex : 'Loading…')}</h2><Button variant="ghost" size="sm" onClick={copyId}>{copied ? 'Reference copied' : 'Copy reference'}</Button></div><div className={styles.actions}><Button asChild variant="ghost" size="sm"><RouterLink to={`/explore/entity/${idHex}`}>Full entity</RouterLink></Button><Button asChild variant="ghost" size="sm"><RouterLink to={`/proof?q=${encodeURIComponent(selectedLabel ?? idHex)}`}>Prove storage</RouterLink></Button><Button variant="ghost" onClick={askSubstrate}>Ask substrate</Button></div></header>}
+      /> : <header className={styles.header}><div><h2 title={idHex}>{selectedLabel ?? knownLabel ?? entity?.label ?? (previewError ? idHex : 'Loading…')}</h2><Button variant="ghost" size="sm" onClick={copyId}>{copied ? 'Reference copied' : 'Copy reference'}</Button></div><div className={styles.actions}><Button asChild variant="ghost" size="sm"><RouterLink to={`/explore/entity/${idHex}`}>Full entity</RouterLink></Button><Button variant="ghost" onClick={askSubstrate}>Ask substrate</Button></div></header>}
 
       <NavTabs label="Subject presentations" tabs={availablePresentations.map(item => ({ id: item.id, label: item.label, active: item.id === presentation.id,
         href: `${location.pathname}?${changeWorld(params, { presentation: item.id })}`,

@@ -1,5 +1,5 @@
 @layer components {
-  .subject { display: grid; gap: var(--space-3); align-content: start; }
+  .subject { display: grid; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; gap: var(--space-3); align-content: start; }
   .identity { margin: 0; color: var(--color-text-muted); font-size: var(--text-sm); }
   .tabs { display: flex; gap: var(--space-1); border-bottom: 1px solid var(--color-border-default); overflow-x: auto; scrollbar-width: thin; }
   .tab { white-space: nowrap; }
@@ -12,7 +12,7 @@
   .panel { display: grid; gap: var(--space-3); }
   .question { margin: 0; color: var(--color-text-muted); }
   .summary { margin: 0; font-size: var(--text-sm); font-weight: var(--weight-medium); }
-  .pager { display: flex; gap: var(--space-2); align-items: center; }
+  .pager { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
   .note { margin: 0; color: var(--color-text-muted); }
   .link { border: 0; background: none; padding: 0; color: var(--color-accent); font: inherit; cursor: pointer; text-decoration: underline; }
 }

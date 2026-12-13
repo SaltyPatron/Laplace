@@ -26,13 +26,15 @@ export function ShareBreakdown({ shares, totalBp }: { shares: ArenaWitnessShareV
   if (shares.length === 0) {
     return <Muted>No witness share attribution recorded for this result.</Muted>;
   }
-  const conserved = totalBp === SHARE_BP_TOTAL;
+  const calculated = shares.reduce((sum, row) => sum + row.share_bp, 0);
+  const conserved = shares.every(row=>Number.isInteger(row.share_bp) && row.share_bp>=0) &&
+    calculated === totalBp && totalBp === SHARE_BP_TOTAL;
   return (
     <div className={styles.stack}>
       <div className={styles.rowHeader}>
         <strong>Witness Attribution &amp; Fisher share_bp</strong>
         <Chip variant={conserved ? 'engineOk' : 'engineMissing'}>
-          Σ {totalBp} / {SHARE_BP_TOTAL} bp {conserved ? '(conserved)' : '(partial)'}
+          Σ {calculated} / {SHARE_BP_TOTAL} bp {conserved ? '(conserved)' : '(incomplete or inconsistent)'}
         </Chip>
       </div>
       <TableScroll>

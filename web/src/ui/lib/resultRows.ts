@@ -50,11 +50,28 @@ export function selectReceivedRows<T extends object>(
   }
   return [...next.values()];
 }
-export function receivedRowsExport<T extends object>(entries: readonly SelectedRow<T>[]): string {
+export type RowOrder = { key: string; direction: 'ascending' | 'descending' };
+export function orderIndices(rows: readonly object[], indices: number[], order: RowOrder | null) {
+  if (!order) return indices;
+  const direction = order.direction === 'ascending' ? 1 : -1;
+  const rank = (v: unknown) => v == null ? 3 : typeof v === 'number' ? 0 : typeof v === 'boolean' ? 1 : 2;
+  return indices.map(index => {
+    const raw = rowValue(rows[index], order.key);
+    return { index, rank: rank(raw), value: typeof raw === 'number' ? raw : valueText(raw) };
+  }).sort((a,b) => {
+    if (a.rank === 3 || b.rank === 3) return a.rank - b.rank;
+    return direction * (a.rank - b.rank || (a.value < b.value ? -1 : a.value > b.value ? 1 : 0));
+  }).map(item => item.index);
+}
+
+export function receivedRowsExport<T extends object>(entries: readonly SelectedRow<T>[],
+  subset: 'row' | 'selection' | 'page' | 'response' = 'selection',
+  view?: { page: number; page_size: number; matching: number; order: RowOrder | null },
+): string {
   const snapshots = new Map(entries.map((entry) => [entry.snapshot.id, entry.snapshot]));
   return JSON.stringify({
     format: 'laplace.received-rows/v1',
-    scope: 'explicit received rows',
+    scope: 'explicit received rows', subset, exported_row_count: entries.length, view,
     representation: 'JSON values received by this browser; not a full collection or original-byte export.',
     snapshots: [...snapshots.values()].map(({ id, receivedAt, boundary, context, rows }) => ({
       id, received_at: receivedAt, boundary, context, received_row_count: rows.length,

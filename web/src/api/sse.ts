@@ -24,7 +24,7 @@ export interface ChatChunk {
     work?: WorkCountersReceipt;
     witness_shares?: WitnessShareReceipt[];
     performance?: {
-      substrate_ms: string | number;
+      substrate_ms?: string | number | null;
       elapsed_ms: string | number;
       first_result_ms?: string | number;
       output_utf8_bytes: string | number;

@@ -32,7 +32,7 @@ test('Look up opens knowledge search, with Sources one rail link away and old wa
   await expect(page.getByRole('textbox', { name: 'Search knowledge' })).toBeVisible();
   const rail = page.getByRole('navigation', { name: 'Primary navigation' }).first();
   await expect(rail.getByRole('link', { name: 'Search', exact: true })).toHaveAttribute('aria-current', 'page');
-  await expect(rail.getByRole('link', { name: 'Identifiers', exact: true })).toBeVisible();
+  await expect(rail.getByRole('link', { name: 'Highway', exact: true })).toBeVisible();
 
   await rail.getByRole('link', { name: 'Sources', exact: true }).click();
   await expect(page).toHaveURL('/explore/sources');
@@ -326,4 +326,40 @@ test('Storage Proof selects the emitted root and renders its exact packed compos
   // The proof page owns five independent WebGL evidence panes:
   // placement, carrier, realized curve, legacy distribution, canonical distribution.
   await expect(page.locator('canvas')).toHaveCount(5, { timeout: 15_000 });
+});
+
+test('proof comparison preserves spaces, shows shared IDs and inspects a repeated run', async ({page}) => {
+  const seen:string[] = [];
+  await page.route('**/v1/explore/storage-proof', route => {
+    const text = route.request().postDataJSON().text as string;
+    seen.push(text);
+    const id = (c:string) => c.codePointAt(0)!.toString(16).padStart(32,'0');
+    const root = text.includes('b') ? 'e'.repeat(32) : 'd'.repeat(32);
+    const leaves = [...text].map((label,i) => ({
+      ordinal:i+1, parent_ordinal:9, id_hex:id(label), label, tier:0, atom:label.codePointAt(0),
+      ducet_rank:1, text_offset:i,text_length:1,x:1,y:0,z:0,m:0,radius:1,hilbert_hex:id(label),
+      packed_vertices:[],realized_vertices:[],
+    }));
+    const realized = leaves.map(node => ({...node,child_id_hex:node.id_hex,child_label:node.label,child_tier:0}));
+    const packed = realized.filter((v,i) => !i || realized[i-1].child_id_hex !== v.child_id_hex)
+      .map((v,i) => ({...v,vertex:i+1,logical_ordinal:v.ordinal,run_length:realized[v.ordinal]?.child_id_hex === v.child_id_hex ? 2 : 1,said:0,outcome:0,position:0,spare:0}));
+    return route.fulfill({json:{text,root_id_hex:root,natural_unit_ordinal:9,atom_window:1114112,
+      perfcache_receipt_hex:WHALE_ID,invariants:[{key:'sample',label:'Sample invariant',passed:false,observed:'fixture failure'}],
+      nodes:[...leaves,{...leaves[0],ordinal:9,parent_ordinal:null,atom:null,tier:2,id_hex:root,label:text,text_length:text.length,
+        packed_vertices:packed,realized_vertices:realized}],
+    }});
+  });
+  await page.goto('/proof?q=+aa+');
+  await page.getByText('Inspect failed check').click();
+  await expect(page.getByText(/Check sample/)).toBeVisible();
+  await page.getByRole('button',{name:/v2 · ord 2/}).click();
+  await page.getByText('Inspect logical run (2)').click();
+  await expect(page.getByText(/Matches packed child/)).toHaveCount(2);
+  await page.getByText('Use as baseline').click();
+  await page.getByLabel('Prompt / surface').fill(' ab ');
+  await page.getByRole('button',{name:'Compute text proof'}).click();
+  await expect(page.getByText('Added IDs (2)')).toBeVisible();
+  await expect(page.getByText('Shared IDs (2)')).toBeVisible();
+  await expect(page.getByText('Removed IDs (1)')).toBeVisible();
+  expect(seen.at(-1)).toBe(' ab ');
 });

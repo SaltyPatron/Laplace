@@ -73,22 +73,16 @@ internal sealed class WitnessCatalog
             foreach (var src in stage.Sources)
             {
                 if (string.Equals(src.Cli, cli, StringComparison.OrdinalIgnoreCase))
-                    return (stage.Stage ?? "admitted", src.Layer, src.Role ?? src.Links);
+                    return (stage.Stage ?? "admitted", src.Layer, src.Role);
             }
         }
 
-        if (sourceKey is not null && sourceKey.Contains("recipe", StringComparison.OrdinalIgnoreCase))
-            return ("recipes", "recipes", "Recipe-admitted witness");
-
-        return ("admitted", "substrate", "Live witness testimony");
+        return ("unmapped", null, null);
     }
 
     public IReadOnlyList<ExploreStageRow> BuildStages(IReadOnlyDictionary<string, ExploreSourceRow> liveByKey)
     {
-        var liveByCli = new Dictionary<string, ExploreSourceRow>(StringComparer.OrdinalIgnoreCase);
-        foreach (var row in liveByKey.Values)
-            liveByCli[CliForSourceKey(row.Key)] = row;
-
+        var liveByCli = liveByKey.Values.ToLookup(row => CliForSourceKey(row.Key), StringComparer.OrdinalIgnoreCase);
         var matchedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var output = new List<ExploreStageRow>(_root.Cadence.Count + 1);
         foreach (var stage in _root.Cadence.OrderBy(s => s.Order))
@@ -97,17 +91,17 @@ internal sealed class WitnessCatalog
             foreach (var src in stage.Sources)
             {
                 var cli = src.Cli ?? "";
-                if (!liveByCli.TryGetValue(cli, out var live))
-                    continue;
-
-                matchedKeys.Add(live.Key);
-                sources.Add(new ExploreStageSourceRow(
-                    Cli: cli,
-                    Layer: src.Layer ?? live.Layer,
-                    Role: src.Role ?? src.Links ?? live.Role,
-                    Links: src.Links,
-                    SourceKey: live.Key,
-                    Evidence: live.Evidence));
+                foreach (var live in liveByCli[cli])
+                {
+                    if (!matchedKeys.Add(live.IdHex ?? live.Key)) continue;
+                    sources.Add(new ExploreStageSourceRow(
+                        Cli: cli,
+                        Layer: src.Layer ?? live.Layer,
+                        Role: src.Role ?? live.Role,
+                        Links: src.Links,
+                        SourceKey: live.IdHex ?? live.Key,
+                        Evidence: live.Evidence));
+                }
             }
 
             if (sources.Count == 0)
@@ -121,24 +115,24 @@ internal sealed class WitnessCatalog
         }
 
         var extraSources = liveByKey.Values
-            .Where(row => !matchedKeys.Contains(row.Key))
-            .OrderByDescending(row => row.Evidence ?? 0)
-            .ThenBy(row => row.Key, StringComparer.Ordinal)
+            .Where(row => !matchedKeys.Contains(row.IdHex ?? row.Key))
+            .OrderBy(row => row.Key, StringComparer.Ordinal)
+            .ThenBy(row => row.IdHex, StringComparer.Ordinal)
             .Select(row => new ExploreStageSourceRow(
                 Cli: CliForSourceKey(row.Key),
-                Layer: row.Layer ?? "substrate",
-                Role: row.Role ?? "Live witness testimony",
+                Layer: row.Layer,
+                Role: row.Role,
                 Links: null,
-                SourceKey: row.Key,
+                SourceKey: row.IdHex ?? row.Key,
                 Evidence: row.Evidence))
             .ToList();
 
         if (extraSources.Count > 0)
         {
             output.Add(new ExploreStageRow(
-                Stage: "admitted",
+                Stage: "unmapped",
                 Order: 99,
-                Law: "Admitted corpus, recipe, and runtime witnesses present in the live substrate.",
+                Law: "Registrations without a matching catalogue stage.",
                 Sources: extraSources));
         }
 

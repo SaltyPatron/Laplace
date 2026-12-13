@@ -188,7 +188,7 @@ export function SelectedAddressPanel({
             <div><span>4-D radius</span><code>{prettyNumber(selected.radius, 10)}</code></div>
             <div><span>Span</span><code>{selected.text_offset}+{selected.text_length} bytes</code></div>
             {selected.atom != null ? (
-              <div><span>Codepoint atom</span><code>U+{selected.atom.toString(16).toUpperCase().padStart(4, '0')}</code></div>
+              <div><span>Codepoint atom</span><Link to={'/unicode?cp=' + selected.atom}>Inspect in Unicode</Link><code>U+{selected.atom.toString(16).toUpperCase().padStart(4, '0')}</code></div>
             ) : null}
             {selected.ducet_rank != null ? (
               <div><span>Recovered DUCET rank</span><code>{selected.ducet_rank.toLocaleString()}</code></div>

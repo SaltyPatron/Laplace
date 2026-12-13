@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link as RouterLink, useLocation } from 'react-router-dom';
+import { useInvestigationReturn } from '../world/useInvestigationReturn';
 import { Icon } from '../ui/icons';
 import { cn } from '../ui/lib/cn';
 import { Checkbox } from '../ui/primitives/Checkbox';
@@ -27,33 +28,61 @@ export interface AppShellProps {
 
 /** Rail + top bar + page + inspector drawer + command palette. Every page lives inside this one frame. */
 export function AppShell({ account, banners, showAdmin, familiar, children }: AppShellProps) {
-  const { pathname } = useLocation();
+  useInvestigationReturn();
+  const { pathname, key } = useLocation();
   const { item: currentItem, child: currentChild } = currentNav(pathname);
   const { current: inspecting } = useInspector();
   const showPalette = usePalette((state) => state.show);
   const [menuOpen, setMenuOpen] = useState(false);
   const [familiarOn, setFamiliarOn] = useState(readFamiliar);
 
-  useEffect(() => { setMenuOpen(false); }, [pathname]);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const dismiss = useRef<HTMLButtonElement>(null);
+  const [compact, setCompact] = useState(() => matchMedia('(max-width: 64rem)').matches);
+  const paletteOpen = usePalette(state => state.open);
+  const overlay = compact && !!inspecting;
+  const blocked = paletteOpen || menuOpen || overlay;
+
+  useEffect(() => {
+    const media = matchMedia('(max-width: 64rem)');
+    const resize = () => { setCompact(media.matches); setMenuOpen(false); };
+    media.addEventListener('change', resize);
+    return () => media.removeEventListener('change', resize);
+  }, []);
+  useEffect(() => { setMenuOpen(false); }, [key]);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const button = trigger.current;
+    dismiss.current?.focus();
+    return () => button?.focus({preventScroll:true});
+  }, [menuOpen]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || usePalette.getState().open) return;
+      if (menuOpen) {
+        if (event.key === 'Escape') { event.preventDefault(); setMenuOpen(false); }
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); showPalette(); }
       else if (event.key === '/' && !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || (event.target as HTMLElement)?.isContentEditable)) { event.preventDefault(); showPalette(); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [showPalette]);
+  }, [showPalette, menuOpen]);
 
   const items = NAV.filter((item) => !item.admin || showAdmin);
   return (
     <div className={cn(styles.shell, inspecting && styles.inspecting)}>
-      <a className={styles.skipLink} href="#main-content">Skip to content</a>
-      <nav className={cn(styles.rail, menuOpen && styles.railOpen)} aria-label="Primary navigation">
+      <a inert={blocked} className={styles.skipLink} href="#main-content">Skip to content</a>
+      <nav id="primary-nav" inert={overlay || paletteOpen} className={cn(styles.rail, menuOpen && styles.railOpen)} aria-label="Primary navigation">
+        {menuOpen && <UnstyledButton ref={dismiss} className={styles.menuButton} aria-label="Close navigation" onClick={() => setMenuOpen(false)}><Icon name="close" /></UnstyledButton>}
         <RouterLink to="/" className={styles.brand} aria-label="Laplace home"><span className={styles.mark} aria-hidden="true">◇</span><span>Laplace</span></RouterLink>
         <ul className={styles.navList}>
           {items.map((item) => {
             const active = item.id === currentItem?.id;
+            const group = ({ events: 'Play & events', developers: 'Workspace', admin: 'Operations' } as Record<string,string>)[item.id];
             return <li key={item.id}>
+              {group && <div className={cn(styles.navLabel, styles.group)}>{group}</div>}
               <RouterLink to={item.path} className={cn(styles.navItem, active && styles.navActive)} aria-current={active && !currentChild ? 'page' : undefined} title={item.description} aria-label={item.label}>
                 <Icon name={item.icon} /><span className={styles.navLabel}>{item.label}</span>
               </RouterLink>
@@ -66,7 +95,6 @@ export function AppShell({ account, banners, showAdmin, familiar, children }: Ap
           })}
         </ul>
         <div className={styles.railFoot}>
-          <RouterLink to="/settings" className={cn(styles.navItem, pathname.startsWith('/settings') && styles.navActive)} aria-label="Settings & billing"><Icon name="settings" /><span className={styles.navLabel}>Settings &amp; billing</span></RouterLink>
           <label className={styles.familiarToggle}>
             <Checkbox aria-label="Show familiar" checked={familiarOn} onChange={(event) => {
               setFamiliarOn(event.target.checked);
@@ -77,9 +105,9 @@ export function AppShell({ account, banners, showAdmin, familiar, children }: Ap
         </div>
       </nav>
       {menuOpen && <div className={styles.scrim} onClick={() => setMenuOpen(false)} aria-hidden="true" />}
-      <div className={styles.column}>
+      <div inert={blocked} className={styles.column}>
         <header className={styles.topbar}>
-          <UnstyledButton type="button" className={styles.menuButton} aria-label="Open navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}><Icon name="menu" /></UnstyledButton>
+          <UnstyledButton type="button" ref={trigger} aria-controls="primary-nav" className={styles.menuButton} aria-label="Open navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}><Icon name="menu" /></UnstyledButton>
           <UnstyledButton type="button" className={styles.searchTrigger} onClick={() => showPalette()} aria-label="Search (Ctrl+K)">
             <Icon name="search" /><span>Search anything…</span><kbd>Ctrl K</kbd>
           </UnstyledButton>
@@ -88,9 +116,9 @@ export function AppShell({ account, banners, showAdmin, familiar, children }: Ap
         {banners && <div className={styles.banners}>{banners}</div>}
         <main id="main-content" tabIndex={-1} className={styles.main}>{children}</main>
       </div>
-      <InspectorDrawer />
-      <CommandPalette />
-      {familiarOn && familiar}
+      <InspectorDrawer overlay={overlay} inactive={paletteOpen} />
+      <CommandPalette showAdmin={showAdmin} />
+      {familiarOn && !blocked && familiar}
     </div>
   );
 }

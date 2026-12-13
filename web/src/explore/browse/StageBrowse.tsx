@@ -10,8 +10,8 @@ import styles from './Browse.module.css';
 
 /**
  * One catalog stage: its law, then its declared sources as cards. A source with a
- * `source_key` links to its source page with its attestation count; one without is shown
- * as not yet ingested.
+ * `source_key` links to its source page by registration; one without is shown
+ * as No registration linked.
  */
 export function StageBrowse() {
   const stageId = useRouteText('/explore/stage/:stageId', 'stageId');
@@ -53,13 +53,13 @@ export function StageBrowse() {
               {s.role && <span className={styles.role}>{s.role}</span>}
               <span className={styles.count}>
                 {s.source_key
-                  ? `${(s.evidence ?? 0).toLocaleString()} attestations`
-                  : 'not yet ingested'}
+                  ? 'Registered'
+                  : 'No registration linked'}
               </span>
             </>
           );
           return s.source_key ? (
-            <Link key={s.cli + (s.layer ?? '')} className={styles.card}
+            <Link key={s.source_key} className={styles.card}
               to={`/explore/source/${encodeURIComponent(s.source_key)}`}>
               {inner}
             </Link>

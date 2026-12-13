@@ -25,8 +25,7 @@ public sealed class LeagueContractTests : IClassFixture<ExploreFactory>
         Assert.True(body!.Entities > 0);
         Assert.True(body.Attestations > 0);
         Assert.True(body.Consensus > 0);
-        // the heartbeat fields are present (folding is a real bool, not null)
-        Assert.True(body.Folding || !body.Folding);
+        Assert.True(body.Folding);
     }
 
     [Fact]

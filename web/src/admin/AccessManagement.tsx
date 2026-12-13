@@ -103,7 +103,7 @@ export function PlatformDirectory({ section }: { section: 'workspaces' | 'client
       <div className={styles.directory}>{read.data && workspaces.map((workspace, index) => {
         const id = workspace.tenantId?.trim();
         return <div className={styles.directoryRow} key={id || `missing-${index}`}>
-          <div><strong>{workspace.displayName?.trim() || 'Unnamed workspace'}</strong><Muted>{workspace.kind === 'organization' ? 'Organization' : 'Personal'} · {workspace.members === 1 ? '1 member' : `${workspace.members ?? 0} members`}</Muted></div>
+          <div><strong>{workspace.displayName?.trim() || 'Unnamed workspace'}</strong><Muted>{workspace.kind === 'organization' ? 'Organization' : 'Personal'} · {workspace.members == null ? 'Member count unavailable' : workspace.members === 1 ? '1 member' : `${workspace.members} members`}</Muted></div>
           <div><Muted>Workspace ID</Muted>{id ? <code>{id}</code> : <Muted>(no id recorded)</Muted>}</div>
         </div>;
       })}</div><Muted>Up to {read.data?.limit ?? 200} workspaces. <Link to="/settings?section=workspace">Manage your current workspace</Link>.</Muted>

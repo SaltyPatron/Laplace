@@ -3,12 +3,12 @@ import type { ContentMode, ContentReceipt } from './content';
 /**
  * Admissions confirmed by a receipt in this browser tab, per account + tenant scope.
  *
- * The server exposes no listing of a workspace's admitted artifacts (only
- * POST /v1/content/{mode}[/raw] and GET /v1/content/{id}), so this history is
- * session-local: it survives navigation and reloads of this tab
- * (sessionStorage), and nothing else. It is never a complete inventory.
+ * Server receipts are read separately. Entries here only reflect this tab.
  */
 export interface AdmissionRecord {
+  metadata_id?: string;
+  sha256?: string;
+  file_decomposition?: string;
   file_id: string;
   content_id: string;
   source_id: string;
@@ -49,6 +49,7 @@ export function recordAdmissions(
     if (!receipt || known.has(receipt.file_id)) continue;
     known.add(receipt.file_id);
     added.push({
+      metadata_id: receipt.metadata_id, sha256: receipt.sha256, file_decomposition: receipt.file_decomposition,
       file_id: receipt.file_id, content_id: receipt.content_id, source_id: receipt.source_id, source: receipt.source,
       name: item.name, path: receipt.path, mode: item.mode, bytes: receipt.bytes ?? item.bytes,
       admitted_at: now,

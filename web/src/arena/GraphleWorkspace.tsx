@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   Badge,
   Button,
@@ -33,6 +33,8 @@ export function GraphleWorkspace() {
   const [revealed, setRevealed] = useState<ArenaVerifyResponse | null>(null);
 
   async function loadChallenge(chosenSeed = seed) {
+    if (busy || verifying) return;
+    setChallenge(null);
     setBusy(true);
     setErr(null);
     setHistory([]);
@@ -40,6 +42,7 @@ export function GraphleWorkspace() {
     setGuess('');
     try {
       const ch = await arenaChallenge('graphle', chosenSeed, { tenant, quoteId });
+      if (!ch.graphle) throw new Error('No playable round returned. Try another seed.');
       setChallenge(ch);
     } catch (e) {
       setErr(describeFailure(e).message);
@@ -47,12 +50,6 @@ export function GraphleWorkspace() {
       setBusy(false);
     }
   }
-
-  useEffect(() => {
-    void loadChallenge(seed);
-    // Load initial Graphle puzzle once on mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   async function submitGuess(revealAnswer = false) {
     if (verifying || !challenge) return;
@@ -93,12 +90,12 @@ export function GraphleWorkspace() {
             <Input value={seed} onChange={(e) => setSeed(e.target.value)} placeholder="YYYYMMDD" />
           </Field>
           <div className={styles.formSubmit}>
-            <Button onClick={() => void loadChallenge(seed)} loading={busy} disabled={busy}>
+            <Button onClick={() => void loadChallenge(seed)} loading={busy} disabled={busy || verifying || !seed.trim()}>
               Load Puzzle
             </Button>
           </div>
         </div>
-        {challenge && <Muted>{challenge.instructions}</Muted>}
+        {challenge && <Muted>Seed {challenge.seed} · {challenge.instructions}</Muted>}
         {err && <ErrorText role="alert">{err}</ErrorText>}
       </Panel>
 

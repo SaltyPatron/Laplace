@@ -1,14 +1,13 @@
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Banner, Button } from '@ui';
-import { useAppStore } from '../store';
+import { admissionScope, useAppStore } from '../store';
 import { UploadQueue } from './uploadQueue';
 
 const UploadContext = createContext<{ queue: UploadQueue; scope: string } | null>(null);
 /** Retain explicit file selections across routes, but never across principal/tenant changes. */
 export function UploadProvider({ children }: { children: ReactNode }) {
-  const { tenant, authUser } = useAppStore();
-  const scope = JSON.stringify([tenant, authUser?.id]);
+  const scope = useAppStore(admissionScope);
   const value = useMemo(() => ({ scope, queue: new UploadQueue() }), [scope]);
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {

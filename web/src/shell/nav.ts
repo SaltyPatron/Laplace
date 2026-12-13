@@ -28,10 +28,16 @@ export const NAV: NavItem[] = [
       { id: 'highway', label: 'Highway', path: '/explore/highway', owns: ['/explore/highway'] },
     ],
   },
+  { id: 'ask', label: 'Ask', path: '/chat', icon: 'chat', description: 'Ask a question and inspect available evidence.', owns: ['/chat'] },
   {
     id: 'compare', label: 'Compare', path: '/explore/matchup', icon: 'compare',
     description: 'Two subjects side by side: meaning, usage and shape.',
-    owns: ['/explore/matchup', '/explore/mesh'],
+    owns: ['/explore/matchup', '/explore/mesh', '/explore/shape'],
+    children: [
+      { id: 'matchup', label: 'Matchup', path: '/explore/matchup', owns: ['/explore/matchup'] },
+      { id: 'shape', label: 'Shape', path: '/explore/shape', owns: ['/explore/shape'] },
+      { id: 'mesh', label: 'Mesh', path: '/explore/mesh', owns: ['/explore/mesh'] },
+    ],
   },
   {
     id: 'explore', label: 'Explore', path: '/explore/constellation', icon: 'globe',
@@ -46,7 +52,6 @@ export const NAV: NavItem[] = [
       { id: 'architecture', label: 'Architecture', path: '/explore/architecture', owns: ['/explore/architecture'] },
     ],
   },
-  { id: 'ask', label: 'Ask', path: '/chat', icon: 'chat', description: 'Ask a question; every answer cites its sources.', owns: ['/chat'] },
   {
     id: 'data', label: 'My data', path: '/data', icon: 'upload',
     description: 'Add your own files, compile recipes, mold GGUF exports, and verify code.',
@@ -78,6 +83,10 @@ export const NAV: NavItem[] = [
       { id: 'lab', label: 'Lab', path: '/lab', owns: ['/lab'] },
     ],
   },
+  { id: 'developers', label: 'Developers', path: '/developers', icon: 'code',
+    description: 'Read a subject by ID and inspect the JSON returned by this workspace.', owns: ['/developers'] },
+  { id: 'workspace', label: 'Settings & billing', path: '/settings', icon: 'settings',
+    description: 'Workspace members, API clients, billing and permissions.', owns: ['/settings', '/billing'] },
   {
     id: 'admin', label: 'Admin', path: '/operator', icon: 'settings', admin: true,
     description: 'Workspace, people, ingestion and platform operations.',

@@ -35,10 +35,10 @@ function progress(done: number | null, total: number | null) {
 
 function RunProgress({ run }: { run: IngestRun }) {
   const bytes = progress(run.input_units_done, run.input_units_total);
-  const files = run.file_counters_measured === false ? null : progress(run.files_done, run.files_total);
+  const files = run.file_counters_measured === true ? progress(run.files_done, run.files_total) : null;
   const current = bytes ?? files;
   const active = OPEN_INGEST_STATES.has(run.status.toLowerCase());
-  const fileText = run.file_counters_measured === false || run.files_done == null
+  const fileText = run.file_counters_measured !== true || run.files_done == null
     ? null : files ? progressText(files.done, files.total) : countText(run.files_done);
   const byteText = bytes ? `${formatBytes(bytes.done)} / ${formatBytes(bytes.total)}`
     : run.input_units_done == null ? null : `${formatBytes(run.input_units_done)} read`;
@@ -72,6 +72,8 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
   const closingRef = useRef(false);
   const expandedRun = params.get('run');
   const filter = params.get('source') ?? '';
+  const sourceId = params.get('source_id')?.toLowerCase() || '';
+  const valid = (id?: string | null) => !!id && /^[0-9a-f]{32}$/i.test(id);
 
   const runsRead = useReadResource({
     key: JSON.stringify(['ingest-runs', tenant, limit]),
@@ -123,7 +125,11 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
       label: 'Run',
       render: (run) => (
         <div className={styles.runIdentity}>
-          <Link className={styles.source} to={`/explore/source/${encodeURIComponent(run.source_name)}`}>{run.source_name}</Link>
+          {valid(run.source_id)
+            ? <Link className={styles.source} to={'/explore/source/' + run.source_id!.toLowerCase()}>{run.source_name}</Link>
+            : <><strong>{run.source_name}</strong>
+              <Link to={'/explore/sources?sources=' + encodeURIComponent(run.source_name)}>Search by name</Link></>}
+          <code className={styles.runId}>{run.source_id || 'Source ID unavailable'}</code>
           {run.layer != null && <span className={styles.progressPct}>Layer {run.layer}</span>}
           <code className={styles.runId} title={run.run_id}>{run.run_id}</code>
         </div>
@@ -143,13 +149,13 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
     { key: 'input_units_done', label: 'Progress', render: (run) => <RunProgress run={run} /> },
     {
       key: 'entities',
-      label: 'New rows',
+      label: 'Run counters',
       render: (run) => (
         <div className={styles.outputCounts}>
-          <span><strong>{countText(run.entities)}</strong><small>entities inserted</small></span>
-          <span><strong>{countText(run.physicalities)}</strong><small>physicalities inserted</small></span>
-          <span><strong>{run.attestations_measured === false ? 'Not measured' : countText(run.attestations)}</strong><small>attestations inserted</small></span>
-          {run.attestations_measured !== false && run.entities === 0 && run.physicalities === 0 && run.attestations === 0 && <em>No new rows reported</em>}
+          <span><strong>{countText(run.entities)}</strong><small>entities reported</small></span>
+          <span><strong>{countText(run.physicalities)}</strong><small>physicalities reported</small></span>
+          <span><strong>{run.attestations_measured !== true ? 'Not measured' : countText(run.attestations)}</strong><small>attestations reported</small></span>
+          {run.attestations_measured === true && run.entities === 0 && run.physicalities === 0 && run.attestations === 0 && <em>All reported counters are zero</em>}
         </div>
       ),
     },
@@ -196,11 +202,18 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
     },
   ];
 
-  const open = runsRead.data?.rows.filter((run) => OPEN_INGEST_STATES.has(run.status.toLowerCase())).length;
+  const snapshot = runsRead.data && sourceId ? {
+    ...runsRead.data, id: runsRead.data.id + '/' + sourceId,
+    rows: runsRead.data.rows.filter(row => valid(sourceId) && row.source_id?.toLowerCase() === sourceId),
+    context: {...runsRead.data.context, source_id:sourceId},
+    boundary: runsRead.data.boundary + ' Restricted to exact source ID ' + sourceId + '.',
+  } : runsRead.data;
+  const open = snapshot?.rows.filter((run) => OPEN_INGEST_STATES.has(run.status.toLowerCase())).length;
 
   return (
     <>
       <Panel title="Ingestion runs" expandable>
+        <Muted>Only journaled runs appear here. <Link to="/explore/sources">Browse source registrations</Link></Muted>
         <div className={styles.toolbar}>
           <label className={styles.liveLabel}>
             <Toggle checked={live} onCheckedChange={setLive} aria-label="Live refresh" />
@@ -215,12 +228,15 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
           <Button variant="ghost" onClick={() => void runsRead.refresh()}>Refresh</Button>
         </div>
         <ReadStatus label="Ingestion runs" resource={runsRead} />
-        {open != null && <Muted>{open} open · {runsRead.data?.rows.length ?? 0} returned.</Muted>}
-        {runsRead.data && (
+        {sourceId && <p>{valid(sourceId) ? <>Exact source ID <code>{sourceId}</code></> : 'Invalid source ID.'}
+          {' '}<Button variant="ghost" onClick={() => setParam('source_id', null)}>Clear source ID</Button></p>}
+        {open != null && <Muted>{open} open · {snapshot?.rows.length ?? 0} of {runsRead.data?.rows.length} recent runs in scope.</Muted>}
+        {sourceId && snapshot?.rows.length === 0 && <p>No matching ID in the returned runs. Earlier runs may exist.</p>}
+        {snapshot && (
           <ResultWorkspace
-            scopeKey={JSON.stringify(['ingest-runs', tenant])}
-            label="Run history"
-            snapshot={runsRead.data}
+            scopeKey={JSON.stringify(['ingest-runs', tenant, sourceId])}
+            label="Ingestion receipts"
+            snapshot={snapshot}
             columns={columns}
             rowLabel={(run) => `${run.source_name} run ${run.run_id}`}
             filterText={filter}
@@ -229,7 +245,7 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
             compact
           />
         )}
-        <Muted>Progress measures input processed. Row counts include only committed inserts. File receipts include skipped files and staged work.</Muted>
+        <Muted>Progress measures input processed. Run counters report committed inserts. File receipts include skipped files and staged work. Check source registration separately.</Muted>
       </Panel>
 
       {expandedRun && (
@@ -238,7 +254,7 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
           runId={expandedRun}
           tenant={tenant}
           live={live}
-          countersMeasured={runsRead.data?.rows.find((run) => run.run_id === expandedRun)?.file_counters_measured !== false}
+          countersMeasured={runsRead.data?.rows.find((run) => run.run_id === expandedRun)?.file_counters_measured === true}
           onClose={() => setParam('run', null)}
         />
       )}

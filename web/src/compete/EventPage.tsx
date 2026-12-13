@@ -18,14 +18,14 @@ export function EventPage() {
     key: JSON.stringify(['event', id, tenant, authUser?.id]), refreshMs: 15000,
     read: (signal) => readEvent(id, signal),
   });
-  if (!event.data) return <Panel title="Event"><ReadStatus label="Event" resource={event} /></Panel>;
+  if (!event.data || event.error) return <Panel title="Event"><ReadStatus label="Event" resource={event} /></Panel>;
   return (
     <div className={styles.page}>
       {event.data.host && <nav aria-label="Events"><RouterLink to="/events">All your events</RouterLink></nav>}
       <FrozenNotice retention={event.data.retention} />
       {event.data.status === 'registration'
-        ? <Registration event={event.data} refresh={event.refresh} />
-        : <UnderWay event={event.data} refresh={event.refresh} />}
+        ? <Registration key={id} event={event.data} refresh={event.refresh} />
+        : <UnderWay key={id} event={event.data} refresh={event.refresh} />}
     </div>
   );
 }
@@ -41,6 +41,7 @@ function Registration({ event, refresh }: StageProps) {
   return (
     <div className={styles.page}>
       <Panel title={event.title}>
+        {!event.retention.frozen && <>
         <p>Registration is open. {count === 0 ? 'Nobody has registered yet.' : `${count} registered so far.`}</p>
         <form className={styles.join} onSubmit={(submit) => {
           submit.preventDefault();
@@ -50,6 +51,7 @@ function Registration({ event, refresh }: StageProps) {
           <Field label="Your name"><Input value={name} maxLength={60} required autoComplete="name" onChange={(change) => setName(change.target.value)} /></Field>
           <Button type="submit" loading={joining.busy} disabled={joining.busy || !name.trim()}>Register</Button>
         </form>
+        </>}
         {joined && !joining.error && <p role="status">{joined} is registered.</p>}
         {joining.error && <ErrorText role="alert">{joining.error}</ErrorText>}
       </Panel>
@@ -63,7 +65,7 @@ function Registration({ event, refresh }: StageProps) {
           </>}
       </Panel>
 
-      {event.host ? <HostSetup event={event} refresh={refresh} /> : (
+      {event.host && !event.retention.frozen ? <HostSetup event={event} refresh={refresh} /> : (
         <Panel title={`Entrants (${count})`}>
           {count === 0 ? <Muted>Nobody has registered yet.</Muted> : (
             <ol className={styles.entrants}>{event.entrants.map((entrant) => <li key={entrant.id}><span>{entrant.name}</span></li>)}</ol>
@@ -82,7 +84,7 @@ function UnderWay({ event, refresh }: StageProps) {
   return (
     <div className={styles.page}>
       <Panel><CompetitionView competition={event} /></Panel>
-      {event.host && (
+      {event.host && !event.retention.frozen && (
         <Panel title="Enter results">
           {open.length === 0 && <Muted>{ready.length === event.matches.length ? 'Every match has a result.' : 'No match is waiting for a result right now.'}</Muted>}
           <ul className={styles.results}>
@@ -99,7 +101,10 @@ function UnderWay({ event, refresh }: StageProps) {
           <Keeping event={event} />
         </Panel>
       )}
-      {scoring && <ResultEntry event={event} match={scoring} onClose={() => setScoring(null)} onSaved={async () => { setScoring(null); await refresh(); }} />}
+      {scoring && event.host && !event.retention.frozen && (JSON.stringify(ready.find(m=>m.id===scoring.id)) !== JSON.stringify(scoring)
+        ? <Panel title="Match changed"><p>Review the latest participants and result before scoring.</p>
+          <Button onClick={()=>setScoring(null)}>Return to results</Button></Panel>
+        : <ResultEntry event={event} match={scoring} onClose={() => setScoring(null)} onSaved={async () => { setScoring(null); await refresh(); }} />)}
     </div>
   );
 }

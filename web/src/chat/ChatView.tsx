@@ -1,3 +1,4 @@
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -55,6 +56,7 @@ export function ChatView() {
   const {
     tenant,
     session,
+    chatPackage,
     model,
     firmware,
     envelope,
@@ -73,6 +75,10 @@ export function ChatView() {
     FIRMWARE_PROFILES.map((profile) => ({ ...profile })),
   );
 
+  const navigate = useNavigate();
+  const origin = useLocation().state;
+  const revision = useAppStore(s => s.authorityRevision);
+  const subject = origin?.revision === revision && /^[a-f0-9]{32}$/i.test(origin?.subject) ? origin.subject : null;
   const transcriptRef = useRef<HTMLDivElement>(null);
 
 
@@ -177,6 +183,14 @@ export function ChatView() {
 
       <section className={styles.main}>
 
+        {chatPackage && <div className={styles.toolbar}>
+          <strong>Knowledge package <code>{chatPackage}</code></strong>
+          <Muted>Each request uses this package. New starts a conversation with the workspace default.</Muted>
+        </div>}
+        {subject && <div className={styles.toolbar}>
+          <Muted>Draft reference <code>{subject}</code>{/^[a-f0-9]{32}$/i.test(origin?.parent) && Number.isSafeInteger(origin?.ordinal) && origin.ordinal > 0 && <> in parent <code>{origin.parent}</code>{Number.isInteger(origin.tier) && <> on tier {origin.tier}</>} at vertex {origin.ordinal}</>} is editable. This chat does not bind inference to an entity ID.</Muted>
+          <Button variant="ghost" onClick={() => navigate(-1)}>Return to subject</Button>
+        </div>}
         <div className={styles.toolbar}>
           <Muted className={styles.modeHint}>
             Replies are composed from witnessed consensus; each carries its receipt.
@@ -249,10 +263,11 @@ export function ChatView() {
             <Badge>model: {model}</Badge>
           </div>
 
-          {authUser && conversations.length > 0 && (
+          {!chatPackage && authUser && conversations.length > 0 && (
             <label className={styles.sessions}>
               <span>Session</span>
               <Select
+                disabled={busy}
                 value={session ?? ''}
                 onChange={(event) => {
                   clearConversation();
@@ -269,6 +284,8 @@ export function ChatView() {
             </label>
           )}
 
+          {session && authUser && <Link to={`/explore/walk?${new URLSearchParams({session})}`}>Session receipts</Link>}
+
           {lastUserPrompt && (
             <Button
               variant="ghost"
@@ -280,7 +297,7 @@ export function ChatView() {
             </Button>
           )}
 
-          <Button variant="ghost" onClick={clearConversation}>New</Button>
+          <Button variant="ghost" disabled={busy} onClick={clearConversation}>New</Button>
 
         </div>
 

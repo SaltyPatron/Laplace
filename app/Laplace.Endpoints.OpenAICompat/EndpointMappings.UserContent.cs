@@ -15,13 +15,7 @@ internal static class UserContentEndpointMappings
     private const string TrustClass = "UserPromptContent";
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
-    internal sealed record UploadedFile(
-        string FileId,
-        string ContentId,
-        string MetadataId,
-        string WitnessId,
-        string Participant,
-        byte[] Content);
+    internal sealed record UploadedFile(UserContentWriteResponse Receipt, byte[] Content);
 
     public static IEndpointRouteBuilder MapUserContentEndpoints(this IEndpointRouteBuilder app)
     {
@@ -49,11 +43,10 @@ internal static class UserContentEndpointMappings
         {
             var (participant, error) = await ParticipantAsync(http, tenants, http.Request.Query["user"].ToString(), ct);
             if (error is not null) return error;
-            var rows = await Laplace.Data.NpgsqlSubstrateReads.ListWitnessedContentAsync(
-                substrate.DataSource, Hash128.Text(participant!).ToBytes(), Math.Clamp(limit ?? 50, 1, 200), ct);
-            return Results.Ok(new UserContentListResponse(
-                participant!,
-                rows.Select(static r => new UserContentListItem(r.FileIdHex, r.Label, r.Tier, r.Bytes)).ToArray()));
+            var admissions = new ContentAdmissions(http, await tenants.ResolveAsync(http, ct), participant!);
+            var rows = await admissions.ReceiptsAsync("", Math.Clamp(limit ?? 50, 1, 200), ct);
+            return Results.Ok(new UserContentListResponse(participant!,
+                rows.Select(static r => new UserContentListItem(r.FileId, r.Name ?? r.Path, null, r.Bytes, r)).ToArray()));
         })
         .WithTags("content")
         .Produces<UserContentListResponse>();
@@ -63,8 +56,9 @@ internal static class UserContentEndpointMappings
         {
             var (participant, error) = await ParticipantAsync(http, tenants, http.Request.Query["user"].ToString(), ct);
             if (error is not null) return error;
-            var file = await ReadAsync(substrate, participant!, idHex, ct);
-            return file is null ? Results.NotFound() : Results.File(file.Content, "application/octet-stream", file.FileId);
+            var admissions = new ContentAdmissions(http, await tenants.ResolveAsync(http, ct), participant!);
+            var file = await ReadAsync(substrate, admissions, idHex, ct);
+            return file is null ? Results.NotFound() : Results.File(file.Content, "application/octet-stream", file.Receipt.FileId);
         });
 
         app.MapGet("/v1/content/{idHex}", async (HttpContext http, string idHex, bool? compact, ITenantResolver tenants,
@@ -72,19 +66,21 @@ internal static class UserContentEndpointMappings
         {
             var (participant, error) = await ParticipantAsync(http, tenants, http.Request.Query["user"].ToString(), ct);
             if (error is not null) return error;
-            var file = await ReadAsync(substrate, participant!, idHex, ct);
+            var admissions = new ContentAdmissions(http, await tenants.ResolveAsync(http, ct), participant!);
+            var file = await ReadAsync(substrate, admissions, idHex, ct);
             if (file is null) return Results.NotFound();
-            string text;
+            string? text;
             try { text = StrictUtf8.GetString(file.Content); }
-            catch (DecoderFallbackException) { text = ""; }
+            catch (DecoderFallbackException) { text = null; }
             const int PreviewChars = 131072;
-            if (compact == true && text.Length > PreviewChars)
+            bool truncated = compact == true && text is { Length: > PreviewChars };
+            if (truncated && text != null)
             {
                 text = text[..PreviewChars];
                 if (char.IsHighSurrogate(text[^1])) text = text[..^1];
             }
-            return Results.Ok(new UserContentExportResponse(file.FileId, file.ContentId, file.MetadataId, file.WitnessId,
-                file.Participant, compact == true ? "" : Convert.ToBase64String(file.Content), text, file.Content.LongLength));
+            return Results.Ok(new UserContentExportResponse(file.Receipt.FileId, file.Receipt.ContentId, file.Receipt.MetadataId, file.Receipt.SourceId,
+                file.Receipt.Source, compact == true ? "" : Convert.ToBase64String(file.Content), text, file.Content.LongLength, file.Receipt, truncated));
         });
 
         return app;
@@ -142,18 +138,22 @@ internal static class UserContentEndpointMappings
             Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
             await File.WriteAllBytesAsync(destPath, bytes, ct);
 
+            var progress = Path.Combine(workDir, Guid.NewGuid().ToString("N") + ".jsonl");
             await NativeEngineCli.RunWitnessAsync(
-                participant!, TrustClass, workDir, [destPath], participant!, ct);
+                participant!, TrustClass, workDir, [destPath], participant!, ct, progress);
 
-            string contentIdHex = Hash128.Blake3(bytes).ToHex();
-            string metadataIdHex = Hash128.Text(relative).ToHex();
-            string witnessIdHex = Hash128.Text(participant!).ToHex();
-            string fileIdHex = HashComposer.ComputeMerkleId(
-                3, [Hash128.FromBytes(Convert.FromHexString(contentIdHex)), Hash128.FromBytes(Convert.FromHexString(metadataIdHex))]).ToHex();
-
-            return Results.Ok(new UserContentWriteResponse(
-                fileIdHex, contentIdHex, metadataIdHex, witnessIdHex,
-                participant!, relative, bytes.LongLength));
+            var (file, source) = ContentAdmissions.Publication(File.ReadLines(progress), bytes.LongLength);
+            var parts = await ContentAdmissions.PartsAsync(substrate.DataSource, source, file, ct)
+                ?? throw new InvalidOperationException("Published file and source paths could not be confirmed.");
+            var receipt = new UserContentWriteResponse(file, parts.Content, parts.Metadata, source,
+                participant!, relative, bytes.LongLength,
+                Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)), ContentAdmissions.Version, name);
+            await new ContentAdmissions(http, await tenants.ResolveAsync(http, ct), participant!).RecordAsync(receipt, ct);
+            return Results.Ok(receipt);
+        }
+        catch (Exception failure) when (failure is IOException or System.Text.Json.JsonException or NpgsqlException)
+        {
+            return EndpointJson.ServiceUnavailable("upload_unconfirmed", "Could not confirm publication. Check admission history before resubmitting.");
         }
         catch (InvalidOperationException failure)
         {
@@ -188,60 +188,24 @@ internal static class UserContentEndpointMappings
     }
 
     private static async Task<UploadedFile?> ReadAsync(
-        SubstrateClient substrate, string participant, string idHex, CancellationToken ct)
+        SubstrateClient substrate, ContentAdmissions admissions, string idHex, CancellationToken ct)
     {
-        if (idHex.Length != 32 || !idHex.All(Uri.IsHexDigit))
+        if (idHex.Length != 32 || !idHex.All(Uri.IsHexDigit)) return null;
+        var receipt = (await admissions.ReceiptsAsync(idHex.ToLowerInvariant(), 1, ct)).SingleOrDefault();
+        if (receipt == null) return null;
+        var parts = await ContentAdmissions.PartsAsync(substrate.DataSource, receipt.SourceId, receipt.FileId, ct);
+        if (parts == null || parts.Value.Metadata != receipt.MetadataId || parts.Value.Content != receipt.ContentId)
             return null;
 
-        byte[] fileBytes = Convert.FromHexString(idHex);
-        Hash128 witnessId = Hash128.Text(participant);
-
-        await using var conn = await substrate.DataSource.OpenConnectionAsync(ct);
-        await using var cmd = new NpgsqlCommand(
-            """
-            SELECT public.laplace_label_text($1::bytea, true),
-                   (
-                       SELECT count(*)
-                       FROM public.laplace_held_closure(
-                           ARRAY[public.blake3_from_bytea($1)],
-                           2::smallint, -1::bigint, 4, 2048) fc
-                       WHERE fc.entity IS NOT NULL
-                         AND (
-                             fc.entity = public.blake3_from_bytea($2)
-                             OR EXISTS (
-                                 SELECT 1
-                                 FROM public.laplace_constituents(ARRAY[fc.entity]) c
-                                 WHERE c.child = public.blake3_from_bytea($2)
-                             )
-                             OR EXISTS (
-                                 SELECT 1
-                                 FROM public.attestation a
-                                 WHERE a.claim = fc.entity
-                                   AND a.witness = public.blake3_from_bytea($2)
-                             )
-                         )
-                   )
-            """,
-            conn);
-        cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Bytea, fileBytes);
-        cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Bytea, witnessId.ToBytes());
-
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        if (!await reader.ReadAsync(ct))
+        // Exact Native realization. Return no payload unless the complete byte
+        // sequence matches the independent digest recorded at admission.
+        await using var render = substrate.DataSource.CreateCommand(
+            "SELECT pg_catalog.textsend(public.laplace_text(public.blake3_from_bytea($1)))");
+        render.Parameters.AddWithValue(Convert.FromHexString(receipt.ContentId));
+        if (await render.ExecuteScalarAsync(ct) is not byte[] bytes || bytes.LongLength != receipt.Bytes ||
+            Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)) != receipt.Sha256)
             return null;
-        string? label = reader.IsDBNull(0) ? null : reader.GetString(0);
-        long heldCount = reader.IsDBNull(1) ? 0 : reader.GetInt64(1);
-        if (label is null || heldCount == 0)
-            return null;
-
-        byte[] contentBytes = Encoding.UTF8.GetBytes(label);
-        return new UploadedFile(
-            FileId: idHex.ToLowerInvariant(),
-            ContentId: Hash128.Blake3(contentBytes).ToHex(),
-            MetadataId: idHex.ToLowerInvariant(),
-            WitnessId: witnessId.ToHex(),
-            Participant: participant,
-            Content: contentBytes);
+        return new UploadedFile(receipt, bytes);
     }
 
     private static IResult Invalid(string code, string message)

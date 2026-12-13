@@ -271,7 +271,8 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
                 FilePath: r.FilePath,
                 Kind: $"tier-{r.UnitTier}",
                 Name: string.IsNullOrEmpty(fileName) ? r.UnitIdHex[..Math.Min(12, r.UnitIdHex.Length)] : fileName,
-                Ordinal: matchedCount,
+                UnitIdHex: r.UnitIdHex,
+                MatchedKeyCount: matchedCount,
                 Snippet: r.Snippet,
                 Language: ext);
         }).ToArray();
@@ -313,12 +314,12 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
             if (includeConsensus)
                 consensus = await ReadConsensusHealthAsync(conn, exactBudgetSeconds: 20, ct);
 
-            long? multiSource = null;
+            long? multiMatch = null;
             if (includeConvergence)
-                multiSource = await TryReadMultiSourceCountAsync(conn, budgetSeconds: 20, ct);
+                multiMatch = await TryReadMultiMatchCountAsync(conn, budgetSeconds: 20, ct);
 
             var topRelations = await ReadTopRelationsAsync(conn, Math.Max(0, topRelationLimit), ct);
-            return new SubstrateAuditReport(counts, consensus, multiSource, topRelations);
+            return new SubstrateAuditReport(counts, consensus, null, topRelations, multiMatch);
         }
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
         {
@@ -482,28 +483,23 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
         }
     }
 
-    /// <summary>
-    /// ops.multi_source_entity_count() groups every attestation by count(DISTINCT
-    /// source_id) with no bounding index; a timeout spends the whole budget in I/O and
-    /// still yields nothing. It runs only when LAPLACE_AUDIT_MULTISOURCE=1; otherwise the
-    /// field is null, which the contract reads as "not computed".
-    /// </summary>
+    // The optional scan counts claims with multiple matches. Distinct sources are not measured.
     private static bool MultiSourceCountEnabled =>
         Environment.GetEnvironmentVariable("LAPLACE_AUDIT_MULTISOURCE") == "1";
 
-    private static async Task<long?> TryReadMultiSourceCountAsync(
+    private static async Task<long?> TryReadMultiMatchCountAsync(
         NpgsqlConnection conn, int budgetSeconds, CancellationToken ct)
     {
         if (!MultiSourceCountEnabled) return null;
         try
         {
-            return await NpgsqlSubstrateReads.MultiSourceEntityCountAsync(
+            return await NpgsqlSubstrateReads.MultiMatchClaimCountAsync(
                 conn, ct, timeoutSeconds: budgetSeconds);
         }
         catch (Exception ex) when (IsStatementTimeout(ex) && !ct.IsCancellationRequested)
         {
             Laplace.Ops.LaplaceLogging.For<SubstrateClient>().LogWarning(ex,
-                "Exact multi-source health count exceeded its query budget; the count is unavailable.");
+                "Exact multi-match claim count exceeded its query budget; the count is unavailable.");
             return null;
         }
     }

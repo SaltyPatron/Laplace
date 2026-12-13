@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   Badge,
   Button,
@@ -39,11 +39,14 @@ export function HighwayRaceWorkspace() {
   const [stepResult, setStepResult] = useState<ArenaHighwayStepResponse | null>(null);
 
   async function loadChallenge(chosenSeed = seed) {
+    if (busy || stepBusy) return;
+    setChallenge(null);
     setBusy(true);
     setErr(null);
     setStepResult(null);
     try {
       const ch = await arenaChallenge('highway_race', chosenSeed, { tenant, quoteId });
+      if (!ch.start || !ch.target) throw new Error('No playable round returned. Try another seed.');
       setChallenge(ch);
       if (ch.start) {
         setCurrent(ch.start);
@@ -58,12 +61,6 @@ export function HighwayRaceWorkspace() {
       setBusy(false);
     }
   }
-
-  useEffect(() => {
-    void loadChallenge(seed);
-    // Load initial live challenge once on mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   async function takeHop(nextId: string, relation: string) {
     if (!current || !challenge?.target || stepBusy || stepResult?.reached_target) return;
@@ -99,12 +96,12 @@ export function HighwayRaceWorkspace() {
             <Input value={seed} onChange={(e) => setSeed(e.target.value)} placeholder="YYYYMMDD" />
           </Field>
           <div className={styles.formSubmit}>
-            <Button onClick={() => void loadChallenge(seed)} loading={busy} disabled={busy}>
+            <Button onClick={() => void loadChallenge(seed)} loading={busy} disabled={busy || stepBusy || !seed.trim()}>
               Load Challenge
             </Button>
           </div>
         </div>
-        {challenge && <Muted>{challenge.instructions}</Muted>}
+        {challenge && <Muted>Seed {challenge.seed} · {challenge.instructions}</Muted>}
         {err && <ErrorText role="alert">{err}</ErrorText>}
       </Panel>
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useAppStore } from '../../store';
 import { ReadResource, type ReadLoader } from '../lib/readResource';
 
 interface SharedReadEntry {
@@ -44,11 +45,21 @@ export interface ReadResourceOptions<T> {
   enabled?: boolean;
   /** Completion-relative refresh interval; zero means no polling. */
   refreshMs?: number;
+  /** Optional reuse only on mount, never on explicit refresh. */
+  staleMs?: number;
+  /** Only for public pricing reads with a tenant already in the key. */
+  publicPricing?: boolean;
 }
 
 /** Shared read state for independent panes. No whole-page Promise.all dependency. */
-export function useReadResource<T>({ key, read, enabled = true, refreshMs = 0 }: ReadResourceOptions<T>) {
-  const entry = useMemo(() => sharedEntry<T>(key), [key]);
+export function useReadResource<T>({ key, read, enabled = true, refreshMs = 0, staleMs = 0, publicPricing = false }: ReadResourceOptions<T>) {
+  // Scope the shared cache even for panels whose own keys contain only query parameters.
+  const scope = useAppStore(state => JSON.stringify([
+    state.authorityRevision, state.tenant, state.authUser?.id, state.devPrincipal, state.servicePrincipal?.kind,
+    state.servicePrincipal?.tenantId, state.servicePrincipal?.label, state.authReady,
+  ]));
+  const cacheKey = JSON.stringify([publicPricing ? 'public-pricing' : scope, key]);
+  const entry = useMemo(() => sharedEntry<T>(cacheKey), [cacheKey]);
   const resource = entry.resource;
   const readRef = useRef(read);
   useLayoutEffect(() => { readRef.current = read; }, [read]);
@@ -65,14 +76,18 @@ export function useReadResource<T>({ key, read, enabled = true, refreshMs = 0 }:
       entry.consumers = Math.max(0, entry.consumers - 1);
       entry.lastUsed = Date.now();
       if (entry.consumers !== 0) return;
+      // Let a synchronous StrictMode remount reclaim the pending request.
+      queueMicrotask(() => {
+        if (!entry.consumers) entry.resource.cancel();
+      });
       entry.releaseTimer = setTimeout(() => {
         entry.releaseTimer = null;
-        if (entry.consumers !== 0 || sharedReads.get(key) !== entry) return;
+        if (entry.consumers !== 0 || sharedReads.get(cacheKey) !== entry) return;
         entry.resource.cancel();
-        sharedReads.delete(key);
+        sharedReads.delete(cacheKey);
       }, SHARED_READ_GRACE_MS);
     };
-  }, [entry, key]);
+  }, [entry, cacheKey]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -90,7 +105,10 @@ export function useReadResource<T>({ key, read, enabled = true, refreshMs = 0 }:
       clearTimeout(timer);
       if (!document.hidden) poll();
     };
-    poll();
+    const current = resource.getSnapshot();
+    if (current.status === 'ready' && current.updatedAt != null && Date.now() - current.updatedAt < staleMs)
+      schedule();
+    else poll();
     if (refreshMs > 0) document.addEventListener('visibilitychange', visibility);
     return () => {
       stopped = true;
@@ -99,7 +117,7 @@ export function useReadResource<T>({ key, read, enabled = true, refreshMs = 0 }:
       // The keyed resource may still have other consumers. Last-consumer
       // cancellation/eviction is owned by the shared registry above.
     };
-  }, [resource, enabled, refreshMs]);
+  }, [resource, enabled, refreshMs, staleMs]);
 
   const refresh = useCallback(() => resource.load(readRef.current), [resource]);
   const reload = useCallback(() => resource.reload(readRef.current), [resource]);

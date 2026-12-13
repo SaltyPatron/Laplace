@@ -31,6 +31,7 @@ export function BlindMatchupWorkspace() {
     if (!prompt.trim() || busy) return;
     setBusy(true);
     setErr(null);
+    setMatchup(null);
     setVote(null);
     try {
       const res = await arenaBlindMatchup(
@@ -130,7 +131,7 @@ export function BlindMatchupWorkspace() {
             </Panel>
           </div>
 
-          <Panel title={vote ? 'Firmware & Provenance Reveal' : 'Cast Blind Vote to Reveal'}>
+          <Panel title={vote ? 'Firmware & Provenance Reveal' : 'Choose locally to reveal the firmware'}>
             {!vote ? (
               <div className={styles.actionsRow}>
                 <Button onClick={() => setVote('left')}>Left is stronger</Button>

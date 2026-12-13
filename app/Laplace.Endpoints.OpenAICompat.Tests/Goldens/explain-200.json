@@ -68,6 +68,9 @@
       "routing_round": 0
     }
   ],
+  "trace_origin": "postgres_forward_trace",
+  "effective_steps": 128,
+  "effective_top_k": 32,
   "billing": {
     "quote_id": "<quote_id>",
     "amount_cents": 108,

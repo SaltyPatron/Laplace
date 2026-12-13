@@ -165,3 +165,30 @@ test('workspace load failures offer retry and phone settings remain navigable', 
   await expect(page.getByRole('textbox', { name: 'Application name', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test('journal distinguishes identical names by recorded source ID', async ({page}) => {
+  const id = 'b'.repeat(32);
+  await page.goto(fixture+'?page='+encodeURIComponent('/operator?section=ingest&source_id='+id));
+  const links = page.getByRole('link',{name:'Same name',exact:true});
+  await expect(links).toHaveCount(1);
+  await expect(links).toHaveAttribute('href','/explore/source/'+id);
+  await expect(page.getByText('run-0',{exact:true})).toHaveCount(0);
+  await page.getByText('Clear source ID').click();
+  await expect(links).toHaveCount(2);
+  await expect(page.getByText('Search by name',{exact:true})).toHaveAttribute('href','/explore/sources?sources=Same%20name');
+});
+
+test('rotation requires a saved replacement and explicit old key confirmation',async ({page})=>{
+  await page.goto(`${fixture}?page=${encodeURIComponent('/settings?section=clients')}`);
+  await page.getByRole('searchbox',{name:'Find an API client'}).fill('Analytics integration');
+  await page.getByText('Rotate key',{exact:true}).click();
+  await expect(page.getByLabel('Application name')).toHaveValue('Analytics integration replacement');
+  await page.getByText('Create API key',{exact:true}).click();
+  await expect(page.getByText('Review old key revocation')).toHaveCount(0);
+  await page.getByText('I have saved this key').click();
+  await page.getByText('Review old key revocation').click();
+  await expect(page.getByRole('dialog')).toContainText('Analytics integration');
+  await page.getByRole('dialog').getByText('Revoke key',{exact:true}).click();
+  await expect(page.getByText('Rotate key',{exact:true})).toHaveCount(1);
+  await expect(page.getByText('Analytics integration replacement',{exact:true})).toBeVisible();
+});

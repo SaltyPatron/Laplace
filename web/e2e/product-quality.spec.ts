@@ -17,12 +17,14 @@ test('stage failures and absent stages terminate loading', async ({ page }) => {
 test('trajectory keyboard navigation respects focus and expands packed runs', async ({ page }) => {
   await page.goto('/tests/product-quality.html?view=glome');
   const slider = page.getByRole('slider', { name: 'Ordinal' });
-  await expect(slider).toHaveAttribute('max', '5');
+  await expect(slider).toHaveAttribute('max', '6');
   await page.getByRole('textbox', { name: 'Unrelated editor' }).press('ArrowRight');
   await expect(page.getByText(/ord 1/)).toHaveCount(0);
   const trajectory = page.getByRole('group', { name: 'Physicality trajectory navigation' });
   await trajectory.press('ArrowRight');
   await expect(page.getByText('Repeated child · ord 1 · rle 5', { exact: true })).toBeVisible();
   await slider.press('End');
+  await expect(page.getByText(/Next child · ord 6/)).toBeVisible();
+  await slider.press('ArrowLeft');
   await expect(page.getByText('Repeated child · ord 5 · rle 5', { exact: true })).toBeVisible();
 });

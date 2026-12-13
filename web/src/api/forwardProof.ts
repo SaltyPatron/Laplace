@@ -84,6 +84,7 @@ export interface WitnessShareReceipt {
 }
 
 export interface WorkCountersReceipt {
+  preset?: string | null;
   wall_us?: number | null;
   db_probes?: number | null;
   rows_scanned?: number | null;
@@ -95,6 +96,8 @@ export interface WorkCountersReceipt {
 }
 
 export interface AuthorityScopeReceipt {
+  requested_scope?: string | null;
+  min_trust?: number | null;
   mode?: string | null;
   tenant?: string | null;
   principal?: string | null;
@@ -103,9 +106,10 @@ export interface AuthorityScopeReceipt {
 
 export const SHARE_BP_TOTAL = 10000;
 
-export function summarizeWitnessShares(shares: readonly WitnessShareReceipt[] | null | undefined) {
+export function summarizeWitnessShares(shares: readonly { share_bp: number | null }[] | null | undefined) {
   const list = shares ?? [];
-  const sumBp = list.reduce((acc, item) => acc + (Number.isFinite(Number(item.share_bp)) ? Number(item.share_bp) : 0), 0);
+  const complete = list.every(item => item.share_bp != null && Number.isFinite(Number(item.share_bp)));
+  const sumBp = complete ? list.reduce((acc, item) => acc + Number(item.share_bp), 0) : null;
   return {
     count: list.length,
     sumBp,
@@ -131,6 +135,8 @@ export interface ForwardPassProof {
   disposition: string;
   steps: ForwardTurnStep[];
   trace: string;
+  steps_origin?: 'native' | 'summary_only';
+  trace_origin?: 'formatted_summary' | 'unavailable';
   firmware?: string | null;
   firmware_id?: string | null;
   program_id?: string | null;
@@ -139,6 +145,13 @@ export interface ForwardPassProof {
   authority_scope?: string | AuthorityScopeReceipt | null;
   top_salience?: number | null;
   mean_confidence?: number | null;
+  ooda?: {
+    verified?: boolean | null;
+    unverified?: boolean | null;
+    rounds_run?: number | string | null;
+    culprit_id?: string | null;
+    culprit_contrast?: number | string | null;
+  } | null;
   ooda_verified?: number | null;
   ooda_unverified?: number | null;
   ooda_rounds_run?: number | null;

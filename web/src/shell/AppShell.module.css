@@ -54,6 +54,7 @@
   }
   .subItem:hover { color: var(--color-on-navy); }
   .subActive { color: var(--color-on-navy); box-shadow: inset 2px 0 0 var(--viz-signal); }
+  .group { padding: var(--space-3) var(--space-2) var(--space-1); font-size: var(--text-xs); font-weight: var(--weight-bold); letter-spacing: .05em; }
   .railFoot { margin-top: auto; display: grid; gap: var(--space-1); }
   .familiarToggle {
     display: flex; align-items: center; gap: var(--space-3);
@@ -123,18 +124,21 @@
     .rail { padding-inline: var(--space-2); align-items: center; }
     .navLabel, .subList, .brand span:last-child { display: none; }
     .navItem { justify-content: center; }
-    .railOpen { position: fixed; width: var(--rail-width); align-items: stretch; }
+    .menuButton { display: inline-grid; flex-shrink: 0; }
+    .railOpen .menuButton { color: var(--color-navy); }
+    .column { grid-column: -2; }
+    .railOpen { position: fixed; inset-inline-start: 0; width: var(--rail-width); align-items: stretch; }
     .railOpen .navLabel, .railOpen .subList, .railOpen .brand span:last-child { display: revert; }
     .railOpen .navItem { justify-content: flex-start; }
   }
   /* Compact: rail becomes an overlay menu */
   @media (max-width: 40rem) {
     .shell { grid-template-columns: minmax(0, 1fr); }
+    .rail:not(.railOpen) { visibility: hidden; }
     .rail { position: fixed; inset-block: 0; inset-inline-start: 0; width: var(--rail-width); transform: translateX(-100%); transition: transform var(--duration-engage) var(--ease-standard); align-items: stretch; }
     .rail .navLabel, .rail .subList, .rail .brand span:last-child { display: revert; }
     .rail .navItem { justify-content: flex-start; }
     .railOpen { transform: none; }
-    .menuButton { display: inline-grid; }
     .searchTrigger kbd { display: none; }
     .topbar { flex-wrap: wrap; }
     .searchTrigger { flex: 1 1 0; min-width: 0; }

@@ -5,42 +5,20 @@ namespace Laplace.Data;
 
 public static partial class NpgsqlSubstrateReads
 {
-    public static async Task<(long TextEvidence, long Chess, long Models, long Multilingual, long Documents)> ModalityCountsAsync(
+    public static async Task<(long? Entities, long? Attestations, long? Consensus, long? Physicalities)?> SubstratePulseAsync(
         NpgsqlDataSource dataSource, CancellationToken ct, NpgsqlRead.ErrorTranslator? onError = null)
     {
+        static long? Estimate(NpgsqlDataReader r, int i) =>
+            r.IsDBNull(i) || r.GetInt64(i) < 0 ? null : r.GetInt64(i);
         const string sql = """
-            SELECT coalesce(w.readings, 0)::bigint, 0::bigint, 0::bigint, 0::bigint, 0::bigint
-            FROM (SELECT sum(readings)::bigint AS readings FROM public.laplace_witnesses_named()) w
-            """;
-        var rows = await NpgsqlRead.ReadRowsAsync(dataSource, sql,
-            static r => (r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4)),
-            timeoutSeconds: 20, ct: ct, label: "modality_counts", onError: onError).ConfigureAwait(false);
-        return rows.Count == 0 ? (0, 0, 0, 0, 0) : rows[0];
-    }
-
-    public static async Task<(long Entities, long? Attestations, long Consensus, long Physicalities,
-        long? LastFlushUnix, long FlushesLastMin, bool Folding)?> SubstratePulseAsync(
-        NpgsqlDataSource dataSource, CancellationToken ct, NpgsqlRead.ErrorTranslator? onError = null)
-    {
-        const string sql = """
-            SELECT coalesce((est.j->>'entities')::bigint, (SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid='public.entity'::regclass), 0)::bigint,
-                   coalesce((est.j->>'attestations')::bigint, (SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid='public.attestation'::regclass), 0)::bigint,
-                   coalesce((est.j->>'consensus')::bigint, (SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid='public.consensus'::regclass), 0)::bigint,
-                   coalesce((est.j->>'physicalities')::bigint, (SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid='public.physicality'::regclass), 0)::bigint,
-                   EXTRACT(EPOCH FROM now())::bigint,
-                   0::bigint,
-                   false
+            SELECT coalesce((est.j->>'entities')::bigint, (SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid='public.entity'::regclass))::bigint,
+                   coalesce((est.j->>'attestations')::bigint, (SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid='public.attestation'::regclass))::bigint,
+                   coalesce((est.j->>'consensus')::bigint, (SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid='public.consensus'::regclass))::bigint,
+                   coalesce((est.j->>'physicalities')::bigint, (SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid='public.physicality'::regclass))::bigint
             FROM (SELECT public.laplace_estate_summary(false) AS j) est
             """;
         var rows = await NpgsqlRead.ReadRowsAsync(dataSource, sql,
-            static r => (
-                r.IsDBNull(0) ? 0L : r.GetInt64(0),
-                r.IsDBNull(1) ? (long?)null : r.GetInt64(1),
-                r.IsDBNull(2) ? 0L : r.GetInt64(2),
-                r.IsDBNull(3) ? 0L : r.GetInt64(3),
-                r.IsDBNull(4) ? (long?)null : r.GetInt64(4),
-                r.IsDBNull(5) ? 0L : r.GetInt64(5),
-                !r.IsDBNull(6) && r.GetBoolean(6)),
+            static r => (Estimate(r, 0), Estimate(r, 1), Estimate(r, 2), Estimate(r, 3)),
             ct: ct, label: "substrate_pulse", onError: onError).ConfigureAwait(false);
         return rows.Count == 0 ? null : rows[0];
     }
@@ -163,7 +141,7 @@ public static partial class NpgsqlSubstrateReads
         return rows.Count == 0 ? null : rows[0];
     }
 
-    public readonly record struct SourceCountRow(string Source, long? Evidence, long? Content, string? IdHex);
+    public readonly record struct SourceCountRow(string Source, long? Registrations, long? TrunkParts, string? IdHex, string? RecordIdHex, double? Trust);
 
     public static Task<IReadOnlyList<SourceCountRow>> SourceCountsApproxAsync(
         NpgsqlConnection conn, CancellationToken ct,
@@ -173,28 +151,30 @@ public static partial class NpgsqlSubstrateReads
             SELECT coalesce(nullif(name, ''), encode(public.blake3_send(witness), 'hex')),
                    readings,
                    parts,
-                   encode(public.blake3_send(witness), 'hex')
+                   encode(public.blake3_send(witness), 'hex'),
+                   encode(public.blake3_send(record_id), 'hex'), trust
             FROM public.laplace_witnesses_named()
-            ORDER BY readings DESC NULLS LAST, name
+            ORDER BY 1, 4
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new SourceCountRow(
                 r.GetString(0), r.IsDBNull(1) ? null : r.GetInt64(1),
-                r.IsDBNull(2) ? null : r.GetInt64(2), r.IsDBNull(3) ? null : r.GetString(3)),
+                r.IsDBNull(2) ? null : r.GetInt64(2), r.IsDBNull(3) ? null : r.GetString(3),
+                r.IsDBNull(4) ? null : r.GetString(4), r.IsDBNull(5) ? null : r.GetDouble(5)),
             timeoutSeconds: timeoutSeconds, ct: ct, label: "source_counts_approx", onError: onError);
     }
 
-    public static Task<long?> MultiSourceEntityCountAsync(
+    public static Task<long?> MultiMatchClaimCountAsync(
         NpgsqlConnection conn, CancellationToken ct,
         int timeoutSeconds = 0, NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
             SELECT count(*)::bigint
             FROM public.consensus
-            WHERE matches > 0 AND matches >= 2
+            WHERE matches >= 2
             """;
         return NpgsqlRead.ExecuteScalarAsync<long?>(conn, sql,
-            timeoutSeconds: timeoutSeconds, ct: ct, label: "multi_source_entity_count", onError: onError);
+            timeoutSeconds: timeoutSeconds, ct: ct, label: "multi_match_claim_count", onError: onError);
     }
 
     public static async Task<(bool EntitiesExist, bool ConsensusExist)> EntitiesAndConsensusExistAsync(
@@ -301,7 +281,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            SELECT w.src_name, w.src_id, true, (coalesce(w.readings, 0) > 0), w.readings,
+            SELECT w.src_name, w.src_id, true, (coalesce(w.readings, 0) > 0), NULL::bigint,
                    (coalesce(w.parts, 0) > 0), NULL::text, NULL::timestamp,
                    NULL::text, false, NULL::float8, NULL::float8, NULL::float8
             FROM (
@@ -346,10 +326,7 @@ public static partial class NpgsqlSubstrateReads
 
     public readonly record struct HighwayPopulationRow(
         bool RegistryReady,
-        bool HistoricalPopulationComplete,
-        DateTimeOffset? CompletedAt,
-        long PendingPairs,
-        long PendingRefreshes);
+        bool HasMatchingMask);
 
     public static Task<IReadOnlyList<HighwayPopulationRow>> HighwayPopulationAsync(
         NpgsqlDataSource dataSource, CancellationToken ct,
@@ -364,16 +341,10 @@ public static partial class NpgsqlSubstrateReads
                            public.laplace_bank_bit('kind', 'claim')
                        ]
                        LIMIT 1
-                   ),
-                   now(),
-                   0::bigint,
-                   0::bigint
+                   )
             """;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
-            static r => new HighwayPopulationRow(
-                r.GetBoolean(0), r.GetBoolean(1),
-                r.IsDBNull(2) ? null : r.GetFieldValue<DateTimeOffset>(2),
-                r.GetInt64(3), r.GetInt64(4)),
+            static r => new HighwayPopulationRow(r.GetBoolean(0), r.GetBoolean(1)),
             ct: ct, label: "highway_population", onError: onError);
     }
 }

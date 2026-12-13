@@ -17,9 +17,16 @@ export function useChatTurns(
   loadConversations: () => Promise<void>,
 ) {
 
-  const { tenant, quoteId, model, firmware, envelope, messages } = useAppStore();
+  const { tenant, quoteId, model, firmware, envelope, messages, chatPackage } = useAppStore();
 
-  const { setQuoteId, pushMessage, updateLastAssistant, setPendingQuote } = useAppStore();
+  const { authorityRevision, pushMessage } = useAppStore();
+  const active = () => useAppStore.getState().authorityRevision === authorityRevision && useAppStore.getState().chatPackage === chatPackage;
+  type Actions = ReturnType<typeof useAppStore.getState>;
+  const setQuoteId: Actions['setQuoteId'] = id => { if (active()) useAppStore.getState().setQuoteId(id); };
+  const setPendingQuote: Actions['setPendingQuote'] = quote => { if (active()) useAppStore.getState().setPendingQuote(quote); };
+  const updateLastAssistant: Actions['updateLastAssistant'] = update => {
+    if (active()) useAppStore.getState().updateLastAssistant(update);
+  };
 
   const [busy, setBusy] = useState(false);
 
@@ -81,6 +88,7 @@ export function useChatTurns(
       model,
       stream: true,
       messages: [{ role: 'user', content: prompt }],
+      ...(chatPackage ? {scope:chatPackage} : {}),
       ...(session ? { session } : {}),
       ...(firmware !== 'program' ? { firmware } : {}),
       ...(envelope !== 'standard' ? { envelope } : {}),
@@ -102,7 +110,7 @@ export function useChatTurns(
 
       for await (const chunk of streamChat(
         '/v1/chat/completions', payload, { tenant, quoteId }, ac.signal,
-        (key) => useAppStore.getState().setSession(key),
+        (key) => { if (active()) useAppStore.getState().setSession(key); },
       )) {
 
         const delta = chunk.choices?.[0]?.delta;
@@ -114,7 +122,7 @@ export function useChatTurns(
           updateLastAssistant((m) => ({
             ...m,
             performance: {
-              substrateMs: asNum(p.substrate_ms),
+              substrateMs: asOptionalNum(p.substrate_ms),
               elapsedMs: asNum(p.elapsed_ms),
               firstResultMs: asOptionalNum(p.first_result_ms),
               outputUtf8Bytes: asNum(p.output_utf8_bytes),
@@ -211,7 +219,7 @@ export function useChatTurns(
 
       setBusy(false);
 
-      void loadConversations();
+      if (active()) void loadConversations();
 
     }
 
@@ -244,6 +252,7 @@ export function useChatTurns(
         {
           model,
           messages: [{ role: 'user', content: lastUser.content }],
+          ...(chatPackage ? {scope:chatPackage} : {}),
           ...(session ? { session } : {}),
           ...(firmware !== 'program' ? { firmware } : {}),
           ...(envelope !== 'standard' ? { envelope } : {}),
@@ -263,7 +272,7 @@ export function useChatTurns(
       const sessionKey = (response.metadata as { session?: string } | undefined)?.session;
 
       const rawPerformance = (response.metadata as { performance?: {
-        substrate_ms: string | number;
+        substrate_ms?: string | number | null;
         elapsed_ms: string | number;
         first_result_ms?: string | number;
         output_utf8_bytes: string | number;
@@ -274,7 +283,7 @@ export function useChatTurns(
       } } | undefined)?.performance;
 
       const performance: ChatPerformance | undefined = rawPerformance ? {
-        substrateMs: asNum(rawPerformance.substrate_ms),
+        substrateMs: asOptionalNum(rawPerformance.substrate_ms),
         elapsedMs: asNum(rawPerformance.elapsed_ms),
         firstResultMs: asOptionalNum(rawPerformance.first_result_ms),
         outputUtf8Bytes: asNum(rawPerformance.output_utf8_bytes),
@@ -284,7 +293,7 @@ export function useChatTurns(
         generatedTokensPerSecond: asOptionalNum(rawPerformance.generated_tokens_per_second),
       } : undefined;
 
-      if (sessionKey) useAppStore.getState().setSession(sessionKey);
+      if (active() && sessionKey) useAppStore.getState().setSession(sessionKey);
 
       updateLastAssistant((m) => ({
         ...m, content, provenance, performance, forwardProof, streaming: false,

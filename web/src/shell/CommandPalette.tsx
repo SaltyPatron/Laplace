@@ -22,7 +22,7 @@ type Option =
   | { kind: 'go'; key: string; label: string; path: string; hint: string };
 
 /** One search for the whole app: entities as you type, the full search page, and every destination. */
-export function CommandPalette() {
+export function CommandPalette({ showAdmin }: { showAdmin: boolean }) {
   const { open, seed, hide } = usePalette();
   const { tenant, quoteId } = useAppStore();
   const navigate = useNavigate();
@@ -36,16 +36,29 @@ export function CommandPalette() {
   const input = useRef<HTMLInputElement>(null);
   const listId = useId();
 
-  useEffect(() => { if (open) { setText(seed); setActive(0); requestAnimationFrame(() => input.current?.focus()); } }, [open, seed]);
+  useEffect(() => {
+    if (!open) return;
+    setText(seed);
+    setActive(0);
+    const previous = document.activeElement;
+    input.current?.focus();
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({preventScroll:true});
+    };
+  }, [open, seed]);
+
+  useEffect(() => {
+    if (open) document.getElementById(listId + '-' + active)?.scrollIntoView({block:'nearest'});
+  }, [open, active, listId]);
 
   useEffect(() => {
     const query = text.trim();
     if (!open || query.length < 2) { setHits([]); setBusy(false); setFailed(false); return; }
+    setHits([]); setBusy(true); setFailed(false);
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      setBusy(true); setFailed(false);
       browseSubstrate({ query, limit: 8, capacity: 2048 }, { tenant, quoteId, signal: controller.signal })
-        .then((response) => setHits(response.hits))
+        .then((response) => { if (!controller.signal.aborted) setHits(response.hits); })
         .catch(() => { if (!controller.signal.aborted) { setHits([]); setFailed(true); } })
         .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     }, 200);
@@ -54,16 +67,16 @@ export function CommandPalette() {
 
   const options = useMemo<Option[]>(() => {
     const query = text.trim().toLowerCase();
-    const destinations = NAV.flatMap((item) => [
+    const destinations = NAV.filter(item => !item.admin || showAdmin).flatMap((item) => [
       { label: item.label, path: item.path, hint: item.description },
       ...(item.children ?? []).filter((child) => child.path !== item.path).map((child) => ({ label: `${item.label} › ${child.label}`, path: child.path, hint: '' })),
     ]).filter((d) => !query || d.label.toLowerCase().includes(query));
     return [
       ...hits.map((hit) => ({ kind: 'entity' as const, key: `e:${hit.id_hex}`, hit })),
       ...(query ? [{ kind: 'search' as const, key: 'search', text }] : []),
-      ...destinations.slice(0, query ? 4 : 12).map((d) => ({ kind: 'go' as const, key: `go:${d.path}`, ...d })),
+      ...destinations.map((d) => ({ kind: 'go' as const, key: `go:${d.path}`, ...d })),
     ];
-  }, [hits, text]);
+  }, [hits, text, showAdmin]);
 
   useEffect(() => { setActive((index) => Math.min(index, Math.max(0, options.length - 1))); }, [options.length]);
 
@@ -78,7 +91,7 @@ export function CommandPalette() {
       // The observation is kept exactly as typed; it is the content that gets decomposed.
       const onKnowledge = ['/explore', '/query', '/topic'].some((p) => location.pathname === p || location.pathname.startsWith(`${p}/`));
       const next = onKnowledge ? new URLSearchParams(location.search) : new URLSearchParams();
-      for (const key of ['selected', 'answer', 'offset', 'games_offset', 'detail', 'inspect', 'presentation', 'peek']) next.delete(key);
+      for (const key of ['peekLens', 'selected', 'answer', 'offset', 'games_offset', 'detail', 'inspect', 'presentation', 'peek']) next.delete(key);
       next.set('q', option.text);
       navigate(`/explore?${next}`);
     }
@@ -95,7 +108,8 @@ export function CommandPalette() {
             aria-activedescendant={options[active] ? `${listId}-${active}` : undefined}
             onChange={(event) => { setText(event.target.value); setActive(0); }}
             onKeyDown={(event) => {
-              if (event.key === 'Escape') { event.preventDefault(); hide(); }
+              if (event.key === 'Tab') event.preventDefault();
+              else if (event.key === 'Escape') { event.preventDefault(); hide(); }
               else if (event.key === 'ArrowDown') { event.preventDefault(); setActive((i) => Math.min(options.length - 1, i + 1)); }
               else if (event.key === 'ArrowUp') { event.preventDefault(); setActive((i) => Math.max(0, i - 1)); }
               else if (event.key === 'Enter') { event.preventDefault(); choose(options[active]); }

@@ -20,7 +20,7 @@ export interface ChatMessage {
 }
 
 export interface ChatPerformance {
-  substrateMs: number;
+  substrateMs?: number;
   elapsedMs: number;
   firstResultMs?: number;
   outputUtf8Bytes: number;
@@ -76,10 +76,13 @@ interface AppState {
    *  every later turn so the substrate carries the conversation — history is never
    *  resent. In-memory only; a new conversation starts a new session. */
   session: string | null;
+  chatPackage: string | null;
+  startPackageChat: (id: string) => void;
   messages: ChatMessage[];
   pendingQuote: QuoteGate | null;
   exploreSeedPrompt: string | null;
   querySeed: QuerySeed | null;
+  authorityRevision: number;
   authReady: boolean;
   authUser: AuthUser | null;
   authProviders: AuthProvider[];
@@ -102,7 +105,10 @@ interface AppState {
 }
 
 const initialTenant = localStorage.getItem('laplace.tenant') ?? 'local-dev';
-const sessionKey = (tenant: string) => `laplace.session.${tenant}`;
+function resetAuthority(state: AppState) {
+  return { authorityRevision: state.authorityRevision + 1, chatPackage:null, session: null, messages: [],
+    quoteId: '', pendingQuote: null, exploreSeedPrompt: null, querySeed: null };
+}
 
 export const useAppStore = create<AppState>((set) => ({
   tenant: initialTenant,
@@ -110,11 +116,13 @@ export const useAppStore = create<AppState>((set) => ({
   model: 'laplace-converse-001',
   firmware: 'program',
   envelope: 'standard',
-  session: localStorage.getItem(sessionKey(initialTenant)),
+  session: null,
+  chatPackage:null,
   messages: [],
   pendingQuote: null,
   exploreSeedPrompt: null,
   querySeed: null,
+  authorityRevision: 0,
   authReady: false,
   authUser: null,
   authProviders: [],
@@ -122,14 +130,9 @@ export const useAppStore = create<AppState>((set) => ({
   servicePrincipal: null,
   setTenant: (tenant) => {
     localStorage.setItem('laplace.tenant', tenant);
-    // A tenant switch is a different witnessed world — never carry a session across.
-    set({ tenant, session: localStorage.getItem(sessionKey(tenant)), messages: [] });
+    set(state => tenant === state.tenant ? state : { tenant, ...resetAuthority(state) });
   },
-  setSession: (session) => set((state) => {
-    if (session) localStorage.setItem(sessionKey(state.tenant), session);
-    else localStorage.removeItem(sessionKey(state.tenant));
-    return { session };
-  }),
+  setSession: (session) => set({ session }),
   setQuoteId: (quoteId) => set({ quoteId }),
   setModel: (model) => set({ model }),
   setFirmware: (firmware) => set({ firmware }),
@@ -150,40 +153,21 @@ export const useAppStore = create<AppState>((set) => ({
   setExploreSeedPrompt: (exploreSeedPrompt) => set({ exploreSeedPrompt }),
   setQuerySeed: (querySeed) => set({ querySeed }),
   setAuth: (authUser, authProviders, devPrincipal = null, servicePrincipal = null) => set((state) => {
-    if (!authUser && servicePrincipal) {
-      return {
-        authReady: true, authUser: null, authProviders, devPrincipal, servicePrincipal, tenant: servicePrincipal.tenantId,
-        session: localStorage.getItem(sessionKey(servicePrincipal.tenantId)),
-        messages: state.tenant === servicePrincipal.tenantId ? state.messages : [],
-      };
-    }
-    if (!authUser && devPrincipal) {
-      localStorage.setItem('laplace.tenant', devPrincipal);
-      return {
-        authReady: true, authUser: null, authProviders, devPrincipal, tenant: devPrincipal,
-        session: localStorage.getItem(sessionKey(devPrincipal)),
-        messages: state.tenant === devPrincipal ? state.messages : [],
-      };
-    }
-    if (!authUser) return { authReady: true, authUser: null, authProviders, devPrincipal, servicePrincipal: null };
-    localStorage.setItem('laplace.tenant', authUser.tenantId);
-    return {
-      authReady: true,
-      authUser,
-      authProviders,
-      devPrincipal,
-      servicePrincipal: null,
-      tenant: authUser.tenantId,
-      session: localStorage.getItem(sessionKey(authUser.tenantId)),
-      messages: state.tenant === authUser.tenantId ? state.messages : [],
-    };
+    const tenant = authUser?.tenantId ?? servicePrincipal?.tenantId ?? devPrincipal ?? state.tenant;
+    if (authUser || devPrincipal) localStorage.setItem('laplace.tenant', tenant);
+    return { ...resetAuthority(state), authReady: true, authUser, authProviders, devPrincipal,
+      servicePrincipal: authUser ? null : servicePrincipal, tenant };
   }),
-  clearConversation: () => set((state) => {
-    localStorage.removeItem(sessionKey(state.tenant));
-    return { messages: [], pendingQuote: null, session: null };
-  }),
+  startPackageChat: chatPackage => set({chatPackage, messages:[], pendingQuote:null, session:null, quoteId:'', exploreSeedPrompt:null}),
+  clearConversation: () => set({ messages: [], pendingQuote: null, session: null, chatPackage:null, quoteId:'' }),
 }));
 
+export function admissionScope(state: AppState) {
+  // A service label is not a unique credential. Never restore another key's history.
+  return JSON.stringify([state.tenant, state.authUser?.id, state.devPrincipal,
+    state.servicePrincipal ? credentialScope : null, state.servicePrincipal ? state.authorityRevision : null]);
+}
+const credentialScope = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
 
 export function asNum(value: string | number | null | undefined): number {
   return typeof value === 'number' ? value : Number(value ?? 0);

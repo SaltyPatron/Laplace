@@ -30,7 +30,13 @@ export interface ApiOptions {
 // explicit tenant wins) so the server can refuse a request formed under a
 // workspace that another tab has since switched away from.
 let browserWorkspace: string | null = null;
-export function setApiWorkspace(tenant: string | null): void { browserWorkspace = tenant; }
+let workspaceGeneration = 0;
+export function setApiWorkspace(tenant: string | null): void {
+  browserWorkspace = tenant;
+  workspaceGeneration++;
+  completedGets.clear();
+  inflightGets.clear();
+}
 
 export class PaymentRequiredError extends Error {
   constructor(public readonly body: PaymentRequiredResponse) {
@@ -140,7 +146,9 @@ export async function apiGetCached<T>(
   const hit = completedGets.get(key);
   if (hit && hit.expiresAt > now) return hit.value as T;
   if (hit) completedGets.delete(key);
+  const generation = workspaceGeneration;
   const value = await apiGet<T>(path, opts);
+  if (generation !== workspaceGeneration) return value;
   completedGets.set(key, { value, expiresAt: Date.now() + ttlMs });
   pruneCompletedGets();
   return value;

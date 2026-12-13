@@ -33,8 +33,7 @@ internal sealed partial class SubstrateClient
             _dataSource, ct, TranslateReadError);
         var row = rows.Single();
         return new HighwayPopulationStatus(
-            row.RegistryReady, row.HistoricalPopulationComplete, row.CompletedAt,
-            row.PendingPairs, row.PendingRefreshes);
+            row.RegistryReady, null, null, null, null, row.HasMatchingMask);
     }
 
     /// <summary>Resolve Native identities and return labels in the same batch read.</summary>
@@ -186,14 +185,15 @@ internal sealed partial class SubstrateClient
     {
         var rows = await NpgsqlSubstrateReads.StructuralNeighborsAsync(
             _dataSource, topic, limit, ct, TranslateReadError);
-        return rows.OrderBy(static n => n.Geodesic).Select(static n =>
+        return rows.OrderBy(static n => n.Geodesic ?? double.PositiveInfinity).Select(static n =>
         {
             var label = n.Label ?? "";
+            var geodesic = n.Geodesic is double distance ? Math.Round(distance, 4).ToString() : "unavailable";
             var frechet = n.Frechet is null
-                ? ""
+                ? "unavailable"
                 : Math.Round((decimal)n.Frechet.Value, 4).ToString();
             return new QueryRow(
-                $"{label}  (geodesic {Math.Round((decimal)n.Geodesic, 4)}, frechet {frechet})",
+                $"{label}  (geodesic {geodesic}, frechet {frechet})",
                 null, null);
         }).ToList();
     }

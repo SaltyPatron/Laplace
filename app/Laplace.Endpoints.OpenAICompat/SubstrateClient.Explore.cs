@@ -72,13 +72,10 @@ internal sealed partial class SubstrateClient
                     MaxWitnesses: s.MaxWitnesses);
             }
 
-            var multiSource = await TryReadMultiSourceCountAsync(conn, budgetSeconds: 5, ct);
+            var multiMatch = await TryReadMultiMatchCountAsync(conn, budgetSeconds: 5, ct);
             var topRelations = await ReadTopRelationsAsync(conn, 20, ct);
 
-            // Per-source counts come from the bounded estimate form only. The exact
-            // ops.source_counts() is an unbounded GROUP BY over attestations, and a
-            // client CommandTimeout does not stop the backend from running it and
-            // holding its lock. The estimate has no content count, so Content is null.
+            // Witness registrations describe structure. Neither readings nor parts counts assertions.
             var sources = new List<ExploreSourceRow>();
             var liveByKey = new Dictionary<string, ExploreSourceRow>(StringComparer.OrdinalIgnoreCase);
             foreach (var row in await NpgsqlSubstrateReads.SourceCountsApproxAsync(
@@ -88,14 +85,15 @@ internal sealed partial class SubstrateClient
                 var (stage, layer, role) = WitnessCatalog.DescribeSource(cli, row.Source);
                 var mapped = new ExploreSourceRow(
                     Key: row.Source,
-                    Evidence: row.Evidence,
-                    Content: row.Content,
+                    Evidence: null,
+                    Content: null,
                     Stage: stage,
                     Layer: layer,
                     Role: role,
-                    IdHex: row.IdHex);
+                    IdHex: row.IdHex, RecordIdHex: row.RecordIdHex,
+                    RegistrationCount: row.Registrations, TrunkParts: row.TrunkParts, Trust: row.Trust);
                 sources.Add(mapped);
-                liveByKey[row.Source] = mapped;
+                liveByKey[row.IdHex ?? row.Source] = mapped;
             }
 
             var stages = WitnessCatalog.BuildStages(liveByKey);
@@ -103,7 +101,9 @@ internal sealed partial class SubstrateClient
             return new ExploreCatalogResponse(
                 Counts: counts,
                 Consensus: consensus,
-                MultiSourceEntityCount: multiSource,
+                MultiSourceEntityCount: null,
+                MultiMatchClaimCount: multiMatch,
+                CapturedAt: DateTimeOffset.UtcNow,
                 TopRelations: topRelations,
                 Sources: sources,
                 Stages: stages,
@@ -358,18 +358,31 @@ internal sealed partial class SubstrateClient
 
             var evidenceCount = await ReadEvidenceCountAsync(conn, id, ct);
 
-            IReadOnlyList<ExplorePhysicalityRow> physicalities =
-                detail is { Present: true, X: { } fx, Y: { } fy, Z: { } fz, M: { } fm } df
-                    ? [new ExplorePhysicalityRow(0, fx, fy, fz, fm, df.Radius ?? 0.0, Math.Max(1, df.PathLen ?? 1))]
-                    : await ReadPhysicalitiesAsync(conn, id, ct);
+            var physicalities = await ReadPhysicalitiesAsync(conn, id, ct);
 
             var consensusOut = await ReadConsensusAsync(conn, id, "out", consensusLimit, ct);
             var consensusIn = await ReadConsensusAsync(conn, id, "in", consensusLimit, ct);
             var senses = await ReadSensesAsync(conn, id, ct);
             var lexicon = await ReadLexiconEntryAsync(conn, id, preferredLang, ct);
-            var constituents = await ReadConstituentsAsync(conn, id, ct);
-            var packed = await ReadPackedVerticesAsync(conn, id, ct);
-            var realized = await ReadRealizedVerticesAsync(conn, id, ct);
+            var trajectory = await NpgsqlSubstrateReads.TrajectoryAsync(conn, id, ct);
+            var constituents = trajectory.Select(v => new ExploreConstituentRow(
+                v.Ordinal, v.ChildIdHex, v.ChildLabel, v.RunLength, v.Flags)).ToArray();
+            if (physicalities.Count > 1)
+            {
+                var labelsByChild = trajectory.ToLookup(v => v.ChildIdHex, v => v.ChildLabel);
+                var paths = (await NpgsqlSubstrateReads.PathVerticesAsync(conn, id, ct)).ToLookup(v => v.Tier);
+                physicalities = physicalities.Select(p => p with
+                {
+                    Vertices = p.Tier is short pathTier ? paths[pathTier].Select(v => new ExploreConstituentRow(
+                        v.Ordinal, v.ChildId, labelsByChild[v.ChildId].FirstOrDefault() ?? v.ChildId,
+                        v.Run, v.StoredFlags)).ToArray() : null
+                }).ToArray();
+            }
+            var packed = trajectory.Select(v => new ExplorePackedVertexRow(
+                v.Ordinal, v.CarrierX, v.CarrierY, v.CarrierZ, v.CarrierM,
+                v.ChildIdHex, v.RunLength, v.Flags)).ToArray();
+            var realized = trajectory.Select(v => new ExploreRealizedVertexRow(
+                v.Ordinal, v.X, v.Y, v.Z, v.M, v.ChildIdHex, v.ChildLabel, v.Radius)).ToArray();
             var evidence = await ReadEvidenceItemsAsync(conn, id, evidenceLimit, ct);
 
             var claimHexSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

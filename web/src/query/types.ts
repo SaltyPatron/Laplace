@@ -16,10 +16,11 @@ export interface RelationBand {
 
 export interface HighwayPopulationStatus {
   registry_ready: boolean;
-  historical_population_complete: boolean;
+  historical_population_complete?: boolean | null;
+  has_matching_mask?: boolean | null;
   completed_at?: string | null;
-  pending_pairs: number;
-  pending_refreshes: number;
+  pending_pairs?: number | null;
+  pending_refreshes?: number | null;
 }
 
 export interface QueryRow {

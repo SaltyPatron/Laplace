@@ -1,5 +1,6 @@
 /** Hosted events: the calls a host and a visitor with the link make. */
 import { PaymentRequiredError, apiDelete, apiGet, apiPost, apiPut, type PreflightQuoteResponse } from '../api/client';
+import { admissionScope, useAppStore } from '../store';
 import type { Competition } from './model';
 
 /** `paired` formats open with head-to-head pairs, so the host can choose how seeds are paired. */
@@ -29,6 +30,7 @@ export const readEvents = (signal?: AbortSignal) => apiGet<{ competitions: Event
 
 export async function readEvent(id: string, signal?: AbortSignal): Promise<HostedEvent> {
   const event = await apiGet<HostedEvent>(`/v1/competitions/${encodeURIComponent(id)}`, { signal });
+  if (event.id.toLowerCase() !== id.toLowerCase()) throw new Error('Unexpected event identity.');
   return { ...event, stages: event.stages ?? [], standings: event.standings ?? [] };
 }
 
@@ -51,12 +53,12 @@ export const recordResult = (id: string, match: string, slots: { score: string |
   apiPut<void>(`/v1/competitions/${encodeURIComponent(id)}/matches/${encodeURIComponent(match)}/result`, { slots });
 
 // The hosting quote a host paid for, kept until the event it was bought for has started.
-const quoteKey = (id: string) => `laplace.event-quote.${id}`;
+const quoteKey = (id: string) => `laplace.event-quote.${admissionScope(useAppStore.getState())}.${id}`;
 function storedQuote(id: string): string | null {
-  try { return localStorage.getItem(quoteKey(id)); } catch { return null; }
+  try { return sessionStorage.getItem(id); } catch { return null; }
 }
 function keepQuote(id: string, quote: string | null): void {
-  try { if (quote) localStorage.setItem(quoteKey(id), quote); else localStorage.removeItem(quoteKey(id)); } catch { /* Storage is optional. */ }
+  try { if (quote) sessionStorage.setItem(id, quote); else sessionStorage.removeItem(id); } catch { /* Storage is optional. */ }
 }
 
 /**
@@ -64,19 +66,38 @@ function keepQuote(id: string, quote: string | null): void {
  * Otherwise the host is sent to checkout for the hosting fee and starts the event on return.
  */
 export async function startEvent(id: string, service: string): Promise<'started' | 'checkout'> {
-  const quote = storedQuote(id);
+  const key=quoteKey(id);
+  const revision=useAppStore.getState().authorityRevision;
+  const assertCurrent = () => {
+    if (revision !== useAppStore.getState().authorityRevision) throw new Error('Workspace changed. Reopen this event.');
+  };
+  const quote = storedQuote(key);
   try {
     await apiPost(`/v1/competitions/${encodeURIComponent(id)}/start`, {}, quote ? { quoteId: quote } : {});
-    keepQuote(id, null);
+    keepQuote(key, null);
     return 'started';
   } catch (failure) {
     if (!(failure instanceof PaymentRequiredError)) throw failure;
+    assertCurrent();
+    if (quote) {
+      const existing=await apiGet<PreflightQuoteResponse>('/v1/billing/quotes/'+encodeURIComponent(quote));
+      assertCurrent();
+      if (!['expired','cancelled','canceled','failed'].includes(existing.status)) {
+        throw new Error('Hosting payment remains unresolved. Check billing before attempting another checkout.');
+      }
+      keepQuote(key,null);
+    }
     const fresh = await apiPost<PreflightQuoteResponse>('/v1/billing/preflight', { service_id: service, units: 1 });
-    keepQuote(id, fresh.quote_id);
+    assertCurrent();
     if (!fresh.stripe_checkout_url) {
       throw new Error('This event is larger than the free size, and checkout is not set up on this host.');
     }
-    window.location.assign(fresh.stripe_checkout_url);
+    const destination=new URL(fresh.stripe_checkout_url,window.location.origin);
+    if(destination.origin!==window.location.origin && destination.protocol!=='https:')
+      throw new Error('Checkout destination unavailable. Check billing settings.');
+    keepQuote(key, fresh.quote_id);
+    if(storedQuote(key)!==fresh.quote_id) throw new Error('Cannot retain the quote in this tab. Checkout has not started.');
+    window.location.assign(destination.href);
     return 'checkout';
   }
 }

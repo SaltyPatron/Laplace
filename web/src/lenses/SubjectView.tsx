@@ -1,5 +1,7 @@
+import { ClaimFeedback } from './ClaimFeedback';
+import { vertexContext } from '../data/occurrence';
 import { lazy, Suspense, useId, useMemo, useState } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
 import { PaymentRequiredError, plainMessage, requestIdOf } from '../api/client';
 import { GatePrompt } from '../explore/components/GatePrompt';
 import { useExploreStore } from '../explore/store';
@@ -25,7 +27,24 @@ function useQuote() {
 function FacetBody({ id, lens }: { id: string; lens: FacetLens }) {
   const { tenant } = useAppStore();
   const quoteId = useQuote();
-  const [cursor, setCursor] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const [localCursor, setLocalCursor] = useState<string | null>(null);
+  // Only direct parent offsets are shareable. Opaque cursors stay in this view.
+  const isParent = lens.facet === 'appears-in';
+  const offset = params.get('parentOffset');
+  const page = isParent && params.get('parentOf') === id && offset && /^[1-9]\d{0,9}$/.test(offset) && Number(offset) <= 2147483597 ? offset : null;
+  const cursor = localCursor ?? page;
+  function goToOffset(value: number) {
+    const next = new URLSearchParams(params);
+    if (value > 0) {
+      next.set('parentOf', id);
+      next.set('parentOffset', String(value));
+    } else {
+      next.delete('parentOf');
+      next.delete('parentOffset');
+    }
+    setParams(next);
+  }
   const [prevCursors, setPrevCursors] = useState<(string | null)[]>([]);
   const limit = lens.facet === 'appears-in' ? 50 : 100;
   const read = useReadResource({
@@ -40,28 +59,34 @@ function FacetBody({ id, lens }: { id: string; lens: FacetLens }) {
     return <LoadingText>Reading…</LoadingText>;
   }
   const facet = read.data;
-  const hasPaging = prevCursors.length > 0 || facet.cursor != null;
+  const hasPaging = page != null || prevCursors.length > 0 || facet.cursor != null;
   return <>
     <p className={styles.summary}>
       {facet.total != null ? `${facet.total.toLocaleString()} ${facet.total === 1 ? 'result' : 'results'}` : `${facet.items.length.toLocaleString()}+ results`}
       {facet.sources.length > 0 && ` · from ${facet.sources.length} ${facet.sources.length === 1 ? 'source' : 'sources'}`}
     </p>
+    {lens.facet === 'appears-in' && <p className={styles.note}>Direct parents · one hop · {limit} per page</p>}
+    {facet.truncated && <p className={styles.note}>{facet.cursor ? 'Additional results are available.' : 'Partial results. This read has no next page.'}</p>}
     <StrandList subjectId={id} subjectLabel={facet.entity.label} strands={facet.items} groupByKind={lens.groupByKind} empty={lens.empty} />
     {hasPaging && <div className={styles.pager}>
-      <Button variant="ghost" disabled={prevCursors.length === 0} onClick={() => {
+      <Button variant="ghost" disabled={!page && prevCursors.length === 0} onClick={() => {
+        if (!localCursor && page) return goToOffset(Number(page) - limit);
         const previous = prevCursors[prevCursors.length - 1] ?? null;
         setPrevCursors((stack) => stack.slice(0, -1));
-        setCursor(previous);
+        setLocalCursor(previous);
       }}>Previous</Button>
       <Button variant="ghost" disabled={!facet.cursor} onClick={() => {
         if (!facet.cursor) return;
-        setPrevCursors((stack) => [...stack, cursor]);
-        setCursor(facet.cursor);
+        if (isParent && !localCursor && facet.cursor === String(Number(page) + limit))
+          return goToOffset(Number(facet.cursor));
+        setPrevCursors((stack) => [...stack, localCursor]);
+        setLocalCursor(facet.cursor);
       }}>Next</Button>
     </div>}
   </>;
 }
 
+// Component constructors only. Each mounted lens reads its own data.
 const visualCache = new Map<string, ReturnType<typeof lazy>>();
 function VisualBody({ id, lens }: { id: string; lens: VisualLens }) {
   const Component = useMemo(() => {
@@ -85,11 +110,12 @@ export interface SubjectViewProps {
 
 /** Any entity, seen through its lenses. Used by the inspector drawer and the entity page. */
 export function SubjectView({ id, initialLens = 'means', lens: controlled, onLensChange, exclude = [] }: SubjectViewProps) {
-  const { tenant } = useAppStore();
+  const { tenant, authorityRevision } = useAppStore();
   const quoteId = useQuote();
+  const navigate = useNavigate();
   const remember = useEntityLabels((s) => s.remember);
   const identity = useReadResource({ key: JSON.stringify(['identity', id, tenant, quoteId]),
-    read: async (signal) => { const value = await readIdentity(id, { tenant, quoteId, signal }); remember(id, value.ref.label); return value; } });
+    read: async (signal) => { const value = await readIdentity(id, { tenant, quoteId, signal }); signal.throwIfAborted(); remember(id, value.ref.label); return value; } });
   const [own, setOwn] = useState(initialLens);
   const active = controlled ?? own;
   const lenses: LensDef[] = lensesFor(identity.data?.ref ?? null, active).filter((l) => !exclude.includes(l.id));
@@ -103,11 +129,37 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
     : id;
   return <div className={styles.subject}>
     {identity.data && <p className={styles.identity}>
-      Tier {identity.data.ref.tier}{identity.data.ref.kind ? ` · ${identity.data.ref.kind}` : ''}{identity.data.size ? ` · ${identity.data.size} parts` : ''}
+      Entity <code>{id}</code>{identity.data.ref.kind ? ` · ${identity.data.ref.kind}` : ''}{identity.data.size != null ? ` · ${identity.data.size} parts` : ''}
       {identity.data.highwayList ? ` · highway:${identity.data.highwayList}` : ''}
       {identity.data.hilbert ? ` · hilbert ${identity.data.hilbert}` : ''}
       {bankEntries.length > 0 ? ` · ${bankEntries.map(([k, v]) => `${k}=${v}`).join(' · ')}` : ''}
     </p>}
+    {identity.data && <div className={styles.pager}>
+      <Button data-return-key={`ask-${id}`} variant="ghost" size="sm" onClick={() => {
+        if (!identity.data) return;
+        useAppStore.getState().setExploreSeedPrompt(`What is "${identity.data.ref.label}" (entity ${id})?`);
+        navigate('/chat', { state: { subject: id, revision: useAppStore.getState().authorityRevision } });
+      }}>Ask about it</Button>
+      <RouterLink data-return-key={`api-${id}`} state={{subject:id,revision:useAppStore.getState().authorityRevision}} to={`/developers?id=${id}`}>API read &amp; JSON</RouterLink>
+      <RouterLink data-return-key={'mesh-' + id} to={`/explore/mesh/${id}`}>Mesh</RouterLink>
+      <RouterLink to={`/explore/shape?x=${id}&y=`}>Compare shape</RouterLink>
+    </div>}
+    {identity.data?.exists && <details>
+      <summary>Physicalities and ordered parts</summary>
+      {identity.data.physicalities?.length ? <ol>{identity.data.physicalities.map((p, index) =>
+        <li key={index}>Tier {p.tier ?? 'unavailable'}{p.type != null && <> · Type {p.type}</>} · {p.n_constituents} parts · derived coordinates ({[p.x,p.y,p.z,p.m].join(', ')})
+          {p.vertices && <ol>{p.vertices.map(part =>
+            <li key={part.ordinal} value={part.ordinal}><RouterLink to={`/explore/entity/${part.child_id_hex}`}>{part.child_label || part.child_id_hex}</RouterLink> × {part.run_length} · {vertexContext(part.flags)}</li>)}</ol>}
+        </li>)}</ol>
+        : <p>No physicality rows supplied by this read.</p>}
+      <p>Open Appears in to inspect the position and role in a parent path.</p>
+      {!identity.data.physicalities?.some(p => p.vertices) && <>
+      {(identity.data.physicalities?.length ?? 0) > 1 && <p>Vertices are shown as returned. The read does not identify their individual parent paths.</p>}
+      {identity.data.constituents?.length ? <ol>{identity.data.constituents.map((part, index) =>
+        <li key={index} value={part.ordinal}><RouterLink to={`/explore/entity/${part.child_id_hex}`}>{part.child_label || part.child_id_hex}</RouterLink> × {part.run_length} · {vertexContext(part.flags)}</li>)}</ol>
+        : <p>No ordered parts supplied.</p>}
+      </>}
+    </details>}
     {stmt && stmt.parts.length > 0 && (
       <section className={styles.panel} aria-label="Statement composition">
         <p className={styles.summary}>
@@ -126,6 +178,7 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
             </span>
           ))}
         </p>
+        {identity.data?.exists && stmt.matches > 0 && <ClaimFeedback key={JSON.stringify([id,authorityRevision,stmt.parts])} id={id} parts={stmt.parts}/>}
       </section>
     )}
     {identity.data && !identity.data.exists && <div className={styles.note} role="status">
@@ -133,9 +186,9 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
         This address is not recorded in the substrate yet (computed composition only). Calculating an identity does not establish recorded knowledge.
       </p>
       <p>
-        <RouterLink to={`/explore/browse?q=${encodeURIComponent(unwitnessedQuery)}`}>Search near neighbors &amp; variants</RouterLink>
+        <RouterLink to={`/explore?q=${encodeURIComponent(unwitnessedQuery)}`}>Search near neighbors &amp; variants</RouterLink>
         {' · '}
-        <RouterLink to={`/proof?q=${encodeURIComponent(unwitnessedQuery)}`}>Inspect deterministic storage proof</RouterLink>
+        <RouterLink to={`/proof?q=${encodeURIComponent(unwitnessedQuery)}`}>Demonstrate label text</RouterLink>
       </p>
     </div>}
     {identity.error && !(identity.error instanceof PaymentRequiredError) && <ErrorText requestId={requestIdOf(identity.error)}>{plainMessage(identity.error)}</ErrorText>}

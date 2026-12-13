@@ -21,11 +21,11 @@ export function useAction() {
 
 export function ShareLink() {
   const [copied, setCopied] = useState(false);
-  const link = window.location.href;
+  const link = window.location.origin + window.location.pathname;
   return (
     <div className={styles.share}>
       <Field label="Share this link"><Input readOnly value={link} onFocus={(focus) => focus.target.select()} /></Field>
-      <Button variant="ghost" onClick={() => { void navigator.clipboard?.writeText(link).then(() => setCopied(true)); }}>
+      <Button variant="ghost" onClick={() => { void navigator.clipboard?.writeText(link).then(() => setCopied(true)).catch(() => setCopied(false)); }}>
         {copied ? 'Copied' : 'Copy link'}
       </Button>
     </div>

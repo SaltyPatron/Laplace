@@ -7,18 +7,13 @@ export type CodeAttemptReceipt = components['schemas']['CodeAttemptReceipt'];
 export type CodeSearchRequest = components['schemas']['CodeSearchRequest'];
 
 export interface CodeSearchResult {
-  matches?: {
-    id_hex?: string;
-    path?: string;
-    symbol?: string;
-    label?: string;
-    snippet?: string;
-    eff_mu?: number | null;
-    witnesses?: number | null;
-    salience?: number | null;
+  query_entity_id: string;
+  indexed_files: number;
+  indexed_chunks: number;
+  rows: {
+    file_id:string;unit_id?:string;path:string;name:string;kind:string;snippet:string;
+    language:string;matched_key_count?:number;frechet_distance:number;centroid_distance:number;word_overlap:number;
   }[];
-  results?: CodeSearchResult['matches'];
-  total?: number;
 }
 
 /**
@@ -45,14 +40,14 @@ export async function completeCode(
   if (res.status === 402) {
     throw new PaymentRequiredError(parsed as PaymentRequiredResponse);
   }
-  if ((parsed as CodeCompletionResponse | null)?.object === 'code.completion' || Array.isArray((parsed as CodeCompletionResponse | null)?.attempts)) {
+  if (Array.isArray((parsed as CodeCompletionResponse | null)?.attempts) && (res.ok || res.status === 422 || res.status === 503)) {
     return { status: res.status, data: parsed as CodeCompletionResponse };
   }
   if (!res.ok) {
     const err = (parsed as ErrorResponse | null)?.error;
     throw new ApiError(res.status, err?.message ?? `${res.status} ${res.statusText}`, requestId);
   }
-  return { status: res.status, data: parsed as CodeCompletionResponse };
+  throw new ApiError(res.status, 'Verification receipt missing.', requestId);
 }
 
 export function searchCode(body: CodeSearchRequest, opts: { tenant: string; quoteId?: string; signal?: AbortSignal }) {

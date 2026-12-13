@@ -9,7 +9,9 @@ public sealed record ExploreCatalogResponse(
     [property: JsonPropertyName("top_relations")] IReadOnlyList<VisualizationEdge> TopRelations,
     [property: JsonPropertyName("sources")] IReadOnlyList<ExploreSourceRow> Sources,
     [property: JsonPropertyName("stages")] IReadOnlyList<ExploreStageRow> Stages,
-    [property: JsonPropertyName("featured_refs")] IReadOnlyList<string> FeaturedRefs);
+    [property: JsonPropertyName("featured_refs")] IReadOnlyList<string> FeaturedRefs,
+    [property: JsonPropertyName("captured_at")] DateTimeOffset? CapturedAt = null,
+    [property: JsonPropertyName("multi_match_claim_count")] long? MultiMatchClaimCount = null);
 
 public sealed record ExploreSourceRow(
     [property: JsonPropertyName("key")] string Key,
@@ -19,7 +21,11 @@ public sealed record ExploreSourceRow(
     [property: JsonPropertyName("layer")] string? Layer,
     [property: JsonPropertyName("role")] string? Role,
     // The source entity id attestations carry; the roster endpoint reads by it.
-    [property: JsonPropertyName("id_hex")] string? IdHex = null);
+    [property: JsonPropertyName("id_hex")] string? IdHex = null,
+    [property: JsonPropertyName("record_id_hex")] string? RecordIdHex = null,
+    [property: JsonPropertyName("registration_count")] long? RegistrationCount = null,
+    [property: JsonPropertyName("trunk_parts")] long? TrunkParts = null,
+    [property: JsonPropertyName("trust")] double? Trust = null);
 
 /// <summary>One sampled assertion the source attested, with its observation count.</summary>
 public sealed record SourceRosterRow(
@@ -125,13 +131,16 @@ public sealed record SalientFactRow(
     [property: JsonPropertyName("witnesses")] long Witnesses);
 
 public sealed record ExplorePhysicalityRow(
-    [property: JsonPropertyName("type")] short Type,
+    [property: JsonPropertyName("type")] short? Type,
     [property: JsonPropertyName("x")] double X,
     [property: JsonPropertyName("y")] double Y,
     [property: JsonPropertyName("z")] double Z,
     [property: JsonPropertyName("m")] double M,
     [property: JsonPropertyName("radius")] double Radius,
-    [property: JsonPropertyName("n_constituents")] int Constituents);
+    [property: JsonPropertyName("n_constituents")] long Constituents,
+    [property: JsonPropertyName("tier")] short? Tier = null,
+    [property: JsonPropertyName("vertices"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<ExploreConstituentRow>? Vertices = null);
 
 public sealed record ExploreConsensusRow(
     [property: JsonPropertyName("direction")] string Direction,
@@ -221,7 +230,7 @@ public sealed record ExploreEntityDetailResponse(
 
 public sealed record ExploreNeighborRow(
     [property: JsonPropertyName("neighbor")] string Neighbor,
-    [property: JsonPropertyName("geodesic")] double Geodesic,
+    [property: JsonPropertyName("geodesic")] double? Geodesic,
     [property: JsonPropertyName("frechet")] double? Frechet,
     [property: JsonPropertyName("axis")] string Axis,
     [property: JsonPropertyName("neighbor_id_hex")] string? NeighborIdHex = null,

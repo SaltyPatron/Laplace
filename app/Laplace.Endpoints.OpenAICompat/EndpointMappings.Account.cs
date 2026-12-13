@@ -275,7 +275,8 @@ internal static class AccountEndpoints
             if (!session.Found || !string.Equals(session.Tenant, account.Tenant, StringComparison.Ordinal)) return Results.NotFound();
             var subscriptions = await entitlements.GetByTenantAsync(account.Tenant, ct);
             var now = DateTimeOffset.UtcNow;
-            var active = subscriptions.Any(e => e.StripeSubscriptionId == session.SubscriptionId
+            var active = !string.IsNullOrWhiteSpace(session.SubscriptionId)
+                && subscriptions.Any(e => e.StripeSubscriptionId == session.SubscriptionId
                 && e.Status == "active" && e.PeriodStart <= now && e.PeriodEnd > now);
             return Results.Ok(new { paid = session.Paid, active, tenantId = account.Tenant,
                 status = active ? "active" : session.Paid ? "awaiting_subscription_confirmation" : "awaiting_payment" });

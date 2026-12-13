@@ -108,12 +108,22 @@ export function ShapeCompareView() {
   }, [x, y]);
 
   useEffect(() => {
+    setData(null);
+    setLoading(false);
+    setErr(null);
     if (!x || !y) return;
     const ac = new AbortController();
     setLoading(true);
     setErr(null);
     exploreShape(x, y, { tenant, quoteId, signal: ac.signal })
-      .then((res) => setData(res))
+      .then(res => {
+        if (ac.signal.aborted) return;
+        for (const [reference, side] of [[x, res.x], [y, res.y]] as const) {
+          if (/^[a-f0-9]{32}$/i.test(reference) && reference.toLowerCase() !== side.entity_id_hex.toLowerCase())
+            throw new Error('The comparison returned a different entity ID.');
+        }
+        setData(res);
+      })
       .catch((e) => { if (!ac.signal.aborted) setErr(plainMessage(e)); })
       .finally(() => { if (!ac.signal.aborted) setLoading(false); });
     return () => ac.abort();
@@ -124,9 +134,10 @@ export function ShapeCompareView() {
     drawTrajectories(canvasRef.current, data.x.points, data.y.points);
   }, [data]);
 
-  function submit() {
+  function submit(swap = false) {
+    const [first, second] = swap ? [draftY, draftX] : [draftX, draftY];
     if (!draftX.trim() || !draftY.trim()) return;
-    nav(`/explore/shape?x=${encodeURIComponent(draftX.trim())}&y=${encodeURIComponent(draftY.trim())}`);
+    nav(`/explore/shape?x=${encodeURIComponent(first.trim())}&y=${encodeURIComponent(second.trim())}`);
   }
 
   return (
@@ -134,7 +145,7 @@ export function ShapeCompareView() {
       <Stack gap={3}>
         <header>
           <h2>Realized 4-D trajectory shape</h2>
-          <Muted>Fréchet, DTW, and Hausdorff distance over realized constituent 4-D curves. Shape similarity is structural, not meaning.</Muted>
+          <Muted>Fréchet, DTW, and Hausdorff distance over realized constituent 4-D curves. These derived distances compare structure. Equal centroids can represent different sequences.</Muted>
         </header>
 
         <form className={styles.picker} onSubmit={(e) => { e.preventDefault(); submit(); }}>
@@ -145,7 +156,10 @@ export function ShapeCompareView() {
           <Field label="Second subject" htmlFor="shape-y">
             <Input id="shape-y" value={draftY} onChange={(e) => setDraftY(e.target.value)} placeholder="wolf" />
           </Field>
-          <Button type="submit" disabled={!draftX.trim() || !draftY.trim()}>Compare shape</Button>
+          <div className={styles.metrics}>
+            <Button type="submit" disabled={!draftX.trim() || !draftY.trim()}>Compare shape</Button>
+            <Button type="button" variant="ghost" onClick={() => submit(true)} disabled={!draftX.trim() || !draftY.trim()}>Swap subjects</Button>
+          </div>
         </form>
 
         {err && <ErrorText role="alert">{err}</ErrorText>}
@@ -160,22 +174,23 @@ export function ShapeCompareView() {
                 <Badge>Hausdorff {data.hausdorff_distance != null ? data.hausdorff_distance.toFixed(5) : '—'}</Badge>
               </div>
             )}
-            <canvas ref={canvasRef} width={760} height={300} className={styles.canvas} aria-label="4-D trajectory shape projection" />
+            {data && <canvas ref={canvasRef} width={760} height={300} className={styles.canvas} aria-label="4-D trajectory shape projection" />}
           </Stack>
         </Panel>
 
         {data && (
           <div className={styles.grid}>
-            {[data.x, data.y].map((side) => (
-              <Panel key={side.entity_id_hex + side.reference} title={side.label}>
+            {[data.x, data.y].map((side, index) => (
+              <Panel key={index + side.entity_id_hex} title={side.label}>
                 <Stack gap={2}>
                   <Muted>
-                    Tier {side.tier} · {side.points.length} realized vertices ·{' '}
+                    <code>{side.entity_id_hex}</code> · {side.exists ? 'Recorded' : 'Computed only'} · reported tier {side.tier ?? 'unknown'} · {side.points.length} realized vertices ·{' '}
                     <WorldLink to={`/explore/entity/${side.entity_id_hex}`}>Open entity</WorldLink>
                   </Muted>
+                  {side.points.length > 12 && <Muted>Showing the first 12 of {side.points.length} vertices.</Muted>}
                   <ol className={styles.list}>
                     {side.points.slice(0, 12).map((pt) => (
-                      <li key={pt.ordinal}>
+                      <li key={pt.ordinal} value={pt.ordinal}>
                         [{pt.x.toFixed(4)}, {pt.y.toFixed(4)}, {pt.z.toFixed(4)}, {pt.m.toFixed(4)}]
                       </li>
                     ))}

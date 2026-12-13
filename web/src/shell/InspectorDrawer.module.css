@@ -4,7 +4,8 @@
     inset-block: 0;
     inset-inline-end: 0;
     z-index: var(--z-drawer);
-    width: var(--drawer-width);
+    width: min(100vw, var(--drawer-width));
+    grid-template-columns: minmax(0, 1fr);
     display: grid;
     grid-template-rows: auto 1fr;
     background: var(--color-bg-panel);
@@ -34,6 +35,6 @@
     cursor: pointer;
   }
   .iconButton:hover { color: var(--color-text-primary); border-color: var(--color-border-default); }
-  .body { min-height: 0; overflow-y: auto; padding: var(--space-4); }
+  .body { min-width: 0; overflow-wrap: anywhere; min-height: 0; overflow-y: auto; padding: var(--space-4); }
   @media (max-width: 40rem) { .drawer { width: 100vw; } }
 }

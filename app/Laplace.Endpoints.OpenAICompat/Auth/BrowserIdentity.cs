@@ -85,8 +85,13 @@ internal sealed record ConversationSessionView(
     DateTimeOffset CreatedAt,
     DateTimeOffset LastTurnAt);
 
+internal sealed record ReceiptReference(string TurnId, string ResponseId, DateTimeOffset RecordedAt);
+
 internal interface IIdentityStore
 {
+    Task StoreReceiptAsync(string tenant, Guid user, string session, string turn, string response, byte[] envelope, CancellationToken ct);
+    Task<byte[]?> ReadReceiptAsync(string tenant, Guid user, string session, string turn, string response, CancellationToken ct);
+    Task<IReadOnlyList<ReceiptReference>> RecentReceiptsAsync(string tenant, Guid user, string session, CancellationToken ct);
     Task<IdentityAccount> UpsertExternalIdentityAsync(ExternalIdentityProfile profile, CancellationToken ct);
     Task UpsertClientAsync(ExternalOidcProvider provider, CancellationToken ct);
     Task PutWebSessionAsync(StoredWebSession session, CancellationToken ct);

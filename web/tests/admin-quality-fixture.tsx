@@ -114,12 +114,17 @@ window.fetch = async (input, init) => {
   }
   if (path === '/v1/admin/access/workspaces') return Response.json({ workspaces: account.workspaces.map((w) => ({ ...w, members: 2 })), limit: 200 });
   if (path === '/v1/admin/access/clients') return Response.json({ clients: providers.map((p) => ({ provider: p.id, displayName: p.displayName, clientId: `${p.id}-public-client-id`, authority: 'https://identity.example.test', callbackPath: `/signin-${p.id}` })) });
+  if (path === '/v1/admin/ingest/runs') return Response.json({ rows: ['a','b',null].map((letter,index) => ({
+    run_id:'run-' + index, source_name:'Same name', source_id:letter?.repeat(32) ?? null, status:'complete',
+    throughput_status:'unmeasured', layer:null, started_at:null, ended_at:null,
+  })) });
   if (path === '/v1/admin/ingest/sources') return Response.json({ sources: ['document', 'repo', 'wordnet', 'unicode'], cliAvailable: true, host: 'fixture-server' });
   if (path === '/v1/admin/ingest/runs' && method === 'GET') {
     const running = {
       run_id: '754a5a19-e814-45bf-a258-faa3745f1ff4', source_name: 'document',
       status: 'running', phase: 'reading', started_at: '2026-01-01T12:00:00Z', ended_at: null,
       input_units_done: bytesRead, input_units_total: 4096,
+      file_counters_measured: true, attestations_measured: true,
       files_done: 0, files_total: 1, entities: 7, physicalities: 6, attestations: 2,
     };
     const orphan = {

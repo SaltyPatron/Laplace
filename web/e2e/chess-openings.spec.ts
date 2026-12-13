@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test';
+import { stubApi } from './fixtures/api';
+test.beforeEach(async ({page})=>{await stubApi(page,{signedIn:true});});
 
 // Openings are read from the modular substrate: the UI sends a FEN or movetext and renders
 // what comes back (never computing position ids). These mock the agreed contract.
@@ -81,6 +83,9 @@ test('a game shows its deepest opening, where it leaves book, and each ply\'s op
   await expect(atMove.getByRole('list', { name: 'Broader openings containing this position' })).toContainText("King's Knight Opening");
   await next.click();
   await expect(atMove).toContainText('Out of book: no named opening contains this position.');
+  await page.getByRole('link',{name:'Link to ply 5'}).click();
+  await page.reload();
+  await expect(page.getByText('White played h3')).toBeVisible();
 });
 
 test('a game list reads every game\'s deepest opening in one batch', async ({ page }) => {
@@ -107,6 +112,7 @@ test('a game list reads every game\'s deepest opening in one batch', async ({ pa
 
 const KQK = '8/8/8/8/8/8/1Q6/K6k w - - 0 1';
 const playOn = async (page: import('@playwright/test').Page, fen: string) => {
+  await page.route('**/chess/play/start',route=>route.fulfill({json:{sessionId:'test'}}));
   await page.route('**/chess/db/position?**', (route) => route.fulfill({ json: { position: 'f1'.repeat(16), games: 0, openings: [] } }));
   await page.route(/\/chess\/(legal|eval|new)$/, (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -122,7 +128,7 @@ test('a full board never asks the tablebase', async ({ page }) => {
   await playOn(page, START_FEN);
   await page.goto('/play');
   await expect(page.getByRole('region', { name: 'Openings of this position' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Endgame tablebase' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Endgame tablebase' })).toContainText('32 pieces on board');
   expect(asked).toBe(0);
 });
 
@@ -130,9 +136,9 @@ test('a tablebase position shows its verdict and best moves from the mover\'s vi
   await page.route('**/chess/db/tablebase?**', (route) => route.fulfill({ json: {
     position: 'aa'.repeat(16), wdl: 'win', dtz: 11,
     moves: [
-      { san: 'Kb1', position: 'b1'.repeat(16), wdl: 'loss', dtz: -10 },
+      { san: 'Kb1', position: 'b1'.repeat(16), wdl: 'win', dtz: 10 },
       { san: 'Qb1', position: 'c1'.repeat(16), wdl: 'draw', dtz: 0 },
-      { san: 'Qg2', position: 'd1'.repeat(16), wdl: 'blessed loss', dtz: -101 },
+      { san: 'Qg2', position: 'd1'.repeat(16), wdl: 'cursed win', dtz: 101 },
     ] } }));
   await playOn(page, KQK);
   await page.goto('/play');

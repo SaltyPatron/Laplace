@@ -112,7 +112,7 @@ function GatePromptBody({ serviceId, label, units = 1, onReady, receipt }: GateP
         </Button>
         {quote ? (
           <Muted className={styles.quoteDetail}>
-            {(Number(quote.amount_cents ?? 0) / 100).toFixed(2)} {quote.currency} — status {quote.status}
+            {quote.amount_cents == null ? 'Amount unavailable' : (Number(quote.amount_cents) / 100).toFixed(2)} {quote.currency} — status {quote.status}
             {quote.stripe_checkout_url ? (
               <>
                 {' '}

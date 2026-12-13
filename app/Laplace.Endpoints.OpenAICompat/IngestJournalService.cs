@@ -500,7 +500,6 @@ internal sealed class IngestJournalService
         ScanDiskJournals();
 
         var byRunId = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
-        var coveredSourceIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         // 1. Read persisted runs from app.ingest_runs when available.
         var appDs = _services.GetKeyedService<NpgsqlDataSource>(AppComposition.ApplicationDatabaseKey);
@@ -525,7 +524,6 @@ internal sealed class IngestJournalService
                 {
                     var runId = r.GetString(0);
                     var sourceId = r.IsDBNull(2) ? null : r.GetString(2);
-                    if (!string.IsNullOrWhiteSpace(sourceId)) coveredSourceIds.Add(sourceId);
                     byRunId[runId] = BuildRunJson(
                         runId: runId,
                         sourceName: r.GetString(1),
@@ -560,7 +558,6 @@ internal sealed class IngestJournalService
                 var run = state.Run;
                 if (run.RunId == Guid.Empty) continue;
                 var id = run.RunId.ToString("D");
-                if (!string.IsNullOrWhiteSpace(run.SourceId)) coveredSourceIds.Add(run.SourceId);
                 // Preserve cancelled state if DB already closed it.
                 var status = byRunId.TryGetValue(id, out var existing)
                     && string.Equals(existing["status"]?.GetValue<string>(), "cancelled", StringComparison.OrdinalIgnoreCase)
@@ -584,56 +581,6 @@ internal sealed class IngestJournalService
                     attestationsMeasured: run.AttestationsMeasured,
                     elapsedMs: run.ElapsedMs,
                     error: run.Error);
-            }
-        }
-
-        // 3. Append admitted substrate witnesses that pre-date JSONL journaling so historical data is visible.
-        if (byRunId.Count < limit && substrate is SubstrateClient realSubstrate)
-        {
-            try
-            {
-                await using var conn = await realSubstrate.DataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-                await using var cmd = conn.CreateCommand();
-                cmd.CommandTimeout = 5;
-                cmd.CommandText = """
-                    SELECT encode(public.blake3_send(w.witness), 'hex') AS witness_hex,
-                           coalesce(nullif(w.name, ''), encode(public.blake3_send(w.witness), 'hex')) AS src_name,
-                           w.parts, w.readings
-                    FROM public.laplace_witnesses_named() w
-                    ORDER BY w.readings DESC NULLS LAST, w.name
-                    LIMIT $1;
-                    """;
-                cmd.Parameters.AddWithValue(limit);
-                await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-                while (await r.ReadAsync(ct).ConfigureAwait(false))
-                {
-                    var witnessHex = r.GetString(0);
-                    if (coveredSourceIds.Contains(witnessHex) || byRunId.ContainsKey(witnessHex)) continue;
-                    var parts = r.IsDBNull(2) ? 0L : r.GetInt64(2);
-                    var readings = r.IsDBNull(3) ? 0L : r.GetInt64(3);
-                    byRunId[witnessHex] = BuildRunJson(
-                        runId: witnessHex,
-                        sourceName: r.GetString(1),
-                        sourceId: witnessHex,
-                        status: "completed",
-                        phase: "admitted",
-                        startedAt: null,
-                        endedAt: null,
-                        filesDone: null,
-                        filesTotal: null,
-                        bytesDone: null,
-                        bytesTotal: null,
-                        entities: parts,
-                        physicalities: parts,
-                        attestations: readings,
-                        attestationsMeasured: readings > 0,
-                        elapsedMs: 0,
-                        error: null);
-                }
-            }
-            catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or TimeoutException)
-            {
-                _logger.LogDebug(ex, "Substrate witness fallback unavailable while listing ingest runs");
             }
         }
 
@@ -718,42 +665,6 @@ internal sealed class IngestJournalService
             return new JsonArray(rows.ToArray());
         }
 
-        // Historical 32-hex witness ID fallback.
-        if (substrate is SubstrateClient realSubstrate)
-        {
-            try
-            {
-                await using var conn = await realSubstrate.DataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-                await using var cmd = conn.CreateCommand();
-                cmd.CommandTimeout = 5;
-                cmd.CommandText = """
-                    SELECT encode(public.blake3_send(w.witness), 'hex'),
-                           coalesce(nullif(w.name, ''), encode(public.blake3_send(w.witness), 'hex')),
-                           encode(public.blake3_send(w.record_id), 'hex'),
-                           w.parts, w.readings
-                    FROM public.laplace_witnesses_named() w
-                    WHERE encode(public.blake3_send(w.witness), 'hex') = lower($1)
-                       OR lower(coalesce(w.name, '')) = lower($1)
-                    LIMIT $2;
-                    """;
-                cmd.Parameters.AddWithValue(runId);
-                cmd.Parameters.AddWithValue(limit);
-                await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-                while (await r.ReadAsync(ct).ConfigureAwait(false))
-                {
-                    var name = r.GetString(1);
-                    var parts = r.IsDBNull(3) ? 0L : r.GetInt64(3);
-                    var readings = r.IsDBNull(4) ? 0L : r.GetInt64(4);
-                    rows.Add(BuildFileJson(
-                        r.GetString(0), name, name, r.IsDBNull(2) ? null : r.GetString(2),
-                        "admitted", null, null, null, readings, parts, parts, readings, null));
-                }
-            }
-            catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or TimeoutException)
-            {
-                _logger.LogDebug(ex, "Substrate witness file fallback failed for {RunId}", runId);
-            }
-        }
         return new JsonArray(rows.ToArray());
     }
 

@@ -45,7 +45,7 @@ export interface IngestSourceEntry {
   trust_class: string | null;
   after: string[];
   recipes_count: number;
-  admitted_attestations: number | null;
+  registration_count?: number | null;
 }
 
 export interface IngestSourcesList {

@@ -10,7 +10,8 @@ internal sealed record CodeSymbolHit(
     string FilePath,
     string Kind,
     string Name,
-    int Ordinal,
+    string UnitIdHex,
+    int MatchedKeyCount,
     string Snippet,
     string Language);
 

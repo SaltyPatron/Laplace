@@ -28,6 +28,7 @@ test('a quote finishing after a workspace switch cannot open the old read', asyn
 
 test('training surfaces lost command responses and recovers by reading actual status', async ({ page }) => {
   await page.goto('/tests/action-quality.html?view=training');
+  await page.getByRole('radio',{name:'Engine',exact:true}).click();
   await page.getByRole('button', { name: 'Run 200', exact: true }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'Start request failed' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Run 200', exact: true })).toBeDisabled();
@@ -40,6 +41,7 @@ test('training surfaces lost command responses and recovers by reading actual st
 
 test('training status failures offer a retry and prevent an unconfirmed start', async ({ page }) => {
   await page.goto('/tests/action-quality.html?view=training&statusError=1');
+  await page.getByRole('radio',{name:'Engine',exact:true}).click();
   await expect(page.getByRole('alert').filter({ hasText: 'Cannot read training status' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Run 200', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'Restore status reads' }).click();
@@ -49,6 +51,7 @@ test('training status failures offer a retry and prevent an unconfirmed start', 
 
 test('a status read started before stopping cannot restore a stale running state', async ({ page }) => {
   await page.goto('/tests/action-quality.html?view=training&running=1');
+  await page.getByRole('radio',{name:'Engine',exact:true}).click();
   await page.getByRole('button', { name: 'Allow commands' }).click();
   await page.getByRole('button', { name: 'Delay next status read' }).click();
   await page.getByRole('button', { name: 'Refresh status' }).click();

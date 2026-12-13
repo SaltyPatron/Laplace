@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { WorldLink as Link } from '../../world/WorldLink';
 import { ErrorText, LoadingText, Muted, Panel, ReadStatus, Stack, useReadResource } from '@ui';
 import { chessGame, playerPath, tagValue } from './api';
@@ -17,6 +17,8 @@ import styles from './ChessDb.module.css';
 export function GamePage({ selectedId, embedded = false }: { selectedId?: string; embedded?: boolean } = {}) {
   const { idHex: routeId } = useParams();
   const idHex = selectedId ?? routeId;
+  const [search]=useSearchParams();
+  const requested=embedded ? '0' : search.get('ply') ?? '0';
   const [game, setGame] = useState<ChessGameResponse | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
@@ -25,10 +27,11 @@ export function GamePage({ selectedId, embedded = false }: { selectedId?: string
     let stale = false;
     setGame(null);
     setErr(null);
-    chessGame(idHex)
+    const controller=new AbortController();
+    chessGame(idHex,{signal:controller.signal})
       .then((g) => { if (!stale) setGame(g); })
       .catch((e) => { if (!stale) setErr(e instanceof Error ? e.message : String(e)); });
-    return () => { stale = true; };
+    return () => { stale = true; controller.abort(); };
   }, [idHex]);
 
   // One read for every ply's position: which named openings hold each, the deepest one the
@@ -43,6 +46,7 @@ export function GamePage({ selectedId, embedded = false }: { selectedId?: string
 
   if (err) return <ErrorText>{err}</ErrorText>;
   if (!game) return <LoadingText>Reading the game…</LoadingText>;
+  const validPly=/^\d+$/.test(requested) && Number(requested)<=game.plies.length;
   const leaves = openings.data?.out_of_book_at ?? null;
   const leavingMove = leaves != null ? game.plies[leaves - 1] : null;
 
@@ -103,7 +107,8 @@ export function GamePage({ selectedId, embedded = false }: { selectedId?: string
       </Panel>
 
       <Panel title="Replay">
-        <GameBoard game={game} openingsAt={openings.data ? (ply) => byPly.get(ply) : undefined} />
+        {!validPly && <Muted>Requested ply unavailable. Showing the starting position.</Muted>}
+        <GameBoard key={game.id+':'+requested} initialPly={validPly?Number(requested):0} game={game} openingsAt={openings.data ? (ply) => byPly.get(ply) : undefined} />
       </Panel>
 
       <Panel title="Movetext">

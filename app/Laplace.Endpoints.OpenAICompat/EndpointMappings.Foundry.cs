@@ -63,6 +63,9 @@ internal static class FoundryEndpoints
         .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
         .Produces<PaymentRequiredResponse>(StatusCodes.Status402PaymentRequired);
 
+        app.MapPost("/v1/synthesis/download", SynthesisDownloads.RetrieveAsync)
+            .WithTags("foundry").Produces(StatusCodes.Status200OK, contentType: "application/octet-stream");
+
         app.MapPost("/v1/synthesis/export", async (
             HttpRequest request,
             IFoundryExportService foundry,
@@ -77,7 +80,7 @@ internal static class FoundryEndpoints
             if (string.IsNullOrWhiteSpace(payload.Recipe) && string.IsNullOrWhiteSpace(payload.RecipeIdPrefix))
                 return EndpointJson.BadRequest(
                     "invalid_request_error",
-                    "Provide 'recipe' JSON or 'recipe_id_prefix' with 'tokenizer_dir'.");
+                    "Provide 'recipe' JSON or 'recipe_id_prefix'.");
 
             var tenant = await tenants.ResolveAsync(request.HttpContext, ct);
             var auth = AuthorityScopePolicy.Resolve(
@@ -130,6 +133,8 @@ internal static class FoundryEndpoints
                 return EndpointJson.ServiceUnavailable("foundry_export_failed", ex.Message);
             }
 
+            request.HttpContext.Response.Headers.CacheControl = "private, no-store";
+            var download = await SynthesisDownloads.IssueAsync(request, tenant, payload, auth, export, ct);
             IReadOnlyList<BillingRoyaltyRecord>? settledRoyalties = null;
             if (gate.Quote is not null)
             {
@@ -157,7 +162,7 @@ internal static class FoundryEndpoints
                 NEdges: export.NEdges > 0 ? export.NEdges : null,
                 HiddenDim: export.HiddenDim > 0 ? export.HiddenDim : null,
                 RawWeightBytesRetained: export.RawWeightBytesRetained,
-                Scheme: export.Scheme));
+                Scheme: export.Scheme, DownloadTicket: download.Ticket, Sha256: download.Digest));
         })
         .WithTags("foundry")
         .Accepts<SynthesisExportRequest>("application/json")

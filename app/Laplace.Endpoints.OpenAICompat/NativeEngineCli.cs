@@ -70,7 +70,8 @@ internal static class NativeEngineCli
         string rootDir,
         IReadOnlyList<string> files,
         string? lineage = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? progressPath = null)
     {
         var exe = ResolveBinary()
             ?? throw new InvalidOperationException(
@@ -81,6 +82,7 @@ internal static class NativeEngineCli
             UseShellExecute = false,
             CreateNoWindow = true,
         };
+        if (progressPath is not null) psi.Environment["LAPLACE_INGEST_PROGRESS_PATH"] = progressPath;
         psi.ArgumentList.Add("witness");
         psi.ArgumentList.Add("-d");
         psi.ArgumentList.Add(LaplaceEngineRuntime.ResolveLibpqConnInfo());

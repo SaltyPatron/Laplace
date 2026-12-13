@@ -25,8 +25,10 @@ function LocationFixture() {
 }
 const entity = {
   id_hex: 'a'.repeat(32), label: 'Fixture composition', physicalities: [], realized_vertices: [],
-  packed_vertices: [{ ordinal: 1, child_id_hex: 'b'.repeat(32), run_length: 5, x: 1, y: 0, z: 0, m: 0, flags: 0 }],
-  constituents: [{ ordinal: 1, child_id_hex: 'b'.repeat(32), child_label: 'Repeated child', run_length: 5, flags: 0 }],
+  packed_vertices: [{ ordinal: 1, child_id_hex: 'b'.repeat(32), run_length: 5, x: 1, y: 0, z: 0, m: 0, flags: 0 },
+    { ordinal: 2, child_id_hex: 'c'.repeat(32), run_length: 1, x: 0, y: 1, z: 0, m: 0, flags: 0 }],
+  constituents: [{ ordinal: 1, child_id_hex: 'b'.repeat(32), child_label: 'Repeated child', run_length: 5, flags: 0 },
+    { ordinal: 2, child_id_hex: 'c'.repeat(32), child_label: 'Next child', run_length: 1, flags: 0 }],
 } as ExploreEntityResponse;
 const reference = params.get('ref') ?? '%';
 const entry = view.endsWith('stage') ? '/explore/stage/missing' : `/explore/resolve/${encodeURIComponent(reference)}`;

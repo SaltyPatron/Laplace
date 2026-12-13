@@ -19,6 +19,7 @@ import {
   type WalkDirection,
 } from './proofGeometry';
 import { BitPackingPanel, DistributionLab } from './ProofPanels';
+import { ProofComparison } from './ProofComparison';
 import { AddressLedger, ProofIntro, ProofLaws, ProofSummary, SelectedAddressPanel } from './ProofSections';
 import styles from './StorageProofView.module.css';
 
@@ -28,8 +29,7 @@ export function StorageProofView() {
   const [searchParams, setSearchParams] = useSearchParams();
   const queryParam = searchParams.get('q') ?? '';
   const idParam = searchParams.get('id') ?? '';
-  const [resolvedIdSurface, setResolvedIdSurface] = useState<string>('');
-  const query = queryParam || resolvedIdSurface;
+  const query = queryParam;
   const [draft, setDraft] = useState(query);
   const [proof, setProof] = useState<StorageProofResponse | null>(null);
   const [selectedOrdinal, setSelectedOrdinal] = useState<number | null>(null);
@@ -37,46 +37,28 @@ export function StorageProofView() {
   const [direction, setDirection] = useState<WalkDirection>('trunk');
   const [preview, setPreview] = useState<ExploreEntityPreviewResponse | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [occupiedRanks, setOccupiedRanks] = useState(250_000);
 
   useEffect(() => {
-    if (queryParam || !idParam.trim()) {
-      setResolvedIdSurface('');
-      return;
-    }
-    let cancelled = false;
-    const cleanId = idParam.trim().toLowerCase();
-    void explorePreview(cleanId)
-      .then((res) => {
-        if (cancelled) return;
-        const lbl = res.label && res.label.toLowerCase() !== cleanId && !res.label.startsWith('Entity · ')
-          ? res.label
-          : cleanId;
-        setResolvedIdSurface(lbl);
-      })
-      .catch(() => {
-        if (!cancelled) setResolvedIdSurface(cleanId);
-      });
-    return () => { cancelled = true; };
-  }, [queryParam, idParam]);
-
-  useEffect(() => {
     setDraft(query);
     if (!query.trim()) {
+      setBusy(false);
       setProof(null);
       setSelectedOrdinal(null);
       setError(null);
       return;
     }
 
-    let cancelled = false;
+    const controller = new AbortController();
     setBusy(true);
     setError(null);
-    void exploreStorageProof(query)
+    void exploreStorageProof(query, {signal:controller.signal})
       .then((result) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
+        if (result.text !== query) throw new Error('The returned proof describes different text.');
         setProof(result);
         const emittedRoot = result.nodes.find((node) => node.id_hex === result.root_id_hex)
           ?? result.nodes.find((node) => node.ordinal === result.natural_unit_ordinal)
@@ -88,18 +70,18 @@ export function StorageProofView() {
         setOccupiedRanks((value) => Math.min(result.atom_window, value));
       })
       .catch((reason: unknown) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setProof(null);
         setError(reason instanceof Error ? reason.message : String(reason));
       })
       .finally(() => {
-        if (!cancelled) setBusy(false);
+        if (!controller.signal.aborted) setBusy(false);
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [query]);
+  }, [query, attempt]);
 
   const byOrdinal = useMemo(
     () => new Map((proof?.nodes ?? []).map((node) => [node.ordinal, node])),
@@ -121,23 +103,24 @@ export function StorageProofView() {
   useEffect(() => {
     if (!selected) {
       setPreview(null);
+      setPreviewBusy(false);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     setPreviewBusy(true);
     setPreview(null);
-    void explorePreview(selected.id_hex)
+    void explorePreview(selected.id_hex, {signal:controller.signal})
       .then((result) => {
-        if (!cancelled) setPreview(result);
+        if (!controller.signal.aborted && result.id_hex === selected.id_hex) setPreview(result);
       })
       .catch(() => {
-        if (!cancelled) setPreview(null);
+        if (!controller.signal.aborted) setPreview(null);
       })
       .finally(() => {
-        if (!cancelled) setPreviewBusy(false);
+        if (!controller.signal.aborted) setPreviewBusy(false);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [selected?.id_hex]);
 
@@ -187,9 +170,9 @@ export function StorageProofView() {
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const value = draft.trim();
-    if (!value) return;
-    setSearchParams({ q: value });
+    if (!draft.trim()) return;
+    if (draft === query) setAttempt(n => n + 1);
+    else setSearchParams({ q: draft });
   }
 
   return (
@@ -200,10 +183,11 @@ export function StorageProofView() {
       data-storage-proof-root={proof?.root_id_hex ?? ''}
       data-storage-proof-rom={proof?.perfcache_receipt_hex ?? ''}
     >
+      {idParam && <p role="status">An entity ID cannot verify a stored file. Open its admission receipt in My Data.</p>}
       <header className={styles.hero}>
         <div>
           <span className={styles.eyebrow}>Executable storage proof · T0 ROM {STORAGE_PROOF_SURFACE_VERSION}</span>
-          <h2>Storage Proof · deterministic content structure in one bounded 4-D world</h2>
+          <h2>Text demonstration · deterministic storage structure</h2>
           <p>
             This surface executes the real decomposition/composition kernels and reports their
             calculated invariants: canonical Merkle convergence, S³ Tier-0 placement, bounded
@@ -221,15 +205,16 @@ export function StorageProofView() {
             placeholder="Paste any text, or link here with ?q=..."
           />
           <div className={styles.formActions}>
-            <span>Shareable: /proof?q=…</span>
+            <span>The URL includes the full submitted text.</span>
             <UnstyledButton type="submit" disabled={!draft.trim() || busy}>
-              {busy ? 'Computing…' : 'Prove storage'}
+              {busy ? 'Computing…' : 'Compute text proof'}
             </UnstyledButton>
           </div>
         </form>
       </header>
 
       {error ? <ErrorText>{error}</ErrorText> : null}
+      {busy && proof && <p role="status">Computing… The previous result remains visible below.</p>}
       {busy && !proof ? <LoadingText>Running native decomposition and storage packing…</LoadingText> : null}
 
       {!query.trim() && !busy ? (
@@ -239,6 +224,7 @@ export function StorageProofView() {
       {proof ? (
         <>
           <ProofSummary proof={proof} />
+          <ProofComparison proof={proof} />
 
           <section className={styles.section}>
             <div className={styles.sectionHead}>
@@ -253,6 +239,11 @@ export function StorageProofView() {
                   <span>{invariant.passed ? 'PASS' : 'FAIL'}</span>
                   <strong>{invariant.label}</strong>
                   <code>{invariant.observed}</code>
+                  {!invariant.passed && <details><summary>Inspect failed check</summary>
+                    <p>Check {invariant.key} · {proof.nodes.length} emitted occurrences</p>
+                    <p>Root <code>{proof.root_id_hex}</code></p>
+                    <p>ROM <code>{proof.perfcache_receipt_hex}</code></p>
+                  </details>}
                 </article>
               ))}
             </div>
@@ -406,6 +397,14 @@ export function StorageProofView() {
                     </div>
                   </article>
                 </div>
+                {selectedPackedRow && <details key={selectedPackedRow.vertex}>
+                  <summary>Inspect logical run ({selectedPackedRow.run_length})</summary>
+                  <ol start={selectedPackedRow.logical_ordinal}>
+                    {selected.realized_vertices.slice(selectedPackedRow.logical_ordinal - 1,
+                      selectedPackedRow.logical_ordinal - 1 + selectedPackedRow.run_length).map(row =>
+                      <li key={row.ordinal} value={row.ordinal}><code>{row.child_id_hex}</code> · {row.child_id_hex === selectedPackedRow.child_id_hex ? 'Matches packed child' : 'Child mismatch'}</li>)}
+                  </ol>
+                </details>}
                 <BitPackingPanel row={selectedPackedRow} />
               </>
             ) : (

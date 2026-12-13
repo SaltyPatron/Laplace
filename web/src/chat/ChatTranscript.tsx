@@ -71,15 +71,19 @@ export function ChatTranscript({
             return (
               <details className={styles.trace}>
                 <summary>
-                  OODA &amp; Reasoning trace
+                  {proof.steps.length ? 'Execution receipt' : 'Turn summary'}
                   {proof.disposition ? ` · ${proof.disposition}` : ''}
                   {stage ? ` · reached ${stage}` : ''}
                   {proof.top_salience != null ? ` · salience ${Number(proof.top_salience).toFixed(2)}` : ''}
                   {dbProbes != null ? ` · ${dbProbes} probes` : ''}
                   {wallUs != null ? ` · ${wallUs} µs` : ''}
-                  {shares.count > 0 ? ` · Σ share_bp ${shares.sumBp}/${shares.expectedBp}` : ''}
+                  {shares.count > 0 && shares.sumBp != null ? ` · Σ share_bp ${shares.sumBp}/${shares.expectedBp}` : ''}
                 </summary>
-                <Link className={styles.forwardProofLink} to={`/explore/walk?turn=${i}`}>Open the full trace page</Link>
+                {proof.witnessed && proof.session && proof.turn_id && proof.response_id && (
+                  <Link className={styles.forwardProofLink} to={`/explore/walk?${new URLSearchParams({
+                    session: proof.session, turn_id: proof.turn_id, response_id: proof.response_id,
+                  })}`}>Open original receipt</Link>
+                )}
                 <ForwardPassProofPanel proof={proof} />
               </details>
             );
@@ -87,16 +91,16 @@ export function ChatTranscript({
 
           {m.performance && (
             <div className={styles.performance}>
-              substrate {m.performance.substrateMs.toFixed(1)} ms
+              engine {m.performance.substrateMs?.toFixed(1) ?? '—'} ms
               {' · '}first {m.performance.firstResultMs?.toFixed(1) ?? '—'} ms
-              {' · '}total {m.performance.elapsedMs.toFixed(1)} ms
+              {' · '}server total {m.performance.elapsedMs.toFixed(1)} ms
               {' · '}{m.performance.outputWords} words
               {' · '}{m.performance.outputCodepoints} codepoints
               {m.performance.generatedTokens != null
                 ? ` · ${m.performance.generatedTokens} trajectory tokens`
                 : ''}
               {m.performance.generatedTokensPerSecond != null
-                ? ` · ${m.performance.generatedTokensPerSecond.toFixed(1)} trajectory tokens/s`
+                ? ` · ${m.performance.generatedTokensPerSecond.toFixed(1)} trajectory tokens/s over server time`
                 : ''}
             </div>
           )}

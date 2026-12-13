@@ -119,6 +119,13 @@ internal static partial class InferenceEndpoints
                 Authority: auth.Scope,
                 Envelope: envRes.Envelope);
 
+            var requestedScope = string.IsNullOrWhiteSpace(payload.Scope)
+                ? request.Headers[AuthorityScopePolicy.ScopeHeader].ToString().Trim() : payload.Scope.Trim();
+            var authorityReceipt = new TurnAuthorityReceipt(
+                auth.Scope.Scoped ? "Witness allowlist" : "Workspace default", tenantContext.TenantId,
+                auth.Scope.Scoped ? auth.Scope.Witnesses?.Count : null, auth.Scope.MinTrust,
+                requestedScope.Length > 0 ? requestedScope : null);
+
             var totalClock = Stopwatch.StartNew();
             if (payload.Stream)
             {
@@ -141,16 +148,25 @@ internal static partial class InferenceEndpoints
                             Laplace: new ChunkProvenance(Step: Step(step))), ct);
                     }, ct);
 
+                    if (receipt.Steps.Count == 0 && !string.IsNullOrEmpty(receipt.Response))
+                    {
+                        firstResultMs ??= totalClock.Elapsed.TotalMilliseconds;
+                        await ServerSentEvents.WriteJsonAsync(response, new ChatCompletionChunk(
+                            completionId, "chat.completion.chunk", created, payload.Model,
+                            [new ChatChunkChoice(0, new ChatDelta(Content: receipt.Response), null)]), ct);
+                    }
                     if (gate.Quote is not null && receipt.AbiResult?.Shares is { Count: > 0 } streamShares)
                         await billing.RecordRoyaltiesAsync(gate.Quote, BillingOrchestrator.FromWitnessShares(streamShares), ct);
 
-                    var streamProof = await BuildForwardProofAsync(receipt, scope.SessionKey, substrate, ct);
+                    var streamProof = (await BuildForwardProofAsync(receipt, scope.SessionKey, substrate, ct)) with
+                    { Firmware = firmwareId, AuthorityScope = authorityReceipt };
+                    await OriginalReceipt.RecordAsync(request.HttpContext, identityStore, scope, receipt.Response, streamProof, ct);
                     await ServerSentEvents.WriteJsonAsync(response, new ChatCompletionChunk(
                         completionId, "chat.completion.chunk", created, payload.Model,
                         [new ChatChunkChoice(0, new ChatDelta(), "stop")],
                         Laplace: new ChunkProvenance(
                             Witnesses: receipt.AbiResult?.Shares.Count,
-                            Performance: BuildPerformance(receipt.Response, totalClock, firstResultMs, receipt.Steps.Count),
+                            Performance: BuildPerformance(receipt, totalClock, firstResultMs),
                             ForwardProof: streamProof)), ct);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -176,8 +192,10 @@ internal static partial class InferenceEndpoints
             if (gate.Quote is not null && turn.AbiResult?.Shares is { Count: > 0 } shares)
                 settledRoyalties = await billing.RecordRoyaltiesAsync(gate.Quote, BillingOrchestrator.FromWitnessShares(shares), ct);
 
-            var firstMs = turn.Steps.Count > 0 ? totalClock.Elapsed.TotalMilliseconds : (double?)null;
-            var forwardProof = await BuildForwardProofAsync(turn, scope.SessionKey, substrate, ct);
+            var firstMs = turn.Response.Length > 0 ? totalClock.Elapsed.TotalMilliseconds : (double?)null;
+            var forwardProof = (await BuildForwardProofAsync(turn, scope.SessionKey, substrate, ct)) with
+            { Firmware = firmwareId, AuthorityScope = authorityReceipt };
+            await OriginalReceipt.RecordAsync(request.HttpContext, identityStore, scope, turn.Response, forwardProof, ct);
             return Results.Json(new ChatCompletionResponse(
                 Id: $"chatcmpl-{Guid.NewGuid():N}",
                 Object: "chat.completion",
@@ -188,11 +206,11 @@ internal static partial class InferenceEndpoints
                 Metadata: new ChatMetadata(
                     Witnesses: turn.AbiResult?.Shares.Count,
                     ReplyRows: turn.Response.Length == 0 ? 0 : 1,
-                    GeneratedTokens: turn.Steps.Count,
+                    GeneratedTokens: OutputTokens(turn),
                     Session: scope.SessionKey,
                     Laplace: new LaplaceChatMetadata(
                         Array.Empty<ProvenanceLine>(), forwardProof),
-                    Performance: BuildPerformance(turn.Response, totalClock, firstMs, turn.Steps.Count))));
+                    Performance: BuildPerformance(turn, totalClock, firstMs))));
         })
         .WithTags("openai")
         .Accepts<ChatCompletionsRequest>("application/json")
@@ -305,6 +323,10 @@ internal static partial class InferenceEndpoints
                         ServerSentEvents.WriteJsonAsync(response, new CompletionChunk(
                             completionId, "text_completion", created, payload.Model,
                             [new CompletionChoice(step.Text, 0, null, null)]), ct), ct);
+                    if (receipt.Steps.Count == 0 && !string.IsNullOrEmpty(receipt.Response))
+                        await ServerSentEvents.WriteJsonAsync(response, new CompletionChunk(
+                            completionId, "text_completion", created, payload.Model,
+                            [new CompletionChoice(receipt.Response, 0, null, null)]), ct);
                     if (gate.Quote is not null && receipt.AbiResult?.Shares is { Count: > 0 } streamShares)
                         await billing.RecordRoyaltiesAsync(gate.Quote, BillingOrchestrator.FromWitnessShares(streamShares), ct);
                     await ServerSentEvents.WriteJsonAsync(response, new CompletionChunk(

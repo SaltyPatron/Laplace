@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react';
-import { Button, ErrorText, Muted, Panel, Table, Td, Th } from '@ui';
+import { Button, Muted, Panel, ReadStatus, Table, Td, Th, useReadResource } from '@ui';
 import { apiPost, PaymentRequiredError } from '../../api/client';
 import { useAppStore } from '../../store';
 import { useExploreStore } from '../store';
@@ -11,47 +10,35 @@ interface Count { metric: string; value: number | null }
 export function describeMetric(metric: string): { label: string; how: string } {
   const match = /^(.*?)\s*\((MEASURED|ESTIMATE|ESTIMATED)\)\s*$/i.exec(metric);
   const name = (match ? match[1] : metric).replaceAll('_', ' ').trim();
-  const how = !match ? '' : /^MEASURED$/i.test(match[2]) ? 'counted' : 'estimated from storage statistics';
+  const how = !match
+    ? /^(entities|attestations|physicalities|consensus|attestation_rows|standing_rows)$/.test(metric)
+      ? 'estimated from storage statistics'
+      : metric === 'registered_witness_rows' ? 'counted registrations' : 'method unspecified'
+    : /^MEASURED$/i.test(match[2]) ? 'counted' : 'estimated from storage statistics';
   return { label: name.charAt(0).toUpperCase() + name.slice(1), how };
 }
 
 export function AuditPanel() {
   const { tenant, quoteId } = useAppStore();
   const exploreQuote = useExploreStore((s) => s.quoteId);
-  const [report, setReport] = useState<{ counts?: Count[] } | null>(null);
-  const [needsQuote, setNeedsQuote] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-
-  async function load() {
-    setErr(null);
-    setNeedsQuote(false);
-    setBusy(true);
-    try {
-      const res = await apiPost<{ report: { counts: Count[] } }>(
-        '/v1/audit/report',
-        { include_consensus: true, include_convergence: true },
-        { tenant, quoteId: exploreQuote || quoteId },
-      );
-      setReport(res.report);
-    } catch (e) {
-      if (e instanceof PaymentRequiredError) setNeedsQuote(true);
-      else setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  useEffect(() => { void load(); }, [tenant]);
-
+  const quote = exploreQuote || quoteId;
+  const audit = useReadResource({
+    enabled: false, key: JSON.stringify(['audit-report', tenant, quote]),
+    read: signal => apiPost<{ report: { counts: Count[] } }>(
+      '/v1/audit/report', { include_consensus: true, include_convergence: true },
+      { tenant, quoteId: quote, signal }),
+  });
+  const report = audit.data?.report;
   const counts = report?.counts ?? [];
   return (
-    <Panel title="Audit" actions={<Button variant="ghost" size="sm" loading={busy} onClick={() => void load()}>Refresh</Button>}>
-      {needsQuote ? (
+    <Panel title="Audit" actions={<Button variant="ghost" size="sm" loading={audit.busy} onClick={() => void audit.refresh()}>{report ? 'Run again' : 'Run audit'}</Button>}>
+      {audit.status === 'idle' && <Muted>Run the audit to request a fresh report. This operation may incur a charge.</Muted>}
+      {audit.updatedAt != null && <Muted>Audit report · workspace {tenant} · received {new Date(audit.updatedAt).toLocaleString()}</Muted>}
+      {audit.error instanceof PaymentRequiredError ? (
         <GatePrompt
           serviceId="audit.deep_report"
           label="Deep substrate audit report."
-          onReady={() => { setNeedsQuote(false); void load(); }}
+          onReady={() => undefined}
         />
       ) : report && counts.length === 0 ? (
         <Muted>The audit returned no counts.</Muted>
@@ -74,7 +61,7 @@ export function AuditPanel() {
           </tbody>
         </Table>
       ) : null}
-      {err ? <ErrorText>{err}</ErrorText> : null}
+      {!(audit.error instanceof PaymentRequiredError) && <ReadStatus label="Audit" resource={audit} />}
     </Panel>
   );
 }

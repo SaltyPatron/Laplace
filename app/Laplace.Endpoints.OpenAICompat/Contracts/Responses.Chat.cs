@@ -32,7 +32,7 @@ public sealed record ChatMetadata(
     [property: JsonPropertyName("performance"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ChatPerformance? Performance = null);
 
 public sealed record ChatPerformance(
-    [property: JsonPropertyName("substrate_ms")] double SubstrateMs,
+    [property: JsonPropertyName("substrate_ms")] double? SubstrateMs,
     [property: JsonPropertyName("elapsed_ms")] double ElapsedMs,
     [property: JsonPropertyName("output_utf8_bytes")] int OutputUtf8Bytes,
     [property: JsonPropertyName("output_codepoints")] int OutputCodepoints,
@@ -55,6 +55,13 @@ public sealed record ProvenanceLine(
     [property: JsonPropertyName("eff_mu"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? EffMu,
     [property: JsonPropertyName("witnesses"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? Witnesses);
 
+
+public sealed record TurnAuthorityReceipt(
+    [property: JsonPropertyName("mode")] string Mode,
+    [property: JsonPropertyName("tenant")] string Tenant,
+    [property: JsonPropertyName("witness_count")] int? WitnessCount,
+    [property: JsonPropertyName("min_trust")] double MinTrust,
+    [property: JsonPropertyName("requested_scope")] string? RequestedScope);
 
 public sealed record OodaProofReceipt(
     [property: JsonPropertyName("verified")] bool Verified,
@@ -107,7 +114,19 @@ public sealed record ForwardPassProof(
     [property: JsonPropertyName("mean_confidence"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? MeanConfidence = null,
     [property: JsonPropertyName("ooda"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OodaProofReceipt? Ooda = null,
     [property: JsonPropertyName("work"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorkReceipt? Work = null,
-    [property: JsonPropertyName("witness_shares"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WitnessShareReceipt>? WitnessShares = null);
+    [property: JsonPropertyName("witness_shares"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WitnessShareReceipt>? WitnessShares = null)
+{
+    [JsonPropertyName("firmware"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Firmware { get; init; }
+    [JsonPropertyName("authority_scope"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TurnAuthorityReceipt? AuthorityScope { get; init; }
+
+    [JsonPropertyName("steps_origin")]
+    public string StepsOrigin => Steps.Count > 0 ? "native" : "summary_only";
+
+    [JsonPropertyName("trace_origin")]
+    public string TraceOrigin => string.IsNullOrEmpty(Trace) ? "unavailable" : "formatted_summary";
+}
 
 /// <summary>One step of the turn: what it emitted, by which kind of proposal, and what it added to the response.</summary>
 public sealed record ForwardTurnStep(
@@ -235,4 +254,7 @@ public sealed record ExplainReportResponse(
     [property: JsonPropertyName("spread")] double Spread,
     [property: JsonPropertyName("top_k")] int TopK,
     [property: JsonPropertyName("trace")] IReadOnlyList<ForwardTraceStep> Trace,
+    [property: JsonPropertyName("trace_origin")] string TraceOrigin,
+    [property: JsonPropertyName("effective_steps")] int EffectiveSteps,
+    [property: JsonPropertyName("effective_top_k")] int EffectiveTopK,
     [property: JsonPropertyName("billing")] BillingReceipt? Billing);

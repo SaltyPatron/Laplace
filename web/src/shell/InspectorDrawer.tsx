@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import { lazy, Suspense, useEffect, useRef } from 'react';
 import { LoadingText } from '../ui/primitives/Text';
 import { Icon } from '../ui/icons';
@@ -8,22 +9,31 @@ import styles from './InspectorDrawer.module.css';
 const SubjectView = lazy(() => import('../lenses/SubjectView').then((m) => ({ default: m.SubjectView })));
 
 /** Right-hand drawer: the subject under inspection, from anywhere, without leaving the page. */
-export function InspectorDrawer() {
+export function InspectorDrawer({overlay, inactive}: {overlay:boolean; inactive:boolean}) {
   const { current, close, pin } = useInspector();
   const label = useEntityLabels((state) => (current ? state.labels[current] : undefined));
+  const [params, setParams] = useSearchParams();
   const panel = useRef<HTMLElement>(null);
 
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  const visible = !!current;
   useEffect(() => {
-    if (!current) return;
-    panel.current?.focus();
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('[role="dialog"][aria-modal="true"]')) close(); };
+    if (!visible) return;
+    const previous = document.activeElement;
+    panel.current?.focus({ preventScroll: true });
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented && !panel.current?.inert &&
+      !document.querySelector('[role="dialog"][aria-modal="true"]:not([data-inspector])')) closeRef.current(); };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [current, close]);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, [visible]);
 
   if (!current) return null;
   return (
-    <aside ref={panel} tabIndex={-1} className={styles.drawer} aria-label={`Inspector: ${label ?? current}`} data-inspector>
+    <aside ref={panel} inert={inactive} role={overlay ? "dialog" : undefined} aria-modal={overlay || undefined} tabIndex={-1} className={styles.drawer} aria-label={`Inspector: ${label ?? current}`} data-inspector>
       <header className={styles.head}>
         <div className={styles.title}>
           <span className={styles.eyebrow}>Inspecting</span>
@@ -32,9 +42,13 @@ export function InspectorDrawer() {
         <UnstyledButton type="button" className={styles.iconButton} onClick={pin} title="Open as a full page" aria-label="Open as a full page"><Icon name="external" /></UnstyledButton>
         <UnstyledButton type="button" className={styles.iconButton} onClick={close} title="Close (Esc)" aria-label="Close inspector"><Icon name="close" /></UnstyledButton>
       </header>
-      <div className={styles.body}>
+      <div data-inspector-body className={styles.body}>
         <Suspense fallback={<LoadingText>Opening…</LoadingText>}>
-          <SubjectView key={current} id={current} />
+          <SubjectView key={current} id={current} lens={params.get('peekLens') ?? 'means'} onLensChange={lens => {
+            const next = new URLSearchParams(params);
+            next.set('peekLens', lens);
+            setParams(next, { preventScrollReset: true });
+          }} />
         </Suspense>
       </div>
     </aside>

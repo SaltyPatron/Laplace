@@ -15,6 +15,8 @@ export interface EntityRef {
 }
 
 export interface Identity {
+  physicalities?: import('../explore/types').ExplorePhysicalityRow[];
+  constituents?: import('../explore/types').ExploreConstituentRow[];
   ref: EntityRef;
   /** Point on S³ / inside the 4-ball; null when the entity has no recorded placement. */
   coord: [number, number, number, number] | null;
@@ -47,6 +49,7 @@ export interface Spider {
   count: number;
   lineage?: string;
   score?: number;
+  pathTier?: number | null;
   position?: number;
 }
 
@@ -54,7 +57,8 @@ export interface Strand {
   from: EntityRef;
   to: EntityRef;
   kind: StrandKind;
-  /** Consensus rating (attested), occurrence count (structural) or 1/Fréchet on realized curves (shape). */
+  distances?: { geodesic?: number | null; frechet?: number | null };
+  /** Consensus rating or structural occurrence count. */
   strength: number | null;
   /** Consensus deviation for attested strands; null otherwise. */
   uncertainty: number | null;
@@ -63,6 +67,7 @@ export interface Strand {
   /** Container for precedes / follows / co-occurs. */
   via?: EntityRef;
   /** Ordinal and run length for made-of strands. */
+  pathTier?: number | null;
   position?: number;
   run?: number;
   /** Surfaces behind the strand, e.g. the sentences behind a co-occurrence. */

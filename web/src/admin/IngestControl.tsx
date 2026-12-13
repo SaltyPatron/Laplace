@@ -132,7 +132,7 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
                 <optgroup label={`Staged on disk (${stagedSources.length})`}>
                   {stagedSources.map((entry) => (
                     <option key={entry.name} value={entry.name}>
-                      {`${sourceName(entry.name)}${entry.admitted_attestations != null ? ` (${entry.admitted_attestations.toLocaleString()} admitted)` : ''}`}
+                      {`${sourceName(entry.name)}${entry.registration_count != null ? ` (${entry.registration_count.toLocaleString()} registrations)` : ''}`}
                     </option>
                   ))}
                 </optgroup>
@@ -148,7 +148,7 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
                 <optgroup label={`Configured recipes — not staged on host (${unstagedSources.length})`}>
                   {unstagedSources.map((entry) => (
                     <option key={entry.name} value={entry.name}>
-                      {`${sourceName(entry.name)}${entry.admitted_attestations != null ? ` (${entry.admitted_attestations.toLocaleString()} admitted)` : ''}`}
+                      {`${sourceName(entry.name)}${entry.registration_count != null ? ` (${entry.registration_count.toLocaleString()} registrations)` : ''}`}
                     </option>
                   ))}
                 </optgroup>
@@ -171,7 +171,7 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
       <div className={styles.processReceipt}>
         <Badge>{selectedEntry.stage_status}</Badge>
         {selectedEntry.trust_class && <Badge>{selectedEntry.trust_class}</Badge>}
-        {selectedEntry.admitted_attestations != null && <Badge>{selectedEntry.admitted_attestations.toLocaleString()} admitted attestations</Badge>}
+        {selectedEntry.registration_count != null && <Badge>{selectedEntry.registration_count.toLocaleString()} registrations</Badge>}
         {selectedEntry.matched_path && <code>{selectedEntry.matched_path}</code>}
         {selectedEntry.after.length > 0 && <Muted>{`After: ${selectedEntry.after.join(', ')}`}</Muted>}
       </div>

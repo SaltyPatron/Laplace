@@ -60,8 +60,8 @@ export class UploadQueue {
           body = item.body ? await item.body() : await item.read();
           if (!item.name.trim()) throw new Error('Give the artifact a name.');
           const normalized = item.path.replace(/\\/g, '/');
-          if (!normalized || normalized.startsWith('/') || /^[a-z]:/i.test(normalized) ||
-              normalized.split('/').some((part) => part === '..' || part === ''))
+          if (!normalized.trim() || normalized.startsWith('/') || normalized.includes(':') ||
+              normalized.split('/').some((part) => part === '.' || part === '..' || part === ''))
             throw new Error('Use a relative artifact path with no empty or parent-directory segments.');
           if (item.bytes <= 0) throw new Error('This content endpoint does not accept an empty artifact.');
         } catch (failure) {
@@ -73,6 +73,8 @@ export class UploadQueue {
         this.patch(item.id, { status: 'submitting' });
         try {
           const receipt = await submit(item.mode, { name: item.name, path: item.path }, body);
+          if (receipt.path !== item.path.replace(/\\/g, '/') || receipt.bytes !== item.bytes)
+            throw new Error('The admission receipt has a different path or byte count');
           this.patch(item.id, { status: 'admitted', receipt });
         } catch (failure) {
           this.patch(item.id, { status: 'unconfirmed', error: `${failure instanceof Error ? failure.message : String(failure)}. No automatic retry was made. Inspect server state before resubmitting this artifact.` });

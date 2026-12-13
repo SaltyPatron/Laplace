@@ -39,6 +39,10 @@ export interface VisualizationEdge {
   witnesses: number;
 }
 export interface ExploreSourceRow {
+  record_id_hex?: string | null;
+  registration_count?: number | null;
+  trunk_parts?: number | null;
+  trust?: number | null;
   key: string;
   evidence: number | null;
   content: number | null;
@@ -71,6 +75,8 @@ export interface ExploreStageRow {
   sources: ExploreStageSourceRow[];
 }
 export interface ExploreCatalogResponse {
+  captured_at?: string | null;
+  multi_match_claim_count?: number | null;
   counts: SubstrateCount[];
   consensus?: ConsensusHealth | null;
   multi_source_entity_count?: number | null;
@@ -206,7 +212,9 @@ export interface ExploreNotFoundResponse {
   did_you_mean?: string | null;
 }
 export interface ExplorePhysicalityRow {
-  type: number;
+  vertices?: ExploreConstituentRow[] | null;
+  tier?: number | null;
+  type?: number | null;
   x: number;
   y: number;
   z: number;

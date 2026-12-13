@@ -357,8 +357,15 @@ export interface AgentReply {
 }
 
 /** Prove a route end to end with the same client the MCP `ask` tool uses. */
+export interface AgentReview {
+  provider:string;model:string;destination:string;workspace:string;review_id:string;max_tokens:number|null;has_system:boolean;
+}
+export function reviewAgent(body:{prompt:string;model?:string;timeout_seconds:number},opts:ApiOptions){
+  return apiPost<AgentReview>('/v1/admin/agents/ask',{...body,review:true},opts);
+}
+
 export function askAgent(
-  body: { prompt: string; model?: string; provider?: string; system?: string; timeout_seconds?: number },
+  body: { prompt: string; model?: string; provider?: string; system?: string; timeout_seconds?: number; expected_review?:string },
   opts: ApiOptions = {},
 ) {
   return apiPost<AgentReply>('/v1/admin/agents/ask', body, opts);

@@ -61,11 +61,12 @@ internal static class IngestAdminEndpoints
                     await using var conn = await realSubstrate.DataSource.OpenConnectionAsync(ct);
                     foreach (var w in await NpgsqlSubstrateReads.SourceCountsApproxAsync(conn, ct, timeoutSeconds: 4))
                     {
-                        if (w.Evidence is not null)
+                        if (w.Registrations is not null)
                         {
-                            liveWitnessCounts[w.Source] = w.Evidence.Value;
+                            if (!string.IsNullOrWhiteSpace(w.RecordIdHex))
+                                liveWitnessCounts[w.RecordIdHex] = w.Registrations.Value;
                             if (!string.IsNullOrWhiteSpace(w.IdHex))
-                                liveWitnessCounts[w.IdHex] = w.Evidence.Value;
+                                liveWitnessCounts[w.IdHex] = w.Registrations.Value;
                         }
                     }
                 }
@@ -81,11 +82,6 @@ internal static class IngestAdminEndpoints
                 long? admitted = null;
                 if (!string.IsNullOrWhiteSpace(entry.WitnessId) && liveWitnessCounts.TryGetValue(entry.WitnessId, out var byId))
                     admitted = byId;
-                else if (!string.IsNullOrWhiteSpace(entry.Witness) && liveWitnessCounts.TryGetValue(entry.Witness, out var byWitness))
-                    admitted = byWitness;
-                else if (liveWitnessCounts.TryGetValue(entry.Name, out var byName))
-                    admitted = byName;
-
                 entries.Add(new JsonObject
                 {
                     ["kind"] = "recipe_source",
@@ -98,7 +94,8 @@ internal static class IngestAdminEndpoints
                     ["trust_class"] = entry.TrustClass,
                     ["after"] = new JsonArray(entry.After.Select(static a => (JsonNode)JsonValue.Create(a)!).ToArray()),
                     ["recipes_count"] = entry.Recipes.Count,
-                    ["admitted_attestations"] = admitted,
+                    ["admitted_attestations"] = null,
+                    ["registration_count"] = admitted,
                 });
             }
 
