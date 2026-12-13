@@ -253,6 +253,7 @@ export function ChatView() {
             <label className={styles.sessions}>
               <span>Session</span>
               <Select
+                disabled={busy}
                 value={session ?? ''}
                 onChange={(event) => {
                   clearConversation();
@@ -280,7 +281,7 @@ export function ChatView() {
             </Button>
           )}
 
-          <Button variant="ghost" onClick={clearConversation}>New</Button>
+          <Button variant="ghost" disabled={busy} onClick={clearConversation}>New</Button>
 
         </div>
 

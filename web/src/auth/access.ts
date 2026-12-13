@@ -11,9 +11,19 @@ export interface Access {
 }
 export function useAccess() {
   const { tenant, authUser, authReady, devPrincipal } = useAppStore();
-  return useReadResource({ key: JSON.stringify(['access', tenant, authUser?.id, devPrincipal]), enabled: authReady,
+  return useReadResource({ staleMs: 10_000, key: JSON.stringify(['access', tenant, authUser?.id, devPrincipal]), enabled: authReady,
     read: (signal) => apiGet<Access>('/v1/access', { signal }) });
 }
 export const roleName = (role: string | null | undefined) => ({ owner: 'Owner', admin: 'Administrator', member: 'Member',
   administrator: 'Platform administrator', operator: 'Operations manager', observer: 'Observer',
 }[role ?? ''] ?? 'No platform role');
+
+export function usePlatformAccess() {
+  const access = useAccess();
+  const tenant = useAppStore(state => state.tenant);
+  const permissions = access.status === 'ready' && access.data?.authenticated && access.data.workspace?.tenantId === tenant
+    ? access.data.platform?.permissions ?? [] : [];
+  const canAdmin = ['platform.read', 'platform.access.manage', 'platform.maintain']
+    .some(permission => permissions.includes(permission));
+  return { access, permissions, canAdmin };
+}

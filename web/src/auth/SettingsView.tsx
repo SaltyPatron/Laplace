@@ -1,3 +1,4 @@
+import { usePlatformAccess } from './access';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Button, Checkbox, ErrorText, Input, Modal, Muted, Panel, Select, UnstyledButton, useReadResource } from '@ui';
@@ -53,7 +54,9 @@ export function SettingsView() {
 type PendingAction = { kind: 'member'; value: Member } | { kind: 'key'; value: ApiKey }
   | { kind: 'invitation'; value: Invitation } | { kind: 'session'; value: WebSession };
 
+
 function WorkspaceSettings() {
+  const { canAdmin } = usePlatformAccess();
   const [section, setSection] = useSectionParam('section', [...SECTIONS], 'workspace');
   const { authReady, authUser, authProviders, tenant } = useAppStore();
   const location = useLocation();
@@ -295,7 +298,7 @@ function WorkspaceSettings() {
         {section === 'permissions' && <><Panel title="Workspace roles">
           <p>{active ? <>Your role: <strong>{roleName(active.role)}</strong>. These permissions apply to <strong>{active.displayName}</strong>.</> : 'Choose a workspace to see your membership role.'}</p>
           <div className={styles.roleCards}>{account.value.workspaceRoles?.map((role) => <section key={role.id}><h3>{role.name}</h3><ul>{role.permissions.map((permission) => <li key={permission}>{permission}</li>)}</ul></section>)}</div>
-          <p>Platform access is assigned separately for shared ingestion and system administration. <Link to="/operator">Open administration</Link>.</p>
+          <p>Platform access is assigned separately for shared ingestion and system administration. {canAdmin && <Link to="/operator">Open administration</Link>}</p>
         </Panel><Panel title="Data scope and configuration">
           {!account.value.configuration.privateDataIsolation && <p className={styles.notice}>
             Content belongs to one shared substrate. Workspace membership controls account access and billing; it does not provide private content isolation. Only upload content intended for this shared environment.

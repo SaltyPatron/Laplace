@@ -1,3 +1,7 @@
+import { usePlatformAccess } from './auth/access';
+import { usePalette } from './shell/CommandPalette';
+import { useEntityLabels } from './shell/inspector';
+import { useExploreStore } from './explore/store';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { BrowserRouter, Link as RouterLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Button, ErrorText, LoadingText, Panel, TenantField } from '@ui';
@@ -47,10 +51,18 @@ const CodeView = lazy(() => loadCode().then((m) => ({ default: m.CodeView })));
 const EventsView = lazy(() => loadEvents().then((m) => ({ default: m.EventsView })));
 const ArenaView = lazy(() => loadArena().then((m) => ({ default: m.ArenaView })));
 
+
+useAppStore.subscribe((state, previous) => {
+  if (state.authorityRevision === previous.authorityRevision) return;
+  usePalette.getState().hide();
+  useEntityLabels.setState({ labels: {} });
+  useExploreStore.setState(useExploreStore.getInitialState());
+});
+
 function Shell() {
   const { tenant, setTenant, authReady, authUser, authProviders, devPrincipal, servicePrincipal, setAuth } = useAppStore();
   const location = useLocation();
-  const viewScope = JSON.stringify([tenant, authUser?.id]);
+  const viewScope = useAppStore(state => state.authorityRevision);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authAttempt, setAuthAttempt] = useState(0);
   useEffect(() => {
@@ -70,8 +82,12 @@ function Shell() {
       .catch((error: unknown) => { if (live) setAuthError(describeFailure(error).message); });
     return () => { live = false; controller.abort(); };
   }, [setAuth, authAttempt]);
-  const signedIn = !!(authUser || servicePrincipal || devPrincipal);
-  return <UploadProvider><AppShell showAdmin={signedIn} familiar={<AmbientFamiliar />}
+  const { canAdmin } = usePlatformAccess();
+  if (!authReady) return authError
+    ? <Panel title="Account unavailable"><ErrorText>{authError}</ErrorText>
+        <Button onClick={() => setAuthAttempt(attempt => attempt + 1)}>Retry account information</Button></Panel>
+    : <LoadingText>Checking account…</LoadingText>;
+  return <UploadProvider key={viewScope}><AppShell showAdmin={canAdmin} familiar={<AmbientFamiliar />}
     account={<>
       {devPrincipal && !authUser && !servicePrincipal && <span className={styles.devPrincipal} title="LAPLACE_AUTH_DEV_PRINCIPAL: this host serves uncredentialed requests as this workspace">dev · {devPrincipal}</span>}
       {servicePrincipal && !authUser && <span className={styles.devPrincipal} title="Signed in with a service credential">

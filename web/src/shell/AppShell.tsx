@@ -89,7 +89,7 @@ export function AppShell({ account, banners, showAdmin, familiar, children }: Ap
         <main id="main-content" tabIndex={-1} className={styles.main}>{children}</main>
       </div>
       <InspectorDrawer />
-      <CommandPalette />
+      <CommandPalette showAdmin={showAdmin} />
       {familiarOn && familiar}
     </div>
   );

@@ -22,7 +22,7 @@ type Option =
   | { kind: 'go'; key: string; label: string; path: string; hint: string };
 
 /** One search for the whole app: entities as you type, the full search page, and every destination. */
-export function CommandPalette() {
+export function CommandPalette({ showAdmin }: { showAdmin: boolean }) {
   const { open, seed, hide } = usePalette();
   const { tenant, quoteId } = useAppStore();
   const navigate = useNavigate();
@@ -54,7 +54,7 @@ export function CommandPalette() {
 
   const options = useMemo<Option[]>(() => {
     const query = text.trim().toLowerCase();
-    const destinations = NAV.flatMap((item) => [
+    const destinations = NAV.filter(item => !item.admin || showAdmin).flatMap((item) => [
       { label: item.label, path: item.path, hint: item.description },
       ...(item.children ?? []).filter((child) => child.path !== item.path).map((child) => ({ label: `${item.label} › ${child.label}`, path: child.path, hint: '' })),
     ]).filter((d) => !query || d.label.toLowerCase().includes(query));
@@ -63,7 +63,7 @@ export function CommandPalette() {
       ...(query ? [{ kind: 'search' as const, key: 'search', text }] : []),
       ...destinations.slice(0, query ? 4 : 12).map((d) => ({ kind: 'go' as const, key: `go:${d.path}`, ...d })),
     ];
-  }, [hits, text]);
+  }, [hits, text, showAdmin]);
 
   useEffect(() => { setActive((index) => Math.min(index, Math.max(0, options.length - 1))); }, [options.length]);
 

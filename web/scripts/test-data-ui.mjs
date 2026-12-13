@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 // Real DataView/UploadProvider/ResultWorkspace interactions, with HTTP intercepted.
 // No fixture request is allowed to reach an installed substrate.
 import assert from 'node:assert/strict';
@@ -19,7 +20,7 @@ try {
   await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
   const page = await context.newPage(); const errors = []; page.on('pageerror', (error) => errors.push(error.message));
   const original = Buffer.from('\ufeff King != king\r\ne\u0301\n'); const calls = []; let held;
-  const receipt = { file_id: 'a'.repeat(32), content_id: 'c'.repeat(32), metadata_id: 'd'.repeat(32), source_id: 'e'.repeat(32), source: 'fixture', path: 'exact.txt', bytes: original.length };
+  const receipt = { file_decomposition: 'content-path-v1', sha256: createHash('sha256').update(original).digest('hex'), file_id: 'a'.repeat(32), content_id: 'c'.repeat(32), metadata_id: 'd'.repeat(32), source_id: 'e'.repeat(32), source: 'fixture', path: 'exact.txt', bytes: original.length };
   await page.route('**/v1/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/v1/content') return route.fulfill({ json: { source: 'fixture', items: [] } });
@@ -50,8 +51,8 @@ try {
   await page.getByRole('button', { name: 'Open data workspace', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Ingest 1 queued artifact', exact: true })).toBeEnabled(); assert.equal(calls.length, 1);
   await page.getByRole('button', { name: 'Read admitted bytes', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Download exact bytes', exact: true })).toBeEnabled();
-  const downloadPromise = page.waitForEvent('download'); await page.getByRole('button', { name: 'Download exact bytes', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Verify bytes and download', exact: true })).toBeEnabled();
+  const downloadPromise = page.waitForEvent('download'); await page.getByRole('button', { name: 'Verify bytes and download', exact: true }).click();
   const download = await downloadPromise; assert.deepEqual(await readFile(await download.path()), original);
   await page.getByRole('button', { name: 'Switch fixture tenant', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Ingest 0 queued artifacts', exact: true })).toBeDisabled();

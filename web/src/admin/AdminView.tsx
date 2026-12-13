@@ -4,7 +4,7 @@ import { Button, LoadingText, Muted, Panel, ReadStatus, Select, UnstyledButton }
 import { useSectionParam } from '../layout/useSectionParam';
 import { useAppStore } from '../store';
 import { AccountControls } from '../auth/AccountControls';
-import { roleName, useAccess } from '../auth/access';
+import { roleName, usePlatformAccess } from '../auth/access';
 import styles from './Admin.module.css';
 
 const IngestControl = lazy(() => import('./IngestControl').then((m) => ({ default: m.IngestControl })));
@@ -32,15 +32,14 @@ const tools: { id: Section; label: string; description: string; permission: stri
 export function AdminView() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  if (searchParams.get('section') === 'recipes') return <Navigate to="/foundry" replace />;
   const [section, setSection] = useSectionParam('section', [...SECTIONS], 'overview');
   const { authReady, authUser, authProviders, devPrincipal, servicePrincipal } = useAppStore();
-  const access = useAccess();
+  const { access, permissions, canAdmin } = usePlatformAccess();
   const [revision, setRevision] = useState(0);
-  const permissions = access.error ? [] : access.data?.platform.permissions ?? [];
   const available = tools.filter((tool) => permissions.includes(tool.permission));
   const selected = tools.find((tool) => tool.id === section);
-  const allowed = section === 'overview' || !!selected && permissions.includes(selected.permission);
+  const allowed = (section === 'overview' && canAdmin) || !!selected && permissions.includes(selected.permission);
+  if (searchParams.get('section') === 'recipes') return <Navigate to="/foundry" replace />;
   if (!authReady) return <div className={styles.page}><LoadingText>Loading administration…</LoadingText></div>;
   if (!authUser && !devPrincipal && !servicePrincipal) return <div className={styles.page}><Panel title="Administration">
     <p>Sign in to manage your workspace or use the platform tools assigned to your account.</p>

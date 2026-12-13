@@ -23,7 +23,7 @@ export function AuditPanel() {
   const exploreQuote = useExploreStore((s) => s.quoteId);
   const quote = exploreQuote || quoteId;
   const audit = useReadResource({
-    key: JSON.stringify(['audit-report', tenant, quote]),
+    enabled: false, key: JSON.stringify(['audit-report', tenant, quote]),
     read: signal => apiPost<{ report: { counts: Count[] } }>(
       '/v1/audit/report', { include_consensus: true, include_convergence: true },
       { tenant, quoteId: quote, signal }),
@@ -31,15 +31,14 @@ export function AuditPanel() {
   const report = audit.data?.report;
   const counts = report?.counts ?? [];
   return (
-    <Panel title="Audit" actions={<Button variant="ghost" size="sm" loading={audit.busy} onClick={() => void audit.refresh()}>Refresh</Button>}>
+    <Panel title="Audit" actions={<Button variant="ghost" size="sm" loading={audit.busy} onClick={() => void audit.refresh()}>{report ? 'Run again' : 'Run audit'}</Button>}>
+      {audit.status === 'idle' && <Muted>Run the audit to request a fresh report. This operation may incur a charge.</Muted>}
+      {audit.updatedAt != null && <Muted>Audit report · workspace {tenant} · received {new Date(audit.updatedAt).toLocaleString()}</Muted>}
       {audit.error instanceof PaymentRequiredError ? (
         <GatePrompt
           serviceId="audit.deep_report"
           label="Deep substrate audit report."
-          onReady={() => {
-            // A new quote changes the resource key and triggers its own request.
-            if ((useExploreStore.getState().quoteId || quoteId) === quote) void audit.refresh();
-          }}
+          onReady={() => undefined}
         />
       ) : report && counts.length === 0 ? (
         <Muted>The audit returned no counts.</Muted>

@@ -1,3 +1,4 @@
+import { usePlatformAccess } from '../../auth/access';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useRouteText } from '../../layout/useRouteText';
@@ -19,10 +20,12 @@ export function SourceBrowse({ selectedSource, selectedSourceId }: { selectedSou
   const sourceId = selectedSourceId ?? (/^[0-9a-f]{32}$/i.test(routeSource) ? routeSource : undefined);
   return <SourceWorkspace key={JSON.stringify([tenant, authUser?.id, sourceId, sourceKey])} sourceKey={sourceKey} sourceId={sourceId} tenant={tenant} quoteId={quoteId} />;
 }
+
 function SourceWorkspace({ sourceKey, sourceId, tenant, quoteId }: { sourceKey: string; sourceId?: string; tenant: string; quoteId: string }) {
   const setBreadcrumb = useExploreStore((state) => state.setBreadcrumb);
+  const { permissions } = usePlatformAccess();
   const catalog = useReadResource({
-    key: JSON.stringify(['source-catalog', tenant, quoteId]),
+    staleMs: 15_000, key: JSON.stringify(['source-catalog', tenant, quoteId]),
     read: (signal) => exploreCatalog({ tenant, quoteId, signal }),
   });
   const matches = catalog.data?.sources.filter(item => sourceId ? item.id_hex === sourceId : item.key === sourceKey) ?? [];
@@ -46,8 +49,8 @@ function SourceWorkspace({ sourceKey, sourceId, tenant, quoteId }: { sourceKey: 
           <div><dt>Direct parts of registration</dt><dd>{source.trunk_parts?.toLocaleString() ?? 'Unknown'}</dd></div>
         </dl>
         {source.role && <Muted>{source.role}</Muted>}
-        <p><Link to={`/operator?section=ingest&source=${encodeURIComponent(source.key)}`}>View ingestion receipts</Link>
-          {source.id_hex && <> · <EntityLink idHex={source.id_hex} label="Inspect source entity" /></>}</p>
+        <p>{permissions.includes('platform.read') && <Link to={`/operator?section=ingest&source=${encodeURIComponent(source.key)}`}>View ingestion receipts</Link>}
+          {source.id_hex && <>{permissions.includes('platform.read') && ' · '}<EntityLink idHex={source.id_hex} label="Inspect source entity" /></>}</p>
       </>}
     </Panel>
     {source && <SourceRows key={JSON.stringify([source.id_hex, tenant, quoteId])} source={source} tenant={tenant} quoteId={quoteId} />}

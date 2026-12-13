@@ -71,13 +71,13 @@ export function ChatTranscript({
             return (
               <details className={styles.trace}>
                 <summary>
-                  OODA &amp; Reasoning trace
+                  {proof.steps.length ? 'Execution receipt' : 'Turn summary'}
                   {proof.disposition ? ` · ${proof.disposition}` : ''}
                   {stage ? ` · reached ${stage}` : ''}
                   {proof.top_salience != null ? ` · salience ${Number(proof.top_salience).toFixed(2)}` : ''}
                   {dbProbes != null ? ` · ${dbProbes} probes` : ''}
                   {wallUs != null ? ` · ${wallUs} µs` : ''}
-                  {shares.count > 0 ? ` · Σ share_bp ${shares.sumBp}/${shares.expectedBp}` : ''}
+                  {shares.count > 0 && shares.sumBp != null ? ` · Σ share_bp ${shares.sumBp}/${shares.expectedBp}` : ''}
                 </summary>
                 {proof.witnessed && proof.session && proof.turn_id && proof.response_id && (
                   <Link className={styles.forwardProofLink} to={`/explore/walk?${new URLSearchParams({

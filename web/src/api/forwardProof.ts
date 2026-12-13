@@ -103,9 +103,10 @@ export interface AuthorityScopeReceipt {
 
 export const SHARE_BP_TOTAL = 10000;
 
-export function summarizeWitnessShares(shares: readonly WitnessShareReceipt[] | null | undefined) {
+export function summarizeWitnessShares(shares: readonly { share_bp: number | null }[] | null | undefined) {
   const list = shares ?? [];
-  const sumBp = list.reduce((acc, item) => acc + (Number.isFinite(Number(item.share_bp)) ? Number(item.share_bp) : 0), 0);
+  const complete = list.every(item => item.share_bp != null && Number.isFinite(Number(item.share_bp)));
+  const sumBp = complete ? list.reduce((acc, item) => acc + Number(item.share_bp), 0) : null;
   return {
     count: list.length,
     sumBp,

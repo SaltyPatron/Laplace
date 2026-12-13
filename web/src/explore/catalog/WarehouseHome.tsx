@@ -15,7 +15,7 @@ export function WarehouseHome({ embedded = false }: { embedded?: boolean } = {})
   const [params, setParams] = useSearchParams();
   const { tenant, quoteId } = useAppStore();
   const catalog = useReadResource({
-    key: JSON.stringify(['source-catalog', tenant, quoteId]),
+    staleMs: 15_000, key: JSON.stringify(['source-catalog', tenant, quoteId]),
     read: signal => exploreCatalog({ tenant, quoteId, signal }),
   });
   const sourceQuery = params.get('sources') ?? '';

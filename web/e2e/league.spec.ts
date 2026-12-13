@@ -217,16 +217,27 @@ test('Sources groups by record, keeps registration links and waits for an explic
   const role = 'Detailed ingestion notes '.repeat(80);
   const common = { ...source, role, record_id_hex: record, registration_count: 2, trunk_parts: 2, trust: 0 };
   let rosterReads = 0;
-  await page.route('**/v1/explore/catalog', route => route.fulfill({ json: { ...catalog, sources: [
+  let catalogReads = 0;
+  const started = Date.now();
+  await page.route('**/v1/explore/catalog', route => {
+    catalogReads++;
+    return route.fulfill({ json: { ...catalog, sources: [
     common, { ...common, id_hex: second },
     { ...source, id_hex: 'd'.repeat(32), record_id_hex: 'e'.repeat(32), registration_count: 1 },
-  ] } }));
+  ] } });
+  });
   await page.route('**/v1/explore/sources/*/roster?**', route => {
     rosterReads++;
     return route.abort();
   });
   await page.goto('/explore/sources');
   await expect(page.getByText(/2 of 2 records/)).toBeVisible();
+  const loaded = Date.now();
+  expect(catalogReads).toBe(1);
+  for (const width of [390, 720, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
   await expect(page.getByRole('link', { name: 'wordnet', exact: true })).toHaveCount(2);
   await expect(page.getByText(/Detailed ingestion notes/)).toHaveCount(0);
   await page.getByRole('textbox', { name: 'Filter sources' }).fill(second);
@@ -236,6 +247,8 @@ test('Sources groups by record, keeps registration links and waits for an explic
   await expect(page.getByText('Registration trust').locator('..')).toHaveText('Registration trust0');
   await expect(page.getByRole('button', { name: 'Load sample' })).toBeVisible();
   expect(rosterReads).toBe(0);
+  expect(catalogReads).toBe(1);
+  console.log(`catalog cold ${loaded - started}ms, drill including resize and filter ${Date.now() - loaded}ms, ${catalogReads} catalog read`);
   await page.getByRole('button', { name: 'Load sample' }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'Source assertions' })).toBeVisible();
   expect(rosterReads).toBe(1);

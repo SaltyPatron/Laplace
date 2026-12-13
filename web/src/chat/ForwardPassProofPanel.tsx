@@ -79,12 +79,12 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
   const normalizedShares = shares.map((item) => ({
     ...item,
     witnessHex: (item.witness_id ?? item.witness ?? '').trim(),
-    bp: Number(item.share_bp) || 0,
+    bp: item.share_bp == null ? null : Number(item.share_bp),
   }));
   const shareSummary = summarizeWitnessShares(
-    normalizedShares.map((s) => ({ witness: s.witnessHex, share_bp: s.bp })),
+    normalizedShares.map((s) => ({ share_bp: s.bp })),
   );
-  const totalPct = ((shareSummary.sumBp / SHARE_BP_TOTAL) * 100).toFixed(2);
+  const totalPct = shareSummary.sumBp == null ? "—" : ((shareSummary.sumBp / SHARE_BP_TOTAL) * 100).toFixed(2);
   const totalGames = normalizedShares.length && normalizedShares.every(s => s.games != null)
     ? normalizedShares.reduce((acc, s) => acc + Number(s.games), 0) : null;
 
@@ -119,7 +119,7 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
         {dbProbes != null && <span>{Number(dbProbes).toLocaleString()} DB probes</span>}
         {wallUs != null && <span>{formatWallUs(Number(wallUs))}</span>}
         {oodaRounds != null && <span>{oodaRounds} OODA round{oodaRounds === 1 ? '' : 's'}</span>}
-        <span>{compat.steps.length} steps</span>
+        <span>{compat.steps.length ? `${compat.steps.length} steps` : 'Summary only'}</span>
         <span>{compat.turns_before} earlier turns</span>
       </summary>
 
@@ -161,7 +161,7 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
             </div>
             <div>
               <dt>BELIEF · consensus counts</dt>
-              <dd>{normalizedShares.length} witness{normalizedShares.length === 1 ? '' : 'es'} · {totalGames?.toLocaleString() ?? '—'} games · {compat.steps.length} step{compat.steps.length === 1 ? '' : 's'}</dd>
+              <dd>{compat.witness_shares == null ? 'Witness count unavailable' : `${normalizedShares.length} witnesses`} · {totalGames?.toLocaleString() ?? '—'} games · {compat.steps.length ? `${compat.steps.length} steps` : 'No recorded steps'}</dd>
             </div>
             <div>
               <dt>RISK · OODA rounds</dt>
@@ -198,14 +198,14 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
             <h4>Witness Attribution &amp; Fisher share_bp Conservation</h4>
             {normalizedShares.length > 0 && (
               <Chip variant={shareSummary.conserved ? 'engineOk' : 'engineMissing'}>
-                Σ {shareSummary.sumBp} / {SHARE_BP_TOTAL} bp ({totalPct}%) {shareSummary.conserved ? '(conserved)' : '(mismatch)'}
+                Σ {shareSummary.sumBp ?? '—'} / {SHARE_BP_TOTAL} bp ({totalPct}%) {shareSummary.sumBp == null ? '(incomplete)' : shareSummary.conserved ? '(conserved)' : '(mismatch)'}
               </Chip>
             )}
           </div>
           {normalizedShares.length === 0 ? (
             <Muted className={styles.empty}>No per-witness Fisher share_bp attribution returned on this turn.</Muted>
           ) : (
-            <div className={styles.tableWrap}>
+            <div className={styles.tableWrap} tabIndex={0}>
               <Table>
                 <thead>
                   <tr>
@@ -234,8 +234,8 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
                       <td>{item.trust != null ? Number(item.trust).toFixed(3) : '—'}</td>
                       <td>{item.fisher_info != null ? Number(item.fisher_info).toFixed(3) : '—'}</td>
                       <td>{item.games != null ? Number(item.games).toLocaleString() : '—'}</td>
-                      <td>{item.bp}</td>
-                      <td>{((item.bp / SHARE_BP_TOTAL) * 100).toFixed(2)}%</td>
+                      <td>{item.bp ?? '—'}</td>
+                      <td>{item.bp == null ? '—' : `${((item.bp / SHARE_BP_TOTAL) * 100).toFixed(2)}%`}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -243,7 +243,7 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
                   <tr>
                     <td colSpan={4}><strong>Total</strong></td>
                     <td><strong>{totalGames?.toLocaleString() ?? '—'}</strong></td>
-                    <td><strong>{shareSummary.sumBp}</strong></td>
+                    <td><strong>{shareSummary.sumBp ?? '—'}</strong></td>
                     <td><strong>{totalPct}%</strong></td>
                   </tr>
                 </tfoot>
@@ -257,7 +257,7 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
           {compat.steps.length === 0 ? (
             <p className={styles.empty}>No native steps were supplied for this turn.</p>
           ) : (
-            <div className={styles.tableWrap}>
+            <div className={styles.tableWrap} tabIndex={0}>
               <Table>
                 <thead>
                   <tr><th>step</th><th>kind</th><th>emitted</th><th>grounds</th><th>continuity</th><th>confidence</th></tr>

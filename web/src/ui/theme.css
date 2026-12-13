@@ -238,7 +238,8 @@
 
   :focus-visible {
     outline: 2px solid var(--color-accent);
-    outline-offset: 1px;
+    outline-offset: 2px;
+    scroll-margin-block: var(--space-4);
   }
 
   /* A bare <a> otherwise takes the UA's #0000ee, 1.88:1 against the panel
@@ -271,6 +272,21 @@
   select,
   textarea {
     font: inherit;
+  }
+
+  :where(input, select, textarea, button, fieldset, canvas) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  :where(button, summary, label, legend, [role="status"], [role="alert"]) {
+    overflow-wrap: anywhere;
+  }
+
+  @media (pointer: coarse) {
+    :where(button, input:not([type="checkbox"], [type="radio"]), select, summary) {
+      min-block-size: 2.75rem;
+    }
   }
 
   html {

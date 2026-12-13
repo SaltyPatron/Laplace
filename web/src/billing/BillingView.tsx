@@ -39,11 +39,11 @@ function BillingWorkspace({ tenant }: { tenant: string }) {
   const { authUser, authProviders, authReady } = useAppStore();
   const signedIn = authReady && !!authUser;
   const plansRead = useReadResource({
-    key: JSON.stringify(['billing-plans', tenant]),
+    publicPricing: true, key: JSON.stringify(['billing-plans', tenant]),
     read: (signal) => apiGetCached<BillingPlansResponse>('/v1/billing/plans', 60_000, { tenant, signal }),
   });
   const servicesRead = useReadResource({
-    key: JSON.stringify(['billing-catalog', tenant]),
+    publicPricing: true, key: JSON.stringify(['billing-catalog', tenant]),
     read: (signal) => apiGetCached<BillingCatalogResponse>('/v1/billing/catalog', 60_000, { tenant, signal }),
   });
   const usageRead = useReadResource({

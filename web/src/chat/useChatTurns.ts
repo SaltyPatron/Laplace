@@ -19,7 +19,14 @@ export function useChatTurns(
 
   const { tenant, quoteId, model, firmware, envelope, messages } = useAppStore();
 
-  const { setQuoteId, pushMessage, updateLastAssistant, setPendingQuote } = useAppStore();
+  const { authorityRevision, pushMessage } = useAppStore();
+  const active = () => useAppStore.getState().authorityRevision === authorityRevision;
+  type Actions = ReturnType<typeof useAppStore.getState>;
+  const setQuoteId: Actions['setQuoteId'] = id => { if (active()) useAppStore.getState().setQuoteId(id); };
+  const setPendingQuote: Actions['setPendingQuote'] = quote => { if (active()) useAppStore.getState().setPendingQuote(quote); };
+  const updateLastAssistant: Actions['updateLastAssistant'] = update => {
+    if (active()) useAppStore.getState().updateLastAssistant(update);
+  };
 
   const [busy, setBusy] = useState(false);
 
@@ -102,7 +109,7 @@ export function useChatTurns(
 
       for await (const chunk of streamChat(
         '/v1/chat/completions', payload, { tenant, quoteId }, ac.signal,
-        (key) => useAppStore.getState().setSession(key),
+        (key) => { if (active()) useAppStore.getState().setSession(key); },
       )) {
 
         const delta = chunk.choices?.[0]?.delta;
@@ -211,7 +218,7 @@ export function useChatTurns(
 
       setBusy(false);
 
-      void loadConversations();
+      if (active()) void loadConversations();
 
     }
 
@@ -284,7 +291,7 @@ export function useChatTurns(
         generatedTokensPerSecond: asOptionalNum(rawPerformance.generated_tokens_per_second),
       } : undefined;
 
-      if (sessionKey) useAppStore.getState().setSession(sessionKey);
+      if (active() && sessionKey) useAppStore.getState().setSession(sessionKey);
 
       updateLastAssistant((m) => ({
         ...m, content, provenance, performance, forwardProof, streaming: false,

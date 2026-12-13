@@ -1,0 +1,98 @@
+import { test, expect } from '@playwright/test';
+import { stubApi } from './fixtures/api';
+
+for (const role of ['member', 'manager', 'operator', 'service']) {
+  test(`platform links follow effective permissions for ${role}`, async ({page}) => {
+    await stubApi(page);
+    const operator = role === 'operator';
+    const tenantId = 'shared';
+    await page.route('**/v1/auth/me', route => route.fulfill({ json: {
+      authenticated: true, providers: [], ...(role === 'service'
+        ? { principal: { kind: 'api_key', tenantId, label: 'service' } }
+        : { user: { id: role, tenantId, email: role + '@example.test' } }),
+    }}));
+    let reads = 0;
+    await page.route('**/v1/access', route => {
+      reads++;
+      return route.fulfill({json: { authenticated: true, workspace: {tenantId, role: role === 'manager' ? 'admin' : 'member'},
+        platform: {role: operator ? role : null, permissions: operator ? ['platform.read'] : []}, roles: [] }});
+    });
+    await page.goto('/operator?section=ops');
+    await expect(page.getByText('Access needed', { exact: true })).toBeVisible();
+    await expect(page.getByRole('link', {name:'Admin',exact:true})).toHaveCount(operator ? 1 : 0);
+    await page.keyboard.press('Control+k');
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.getByRole('dialog').getByRole('combobox').fill('Admin');
+    await expect(page.getByRole('option',{ name: /^Admin\b/ })).toHaveCount(operator ? 1 : 0);
+    expect(reads).toBe(1);
+  });
+}
+
+for (const width of [390, 720, 1440]) {
+  test(`original receipt, reload and inspector at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({width, height: 900});
+    await stubApi(page, {signedIn:true});
+    const writes: string[] = [];
+    page.on('request', request => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname.startsWith('/v1/')) writes.push(new URL(request.url()).pathname);
+    });
+    const proof = {session:'session-a', participant:'test', prompt_id:'a'.repeat(32), turn_id:'b'.repeat(32),
+      response_id:'c'.repeat(32), ordinal:1, turns_before:0, witnessed:true, disposition:'complete',
+      steps:[], trace:'summary', steps_origin:'summary_only', trace_origin:'formatted_summary'};
+    await page.route('**/v1/chat/completions', route => route.fulfill({contentType:'text/event-stream',
+      body: 'data: '+JSON.stringify({choices:[{index:0, delta:{content:'A rain cloud.'},finish_reason:null}]})+'\n\n'+
+        'data: '+JSON.stringify({choices:[{index:0,delta:{},finish_reason:'stop'}],laplace:{forward_proof:proof}})+'\n\ndata: [DONE]\n\n'}));
+    await page.goto('/chat');
+    await page.getByPlaceholder('Ask about anything the witnesses attest to…').fill('define cloud');
+    await page.getByRole('button',{name:'Send',exact:true}).click();
+    await page.locator('summary').filter({hasText:'Turn summary'}).first().click();
+    const before = [...writes];
+    await page.getByText('Open original receipt').click();
+    await expect(page.getByText(/No native steps/)).toBeVisible();
+    await expect(page).toHaveURL(/session=session-a&turn_id=b{32}&response_id=c{32}/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.goBack();
+    await page.goForward();
+    await expect(page.getByText(/No native steps/)).toBeVisible();
+    await page.reload();
+    await expect(page.getByText(/Original receipt unavailable/)).toBeVisible();
+    expect(writes).toEqual(before);
+    await page.goto('/explore?peek='+'a'.repeat(32));
+    await expect(page.locator('[data-inspector]')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-inspector]')).toHaveCount(0);
+  });
+}
+
+test('same workspace identity change retires pending access, selections and chat', async ({page}) => {
+  await stubApi(page, {signedIn:true});
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  let calls = 0;
+  await page.route('**/v1/access', async route => {
+    const old = ++calls === 1;
+    if (old) await wait;
+    await route.fulfill({json:{authenticated:true, workspace:{tenantId:'test'},
+      platform:{role:old ? 'operator' : null, permissions:old ? ['platform.read'] : []}}});
+  });
+  await page.goto('/operator');
+  await expect.poll(() => calls).toBe(1);
+  const after = await page.evaluate(async () => {
+    const path = '/src/store.ts';
+    const {useAppStore} = await import(path);
+    const old = useAppStore.getState();
+    old.setSession('previous');
+    old.setQuoteId('previous-quote');
+    old.setQuerySeed('private');
+    old.pushMessage({role:'user',content:'private',provenance:[]});
+    old.setAuth({id:'second',tenantId:'test',email:'second@example.test'},[]);
+    const {session, messages, quoteId, querySeed} = useAppStore.getState();
+    return {session,messages,quoteId,querySeed};
+  });
+  expect(after).toEqual({session:null,messages:[],quoteId:'',querySeed:null});
+  await expect.poll(() => calls).toBe(2);
+  release();
+  await expect(page.getByText('Access needed', {exact:true})).toBeVisible();
+  await expect(page.getByRole('link',{name:'Admin',exact:true})).toHaveCount(0);
+});

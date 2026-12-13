@@ -4,7 +4,8 @@ import { Button, ErrorText, Field, Input, Modal, Muted, Panel, ReadStatus, Selec
 import { ResultWorkspace, type ResultColumn } from '../ui/composites/ResultWorkspace/ResultWorkspace';
 import { captureRows } from '../ui/lib/resultRows';
 import { admitContentRaw, listContent, readContent, readContentBytes } from './api';
-import { useAppStore } from '../store';
+import { usePlatformAccess } from '../auth/access';
+import { admissionScope, useAppStore } from '../store';
 import { verifyReadback, textBytes, type ContentMode } from './content';
 import { type UploadItem } from './uploadQueue';
 import { readAdmissionHistory, recordAdmissions, type AdmissionRecord } from './admissionHistory';
@@ -17,6 +18,7 @@ export function DataView() {
   return <DataWorkspace key={JSON.stringify([tenant, authUser?.id])} tenant={tenant} />;
 }
 function DataWorkspace({ tenant }: { tenant: string }) {
+  const { permissions } = usePlatformAccess();
   const { queue, scope } = useUploadQueue();
   const state = useSyncExternalStore(queue.subscribe, queue.getSnapshot, queue.getSnapshot);
   const [params, setParams] = useSearchParams();
@@ -79,7 +81,7 @@ function DataWorkspace({ tenant }: { tenant: string }) {
   ];
   return <div className={styles.page}>
     <header><h2>Data workspace</h2><p>Select files or author content, admit through the existing native text/code path, then open the returned records and bytes.</p>
-      <Link to="/explore/sources">Browse sources</Link>{' · '}<Link to="/operator?section=ingest">Ingestion runs</Link>{' · '}<Link to="/foundry">Foundry &amp; Recipe Studio</Link>{' · '}<Link to="/operator?section=ops">Installed operations</Link></header>
+      <Link to="/explore/sources">Browse sources</Link>{permissions.includes('platform.read') && <> · <Link to="/operator?section=ingest">Ingestion runs</Link></>}{' · '}<Link to="/foundry">Foundry &amp; Recipe Studio</Link>{permissions.includes('platform.maintain') && <> · <Link to="/operator?section=ops">Installed operations</Link></>}</header>
     <div className={styles.inputs}>
       <Panel title="Select local files"><div className={styles.stack}>
         <Field label="Admission mode" help="Text accepts valid UTF-8 documents. Code / structured uses the server's registered grammar for each relative path extension. Binary / media admits PNG, WAV, video, Parquet, and raw binary artifacts without UTF-8 rejection.">
@@ -113,7 +115,7 @@ function DataWorkspace({ tenant }: { tenant: string }) {
       <p>Starting admission sends the selected bytes to this server under tenant <strong>{tenant}</strong>. Removing a selection does not retract or delete admitted data.</p>
       <div className={styles.toolbar}><Button disabled={queued === 0 || state.running} onClick={() => void queue.startRaw((kind, meta, body) => {
           const current = useAppStore.getState();
-          if (JSON.stringify([current.tenant, current.authUser?.id]) !== scope) throw new Error('The account or tenant changed before submission');
+          if (admissionScope(current) !== scope) throw new Error('The account or tenant changed before submission');
           return admitContentRaw(kind, meta, body, { tenant });
         }).finally(() => void serverHistory.refresh())}>Ingest {queued} queued artifact{queued === 1 ? '' : 's'}</Button>
         <Button variant="ghost" disabled={!state.running || state.stopping} onClick={queue.stop}>{state.stopping ? 'Stopping after current request' : 'Stop after current request'}</Button>
@@ -160,9 +162,10 @@ function ContentInspector({ id, tenant, admission }: { id: string; tenant: strin
   async function download() {
     if (!content || !admission) return;
     try {
+      const revision = useAppStore.getState().authorityRevision;
       const bytes = await readContentBytes(id, { tenant });
       await verifyReadback(admission, content, bytes);
-      if (useAppStore.getState().tenant !== tenant) return;
+      if (useAppStore.getState().authorityRevision !== revision) return;
       const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
       // The substrate records a file's name inside its metadata, not as a download name: the file's ID names it.
       const anchor = document.createElement('a'); anchor.href = url; anchor.download = content.file_id;
