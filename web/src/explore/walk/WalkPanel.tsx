@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button, ErrorText, Field, Input, Muted, Panel, Stack } from '@ui';
-import type { ForwardPassProof } from '../../api/forwardProof';
+import type { ForwardPassProof, ForwardTraceStep } from '../../api/forwardProof';
 import { apiGet, apiPost, PaymentRequiredError, type ApiOptions } from '../../api/client';
 import { useAppStore } from '../../store';
 import { useExploreStore } from '../store';
@@ -10,37 +10,6 @@ import { relationWords } from '../../domain/Strand/StrandList';
 import { ForwardPassProofPanel } from '../../chat/ForwardPassProofPanel';
 import { SessionReceipts, matchesReceipt } from './ReceiptComparison';
 import styles from './WalkPanel.module.css';
-
-/** Exact receipt shape emitted by /v1/explain/report's canonical forward pass. */
-interface ForwardTraceStep {
-  step: number;
-  entity_id_hex: string;
-  entity: string;
-  entity_label?: string;
-  stride_used: number;
-  root_id_hex: string;
-  candidate_count: number;
-  ordered_context_count: number;
-  proposal_channel_count: number;
-  exact_channel_count: number;
-  sequence_occurrences: number;
-  covered_occurrences: number;
-  relation_families: number;
-  opposed_occurrences: number;
-  support_anchor_id_hex?: string;
-  support_anchor?: string;
-  support_relation_id_hex?: string;
-  support_relation?: string;
-  support_outbound?: boolean;
-  support_rating?: number;
-  support_rd?: number;
-  support_witnesses?: number;
-  support_sources: number;
-  support_contexts: number;
-  declared_result: boolean;
-  event: 'route' | 'emit' | string;
-  routing_round: number;
-}
 
 export function WalkPanel() {
   const { tenant, quoteId, session, messages, authUser, authorityRevision } = useAppStore();
@@ -74,12 +43,16 @@ export function WalkPanel() {
   const quote = exploreQuote || quoteId;
 
   async function run() {
+    if (busy) return;
+    setRan(false);
+    setTrace([]);
+    setWalkPath([]);
     setErr(null);
     setNeedsQuote(false);
     setBusy(true);
     const opts: ApiOptions = { tenant, quoteId: quote };
     try {
-      const res = await apiPost<{ trace: ForwardTraceStep[] }>(
+      const res = await apiPost<{ trace_origin?:string; trace: ForwardTraceStep[] }>(
         '/v1/explain/report',
         {
           prompt,
@@ -93,12 +66,15 @@ export function WalkPanel() {
         },
         opts,
       );
-      const receipts = res.trace ?? [];
+      if (authorityRevision !== useAppStore.getState().authorityRevision) return;
+      if (res.trace_origin !== 'postgres_forward_trace' || !Array.isArray(res.trace))
+        throw new Error('This server did not identify a PostgreSQL trace. Step metrics are unavailable.');
+      const receipts = res.trace;
       setTrace(receipts);
       const emitted = receipts.filter((s) => s.event === 'emit');
-      setWalkPath(emitted.map((s, i) => ({
-        idHex: s.entity_id_hex || `forward-${i}`,
-        label: s.entity || s.entity_label || `Unrealized selection ${i + 1}`,
+      setWalkPath(emitted.filter(s => /^[0-9a-f]{32}$/i.test(s.entity_id_hex)).map((s, i) => ({
+        idHex: s.entity_id_hex,
+        label: s.entity || `Unrealized selection ${i + 1}`,
       })));
     } catch (e) {
       if (e instanceof PaymentRequiredError) setNeedsQuote(true);
@@ -141,10 +117,11 @@ export function WalkPanel() {
         {needsQuote && (
           <GatePrompt
             serviceId="explain.trace"
-            label="Step-by-step receipts from the same forward pass the conversation uses."
-            onReady={() => { setNeedsQuote(false); void run(); }}
+            label="Approve a new, separate PostgreSQL trace. Select Trace to run it."
+            onReady={() => setNeedsQuote(false)}
           />
         )}
+          <Muted>Trace runs a new PostgreSQL exploration with the limits below. Open a saved chat receipt to inspect the original answer.</Muted>
           <form className={styles.controls} onSubmit={(e) => { e.preventDefault(); void run(); }}>
             <Field label="Prompt" layout="row" htmlFor="walk-prompt">
               <Input id="walk-prompt" value={prompt} onChange={(e) => setPrompt(e.target.value)} />
@@ -168,15 +145,15 @@ export function WalkPanel() {
             </details>
             <Button type="submit" disabled={busy || !prompt.trim()}>{busy ? 'Tracing…' : 'Trace'}</Button>
           </form>
-          {ran && trace.length === 0 && !err ? (
-            <Muted role="status">The forward pass returned no steps for this prompt: nothing recorded connects to it strongly enough to emit an entity.</Muted>
+          {ran && trace.length === 0 && !err && !needsQuote ? (
+            <Muted role="status">This exploration returned no route or emission rows.</Muted>
           ) : null}
           {trace.length > 0 ? (
             <>
               <Muted>
                 {emitted.length > 0
-                  ? `Emitted ${emitted.length} ${emitted.length === 1 ? 'entity' : 'entities'}: ${emitted.map((s) => s.entity || s.entity_label || '(unrealised)').join(' ')}`
-                  : 'Routed through candidates without emitting an answer.'}
+                  ? `Emitted ${emitted.length} ${emitted.length === 1 ? 'entity' : 'entities'}: ${emitted.map((s) => s.entity || '(unrealised)').join(' ')}`
+                  : 'The exploration returned only route rows.'}
               </Muted>
               <ol className={styles.trace}>
                 {trace.map((s, i) => (
@@ -184,22 +161,28 @@ export function WalkPanel() {
                     <strong>
                       {s.event === 'emit' ? 'Emitted ' : 'Considered '}
                       {s.entity_id_hex && /^[0-9a-f]{32}$/i.test(s.entity_id_hex)
-                        ? <Link to={`/explore/entity/${s.entity_id_hex}`}>{s.entity || s.entity_label || s.entity_id_hex}</Link>
-                        : (s.entity || s.entity_label || 'an unrealised entity')}
+                        ? <Link to={`/explore/entity/${s.entity_id_hex}`}>{s.entity || s.entity_id_hex}</Link>
+                        : (s.entity || 'an unrealised entity')}
                     </strong>
                     <span className={styles.detail}>
                       {[
-                        `step ${s.step}${s.routing_round ? `, round ${s.routing_round + 1}` : ''}`,
+                        `step ${s.step}${s.event === 'route' ? `, hops ${s.routing_round}` : ''}`,
                         `${s.candidate_count.toLocaleString()} ${s.candidate_count === 1 ? 'candidate' : 'candidates'}`,
                         s.support_relation
-                          ? `${s.support_outbound === false ? 'reached from' : 'via'} ${relationWords(s.support_relation)}${s.support_anchor ? ` (${s.support_anchor})` : ''}`
+                          ? `${s.support_outbound === false ? 'reached from' : 'via'} ${relationWords(s.support_relation)}${s.event === 'route' && s.support_anchor ? ` (${s.support_anchor})` : ''}`
                           : s.sequence_occurrences > 0 ? `follows recorded text ${s.sequence_occurrences.toLocaleString()} ${s.sequence_occurrences === 1 ? 'time' : 'times'}` : null,
-                        s.support_witnesses != null ? `${s.support_witnesses.toLocaleString()} witnesses from ${s.support_sources.toLocaleString()} ${s.support_sources === 1 ? 'source' : 'sources'}` : null,
-                        s.support_rating != null && s.support_rd != null ? `standing ${Math.round(s.support_rating)} ± ${Math.round(2 * s.support_rd)}` : null,
-                        s.opposed_occurrences > 0 ? `opposed ${s.opposed_occurrences.toLocaleString()} ${s.opposed_occurrences === 1 ? 'time' : 'times'}` : null,
-                        s.declared_result ? 'declared result' : null,
+                        s.support_relation_id_hex ? `${s.support_sources} source records` : null,
+                        s.support_rating != null && s.support_rd != null ? `rating ${s.support_rating} · RD ${s.support_rd}` : null,
                       ].filter(Boolean).join(' · ')}
                     </span>
+                    <details>
+                      <summary>Inspect route and evidence</summary>
+                      <p>Ordered context {s.ordered_context_count} · stride {s.stride_used}</p>
+                      {s.event === 'emit' && <p>Proposal channels {s.proposal_channel_count} · exact channels {s.exact_channel_count} · sequence occurrences {s.sequence_occurrences} · covered {s.covered_occurrences}</p>}
+                      {s.event === 'route' && s.support_anchor_id_hex && <p><Link to={`/explore/entity/${s.support_anchor_id_hex}`}>Route predecessor {s.support_anchor_id_hex}</Link></p>}
+                      {s.support_relation_id_hex && <p><Link to={`/explore/entity/${s.support_relation_id_hex}`}>Relation {s.support_relation_id_hex}</Link></p>}
+                      <Muted>The trace omits the supporting claim ID, role bindings and exclusion reasons. Candidate counts cannot explain why an alternative was missing.</Muted>
+                    </details>
                   </li>
                 ))}
               </ol>

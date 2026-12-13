@@ -254,4 +254,7 @@ public sealed record ExplainReportResponse(
     [property: JsonPropertyName("spread")] double Spread,
     [property: JsonPropertyName("top_k")] int TopK,
     [property: JsonPropertyName("trace")] IReadOnlyList<ForwardTraceStep> Trace,
+    [property: JsonPropertyName("trace_origin")] string TraceOrigin,
+    [property: JsonPropertyName("effective_steps")] int EffectiveSteps,
+    [property: JsonPropertyName("effective_top_k")] int EffectiveTopK,
     [property: JsonPropertyName("billing")] BillingReceipt? Billing);

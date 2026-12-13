@@ -172,8 +172,7 @@ internal static class ReportEndpoints
 
             return await RunGatedReportAsync(request, billing, "explain.trace", ct, async gateQuote =>
             {
-                // The native forward pass that generation runs, traced. depth and beam
-                // bind to hops and fanout.
+                // A separate PostgreSQL exploration, never the producing conversation turn.
                 var trace = await substrate.ForwardTraceAsync(
                     payload.Prompt.Trim(),
                     steps: effSteps,
@@ -183,26 +182,10 @@ internal static class ReportEndpoints
                     hops: payload.Depth,
                     fanout: payload.Beam,
                     ct);
-                IReadOnlyList<BillingRoyaltyRecord>? settledRoyalties = null;
+                // The trace returns the route predecessor or emitted entity as its anchor.
+                // Neither identifies the supporting claim. Never settle royalties on navigation.
                 if (gateQuote is not null)
-                {
-                    var claimIds = trace.Select(static s => s.SupportAnchorIdHex)
-                        .Concat(trace.Select(static s => s.EntityIdHex))
-                        .Where(static h => !string.IsNullOrWhiteSpace(h) && h.Length == 32)
-                        .Select(static h => h!)
-                        .Distinct(StringComparer.OrdinalIgnoreCase)
-                        .ToArray();
-                    IReadOnlyList<RoyaltyAttributionShare> attributions = Array.Empty<RoyaltyAttributionShare>();
-                    if (claimIds.Length > 0)
-                    {
-                        try { attributions = await substrate.ResolveSourceAttributionAsync(claimIds, null, ct); }
-                        catch (Exception) { attributions = Array.Empty<RoyaltyAttributionShare>(); }
-                    }
-                    if (attributions.Count > 0)
-                        settledRoyalties = await billing.MarkConsumedAndRecordWithRoyaltiesAsync(gateQuote, attributions, ct);
-                    else
-                        await billing.MarkConsumedAndRecordAsync(gateQuote, ct);
-                }
+                    await billing.MarkConsumedAndRecordAsync(gateQuote, ct);
 
                 return Results.Json(new ExplainReportResponse(
                     Id: $"explain-{Guid.NewGuid():N}",
@@ -217,7 +200,10 @@ internal static class ReportEndpoints
                     Spread: payload.Spread,
                     TopK: payload.TopK,
                     Trace: trace,
-                    Billing: gateQuote is null ? null : QuoteGate.MakeReceipt(gateQuote, settledRoyalties)));
+                    TraceOrigin: "postgres_forward_trace",
+                    EffectiveSteps: effSteps,
+                    EffectiveTopK: effTopK,
+                    Billing: gateQuote is null ? null : QuoteGate.MakeReceipt(gateQuote, null)));
             });
         })
         .WithTags("reports")

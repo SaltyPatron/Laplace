@@ -177,3 +177,26 @@ for (const refused of [false,true]) test('claim feedback verifies the review and
   await expect(page.getByText(/Feedback recorded/)).toHaveCount(refused?0:1);
   expect(calls).toEqual([true,false]);
 });
+
+test('separate exploration rejects unknown metrics and distinguishes predecessor from emission', async ({page})=>{
+  await stubApi(page,{signedIn:true});
+  let calls=0;
+  const anchor = 'c'.repeat(32), entity = 'b'.repeat(32);
+  const base = {step:1,entity_id_hex:entity,entity:'cloud',stride_used:2,ordered_context_count:4,
+    support_anchor_id_hex:anchor,support_anchor:'weather',candidate_count:11,routing_round:2,sequence_occurrences:0,
+    proposal_channel_count:1,exact_channel_count:0,covered_occurrences:2,support_sources:2,support_witnesses:17};
+  await page.route('**/v1/explain/report',r=>r.fulfill({json:{
+    trace_origin:++calls===1?undefined:'postgres_forward_trace',
+    trace:[{...base,event:'route'},{...base,event:'emit',support_anchor_id_hex:entity}]}}));
+  await page.goto('/explore/walk');
+  const button=page.getByRole('button',{name:'Trace',exact:true});
+  await button.click();
+  await expect(page.getByText(/Step metrics are unavailable/)).toBeVisible();
+  await expect(page.getByText(/11 candidates/)).toHaveCount(0);
+  await button.click();
+  await expect(page.getByText(/11 candidates/)).toHaveCount(2);
+  await page.getByText('Inspect route and evidence').first().click();
+  await expect(page.getByRole('link',{name:/Route predecessor/})).toHaveAttribute('href','/explore/entity/'+anchor);
+  await expect(page.getByText(/17 witnesses/)).toHaveCount(0);
+  expect(calls).toBe(2);
+});
