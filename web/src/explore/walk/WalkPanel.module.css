@@ -33,3 +33,22 @@
     color: var(--color-text-muted);
   }
 }
+
+@layer components {
+  .answers {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+    gap: var(--space-3);
+    margin-block: var(--space-3);
+  }
+  .answers article {
+    min-width: 0;
+    padding: var(--space-3);
+    border-inline-start: 3px solid var(--color-text-muted);
+    overflow-wrap: anywhere;
+  }
+  .answers h4 { margin: 0; }
+  .response { white-space: pre-wrap; }
+  .comparison { max-width: 100%; overflow: auto; margin-block: var(--space-3); }
+  .comparison :is(td, th) { overflow-wrap: anywhere; white-space: normal; }
+}

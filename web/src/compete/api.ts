@@ -1,5 +1,5 @@
 /** Hosted events: the calls a host and a visitor with the link make. */
-import { PaymentRequiredError, apiDelete, apiGet, apiPost, apiPut, type PreflightQuoteResponse } from '../api/client';
+import { PaymentRequiredError, apiDelete, apiGet, apiPost, apiPut, type PreflightQuoteResponse, type Schemas } from '../api/client';
 import { admissionScope, useAppStore } from '../store';
 import type { Competition } from './model';
 
@@ -61,6 +61,18 @@ function keepQuote(id: string, quote: string | null): void {
   try { if (quote) sessionStorage.setItem(id, quote); else sessionStorage.removeItem(id); } catch { /* Storage is optional. */ }
 }
 
+function checkout(quote: PreflightQuoteResponse | Schemas['QuoteStatusResponse'], service: string) {
+  if (!quote.stripe_checkout_url)
+    throw new Error('This event is larger than the free size, and checkout is not set up on this host.');
+  const destination = new URL(quote.stripe_checkout_url, window.location.origin);
+  if (quote.tenant !== useAppStore.getState().tenant || quote.service_id !== service ||
+      Number(quote.units) !== 1 || !quote.quote_id || quote.status !== 'pending_payment' ||
+      !(Date.parse(quote.expires_at) > Date.now()) || destination.username || destination.password ||
+      (destination.origin !== window.location.origin && destination.protocol !== 'https:'))
+    throw new Error('Cannot confirm the current hosting quote. Check workspace billing.');
+  return destination.href;
+}
+
 /**
  * Starts the event. A free-size event, a workspace on a plan, or a paid quote starts at once.
  * Otherwise the host is sent to checkout for the hosting fee and starts the event on return.
@@ -80,8 +92,15 @@ export async function startEvent(id: string, service: string): Promise<'started'
     if (!(failure instanceof PaymentRequiredError)) throw failure;
     assertCurrent();
     if (quote) {
-      const existing=await apiGet<PreflightQuoteResponse>('/v1/billing/quotes/'+encodeURIComponent(quote));
+      const existing = await apiGet<Schemas['QuoteStatusResponse']>('/v1/billing/quotes/'+encodeURIComponent(quote));
       assertCurrent();
+      if (existing.quote_id !== quote || existing.tenant !== useAppStore.getState().tenant ||
+          existing.service_id !== service || existing.consumed !== false)
+        throw new Error('Check the existing hosting charge before trying again.');
+      if (existing.status === 'pending_payment') {
+        window.location.assign(checkout(existing, service));
+        return 'checkout';
+      }
       if (!['expired','cancelled','canceled','failed'].includes(existing.status)) {
         throw new Error('Hosting payment remains unresolved. Check billing before attempting another checkout.');
       }
@@ -89,15 +108,10 @@ export async function startEvent(id: string, service: string): Promise<'started'
     }
     const fresh = await apiPost<PreflightQuoteResponse>('/v1/billing/preflight', { service_id: service, units: 1 });
     assertCurrent();
-    if (!fresh.stripe_checkout_url) {
-      throw new Error('This event is larger than the free size, and checkout is not set up on this host.');
-    }
-    const destination=new URL(fresh.stripe_checkout_url,window.location.origin);
-    if(destination.origin!==window.location.origin && destination.protocol!=='https:')
-      throw new Error('Checkout destination unavailable. Check billing settings.');
+    const destination = checkout(fresh, service);
     keepQuote(key, fresh.quote_id);
     if(storedQuote(key)!==fresh.quote_id) throw new Error('Cannot retain the quote in this tab. Checkout has not started.');
-    window.location.assign(destination.href);
+    window.location.assign(destination);
     return 'checkout';
   }
 }

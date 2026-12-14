@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { stubApi } from './fixtures/api';
 
 for (const role of ['member', 'manager', 'operator', 'service']) {
@@ -122,17 +122,22 @@ test('same workspace identity change retires pending access, selections and chat
   await expect(page.getByRole('link',{name:'Admin',exact:true})).toHaveCount(0);
 });
 
-test('two saved turns compare authority, firmware, measured zero and absent work without inference', async ({page}) => {
+async function comparisonSession(page:Page, sameResponse:boolean) {
   await stubApi(page, {signedIn:true});
   await page.route('**/v1/auth/me',route => route.fulfill({json:{
     authenticated:true,providers:[],user:{id:'member',tenantId:'shared',email:'member@example.test'},
   }}));
-  const items = ['a','b'].map(x => ({turnId:x.repeat(32),responseId:'c'.repeat(32),recordedAt:'2026-10-10T01:01:01Z'}));
+  const items = ['a','b'].map(x => ({turnId:x.repeat(32),responseId:(sameResponse?'c':x).repeat(32),recordedAt:'2026-10-10T01:01:01Z'}));
   await page.route('**/v1/access',r => r.fulfill({json:{authenticated:true,workspace:{tenantId:'shared',role:'member'},platform:{permissions:[]},roles:[]}}));
   await page.route('**/v1/account',r => r.fulfill({json:{tenantId:'shared',workspaces:[]}}));
   let posts = 0;
   page.on('request',req => { if (req.method() === 'POST') posts++; });
   await page.route('**/v1/auth/conversations/receipts?**',r => r.fulfill({json:items}));
+  return {items,posts:()=>posts};
+}
+
+test('two saved turns compare authority, firmware, measured zero and absent work without inference', async ({page}) => {
+  const {items,posts} = await comparisonSession(page,true);
   for (const [index,item] of items.entries()) {
     await page.route('**/receipts/'+item.turnId+'/**',r => r.fulfill({json:{
       response:'cloud',proof:{witnessed:true,session:'test',prompt_id:'d'.repeat(32),turn_id:item.turnId,
@@ -148,7 +153,40 @@ test('two saved turns compare authority, firmware, measured zero and absent work
   await expect(page.getByRole('row',{name:/OODA rounds/}).getByRole('cell')).toHaveText(['Not recorded','Not recorded']);
   await expect(page.getByRole('row',{name:/Authority/})).toContainText('lexical');
   await expect(page.getByRole('row',{name:'Firmware first second'})).toBeVisible();
-  expect(posts).toBe(0);
+  expect(posts()).toBe(0);
+});
+
+test('compare native emissions and witness identities on a narrow screen without replay', async ({page}) => {
+  await page.setViewportSize({width:320,height:720});
+  const {items,posts} = await comparisonSession(page,false);
+  for (const [index,item] of items.entries()) {
+    await page.route('**/receipts/'+item.turnId+'/**',r => r.fulfill({json:{
+      response:index?'cloud storm':'cloud',proof:{witnessed:true,session:'test',prompt_id:'d'.repeat(32),turn_id:item.turnId,
+        response_id:item.responseId,firmware:index?'second':'first',ordinal:index+1,
+        witness_shares:[{witness_id:'e'.repeat(32),label:'Lexicon',trust:0,share_bp:index?7000:10000},
+          ...(index?[{witness_id:'f'.repeat(32),label:'Lexicon',trust:0.8,share_bp:3000}]:[])],
+        steps_origin:'native',steps:[{step:1,id:'a'.repeat(32),text:'cloud',kind:'answers',confidence:index,continuity:0,grounds:0},
+          ...(index?[{step:2,id:'b'.repeat(32),text:'storm',kind:'answers',confidence:0.5,continuity:0,grounds:1}]:[])],
+        work:{db_probes:index ? 21 : 0,truncated:index,exhausted_reason:index ? 5 : 0},
+        authority_scope:{mode:'Witness allowlist',requested_scope:'lexical',min_trust:0.55}},
+    }}));
+  }
+  await page.goto('/explore/walk?session=test');
+  for (const item of items) await page.getByLabel('Compare turn '+item.turnId).check();
+  await page.getByText('Compare saved turns').click();
+  await expect(page.getByText('Different response text')).toBeVisible();
+  await expect(page.getByRole('row',{name:/Limit reached/}).getByRole('cell')).toHaveText(['None','Hops']);
+  await expect(page.getByRole('row',{name:/Truncated/}).getByRole('cell')).toHaveText(['No','Yes']);
+  await page.getByText('Witness shares · 2').click();
+  await expect(page.getByText(/7000 bp.*both turns/)).toBeVisible();
+  await expect(page.getByText(/3000 bp.*this turn only/)).toBeVisible();
+  await page.getByText('First emission difference at position 2').click();
+  await expect(page.getByText('No emission at this position.')).toBeVisible();
+  await expect(page.getByText('storm',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Previous emission'}).click();
+  await expect(page.getByText('Grounds 0 · continuity 0 · confidence 0')).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  expect(posts()).toBe(0);
 });
 
 for (const refused of [false,true]) test('claim feedback verifies the review and '+(refused?'keeps refusal visible':'shows observed standing'),async ({page}) => {
@@ -416,4 +454,37 @@ test('expired browser session clears private context without replaying the rejec
   })).toEqual({authUser:null,session:null,quoteId:'',authReady:true});
   expect(checks).toBe(2);
   expect(writes).toBe(1);
+});
+
+test('an interrupted event checkout resumes its own unconsumed quote without another preflight', async ({page}) => {
+  await stubApi(page,{signedIn:true});
+  const id='9a496dc2-e711-4c70-90c8-7798a27b62f2';
+  const quote = {quote_id:'q_host', tenant:'test', service_id:'competition.host', units:1,
+    consumed:false, status:'pending_payment', expires_at:'2099-01-01T00:00:00Z',stripe_checkout_url:'/checkout-fixture'};
+  let starts = 0, preflights = 0, reads = 0;
+  await page.route('**/v1/competitions/formats',r=>r.fulfill({json:{formats:[],pairings:[],free_entrants:1,host_service:quote.service_id}}));
+  await page.route('**/v1/competitions/'+id,r=>r.fulfill({json:{id,title:'Cup',session:null,format:'round-robin',pairing:'random',status:'registration',
+    entrants:['A','B'].map((name,i)=>({id:String(i),name,seed:i+1})),matches:[],host:true,retention:{frozen:false,delete_on:null}}}));
+  await page.route('**/v1/competitions/'+id+'/start',r=>{
+    starts++;
+    if(starts>1) expect(r.request().headers()['x-laplace-quote-id']).toBe(quote.quote_id);
+    return r.fulfill({status:402,json:{error:{message:'Payment required'}}});
+  });
+  await page.route('**/v1/billing/preflight',r=>{preflights++;return r.fulfill({json:quote});});
+  await page.route('**/v1/billing/quotes/q_host',r=>{reads++;return r.fulfill({json:quote});});
+  await page.route('**/checkout-fixture',r=>r.fulfill({contentType:'text/html',body:'checkout'}));
+  for (let attempt=0;attempt<2;attempt++) {
+    await page.goto('/events/'+id);
+    const start = page.getByRole('button',{name:'Start event'});
+    await expect(start).toBeEnabled();
+    expect(starts).toBe(attempt);
+    await start.click();
+    await expect(page).toHaveURL('/checkout-fixture');
+  }
+  expect({starts,preflights,reads}).toEqual({starts:2,preflights:1,reads:1});
+  quote.tenant='other';
+  await page.goto('/events/'+id);
+  await page.getByRole('button',{name:'Start event'}).click();
+  await expect(page.getByText(/Check the existing hosting charge/)).toBeVisible();
+  expect(preflights).toBe(1);
 });

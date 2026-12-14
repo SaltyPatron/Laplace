@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import {
   SHARE_BP_TOTAL,
+  limitReason, truncation,
   summarizeWitnessShares,
   type AuthorityScopeReceipt,
   type ForwardPassProof,
@@ -21,10 +22,6 @@ interface CompatibleShare {
 }
 
 interface CompatibleProof extends Omit<ForwardPassProof, 'witness_shares'> {
-  work?: (NonNullable<ForwardPassProof['work']> & {
-    preset?: string | null;
-    estimated_us?: number | string | null;
-  }) | null;
   witness_shares?: CompatibleShare[] | null;
 }
 
@@ -125,6 +122,8 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
         <dl className={styles.receipt}>
           <div><dt>Inferred action and recorded disposition</dt><dd><Chip variant={oodaAction.variant}>{oodaAction.action}</Chip> <code>{compat.disposition || '—'}</code></dd></div>
           <div><dt>firmware</dt><dd><code>{compat.firmware ?? 'Not recorded'}</code>{compat.firmware_id ? <> · <code title={compat.firmware_id}>{compact(compat.firmware_id)}</code></> : null}</dd></div>
+          {compat.program_id && <div><dt>program ID</dt><dd><code>{compat.program_id}</code></dd></div>}
+          {compat.decision_id && <div><dt>decision ID</dt><dd><code>{compat.decision_id}</code></dd></div>}
           <div><dt>compute envelope</dt><dd><code>{envelopeName}</code></dd></div>
           <div><dt>authority scope</dt><dd>{formatScope(compat.authority_scope)}</dd></div>
           <div><dt>session</dt><dd><code>{compat.session}</code> of <code>{compat.participant}</code></dd></div>
@@ -183,6 +182,10 @@ export function ForwardPassProofPanel({ proof }: { proof: ForwardPassProof }) {
             <div><dt>DB probes</dt><dd>{dbProbes != null ? Number(dbProbes).toLocaleString() : '—'}</dd></div>
             <div><dt>wall time (wall_us)</dt><dd>{formatWallUs(wallUs != null ? Number(wallUs) : null)}</dd></div>
             <div><dt>Engine rows reported</dt><dd>{compat.work?.rows_scanned != null ? Number(compat.work.rows_scanned).toLocaleString() : '—'}</dd></div>
+            <div><dt>Allocated bytes</dt><dd>{compat.work?.bytes_alloc?.toLocaleString() ?? '—'}</dd></div>
+            <div><dt>Estimated work (µs)</dt><dd>{compat.work?.estimated_us ?? '—'}</dd></div>
+            <div><dt>Truncated</dt><dd>{truncation(compat.work)}</dd></div>
+            <div><dt>Limit reached</dt><dd>{limitReason(compat.work)}</dd></div>
             <div><dt>hops / tokens out</dt><dd>{compat.work?.hops != null || compat.work?.tokens_out != null ? `${compat.work?.hops ?? '—'} hops · ${compat.work?.tokens_out ?? '—'} tokens` : '—'}</dd></div>
           </dl>
         </section>

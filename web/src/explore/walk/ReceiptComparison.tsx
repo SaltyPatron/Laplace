@@ -1,8 +1,9 @@
+import styles from './WalkPanel.module.css';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, Muted, ReadStatus, Table, useReadResource } from '@ui';
 import { apiGet } from '../../api/client';
-import type { ForwardPassProof } from '../../api/forwardProof';
+import { limitReason, truncation, type ForwardPassProof } from '../../api/forwardProof';
 import { formatScope } from '../../chat/ForwardPassProofPanel';
 
 type Reference = {turnId:string; responseId:string; recordedAt:string};
@@ -19,6 +20,8 @@ export function matchesReceipt(data:Original, session:string, turn:string, respo
 }
 
 const metrics: [string, (p:ForwardPassProof) => unknown][] = [
+  ['Turn in session', p => p.ordinal],
+  ['Earlier turns', p => p.turns_before],
   ['Prompt ID', p => p.prompt_id],
   ['Response ID', p => p.response_id],
   ['Firmware', p => p.firmware],
@@ -39,6 +42,9 @@ const metrics: [string, (p:ForwardPassProof) => unknown][] = [
   ['Rows scanned', p => p.work?.rows_scanned],
   ['Allocated bytes', p => p.work?.bytes_alloc],
   ['Hops', p => p.work?.hops],
+  ['Estimated work (µs)', p => p.work?.estimated_us],
+  ['Truncated', p => truncation(p.work)],
+  ['Limit reached', p => limitReason(p.work)],
   ['Trajectory tokens', p => p.work?.tokens_out],
 ];
 
@@ -68,13 +74,81 @@ export function SessionReceipts({session, tenant, items}: {session:string; tenan
     {pair && <>
       <p>{pair[0].proof.prompt_id && pair[0].proof.prompt_id === pair[1].proof.prompt_id
         ? 'Same prompt ID' : 'Prompt IDs differ or are unavailable'} · prior session context may differ.</p>
+      <RecordedOutcomes pair={pair} />
+      <div className={styles.comparison} role="region" aria-label="Recorded values" tabIndex={0}>
       <Table><thead><tr><th>Recorded value</th>{selected.map(r =>
         <th key={r.turnId}><Link to={receiptLink(session,r)}>{r.turnId}</Link></th>)}</tr></thead>
         <tbody>{metrics.map(([name,read]) => <tr key={name}><th scope="row">{name}</th>
           {pair.map(({proof}) => <td key={proof.turn_id}>{String(read(proof) ?? 'Not recorded')}</td>)}
         </tr>)}</tbody>
-      </Table>
+      </Table></div>
       <Muted>Work counters alone do not establish reuse of an earlier result.</Muted>
     </>}
+  </>;
+}
+
+function RecordedOutcomes({pair}: {pair:Original[]}) {
+  const [left,right] = pair;
+  const bothNative = pair.every(({proof}) => proof.steps_origin === 'native');
+  const limit = Math.min(left.proof.steps.length, right.proof.steps.length);
+  let first = 0;
+  while (bothNative && first < limit) {
+    const a = left.proof.steps[first], b = right.proof.steps[first];
+    if (a.id !== b.id || a.text !== b.text || a.kind !== b.kind || a.step !== b.step) break;
+    first++;
+  }
+  const sameLength = left.proof.steps.length === right.proof.steps.length;
+  return <section aria-label="Recorded outcomes">
+    <h3>{left.response === right.response ? 'Same response text' : 'Different response text'}</h3>
+    <div className={styles.answers}>
+      {pair.map(({proof,response},i) => <article key={proof.turn_id}>
+        <h4>Turn {proof.ordinal ?? proof.turn_id?.slice(0,12)} · {proof.firmware || 'Firmware unavailable'}</h4>
+        <p dir="auto" className={styles.response}>{response || 'No text emitted'}</p>
+        <details>
+          <summary>Witness shares · {proof.witness_shares?.length ?? 'Not recorded'}</summary>
+          <ul>{proof.witness_shares?.map((share,index) => {
+            const id = share.witness_id ?? share.witness;
+            const other = pair[1-i].proof.witness_shares;
+            const shared = id && other?.some(w => (w.witness_id ?? w.witness) === id);
+            return <li key={index}>
+              {id ? <Link to={'/explore/entity/'+encodeURIComponent(id)}>{share.label || id}</Link> : share.label || 'Unknown witness'}
+              {' · '}{share.share_bp == null ? 'Share unavailable' : share.share_bp+' bp'}
+              {' · trust '}{share.trust ?? 'unavailable'}
+              {id && other && (shared ? ' · both turns' : ' · this turn only')}
+            </li>;
+          })}</ul>
+        </details>
+      </article>)}
+    </div>
+    {bothNative ? <details>
+      <summary>{first === limit && sameLength ? 'Same emission sequence' : 'First emission difference at position '+(first+1)}</summary>
+      <Muted>Aligned by emission order. Grounds, continuity and confidence can change even when the text matches.</Muted>
+      <StepPairs key={JSON.stringify(pair.map(r=>r.proof.turn_id))} pair={pair} start={first === limit && sameLength ? 0 : first}/>
+    </details> : <Muted>Comparing emissions requires recorded native steps on both turns.</Muted>}
+  </section>;
+}
+
+function StepPairs({pair,start}: {pair:Original[];start:number}) {
+  const [index,setIndex] = useState(start);
+  const count = Math.max(...pair.map(r => r.proof.steps.length));
+  if (!count) return <p>No recorded emissions.</p>;
+  return <>
+    <div className={styles.controls}>
+      <Button disabled={!index} onClick={()=>setIndex(index-1)}>Previous emission</Button>
+      <span aria-live="polite">{index+1} of {count}</span>
+      <Button disabled={index+1 >= count} onClick={()=>setIndex(index+1)}>Next emission</Button>
+    </div>
+    <div className={styles.answers}>{pair.map(({proof}) => {
+      const step = proof.steps[index];
+      return <article key={proof.turn_id}>
+        <h4>Turn {proof.ordinal ?? proof.turn_id?.slice(0,12)}</h4>
+        {step ? <>
+          <p dir="auto" className={styles.response}>{step.text}</p>
+          <p>{step.kind} · step {step.step}</p>
+          {step.id && <Link to={'/explore/entity/'+encodeURIComponent(step.id)}>{step.id}</Link>}
+          <p>Grounds {step.grounds ?? '—'} · continuity {step.continuity ?? '—'} · confidence {step.confidence ?? '—'}</p>
+        </> : <p>No emission at this position.</p>}
+      </article>;
+    })}</div>
   </>;
 }
