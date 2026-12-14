@@ -88,6 +88,7 @@ internal static class AppComposition
         services.AddOptions<CookieAuthenticationOptions>(BrowserAuthSettings.CookieScheme)
             .Configure<BrowserTicketStore>((options, tickets) => options.SessionStore = tickets);
 
+        services.AddSingleton<WorkloadIdentity>();
         services.AddSingleton<ITenantResolver, ApiKeyTenantResolver>();
         services.AddSingleton(sp => new SubstrateClient(
             baseConnectionString: null,

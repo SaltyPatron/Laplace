@@ -57,29 +57,7 @@ function Restart-PublishedIisPool {
         }
     }
 }
-$operatorToken=if($env:LAPLACE_OPERATOR_TOKEN){$env:LAPLACE_OPERATOR_TOKEN}else{''}
-$apiKey=if($env:LAPLACE_API_KEY){$env:LAPLACE_API_KEY}else{''}
-$devInstallation=if($env:LAPLACE_DEVELOPMENT_INSTALLATION){$env:LAPLACE_DEVELOPMENT_INSTALLATION}else{Join-Path $env:LAPLACE_SRC 'Laplace-Operations/development/installation.json'}
-$credHelper=Join-Path (Split-Path -Parent $devInstallation) 'credentials.ps1'
-if(-not $operatorToken -and (Test-Path -LiteralPath $devInstallation -PathType Leaf) -and (Test-Path -LiteralPath $credHelper -PathType Leaf)){
-    try {
-        . $credHelper
-        $devConfig=Get-Content -LiteralPath $devInstallation -Raw | ConvertFrom-Json
-        $token=New-DevelopmentBaoSession $devConfig
-        try {
-            $path=(Get-DevelopmentSecretPaths $devConfig)['laplace-api'] -replace '^kv/', 'kv/data/'
-            $operatorToken=(Invoke-DevelopmentBao $devConfig GET $path $token).data.data.operator_token
-            if($operatorToken){$apiKey=''}
-        } finally {
-            try { if($token){ $null=Invoke-DevelopmentBao $devConfig POST 'auth/token/revoke-self' $token @{} } }
-            catch { Write-Warning ('Temporary publication credential-read token could not be revoked: '+$_.Exception.GetType().Name) }
-        }
-    } catch {
-        if(-not $apiKey){throw}
-        Write-Warning ('Enrolled publication identity failed; using the explicitly supplied API key. Failure: '+$_.Exception.GetType().Name)
-    }
-}
-if(-not $apiKey -and -not $operatorToken){throw 'Authenticated publication verification requires an enrolled desktop identity, LAPLACE_OPERATOR_TOKEN, or LAPLACE_API_KEY.'}
+$verificationBearer=Get-IisVerificationBearer $c
 $manifest=Test-IisPackage $Package
 if($manifest.revision -notmatch '^[a-f0-9]{7,64}$'){throw 'Invalid package revision.'}
 foreach($component in @('','cli','uci')) {
@@ -109,7 +87,7 @@ try {
         if ($changed -or $Force) { Restart-PublishedIisPool }
         else { Write-Host 'IIS package and configuration unchanged: app pool recycling skipped; verifying the running application.' }
         for($i=0;$i -lt 12;$i++){
-            try{$result=Test-IisEndpoint $c -OperatorToken $operatorToken -ApiKey $apiKey;break}catch{if($i -eq 11){throw};Start-Sleep -Seconds 2}
+            try{$result=Test-IisEndpoint $c -Bearer $verificationBearer;break}catch{if($i -eq 11){throw};Start-Sleep -Seconds 2}
         }
     } catch {
         if ($changed) {

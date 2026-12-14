@@ -417,11 +417,11 @@ class DeploymentReadinessTests(unittest.TestCase):
         with patch.object(self.verify, "request", side_effect=fake_request), \
              patch.dict(os.environ, {"LAPLACE_API_KEY": "unit-key"}), \
              patch.object(self.verify, "verify_stockfish") as stockfish:
-            self.assertEqual((False, False), self.verify.verify("http://unit", chess_controller=True))
+            self.assertEqual((False, False), self.verify.verify("https://unit", chess_controller=True))
         stockfish.assert_called_once_with()
         self.assertEqual(
             ["/health/ready", "/", "/v1/op", "/v1/explore/storage-proof", "/v1/explore/decompose", "/chess/lichess/control"],
-            [call[1].removeprefix("http://unit") for call in calls],
+            [call[1].removeprefix("https://unit") for call in calls],
         )
         self.assertEqual("GET", calls[-1][0])
         self.assertIn(b"ops.substrate_counts", calls[2][2])
@@ -454,7 +454,7 @@ class DeploymentReadinessTests(unittest.TestCase):
                 patch.object(self.verify, "verify_stockfish", return_value=False), \
                 patch.object(self.verify, "verify_chess_controller") as controller, \
                 patch.dict(os.environ, {"LAPLACE_API_KEY": "unit-key"}):
-            self.verify.verify("http://unit", checks=checks)
+            self.verify.verify("https://unit", checks=checks)
         controller.assert_not_called()
         self.assertEqual("not_requested", checks["lichess_controller"])
 
@@ -468,52 +468,66 @@ class DeploymentReadinessTests(unittest.TestCase):
                     patch.dict(os.environ, {"LAPLACE_API_KEY": "unit-key"}), self.assertRaises(ValueError):
                 self.verify.verify_storage_proof("http://unit")
 
-    def test_temporary_workload_key_is_revoked_when_operation_fails(self):
-        calls = []
-        def request(method, url, body=None, headers=None):
-            calls.append((url, json.loads(body), headers))
-            if url.endswith("operator/keys"):
-                return 200, "application/json", b'{"api_key":"sk-laplace-test","key_prefix":"sk-laplace-test"}'
-            return 200, "application/json", b'{"revoked":true}'
-        with patch.dict(os.environ, {"LAPLACE_OPERATOR_TOKEN": "unit-operator"}, clear=True), \
-                patch.object(self.verify, "request", side_effect=request):
+    def test_verifier_uses_signed_identity_and_releases_context_on_failure(self):
+        with patch.dict(os.environ, {"LAPLACE_OPERATOR_TOKEN": "operator"}, clear=True), \
+                patch.object(self.verify, "workload_assertion", return_value="signed.workload.assertion"), \
+                patch.object(self.verify, "request") as request:
             with self.assertRaisesRegex(ValueError, "operation failed"):
-                with self.verify.verification_credential("http://unit"):
-                    self.assertEqual("sk-laplace-test", os.environ["LAPLACE_API_KEY"])
+                with self.verify.verification_credential("https://unit"):
+                    self.assertEqual("signed.workload.assertion", self.verify.verification_bearer())
                     raise ValueError("operation failed")
             self.assertNotIn("LAPLACE_API_KEY", os.environ)
-        self.assertEqual("deployment-verification", calls[0][1]["tenant"])
-        self.assertTrue(calls[-1][0].endswith("/keys/revoke"))
-        self.assertEqual("Bearer sk-laplace-test", calls[-1][2]["Authorization"])
+            with self.assertRaises(ValueError):
+                self.verify.verification_bearer()
+        request.assert_not_called()
 
     def test_supplied_workload_identity_is_not_revoked_by_verification(self):
         with patch.dict(os.environ, {"LAPLACE_API_KEY": "owned-key"}, clear=True), \
                 patch.object(self.verify, "request") as request:
-            with self.verify.verification_credential("http://unit"):
+            with self.verify.verification_credential("https://unit"):
                 pass
             self.assertEqual("owned-key", os.environ["LAPLACE_API_KEY"])
         request.assert_not_called()
 
-    def test_credential_failure_reports_only_a_safe_typed_code(self):
-        for body, suffix in (
-            (b'{"error":{"code":"tenant_not_found","message":"private detail"}}', " (tenant_not_found)"),
-            (b'{"error":{"code":"secret=value"}}', ""),
-            (b'{"error":null}', ""),
-            (b'not JSON', ""),
-        ):
-            with self.subTest(body=body), \
-                    patch.dict(os.environ, {"LAPLACE_OPERATOR_TOKEN": "unit-operator"}, clear=True), \
-                    patch.object(self.verify, "request", return_value=(404, "application/json", body)):
-                with self.assertRaises(ValueError) as failure:
-                    with self.verify.verification_credential("http://unit"):
-                        self.fail("failed credential issuance must not execute the operation")
-                self.assertEqual("deployment credential issuance returned HTTP 404" + suffix, str(failure.exception))
+    def test_assertion_request_closes_issuer_session_even_when_denied(self):
+        with tempfile.TemporaryDirectory() as temp:
+            policy = Path(temp) / "workloads.json"
+            enrollment = Path(temp) / "verification-approle.json"
+            enrollment.write_text('{"role_id":"fixture","secret_id":"fixture"}', encoding="utf-8")
+            policy.write_text('{"issuer":"https://issuer.test/v1/identity/oidc","role":"laplace-test-verify"}',
+                              encoding="utf-8")
+            with patch.dict(os.environ, {"BAO_ADDR":"https://issuer.test",
+                     "LAPLACE_VERIFICATION_APPROLE":str(enrollment), "LAPLACE_WORKLOAD_POLICY_FILE":str(policy)}, clear=True), \
+                    patch.object(self.verify, "request", side_effect=[
+                        (200, "application/json", b'{"auth":{"client_token":"fixture-session"}}'),
+                        (403, "text/plain", b"private error"), (204, "", b"")]) as request, \
+                    patch.object(self.verify, "private_enrollment", return_value=True):
+                with self.assertRaisesRegex(ValueError, "HTTP 403"):
+                    self.verify.workload_assertion()
+                self.assertEqual([c.args[1].split("/v1/")[1] for c in request.call_args_list],
+                    ["auth/approle/login", "identity/oidc/token/laplace-test-verify", "auth/token/revoke-self"])
+
+    def test_operator_is_never_an_automatic_workspace_credential(self):
+        with patch.dict(os.environ, {"LAPLACE_OPERATOR_TOKEN": "operator"}, clear=True), \
+                patch.object(self.verify, "workload_assertion", side_effect=ValueError("not enrolled")), \
+                patch.object(self.verify, "request") as request:
+            with self.assertRaisesRegex(ValueError, "not enrolled"):
+                with self.verify.verification_credential("https://unit"):
+                    self.fail("unenrolled")
+        request.assert_not_called()
+
+    def test_conflicting_or_insecure_workload_credentials_fail_closed(self):
+        for base, env in (("http://unit", {"LAPLACE_API_KEY": "key"}),
+                          ("https://unit", {"LAPLACE_API_KEY": "key", "LAPLACE_VERIFICATION_TOKEN": "jwt"})):
+            with patch.dict(os.environ, env, clear=True), self.assertRaises(ValueError):
+                with self.verify.verification_credential(base):
+                    self.fail("invalid credential settings")
 
     def test_typed_operation_without_api_key_fails_before_request(self):
         environment = {k: v for k, v in os.environ.items() if k != "LAPLACE_API_KEY"}
         with patch.object(self.verify, "request") as request, \
              patch.dict(os.environ, environment, clear=True):
-            with self.assertRaisesRegex(ValueError, "requires LAPLACE_API_KEY"):
+            with self.assertRaisesRegex(ValueError, "requires an enrolled workload credential"):
                 self.verify.verify_typed_operation("http://unit")
         request.assert_not_called()
 

@@ -189,6 +189,15 @@ public sealed class RedBlueJudgeIsolationTests : IClassFixture<KeyModeFactory>
             Assert.Equal(HttpStatusCode.Forbidden, forbiddenResp.StatusCode);
         }
 
+        // The operator acts alone. The target is part of the grant, never a second credential.
+        using (var mixed = new HttpRequestMessage(HttpMethod.Post, "/v1/authority/packages"))
+        {
+            mixed.Headers.Add(OperatorAuth.TokenHeader, KeyModeFactory.OperatorToken);
+            mixed.Headers.Authorization = new AuthenticationHeaderValue("Bearer", blueKey);
+            using var conflict = await client.SendAsync(mixed);
+            Assert.Equal(HttpStatusCode.Unauthorized, conflict.StatusCode);
+        }
+
         // Operator creates private package and grants only to tenant-blue-http.
         using (var createReq = new HttpRequestMessage(HttpMethod.Post, "/v1/authority/packages")
         {
@@ -203,7 +212,6 @@ public sealed class RedBlueJudgeIsolationTests : IClassFixture<KeyModeFactory>
         })
         {
             createReq.Headers.Add(OperatorAuth.TokenHeader, KeyModeFactory.OperatorToken);
-            createReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", blueKey);
             using var createResp = await client.SendAsync(createReq);
             Assert.Equal(HttpStatusCode.OK, createResp.StatusCode);
         }
@@ -214,7 +222,6 @@ public sealed class RedBlueJudgeIsolationTests : IClassFixture<KeyModeFactory>
         })
         {
             grantReq.Headers.Add(OperatorAuth.TokenHeader, KeyModeFactory.OperatorToken);
-            grantReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", blueKey);
             using var grantResp = await client.SendAsync(grantReq);
             Assert.Equal(HttpStatusCode.OK, grantResp.StatusCode);
         }

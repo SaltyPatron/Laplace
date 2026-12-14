@@ -46,8 +46,9 @@ try {
     $info.ArgumentList.Add('/config:'+ $config);$info.ArgumentList.Add('/site:LaplacePackage');$info.ArgumentList.Add('/systray:false')
     $process=[Diagnostics.Process]::Start($info)
     $stdout=$process.StandardOutput.ReadToEndAsync();$stderr=$process.StandardError.ReadToEndAsync()
+    $verificationBearer=Get-IisVerificationBearer $c
     for($attempt=0;$attempt -lt 15;$attempt++){
-        try{$result=Test-IisEndpoint $c -OperatorToken $records.api.operator_token -Base ('http://localhost:'+$Port);break}catch{if($process.HasExited -or $attempt -eq 14){throw};Start-Sleep -Seconds 1}
+        try{$result=Test-IisEndpoint $c -Bearer $verificationBearer -Base ('http://localhost:'+$Port);break}catch{if($process.HasExited -or $attempt -eq 14){throw};Start-Sleep -Seconds 1}
     }
     $result.package=$manifest.revision;$result.hosting='IIS Express / ANCM in-process';$result.workload_login='AppRole';$result.denied_record=$DeniedRecord
     Write-IisAtomic (Join-Path $WorkDirectory 'verification.json') (Iis-Json $result)

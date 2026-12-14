@@ -46,6 +46,9 @@ internal static class OpEndpoints
                 return EndpointJson.BadRequest("invalid_request_error", "Field 'name' is required.");
 
             var name = payload.Name.Trim();
+            if (http.Items.ContainsKey(WorkloadMiddleware.Identity) && !WorkloadAuthorization.AllowsOperation(name))
+                return Results.Json(new ErrorResponse(new ErrorBody("authorization_error", "workload_scope_required",
+                    "This workload cannot invoke that operation.")), statusCode: 403);
             if (PlatformPolicy.ForOperation(name) is { } permission && !await authorization.AllowsAsync(http, permission, ct))
                 return Results.Json(new ErrorResponse(new ErrorBody("authorization_error", "platform_permission_required",
                     "Your account does not have permission for this platform operation. Ask a platform administrator to review your access.")), statusCode: 403);

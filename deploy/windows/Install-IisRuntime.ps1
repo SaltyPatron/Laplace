@@ -19,9 +19,15 @@ if($Package){
 }
 if($Plan){$c | ConvertTo-Json -Depth 12;return}
 $chessAccess=@(Get-IisChessAccess $c)
-if($Operation -eq 'Verify'){Test-IisEndpoint $c -ApiKey $env:LAPLACE_API_KEY | ConvertTo-Json;return}
+if($Operation -eq 'Verify'){
+    . "$PSScriptRoot/../../scripts/win/machine-env.ps1"
+    Test-IisEndpoint $c | ConvertTo-Json
+    return
+}
 if($setup){
     . "$PSScriptRoot/../../scripts/win/machine-env.ps1"
+    # Check enrollment before changing a pool, releases or database access.
+    $null=Get-IisVerificationBearer $c
     if(-not $OwnerDeclaration){
         if($c.platform_owner_declaration_file){$OwnerDeclaration=$c.platform_owner_declaration_file}
         else{
@@ -274,14 +280,15 @@ $manager=[Microsoft.Web.Administration.ServerManager]::new()
 try{if($manager.ApplicationPools[$c.pool].State -ne 'Started'){$null=$manager.ApplicationPools[$c.pool].Start()};$manager.Sites[$c.site].ServerAutoStart=$true;$manager.CommitChanges();if($manager.Sites[$c.site].State -ne 'Started'){$null=$manager.Sites[$c.site].Start()}}finally{$manager.Dispose()}
 try {
     $verified=$null
+    $verificationBearer=Get-IisVerificationBearer $c
     for($attempt=0;$attempt -lt 12;$attempt++){
-            try{$records=Get-Content (Join-Path $private 'candidate.json') -Raw|ConvertFrom-Json;$verified=Test-IisEndpoint $c -OperatorToken $records.api.operator_token;break}catch{if($attempt -eq 11){throw};Start-Sleep -Seconds 2}
+        try{$verified=Test-IisEndpoint $c -Bearer $verificationBearer;break}catch{if($attempt -eq 11){throw};Start-Sleep -Seconds 2}
     }
     # Verify the installed process again after recycling its actual application pool.
     $manager=[Microsoft.Web.Administration.ServerManager]::new()
     try{$null=$manager.ApplicationPools[$c.pool].Recycle()}finally{$manager.Dispose()}
     for($attempt=0;$attempt -lt 12;$attempt++){
-        try{$verified=Test-IisEndpoint $c -OperatorToken $records.api.operator_token;break}catch{if($attempt -eq 11){throw};Start-Sleep -Seconds 2}
+        try{$verified=Test-IisEndpoint $c -Bearer $verificationBearer;break}catch{if($attempt -eq 11){throw};Start-Sleep -Seconds 2}
     }
     $verified.pool_restart='passed'
 }catch{

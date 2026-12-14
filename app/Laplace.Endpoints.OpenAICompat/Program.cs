@@ -47,6 +47,7 @@ return await LaplaceHost.RunAsync("api", args, async () =>
         },
         afterAuth: static a =>
         {
+            a.UseMiddleware<WorkloadMiddleware>();
             a.UseMiddleware<ApiKeyEnforcementMiddleware>();
             a.UseMiddleware<BillingAccountBoundaryMiddleware>();
             a.UseMiddleware<CodeModelChatMiddleware>();

@@ -14,7 +14,8 @@ import importlib.util
 import json
 import os
 import re
-import shlex
+from contextvars import ContextVar
+import urllib.parse
 from pathlib import Path
 import sys
 import time
@@ -34,12 +35,17 @@ def _read_body(response) -> bytes:
     return body
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 def request(method: str, url: str, body: bytes | None = None,
             headers: dict[str, str] | None = None) -> tuple[int, str, bytes]:
     hdrs = {"User-Agent": "Laplace-Verify/1.0", **(headers or {})}
     req = urllib.request.Request(url, data=body, method=method, headers=hdrs)
     try:
-        with urllib.request.urlopen(req, timeout=10) as response:
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=10) as response:
             return response.status, response.headers.get("Content-Type", ""), _read_body(response)
     except urllib.error.HTTPError as error:
         # /health/ready intentionally returns 503 while a structurally healthy DB is
@@ -130,9 +136,7 @@ def verify_spa(base: str) -> None:
 
 def verify_typed_operation(base: str) -> None:
     body = json.dumps({"name": "ops.substrate_counts", "max_rows": 20}).encode()
-    api_key = os.environ.get("LAPLACE_API_KEY", "").strip()
-    if not api_key:
-        raise ValueError("typed substrate verification requires LAPLACE_API_KEY")
+    api_key = verification_bearer()
     status, content_type, response = request("POST", base + "/v1/op", body, {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {api_key}",
@@ -146,55 +150,84 @@ def verify_typed_operation(base: str) -> None:
         raise ValueError("typed substrate operation returned the wrong contract")
 
 
+_verification = ContextVar("verification", default=None)
+
+
+def supplied_bearer() -> str:
+    explicit = os.environ.get("LAPLACE_VERIFICATION_TOKEN", "").strip()
+    key = os.environ.get("LAPLACE_API_KEY", "").strip()
+    if explicit and key:
+        raise ValueError("conflicting verification credentials")
+    return explicit or key
+
+
+def verification_bearer() -> str:
+    bearer = _verification.get() or supplied_bearer()
+    if not bearer:
+        raise ValueError("verification requires an enrolled workload credential")
+    return bearer
+
+
+def private_enrollment(path: Path) -> bool:
+    return path.is_absolute() and not path.is_symlink() and path.is_file() and not (path.stat().st_mode & 0o077)
+
+
+def workload_assertion() -> str:
+    policy_path = Path(os.environ.get("LAPLACE_WORKLOAD_POLICY_FILE", "/etc/laplace/workloads.json"))
+    if not policy_path.is_file():
+        raise ValueError("missing workload policy, enroll the verifier with secrets/workload-identity.py")
+    policy = json.loads(policy_path.read_text(encoding="utf-8"))
+    role = policy["role"]
+    if not re.fullmatch(r"laplace-[a-zA-Z0-9._-]+-verify", role):
+        raise ValueError("invalid workload role")
+    address = os.environ.get("BAO_ADDR", "https://openbao.hartonomous.com").rstrip("/")
+    origin = urllib.parse.urlsplit(address)
+    if (origin.scheme != "https" or origin.username is not None or origin.path or origin.query or origin.fragment or
+            policy["issuer"] != address + "/v1/identity/oidc"):
+        raise ValueError("enrolled workload issuer mismatch")
+    path = Path(os.environ.get("LAPLACE_VERIFICATION_APPROLE", "/etc/laplace/verification-approle.json"))
+    if not private_enrollment(path):
+        raise ValueError("verification requires a private AppRole enrollment file")
+    credentials = json.loads(path.read_text(encoding="utf-8"))
+
+    def bao(method, suffix, body=None, session=None):
+        headers = {"Content-Type": "application/json"}
+        if session:
+            headers["X-Vault-Token"] = session
+        status, _, data = request(method, address + "/v1/" + suffix,
+                                  json.dumps(body).encode() if body is not None else None, headers)
+        if status not in (200, 204):
+            raise ValueError(f"OpenBao {suffix} returned HTTP {status}")
+        return json_object(data, "OpenBao response") if data else {}
+
+    login = bao("POST", "auth/approle/login", {k: credentials[k] for k in ("role_id", "secret_id")})
+    session = login["auth"]["client_token"]
+    try:
+        token = bao("GET", "identity/oidc/token/" + role, session=session)["data"]["token"]
+        if not re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", token):
+            raise ValueError("missing signed workload assertion")
+        return token
+    finally:
+        bao("POST", "auth/token/revoke-self", {}, session)
+
+
 @contextmanager
 def verification_credential(base: str):
-    """Use a supplied workload key or issue and revoke a key for this verification."""
-    if os.environ.get("LAPLACE_API_KEY", "").strip():
-        yield
-        return
-    operator = os.environ.get("LAPLACE_OPERATOR_TOKEN", "").strip()
-    if not operator:
-        prefix = Path(os.environ.get("LAPLACE_INSTALL_PREFIX", "/opt/laplace"))
-        credential_file = prefix / "secrets" / "operator.env"
-        if credential_file.is_file():
-            for line in credential_file.read_text().splitlines():
-                name, separator, value = line.partition("=")
-                if separator and name.strip() == "LAPLACE_OPERATOR_TOKEN":
-                    parsed = shlex.split(value)
-                    operator = parsed[0] if parsed else ""
-    if not operator:
-        raise ValueError("deployment identity is not installed: configure the site's OpenBao credentials")
-    status, _, response = request("POST", base + "/v1/billing/operator/keys",
-        json.dumps({"tenant": os.environ.get("LAPLACE_VERIFICATION_TENANT", "deployment-verification"),
-                    "label": "installed-runtime-check"}).encode(),
-        {"Content-Type": "application/json", "X-Laplace-Operator-Token": operator})
-    if status != 200:
-        # Retain the typed failure without publishing arbitrary server text or credentials.
-        try:
-            code = json.loads(response).get("error", {}).get("code")
-        except (ValueError, AttributeError):
-            code = None
-        suffix = f" ({code})" if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,80}", code) else ""
-        raise ValueError(f"deployment credential issuance returned HTTP {status}{suffix}")
-    issued = json_object(response, "credential issuance")
-    key, key_prefix = issued.get("api_key"), issued.get("key_prefix")
-    if not isinstance(key, str) or not key.startswith("sk-laplace-") or not key_prefix:
-        raise ValueError("deployment credential issuance returned an invalid key contract")
-    os.environ["LAPLACE_API_KEY"] = key
+    origin = urllib.parse.urlsplit(base)
+    if (origin.username is not None or origin.query or origin.fragment or origin.path not in ("", "/") or
+            not origin.hostname or not (origin.scheme == "https" or
+            (origin.scheme == "http" and origin.hostname in {"localhost", "127.0.0.1", "::1"}))):
+        raise ValueError("verification requires HTTPS or loopback")
+    current = _verification.set(supplied_bearer() or workload_assertion())
     try:
         yield
     finally:
-        os.environ.pop("LAPLACE_API_KEY", None)
-        status, _, _ = request("POST", base + "/v1/billing/keys/revoke",
-            json.dumps({"key_prefix": key_prefix}).encode(),
-            {"Content-Type": "application/json", "Authorization": "Bearer " + key})
-        if status != 200:
-            raise ValueError(f"verification credential revocation returned HTTP {status}")
+        _verification.reset(current)
 
 
 def verify_storage_proof(base: str) -> None:
     headers = {"Content-Type": "application/json",
-               "Authorization": "Bearer " + os.environ["LAPLACE_API_KEY"]}
+               "Authorization": "Bearer " + verification_bearer()}
     body = json.dumps({"text": "Laplace deployment validation."}).encode()
     status, _, response = request("POST", base + "/v1/explore/storage-proof", body, headers)
     if status != 200:
@@ -222,7 +255,7 @@ def verify_storage_proof(base: str) -> None:
 
 def verify_chess_controller(base: str) -> bool:
     status, _, response = request("GET", base + "/chess/lichess/control", headers={
-        "Authorization": "Bearer " + os.environ["LAPLACE_API_KEY"],
+        "Authorization": "Bearer " + verification_bearer(),
     })
     if status != 200:
         raise ValueError(f"Lichess controller verification returned HTTP {status}")
@@ -333,6 +366,8 @@ def write_github_output(path: Path, has_data: bool, product_ready: bool) -> None
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", default="http://127.0.0.1:5187")
+    parser.add_argument("--check-identity", action="store_true")
+    parser.add_argument("--atom-proof", action="store_true")
     parser.add_argument("--readiness-only", action="store_true")
     parser.add_argument("--chess-controller", action="store_true",
                         help="Require controller readback on its declared owning host after activation")
@@ -341,6 +376,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout-seconds", type=float, default=60.0)
     parser.add_argument("--retry-seconds", type=float, default=1.0)
     args = parser.parse_args(argv)
+    if args.check_identity or args.atom_proof:
+        with verification_credential(args.base):
+            if args.atom_proof:
+                status, _, data = request("POST", args.base.rstrip("/") + "/v1/explore/storage-proof",
+                    b'{"text":"A"}', {"Content-Type": "application/json",
+                    "Authorization": "Bearer " + verification_bearer()})
+                if status != 200:
+                    raise ValueError(f"atom proof returned HTTP {status}")
+                print(json.dumps(json_object(data, "atom proof")))
+        return 0
     checks: dict[str, str] = {}
     has_data, product_ready = verify(
         args.base.rstrip("/"), args.readiness_only,

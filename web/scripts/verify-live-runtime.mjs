@@ -1,5 +1,5 @@
 // Read the deployed application through a real browser; no API responses are mocked.
-// The caller owns credential issuance/revocation and the result directory.
+// The caller supplies an enrolled credential and the result directory.
 import { chromium, expect } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
@@ -14,8 +14,8 @@ if (base.pathname !== '/' || base.search || base.hash || base.username || base.p
   throw new Error('Declare an HTTPS application origin, or a loopback development origin.');
 }
 if (!values.output || !isAbsolute(values.output)) throw new Error('Declare an absolute result directory.');
-const key = process.env.LAPLACE_API_KEY;
-if (!key?.startsWith('sk-laplace-')) throw new Error('An enrolled verification API key is required.');
+const key = process.env.LAPLACE_VERIFICATION_TOKEN || process.env.LAPLACE_API_KEY;
+if (!key) throw new Error('An enrolled verification credential is required.');
 const scrub = (message) => String(message).replaceAll(key, '[credential]');
 const report = { origin: base.origin, started: new Date().toISOString(), passed: false,
   deployed_revision: values.revision ?? null, browser: null, pages: [], errors: [] };

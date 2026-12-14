@@ -30,6 +30,8 @@ internal static class IdentityEndpoints
                 var operatorCredential = OperatorAuth.HasCredential(context.Request, auth.Value) && !auth.Value.DevPrincipalActive;
                 AuthPrincipalView? service = resolved.AuthKind == "api_key"
                     ? new AuthPrincipalView("api_key", resolved.TenantId, resolved.Claims.GetValueOrDefault("key_prefix"))
+                    : resolved.AuthKind == "workload"
+                        ? new AuthPrincipalView("workload", resolved.TenantId, resolved.Claims["principal_id"])
                     : operatorCredential ? new AuthPrincipalView("operator", resolved.TenantId, null) : null;
                 return Results.Json(new AuthMeResponse(service is not null, null, providers, devPrincipal, service));
             }

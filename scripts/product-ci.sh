@@ -689,7 +689,6 @@ run_publish() {
   (
   local scope="${LAPLACE_PUBLISH_SCOPE:-full}"
   local base="${LAPLACE_DEPLOYED_API_BASE:-http://127.0.0.1:5187}"
-  local api_key="${LAPLACE_API_KEY:-}" issued_prefix=""
 
   # Publication consumes the install-final native closure. CMake installation
   # finalizes RPATHs, so pre-install build-tree ELF bytes are not a deployable
@@ -698,15 +697,7 @@ run_publish() {
 
   case "$scope" in
     api|api-web|full|all)
-      if [[ -z "$api_key" ]]; then
-        IFS=$'\t' read -r api_key issued_prefix < <(issue_live_proof_credential "$base")
-      fi
-      [[ -n "$api_key" ]] || {
-        echo "::error::could not obtain the bounded publication-verification credential" >&2
-        return 1
-      }
-      export LAPLACE_API_KEY="$api_key"
-      trap 'revoke_live_proof_credential "$base" "$api_key" "$issued_prefix"' EXIT
+      python3 scripts/verify-application-release.py --base "$base" --check-identity || return 1
       ;;
   esac
 
@@ -853,64 +844,12 @@ check_application_live() {
   fi
 }
 
-issue_live_proof_credential() {
-  local api_base="$1" operator_token="${LAPLACE_OPERATOR_TOKEN:-}" issued_json
-  local deadline=$((SECONDS + 60))
-  if [[ -z "$operator_token" && -r /opt/laplace/secrets/operator.env ]]; then
-    operator_token="$(
-      set -a
-      # shellcheck disable=SC1091
-      source /opt/laplace/secrets/operator.env
-      printf '%s' "${LAPLACE_OPERATOR_TOKEN:-}"
-    )"
-  fi
-  [[ -n "$operator_token" ]] || {
-    echo "::error::live verification requires LAPLACE_API_KEY or LAPLACE_OPERATOR_TOKEN" >&2
-    return 1
-  }
-  # systemctl start returns when the process is launched, not when Kestrel has
-  # bound the socket and completed startup. Publication immediately follows a
-  # PostgreSQL/API restart, so wait at this exact boundary instead of turning a
-  # normal two-second startup into a failed deployment.
-  until curl -fsS "$api_base/health" >/dev/null 2>&1; do
-    if (( SECONDS >= deadline )); then
-      echo "::error::installed laplace-api did not become ready for publication verification within 60 seconds" >&2
-      return 1
-    fi
-    sleep 1
-  done
-  issued_json="$(curl -fsS -X POST "$api_base/v1/billing/operator/keys" \
-    -H 'Content-Type: application/json' \
-    -H "X-Laplace-Operator-Token: $operator_token" \
-    --data '{"tenant":"local-dev","label":"installed-product-verification"}')" || {
-      echo "::error::could not issue the bounded live-verification credential" >&2
-      return 1
-    }
-  ISSUED_JSON="$issued_json" python3 - <<'PY'
-import json
-import os
-
-issued = json.loads(os.environ["ISSUED_JSON"])
-print(issued["api_key"], issued["key_prefix"], sep="\t")
-PY
-}
-
-revoke_live_proof_credential() {
-  local api_base="$1" api_key="$2" key_prefix="$3"
-  [[ -n "$key_prefix" ]] || return 0
-  curl -fsS -X POST "$api_base/v1/billing/keys/revoke" \
-    -H 'Content-Type: application/json' \
-    -H "Authorization: Bearer $api_key" \
-    --data "{\"key_prefix\":\"$key_prefix\"}" >/dev/null
-}
-
 check_t0_perfcache_runtime() {
   local host="${PGHOST:-/var/run/postgresql}"
   local user="${PGUSER:-laplace_admin}"
   local database="${PGDATABASE:-laplace}"
-  local word_id db_receipt perfcache_path file_receipt api_key="${LAPLACE_API_KEY:-}"
+  local word_id db_receipt perfcache_path file_receipt
   local api_base="${LAPLACE_DEPLOYED_API_BASE:-http://127.0.0.1:5187}"
-  local -a proof_headers=(-H 'Content-Type: application/json')
 
   word_id="$(psql -h "$host" -U "$user" -d "$database" -v ON_ERROR_STOP=1 -X -tAc \
     "SELECT encode(public.blake3_send(public.laplace_text_id('the')),'hex');")" || {
@@ -965,17 +904,9 @@ PY
   fi
   echo "::notice::T0 ROM receipt aligned: $db_receipt"
 
-  [[ -n "$api_key" ]] || {
-    echo "::error::live storage proof requires the bounded verification credential" >&2
-    return 1
-  }
-  proof_headers+=(-H "Authorization: Bearer $api_key")
-
   local proof
-  proof="$(curl -fsS -X POST "$api_base/v1/explore/storage-proof" \
-    "${proof_headers[@]}" \
-    --data '{"text":"A"}')" || {
-      echo "::error::deployed storage-proof endpoint is unavailable" >&2
+  proof="$(python3 scripts/verify-application-release.py --base "$api_base" --atom-proof)" || {
+    echo "::error::deployed storage-proof endpoint is unavailable" >&2
       return 1
     }
   PROOF_JSON="$proof" DB_RECEIPT="$db_receipt" python3 - <<'PY' || {
@@ -1001,26 +932,12 @@ PY
     printf '%s\n' "$proof" >&2
     return 1
   }
-  unset api_key
   echo "::notice::storage-proof endpoint verified against live T0 ROM"
 }
 
 verify_installed_product() (
   local base="${LAPLACE_DEPLOYED_API_BASE:-http://127.0.0.1:5187}"
   local expected="${1:-$(git rev-parse HEAD)}"
-  local api_key="${LAPLACE_API_KEY:-}" issued_prefix=""
-  if [[ -z "$api_key" ]]; then
-    IFS=$'\t' read -r api_key issued_prefix < <(issue_live_proof_credential "$base")
-  fi
-  [[ -n "$api_key" ]] || {
-    echo "::error::could not obtain the bounded live-verification credential" >&2
-    return 1
-  }
-  export LAPLACE_API_KEY="$api_key"
-  cleanup_live_proof_credential() {
-    revoke_live_proof_credential "$base" "$api_key" "$issued_prefix"
-  }
-  trap cleanup_live_proof_credential EXIT
   bash scripts/check-deployed-revision.sh "$expected"
   if [[ "${LAPLACE_REUSE_INSTALLED_NATIVE:-0}" == 1 ]]; then
     # Managed-only publication deliberately has no source-native build tree.

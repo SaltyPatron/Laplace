@@ -56,6 +56,7 @@ internal sealed class ApiKeyTenantResolver : ITenantResolver
 
     public async ValueTask<TenantContext> ResolveAsync(HttpContext context, CancellationToken ct)
     {
+        if (context.Items[WorkloadMiddleware.Identity] is TenantContext workload) return workload;
         if (context.Items.TryGetValue(CacheKey, out var cached) && cached is TenantContext hit) return hit;
         var resolved = await ResolveUncachedAsync(context, ct);
         context.Items[CacheKey] = resolved;
@@ -104,7 +105,7 @@ internal sealed class ApiKeyTenantResolver : ITenantResolver
                     ["provider"] = principal.FindFirstValue(LaplaceClaimTypes.Provider) ?? "oidc"
                 });
             }
-            if (_devPrincipal is not null)
+            if (_devPrincipal is not null && !context.Request.Headers.ContainsKey(OperatorAuth.TokenHeader))
                 return new TenantContext(_devPrincipal, "dev", TenantContext.NoClaims);
             return await _header.ResolveAsync(context, ct);
         }
@@ -197,7 +198,7 @@ internal sealed class ApiKeyEnforcementMiddleware
         {
             await Reject(context, "invalid_api_key", "The provided API key is unknown, malformed, or revoked."); return;
         }
-        if (_options.RequiresIdentity && tenant.AuthKind is not ("api_key" or "browser" or "dev") && !PublicRead(request, path)
+        if (_options.RequiresIdentity && tenant.AuthKind is not ("api_key" or "browser" or "dev" or "workload") && !PublicRead(request, path)
             && !CompetitionEndpoints.IsPublic(request, path)
             && !(IsUnder(path, "/v1/authority/packages") && OperatorAuth.HasCredential(request, _options))
             && !(path.Equals("/v1/op", StringComparison.OrdinalIgnoreCase) && OperatorAuth.HasCredential(request, _options)))
@@ -275,7 +276,9 @@ internal static class OperatorAuth
 
     public static bool HasCredential(HttpRequest request, LaplaceAuthOptions options)
     {
-        if (options.DevPrincipalActive) return true;
+        if (request.HttpContext.Items.ContainsKey(WorkloadMiddleware.Identity)) return false;
+        if (options.DevPrincipalActive && !request.Headers.ContainsKey("Authorization")
+            && !request.Headers.ContainsKey("X-Api-Key") && !request.Headers.ContainsKey(TokenHeader)) return true;
         if (string.IsNullOrWhiteSpace(options.OperatorToken)) return false;
         var presented = request.Headers[TokenHeader].ToString();
         if (string.IsNullOrWhiteSpace(presented)) return false;

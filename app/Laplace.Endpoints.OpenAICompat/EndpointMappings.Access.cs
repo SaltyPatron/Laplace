@@ -22,7 +22,8 @@ internal static class AccessEndpoints
             http.Response.Headers.CacheControl = "private, no-store";
             return Results.Ok(new
             {
-                authenticated = installationCredential || tenant.AuthKind is "browser" or "api_key" or "dev", userId = user,
+                authenticated = installationCredential || tenant.AuthKind is "browser" or "api_key" or "dev" or "workload", userId = user,
+                workload = tenant.AuthKind == "workload" ? tenant.Claims : null,
                 workspace = new { tenantId = tenant.TenantId, role = workspaceRole },
                 platform = new { role, permissions = PlatformPolicy.Permissions(role) },
                 roles = PlatformPolicy.Roles

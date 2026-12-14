@@ -11,7 +11,7 @@ if(-not $Installation){$Installation=$env:LAPLACE_IIS_INSTALLATION}
 if($Publish -and -not $Plan){
     if(-not $Installation){throw 'Publication requires an IIS installation. Use -Installation or LAPLACE_IIS_INSTALLATION.'}
     $hasDevIdentity = $false
-    if(-not $env:LAPLACE_API_KEY -and -not $env:LAPLACE_OPERATOR_TOKEN){
+    if(-not $env:LAPLACE_API_KEY -and -not $env:LAPLACE_VERIFICATION_TOKEN){
         $devInstallation=if($env:LAPLACE_DEVELOPMENT_INSTALLATION){$env:LAPLACE_DEVELOPMENT_INSTALLATION}elseif($env:LAPLACE_SRC){Join-Path $env:LAPLACE_SRC 'Laplace-Operations/development/installation.json'}else{''}
         $credHelper=if($devInstallation){Join-Path (Split-Path -Parent $devInstallation) 'credentials.ps1'}else{''}
         if($devInstallation -and (Test-Path -LiteralPath $devInstallation -PathType Leaf) -and (Test-Path -LiteralPath $credHelper -PathType Leaf)){
@@ -23,7 +23,7 @@ if($Publish -and -not $Plan){
             } catch { Write-Warning ('Development identity preflight failed: '+$_.Exception.GetType().Name+'. Check the declared enrollment and configuration.') }
         }
     }
-    if(-not $env:LAPLACE_API_KEY -and -not $env:LAPLACE_OPERATOR_TOKEN -and -not $hasDevIdentity){throw 'Set LAPLACE_API_KEY for authenticated publication verification.'}
+    if(-not $env:LAPLACE_API_KEY -and -not $env:LAPLACE_VERIFICATION_TOKEN -and -not $hasDevIdentity){throw 'Enroll the verification workload or supply a verification credential.'}
     . "$PSScriptRoot/iis-runtime.ps1"
     $null=Read-IisInstallation $Installation
 }

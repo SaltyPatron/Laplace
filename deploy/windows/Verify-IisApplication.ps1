@@ -22,7 +22,8 @@ try{
        $configuration.configuration.'system.webServer'.aspNetCore.hostingModel -ne 'inprocess'){
         throw 'ANCM does not select the declared installed release.'
     }
-    $result=Test-IisEndpoint $c -OperatorToken $env:LAPLACE_OPERATOR_TOKEN -ApiKey $env:LAPLACE_API_KEY
+    $bearer=Get-IisVerificationBearer $c
+    $result=Test-IisEndpoint $c -Bearer $bearer
     $result.revision=$manifest.revision
     $result.release=$release
     $result.package_integrity='passed'
@@ -30,8 +31,11 @@ try{
     if(-not $ReceiptDirectory){$ReceiptDirectory=Join-Path $env:LAPLACE_WORK 'operations'}
     [void][IO.Directory]::CreateDirectory($ReceiptDirectory)
     if($Browser){
-        if(-not $env:LAPLACE_API_KEY){throw 'Browser verification requires the caller to provide a temporary workload key.'}
-        & node (Join-Path $PSScriptRoot '../../web/scripts/verify-live-runtime.mjs') --base $c.origin --output $ReceiptDirectory --channel $BrowserChannel --revision $active.revision
+        $saved=$env:LAPLACE_VERIFICATION_TOKEN
+        try {
+            $env:LAPLACE_VERIFICATION_TOKEN=$bearer
+            & node (Join-Path $PSScriptRoot '../../web/scripts/verify-live-runtime.mjs') --base $c.origin --output $ReceiptDirectory --channel $BrowserChannel --revision $active.revision
+        } finally { $env:LAPLACE_VERIFICATION_TOKEN=$saved }
         if($LASTEXITCODE -ne 0){throw 'Installed browser verification failed; see browser.json in the receipt directory.'}
         $result.browser_receipt=Join-Path $ReceiptDirectory 'browser.json'
     }

@@ -125,6 +125,11 @@ internal static partial class McpEndpoints
                 return;
             }
 
+            if (owner.Kind == "workload" && !WorkloadAuthorization.AllowsRpc(message))
+            {
+                await WriteJsonRpcErrorAsync(context, 403, "workload_scope_required");
+                return;
+            }
             var initialize = message["method"]?.ToJsonString() == "\"initialize\"" && message["id"] is not null;
             McpSession? session;
             if (initialize)
@@ -170,7 +175,7 @@ internal static partial class McpEndpoints
                     {
                         reply = await Task.Run(() => session.Server.Handle(message.ToJsonString()), ct);
                         if (string.Equals(method, "tools/list", StringComparison.Ordinal) && reply is not null)
-                            reply = EnrichToolsListReply(reply);
+                            reply = owner.Kind == "workload" ? WorkloadAuthorization.RestrictTools(reply) : EnrichToolsListReply(reply);
                     }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -218,6 +223,8 @@ internal static partial class McpEndpoints
             headers["X-Laplace-Operator-Token"].Count > 1 || (auth && api) || (op && (auth || api)))
             return null;
 
+        if (context.Items[WorkloadMiddleware.Identity] is TenantContext workload)
+            return new(workload.TenantId, workload.AuthKind, workload.Claims["principal_id"]);
         var bearer = ExtractBearer(headers.Authorization.ToString());
         var workspace = headers[HeaderTenantResolver.TenantHeader].ToString().Trim();
         if (workspace.Length == 0) workspace = HeaderTenantResolver.DefaultTenant;

@@ -281,6 +281,7 @@ function Get-IisEnvironment($c,$records) {
     foreach($key in $identityValues.Keys){$values[$key]=$identityValues[$key]}
     $values.LAPLACE_PUBLIC_BASE_URL=$c.origin.TrimEnd('/')
     $values.LAPLACE_AUTH_MODE='identity';$values.LAPLACE_BILLING_STORE='postgres'
+    $values.LAPLACE_WORKLOAD_POLICY_FILE=Join-Path $state 'workloads.json'
     $values.LAPLACE_DATA_PROTECTION_KEYS=Join-Path $state 'keys'
     $values.LAPLACE_LICHESS_CONTROL_CLIENT=Join-Path $state 'chess-client.json'
     if($c.chess.match_engines){
@@ -293,7 +294,18 @@ function Get-IisWebConfig([string]$Revision,[string]$LogDirectory) {
     $log=[Security.SecurityElement]::Escape((Join-Path $LogDirectory 'iis'))
     return '<configuration><system.webServer><handlers><add name="aspNetCore" path="*" verb="*" modules="AspNetCoreModuleV2" resourceType="Unspecified" /></handlers><aspNetCore processPath=".\releases\'+$Revision+'\Laplace.Endpoints.OpenAICompat.exe" hostingModel="inprocess" stdoutLogEnabled="true" stdoutLogFile="'+$log+'" /></system.webServer></configuration>'
 }
-function Test-IisEndpoint($c,[string]$OperatorToken='',[string]$ApiKey='',[string]$Base='') {
+function Get-IisVerificationBearer($c) {
+    if($env:LAPLACE_VERIFICATION_TOKEN -and $env:LAPLACE_API_KEY){throw 'Conflicting verification credentials.'}
+    if($env:LAPLACE_VERIFICATION_TOKEN){return $env:LAPLACE_VERIFICATION_TOKEN}
+    if($env:LAPLACE_API_KEY){return $env:LAPLACE_API_KEY}
+    $configFile=if($env:LAPLACE_DEVELOPMENT_INSTALLATION){$env:LAPLACE_DEVELOPMENT_INSTALLATION}else{Join-Path $env:LAPLACE_SRC 'Laplace-Operations/development/installation.json'}
+    . (Join-Path (Split-Path -Parent $configFile) 'credentials.ps1')
+    $config=Read-DevelopmentConfig $configFile
+    if($config.database_host -ine $c.database.host -or $config.substrate_database -ne $c.database.substrate_database -or
+       $config.application_database -ne $c.database.application_database){throw 'Verifier and application database selections disagree.'}
+    Get-DevelopmentWorkloadAssertion $config (Join-Path $c.directory 'state/workloads.json')
+}
+function Test-IisEndpoint($c,[string]$Bearer='',[string]$Base='') {
     $base=if($Base){$Base.TrimEnd('/')}else{$c.origin.TrimEnd('/')}
     $health=Invoke-RestMethod "$base/health" -NoProxy -TimeoutSec 20
     if($health.status -ne 'ok'){throw 'IIS application liveness failed.'}
@@ -316,33 +328,23 @@ function Test-IisEndpoint($c,[string]$OperatorToken='',[string]$ApiKey='',[strin
     }
     $auth=Invoke-RestMethod "$base/v1/auth/config" -NoProxy -TimeoutSec 20
     foreach($name in 'google','microsoft'){if($name -notin @($auth.providers.id)){throw "IIS $name authentication is not configured."}}
-    if(-not $OperatorToken -and -not $ApiKey){throw 'Authenticated verification requires an operator credential or a workload API key.'}
-    $issued=$null
-    try {
-        if(-not $ApiKey){
-            $issued=Invoke-RestMethod "$base/v1/billing/operator/keys" -Method Post -ContentType application/json -Body '{"tenant":"deployment-verification","label":"iis-installed-runtime-check"}' -Headers @{'X-Laplace-Operator-Token'=$OperatorToken} -NoProxy -TimeoutSec 20
-            $ApiKey=$issued.api_key
-            if($ApiKey -notlike 'sk-laplace-*' -or -not $issued.key_prefix){throw 'Verification key issuance failed.'}
-        }
-        $headers=@{Authorization="Bearer $ApiKey"}
-        $op=Invoke-RestMethod "$base/v1/op" -Method Post -ContentType application/json -Body '{"name":"ops.substrate_counts","max_rows":20}' -Headers $headers -NoProxy -TimeoutSec 20
-        if($op.object -ne 'op.result' -or $op.name -ne 'ops.substrate_counts'){throw 'Typed substrate operation returned the wrong contract.'}
-        $body='{"text":"Laplace deployment validation."}'
-        $proof=Invoke-RestMethod "$base/v1/explore/storage-proof" -Method Post -ContentType application/json -Body $body -Headers $headers -NoProxy -TimeoutSec 20
-        if($proof.perfcache_aligned -ne $true -or -not $proof.perfcache_receipt_hex -or $proof.perfcache_receipt_hex -ne $proof.database_perfcache_receipt_hex -or $proof.database_perfcache_error){throw 'API and PostgreSQL native artifacts disagree.'}
-        foreach($name in 'tier0_rom','merkle_recomposition','trajectory_roundtrip'){
-            if(-not @($proof.invariants | Where-Object {$_.key -eq $name -and $_.passed -eq $true}).Count){throw "Native storage invariant failed: $name"}
-        }
-        if(@($proof.invariants | Where-Object {$_.passed -ne $true}).Count){throw 'Native storage proof contains a failed invariant.'}
-        $decomposition=Invoke-RestMethod "$base/v1/explore/decompose" -Method Post -ContentType application/json -Body $body -Headers $headers -NoProxy -TimeoutSec 20
-        if(-not $proof.root_id_hex -or $proof.root_id_hex -ne $decomposition.root_id_hex){throw 'Native operations disagree on canonical identity.'}
-        $chess=Invoke-RestMethod "$base/chess/lichess/control" -Headers $headers -NoProxy -TimeoutSec 20
-        if($chess.available -ne $true){throw 'The declared Lichess controller is unavailable through this application.'}
-    } finally {
-        if($issued -and $issued.key_prefix){
-            $null=Invoke-RestMethod "$base/v1/billing/keys/revoke" -Method Post -ContentType application/json -Body (Iis-Json @{key_prefix=$issued.key_prefix}) -Headers @{Authorization="Bearer $ApiKey"} -NoProxy -TimeoutSec 20
-        }
+    if(-not $Bearer){$Bearer=Get-IisVerificationBearer $c}
+    if(-not $Bearer){throw 'Missing verification identity.'}
+    if(([uri]$base).Scheme -ne 'https' -and -not ([uri]$base).IsLoopback){throw 'Verification requires HTTPS or loopback.'}
+    $headers=@{Authorization="Bearer $Bearer"}
+    $op=Invoke-RestMethod "$base/v1/op" -Method Post -ContentType application/json -Body '{"name":"ops.substrate_counts","max_rows":20}' -Headers $headers -MaximumRedirection 0 -NoProxy -TimeoutSec 20
+    if($op.object -ne 'op.result' -or $op.name -ne 'ops.substrate_counts'){throw 'Typed substrate operation returned the wrong contract.'}
+    $body='{"text":"Laplace deployment validation."}'
+    $proof=Invoke-RestMethod "$base/v1/explore/storage-proof" -Method Post -ContentType application/json -Body $body -Headers $headers -MaximumRedirection 0 -NoProxy -TimeoutSec 20
+    if($proof.perfcache_aligned -ne $true -or -not $proof.perfcache_receipt_hex -or $proof.perfcache_receipt_hex -ne $proof.database_perfcache_receipt_hex -or $proof.database_perfcache_error){throw 'API and PostgreSQL native artifacts disagree.'}
+    foreach($name in 'tier0_rom','merkle_recomposition','trajectory_roundtrip'){
+        if(-not @($proof.invariants | Where-Object {$_.key -eq $name -and $_.passed -eq $true}).Count){throw "Native storage invariant failed: $name"}
     }
+    if(@($proof.invariants | Where-Object {$_.passed -ne $true}).Count){throw 'Native storage proof contains a failed invariant.'}
+    $decomposition=Invoke-RestMethod "$base/v1/explore/decompose" -Method Post -ContentType application/json -Body $body -Headers $headers -MaximumRedirection 0 -NoProxy -TimeoutSec 20
+    if(-not $proof.root_id_hex -or $proof.root_id_hex -ne $decomposition.root_id_hex){throw 'Native operations disagree on canonical identity.'}
+    $chess=Invoke-RestMethod "$base/chess/lichess/control" -Headers $headers -MaximumRedirection 0 -NoProxy -TimeoutSec 20
+    if($chess.available -ne $true){throw 'The declared Lichess controller is unavailable through this application.'}
     $redirects=@{}
     if($base -eq $c.origin.TrimEnd('/')){
         $handler=[Net.Http.HttpClientHandler]::new();$handler.AllowAutoRedirect=$false;$handler.UseProxy=$false
