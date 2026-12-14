@@ -81,6 +81,7 @@ on:
       # Re-include this workflow and the component action it uses.
       - ".github/workflows/laplace.yml"
       - ".github/actions/components/**"
+      - ".github/actions/storage/**"
 
 permissions:
   contents: write
@@ -408,6 +409,7 @@ jobs:
       cancel-in-progress: false
       queue: max
     env:
+      LAPLACE_OPERATIONS_REVISION: ${{ needs.deliver.outputs.operations-revision }}
       LAPLACE_CONNINFO: ""
       LAPLACE_NATIVE: ${{ github.workspace }}/.ci-dependencies/Laplace-Native
       LAPLACE_OPERATIONS: ${{ github.workspace }}/.ci-dependencies/Laplace-Operations

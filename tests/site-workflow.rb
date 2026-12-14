@@ -37,6 +37,17 @@ class SiteWorkflow < Minitest::Test
     assert_includes release.fetch('if'), 'always()'
   end
 
+  def test_storage_controller_uses_the_locked_revision_on_all_hosts
+    components = YAML.load_file(File.expand_path('../.github/actions/components/action.yml', __dir__))
+    storage = YAML.load_file(File.expand_path('../.github/actions/storage/action.yml', __dir__))
+    selector = components.dig('runs', 'steps').find { |step| step['id'] == 'lock' }
+    assert_includes selector.fetch('run'), 'LAPLACE_OPERATIONS_REVISION=$revision'
+    steps = storage.dig('runs', 'steps')
+    assert_includes steps.find { |step| step['id'] == 'controller' }.fetch('run'), 'LAPLACE_OPERATIONS_REVISION'
+    assert_equal '${{ steps.controller.outputs.revision }}', steps.find { |step| step['uses']&.start_with?('actions/checkout@') }.dig('with', 'ref')
+    assert_equal '${{ needs.deliver.outputs.operations-revision }}', @jobs.dig('production', 'env', 'LAPLACE_OPERATIONS_REVISION')
+  end
+
   def test_bundle_keeps_receipts_and_missing_artifact_fails
     upload = @jobs.fetch('deliver').fetch('steps').find { |step| step.fetch('name', '') == 'Retain the verified production package' }
     assert_equal true, upload.fetch('with').fetch('include-hidden-files')

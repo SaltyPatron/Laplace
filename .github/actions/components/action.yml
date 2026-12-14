@@ -27,6 +27,7 @@ runs:
         revision=${OPERATIONS_REVISION:-$(gh api repos/SaltyPatron/Laplace-Operations/commits/main --jq .sha)}
         [[ $revision =~ ^[0-9a-f]{40}$ ]]
         echo "revision=$revision" >> "$GITHUB_OUTPUT"
+        echo "LAPLACE_OPERATIONS_REVISION=$revision" >> "$GITHUB_ENV"
         gh api -H 'Accept: application/vnd.github.raw' "repos/SaltyPatron/Laplace-Operations/contents/components.lock.tsv?ref=$revision" \
           | awk -F'\t' '!/^#/ && NF == 3 { print $1 "=" $3 }' | tee -a "$GITHUB_OUTPUT"
         for k in native postgres engine mcp uci; do grep -q "^$k=" "$GITHUB_OUTPUT" || { echo "::error::components.lock.tsv has no $k"; exit 1; }; done
