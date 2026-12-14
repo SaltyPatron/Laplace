@@ -308,6 +308,22 @@ public sealed class HttpTransportTests
         }
     }
 
+    [Fact]
+    public void SubtrajectoryMatchesDirectedQueryWithRepeatedTargetPoints()
+    {
+        double[] query = [0,0,0,0, 1,0,0,0];
+        double[] target = [3,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0, 1,0,0,0, 3,0,0,0];
+        Assert.Equal(0d, Math4d.SubTrajectoryFrechet(query, target));
+        Assert.Equal(2d, Math4d.SubTrajectoryFrechet(target, query));
+        var prefix = new string('a', 140);
+        var left = TextDecomposer.ScalarCurve(prefix + "𐐀");
+        var right = TextDecomposer.ScalarCurve(prefix + "犬");
+        Assert.Equal(141 * 4, left.Length);
+        Assert.True(Math4d.Frechet(left, right) > 0);
+        Assert.Equal(0d, Math4d.SubTrajectoryFrechet(TextDecomposer.ScalarCurve("犬"), right));
+        Assert.Throws<ArgumentException>(() => Math4d.SubTrajectoryFrechet(query, [1, 2, 3]));
+    }
+
     private static async Task SubstrateToolsAgainstSourceRoot()
     {
         CodepointPerfcache.LoadDefault();
@@ -360,15 +376,24 @@ public sealed class HttpTransportTests
         var (searchJson, searchErr) = tools.Call("code_search", new JsonObject
         {
             ["query"] = "SubTrajectoryFrechet",
+            ["source"] = "workspace",
             ["limit"] = 5,
         });
         Assert.False(searchErr, searchJson);
         var searchNode = JsonNode.Parse(searchJson)!;
+        Assert.Equal("workspace", (string?)searchNode["source"]);
         Assert.True((int?)searchNode["files_indexed"] > 0, searchJson);
         var searchRows = searchNode["rows"]!.AsArray();
         Assert.NotEmpty(searchRows);
         Assert.NotNull((string?)searchRows[0]?["path"]);
-        Assert.True((double)searchRows[0]!["score"]! > 0.25, searchJson);
+        Assert.True((bool)searchRows[0]!["exact_substring"]!);
+        Assert.Equal(1d, (double)searchRows[0]!["score"]!);
+        Assert.Equal(0d, (double)searchRows[0]!["frechet_distance"]!);
+        Assert.True(tools.Call("code_search", new JsonObject
+        {
+            ["query"] = string.Join(" ", Enumerable.Range(0, 65).Select(i => $"symbol{i}")),
+        }).IsError);
+        Assert.True(tools.Call("code_search", new JsonObject { ["query"] = "symbol", ["offset"] = -1 }).IsError);
     }
 
     [Fact]

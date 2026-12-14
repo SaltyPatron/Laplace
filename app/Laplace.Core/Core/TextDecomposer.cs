@@ -258,6 +258,53 @@ public static unsafe class TextDecomposer
         public Exception? Error;
     }
 
+    public static double[] ScalarCurve(string text)
+    {
+        // Ordered Unicode scalars, including separators and every repetition.
+        CodepointPerfcache.LoadDefault();
+        var coords = new double[checked(text.Length * 4)];
+        int i = 0;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            ref readonly var point = ref CodepointPerfcache.LookupScalar((uint)rune.Value);
+            coords[i++] = point.CoordX;
+            coords[i++] = point.CoordY;
+            coords[i++] = point.CoordZ;
+            coords[i++] = point.CoordM;
+        }
+        return i == coords.Length ? coords : coords[..i];
+    }
+
+    /// <summary>Lexical UAX segments for retrieval, retaining symbol-only queries.</summary>
+    public static List<WordSegment> SearchSegments(ReadOnlySpan<byte> utf8)
+    {
+        var allSegments = WordSegments(utf8);
+        var wordSegments = new List<WordSegment>(allSegments.Length);
+        foreach (var seg in allSegments)
+        {
+            if (HasLetterOrDigit(utf8.Slice(seg.Offset, seg.Length)))
+                wordSegments.Add(seg);
+        }
+
+        if (wordSegments.Count == 0 && allSegments.Length > 0)
+            wordSegments.AddRange(allSegments);
+        return wordSegments;
+    }
+
+    private static bool HasLetterOrDigit(ReadOnlySpan<byte> utf8)
+    {
+        int i = 0;
+        while (i < utf8.Length)
+        {
+            if (Rune.DecodeFromUtf8(utf8[i..], out var rune, out int consumed) != System.Buffers.OperationStatus.Done || consumed <= 0)
+                return false;
+            if (Rune.IsLetterOrDigit(rune))
+                return true;
+            i += consumed;
+        }
+        return false;
+    }
+
     /// <summary>Native UAX word segments, including punctuation and excluding whitespace; tier does not select them.</summary>
     public static WordSegment[] WordSegments(ReadOnlySpan<byte> utf8)
     {

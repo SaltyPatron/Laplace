@@ -250,8 +250,18 @@ public static partial class NpgsqlSubstrateReads
                CASE p.prokind WHEN 'p' THEN 'procedure' ELSE 'function' END AS kind
         FROM pg_catalog.pg_proc p
         JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
-        WHERE ((n.nspname = 'public' AND (p.proname LIKE 'laplace_%' OR p.proname LIKE 'blake3%'))
-               OR n.nspname = 'ops')
+        WHERE (n.nspname = 'ops' OR
+               (n.nspname = 'public' AND (left(p.proname,8) = 'laplace_' OR p.proname LIKE 'blake3%')
+                AND p.prokind = 'f' AND p.provolatile IN ('s','i') AND NOT p.prosecdef
+                AND EXISTS (SELECT FROM pg_catalog.pg_depend d
+                    JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
+                    WHERE d.classid = 'pg_catalog.pg_proc'::regclass AND d.objid = p.oid
+                      AND d.refclassid = 'pg_catalog.pg_extension'::regclass AND d.deptype = 'e'
+                      AND e.extname = 'laplace' AND e.extnamespace = n.oid)
+                AND NOT EXISTS (SELECT FROM unnest(p.proargtypes) a(id) JOIN pg_catalog.pg_type t ON t.oid = a.id
+                    WHERE t.typname NOT IN ('bool','text','int2','int4','int8','float8','bytea','blake3','geometry',
+                        '_bool','_text','_int2','_int4','_int8','_float8','_bytea','_blake3','_geometry'))))
+          AND pg_catalog.has_schema_privilege(n.oid,'USAGE') AND pg_catalog.has_function_privilege(p.oid,'EXECUTE')
           AND ($1 = '' OR position(lower($1) IN lower(n.nspname || '.' || p.proname)) > 0)
         ORDER BY name, args
         """;

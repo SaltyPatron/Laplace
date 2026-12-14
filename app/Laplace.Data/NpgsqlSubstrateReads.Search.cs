@@ -12,7 +12,22 @@ public static partial class NpgsqlSubstrateReads
         string UnitIdHex,
         short UnitTier,
         long MatchedKeys,
-        string Snippet);
+        string Snippet)
+    {
+        public int MatchedKeyCount => System.Numerics.BitOperations.PopCount(unchecked((ulong)MatchedKeys));
+    }
+
+    // laplace_search_code returns a bigint mask for its distinct keys.
+    public const int MaxFileSearchKeys = sizeof(long) * 8;
+
+    public static Hash128[] FileSearchKeys(string query) =>
+        TextDecomposer.SearchSegments(System.Text.Encoding.UTF8.GetBytes(query))
+            .Select(static word => word.Id).Where(static id => id != default).Distinct().ToArray();
+
+    public static double FileSearchCoverage(int matched, int requested) =>
+        requested > 0 && matched >= 0 && matched <= requested
+            ? (double)matched / requested
+            : throw new InvalidOperationException("File match mask disagrees with query keys.");
 
     public static async Task<IReadOnlyDictionary<Hash128, double>> ComputeSalienceAsync(
         NpgsqlDataSource? dataSource,
@@ -79,11 +94,14 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         ct.ThrowIfCancellationRequested();
-        if (termIds.Length == 0 || limit <= 0)
+        ArgumentOutOfRangeException.ThrowIfNegative(limit);
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
+        if (termIds.Length == 0 || limit == 0)
             return [];
+        if (termIds.Length > MaxFileSearchKeys && termIds.Select(static id => Hash128.FromBytes(id)).Distinct().Count() > MaxFileSearchKeys)
+            throw new ArgumentException($"File search supports up to {MaxFileSearchKeys} distinct keys.", nameof(termIds));
 
         string? trimmedFilter = string.IsNullOrWhiteSpace(pathFilter) ? null : pathFilter.Trim();
-        int safeOffset = Math.Max(0, offset);
 
         const string sql = """
             SELECT encode(s.file, 'hex'),
@@ -110,7 +128,7 @@ public static partial class NpgsqlSubstrateReads
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = termIds });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)trimmedFilter ?? DBNull.Value });
                 p.AddWithValue(limit);
-                p.AddWithValue(safeOffset);
+                p.AddWithValue(offset);
             },
             timeoutSeconds: 30,
             ct: ct,

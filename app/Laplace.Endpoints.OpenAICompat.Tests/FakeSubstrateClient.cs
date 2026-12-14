@@ -13,6 +13,9 @@ namespace Laplace.Endpoints.OpenAICompat.Tests;
 
 internal sealed class UnreachableSubstrateClient : ISubstrateClient
 {
+    public Task<IReadOnlyList<NpgsqlSubstrateReads.ApiCatalogRow>> OperationCatalogAsync(string filter, CancellationToken ct) =>
+        throw new SubstrateUnavailableException("substrate unreachable", new InvalidOperationException());
+
     public Task<IReadOnlyList<CompletionRow>> CompletionsAsync(string prompt, int limit, CancellationToken ct) =>
         throw new SubstrateUnavailableException("substrate unreachable", new InvalidOperationException());
 
@@ -146,6 +149,9 @@ internal sealed class UnreachableSubstrateClient : ISubstrateClient
 
 internal sealed class FakeSubstrateClient : ISubstrateClient
 {
+    public Task<IReadOnlyList<NpgsqlSubstrateReads.ApiCatalogRow>> OperationCatalogAsync(string filter, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<NpgsqlSubstrateReads.ApiCatalogRow>>([]);
+
     public Task<ResponseFieldResponse?> ResponseFieldAsync(string xRef, string yRef, int fanout, int nearest, CancellationToken ct) =>
         Task.FromResult<ResponseFieldResponse?>(new("response.field", 2, fanout, nearest, []));
     public Task<ResponseFieldResponse?> LexiconAsync(string xRef, string? yRef, CancellationToken ct) =>

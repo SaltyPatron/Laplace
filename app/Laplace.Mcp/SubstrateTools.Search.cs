@@ -21,7 +21,6 @@ public sealed partial class SubstrateTools
         string RelativePath,
         string FullPath,
         string Content,
-        double[] Trajectory,
         HashSet<Hash128> Tokens);
 
     private static readonly Lock WorkspaceIndexLock = new();
@@ -369,92 +368,57 @@ public sealed partial class SubstrateTools
     private (string, bool) CodeSearch(JsonObject? args)
     {
         string query = Req(args, "query");
-        int limit = Math.Clamp(Int(args, "limit", 16), 1, 100);
+        int limit = args?["limit"]?.GetValue<int>() ?? 16;
+        int offset = args?["offset"]?.GetValue<int>() ?? 0;
+        if (limit < 1 || offset < 0) return ("limit must be positive and offset nonnegative", true);
         string? pathFilter = Opt(args, "path");
         bool includePeers = args?["include_peers"]?.GetValue<bool>() == true;
-
-        var qTraj = ExtractTrajectory(query, out _, out var qTokens);
+        string source = Opt(args, "source") ?? "substrate";
+        if (source is not ("substrate" or "workspace")) return ("source must be substrate or workspace", true);
         var hits = new List<JsonObject>();
 
-        // Prefer the ingested PostgreSQL substrate containment/AST index over working-tree disk scanning.
-        try
+        if (source == "substrate")
         {
-            var termBytes = qTokens
-                .Where(static id => id != Hash128.Zero)
-                .Take(64)
-                .Select(static id => id.ToBytes())
-                .ToArray();
-            var files = termBytes.Length > 0
-                ? NpgsqlSubstrateReads.SearchCodeFilesAsync(_dbReadOnly, termBytes, pathFilter, limit, 0, default)
-                    .GetAwaiter().GetResult()
-                : [];
-            if (files.Count > 0)
+            var keys = NpgsqlSubstrateReads.FileSearchKeys(query);
+            if (keys.Length > NpgsqlSubstrateReads.MaxFileSearchKeys)
+                return ($"File search supports up to {NpgsqlSubstrateReads.MaxFileSearchKeys} distinct keys.", true);
+            var files = NpgsqlSubstrateReads.SearchCodeFilesAsync(_dbReadOnly,
+                keys.Select(static id => id.ToBytes()).ToArray(), pathFilter, limit, offset, default)
+                .GetAwaiter().GetResult();
+
+            // The native walk ranks the entire result before pagination. A
+            // preview may contain just one of many matching expressions.
+            foreach (var file in files)
             {
-                var rankedFiles = files
-                    .Select(sym =>
-                    {
-                        string fileName = Path.GetFileName(sym.FilePath);
-                        string docText = $"{fileName}\n{sym.Snippet}";
-                        var dTraj = ExtractTrajectory(docText, out _, out var dTokens);
-                        double overlap = TokenOverlap(qTokens, dTokens);
-                        bool exact = sym.FilePath.Contains(query, StringComparison.OrdinalIgnoreCase)
-                            || sym.Snippet.Contains(query, StringComparison.OrdinalIgnoreCase);
-                        double frechet = qTraj.Length > 0 && dTraj.Length > 0
-                            ? Math4d.SubTrajectoryFrechet(qTraj, dTraj)
-                            : double.PositiveInfinity;
-                        double score = (exact ? 1.0 : 0.0) + overlap;
-                        return (Row: sym, Name: fileName, Overlap: overlap, Frechet: frechet, Exact: exact, Score: score);
-                    })
-                    .OrderByDescending(x => x.Exact)
-                    .ThenByDescending(x => x.Overlap)
-                    .ThenBy(x => double.IsFinite(x.Frechet) ? x.Frechet : double.MaxValue)
-                    .Take(limit)
-                    .ToArray();
-
-                foreach (var hit in rankedFiles)
+                double coverage = NpgsqlSubstrateReads.FileSearchCoverage(file.MatchedKeyCount, keys.Length);
+                hits.Add(new JsonObject
                 {
-                    hits.Add(new JsonObject
-                    {
-                        ["path"] = hit.Row.FilePath,
-                        ["kind"] = $"tier-{hit.Row.UnitTier}",
-                        ["name"] = hit.Name,
-                        ["snippet"] = hit.Row.Snippet,
-                        ["score"] = Math.Round(hit.Score, 6),
-                        ["word_overlap"] = Math.Round(hit.Overlap, 6),
-                        ["frechet_distance"] = double.IsFinite(hit.Frechet) ? Math.Round(hit.Frechet, 6) : null,
-                    });
-                }
-
-                if (includePeers && qTokens.Count > 0)
-                {
-                    var peers = ResolveSemanticPeersOptionalAsync(_dbReadOnly, qTokens.Take(8), default).GetAwaiter().GetResult();
-                    if (peers is not null)
-                    {
-                        foreach (var kv in peers.Take(limit))
-                        {
-                            hits.Add(new JsonObject
-                            {
-                                ["word_id"] = kv.Key.ToHex(),
-                                ["peers"] = new JsonArray(kv.Value.Select(p => (JsonNode)JsonValue.Create(p.ToHex())!).ToArray()),
-                                ["kind"] = "peer",
-                            });
-                        }
-                    }
-                }
-
-                return (new JsonObject
-                {
-                    ["source"] = "substrate",
-                    ["files_indexed"] = rankedFiles.Select(r => r.Row.FileIdHex).Distinct(StringComparer.Ordinal).Count(),
-                    ["rows"] = new JsonArray(hits.Take(limit).ToArray()),
-                }.ToJsonString(), false);
+                    ["file_id"] = file.FileIdHex,
+                    ["unit_id"] = file.UnitIdHex,
+                    ["path"] = file.FilePath,
+                    ["kind"] = $"tier-{file.UnitTier}",
+                    ["name"] = Path.GetFileName(file.FilePath),
+                    ["snippet"] = file.Snippet,
+                    ["matched_key_count"] = file.MatchedKeyCount,
+                    ["score"] = coverage,
+                    ["word_overlap"] = coverage,
+                });
             }
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            Laplace.Ops.LaplaceLogging.For<SubstrateTools>().LogDebug(ex, "Substrate code search unavailable; falling back to local workspace index.");
+            var result = new JsonObject
+            {
+                ["source"] = "substrate",
+                ["distinct_query_keys"] = keys.Length,
+                ["files_on_page"] = files.Count,
+                ["offset"] = offset,
+                ["rows"] = new JsonArray(hits.ToArray()),
+            };
+            if (includePeers) result["peers"] = SearchPeers(keys);
+            return (result.ToJsonString(), false);
         }
 
+        if (_owner is not null) return ("Workspace file access requires a local MCP session.", true);
+        var qTokens = ExtractWordHashes(query);
+        var qTraj = TextDecomposer.ScalarCurve(query);
         var snapshot = EnsureIndex(forceReindex: false);
 
         var ranked = snapshot.Files
@@ -464,18 +428,16 @@ public sealed partial class SubstrateTools
             {
                 double overlap = TokenOverlap(qTokens, f.Tokens);
                 bool substr = f.Content.Contains(query, StringComparison.OrdinalIgnoreCase);
-                double frechet = qTraj.Length > 0 && f.Trajectory.Length > 0
-                    ? Math4d.SubTrajectoryFrechet(qTraj, f.Trajectory)
-                    : double.PositiveInfinity;
-                double proximity = double.IsFinite(frechet) ? 0.5 / (1.0 + Math.Max(0.0, frechet)) : 0.0;
-                double score = (substr ? 2.0 : 0.0) + overlap + proximity;
-                return (File: f, Overlap: overlap, Frechet: frechet, Score: score, Substr: substr);
+                return (File: f, Overlap: overlap, Substr: substr);
             })
-            .Where(x => x.Substr || x.Overlap > 0.0 || x.Score > 0.25)
+            .Where(x => x.Substr || x.Overlap > 0.0)
+            .Select(x => (x.File, x.Overlap, x.Substr,
+                Frechet: Math4d.SubTrajectoryFrechet(qTraj, TextDecomposer.ScalarCurve(x.File.Content))))
             .OrderByDescending(x => x.Substr)
             .ThenByDescending(x => x.Overlap)
             .ThenBy(x => double.IsFinite(x.Frechet) ? x.Frechet : double.MaxValue)
-            .Take(limit)
+            .ThenBy(x => x.File.RelativePath, StringComparer.Ordinal)
+            .Skip(offset).Take(limit)
             .ToArray();
 
         foreach (var hit in ranked)
@@ -483,39 +445,35 @@ public sealed partial class SubstrateTools
             hits.Add(new JsonObject
             {
                 ["path"] = hit.File.RelativePath,
-                ["score"] = Math.Round(hit.Score, 6),
+                ["score"] = hit.Overlap,
+                ["exact_substring"] = hit.Substr,
                 ["word_overlap"] = Math.Round(hit.Overlap, 6),
                 ["frechet_distance"] = double.IsFinite(hit.Frechet) ? Math.Round(hit.Frechet, 6) : null,
                 ["kind"] = "file",
             });
         }
 
-        if (includePeers && qTokens.Count > 0)
+        var local = new JsonObject
         {
-            var peers = ResolveSemanticPeersOptionalAsync(_dbReadOnly, qTokens.Take(8), default).GetAwaiter().GetResult();
-            if (peers is not null)
-            {
-                foreach (var kv in peers.Take(limit))
-                {
-                    hits.Add(new JsonObject
-                    {
-                        ["word_id"] = kv.Key.ToHex(),
-                        ["peers"] = new JsonArray(kv.Value.Select(p => (JsonNode)JsonValue.Create(p.ToHex())!).ToArray()),
-                        ["kind"] = "peer",
-                    });
-                }
-            }
-        }
-
-        return (new JsonObject
-        {
-            ["source"] = "workspace-fallback",
+            ["source"] = "workspace",
             ["root"] = snapshot.RootPath,
             ["files_indexed"] = snapshot.FileCount,
-            ["rows"] = new JsonArray(hits.Take(limit).ToArray()),
-        }.ToJsonString(), false);
+            ["rows"] = new JsonArray(hits.ToArray()),
+        };
+        if (includePeers) local["peers"] = SearchPeers(qTokens);
+        return (local.ToJsonString(), false);
     }
 
+    private JsonArray SearchPeers(IEnumerable<Hash128> keys)
+    {
+        var peers = NpgsqlSubstrateReads.ResolveSemanticPeersAsync(_dbReadOnly, keys, default)
+            .GetAwaiter().GetResult() ?? throw new InvalidOperationException("Peer lookup unavailable.");
+        return new JsonArray(keys.Where(peers.ContainsKey).Select(id => (JsonNode)new JsonObject
+        {
+            ["word_id"] = id.ToHex(),
+            ["peers"] = new JsonArray(peers[id].Select(p => (JsonNode)JsonValue.Create(p.ToHex())!).ToArray()),
+        }).ToArray());
+    }
     private static (string, bool) Reindex(JsonObject? args)
     {
         bool force = args?["force"]?.GetValue<bool>() == true;
@@ -598,14 +556,11 @@ public sealed partial class SubstrateTools
                     using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
                     using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
                     string content = reader.ReadToEnd();
-                    string sample = content.Length <= 4096 ? content : content[..4096];
-                    double[] traj = string.IsNullOrWhiteSpace(sample) ? [] : ExtractTrajectory(sample, out _, out _);
-                    HashSet<Hash128> tokens = ExtractWordHashes(sample);
+                    HashSet<Hash128> tokens = ExtractWordHashes(content);
                     entries[i] = new WorkspaceFileEntry(
                         Path.GetRelativePath(root, path).Replace('\\', '/'),
                         path,
                         content,
-                        traj,
                         tokens);
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -668,7 +623,6 @@ public sealed partial class SubstrateTools
         segCoords = [];
         if (string.IsNullOrWhiteSpace(text)) return [];
 
-        const int MaxCodepoints = 128;
         byte[] utf8 = Encoding.UTF8.GetBytes(text);
 
         var segments = TextDecomposer.WordSegments(utf8);
@@ -692,61 +646,17 @@ public sealed partial class SubstrateTools
             segCoords = segPts.ToArray();
         }
 
-        // Directed Tier-0 codepoint 4D curve: preserves exact character order so anagrams ("cat" vs "act")
-        // have strictly distinct trajectories even when word centroids coincide.
-        using var tree = TextDecomposer.Run(utf8);
-        var atoms = new List<(uint Off, double X, double Y, double Z, double M)>(Math.Min(utf8.Length, MaxCodepoints));
-        for (uint i = 0; i < tree.NodeCount; i++)
-        {
-            var n = tree.GetNode(i);
-            if (n.Tier != 0) continue;
-            unsafe { atoms.Add((n.TextRangeOff, n.Coord[0], n.Coord[1], n.Coord[2], n.Coord[3])); }
-        }
-        if (atoms.Count > 0)
-        {
-            atoms.Sort(static (a, b) => a.Off.CompareTo(b.Off));
-            int nPts = Math.Min(atoms.Count, MaxCodepoints);
-            var coords = new double[nPts * 4];
-            for (int i = 0; i < nPts; i++)
-            {
-                coords[i * 4 + 0] = atoms[i].X;
-                coords[i * 4 + 1] = atoms[i].Y;
-                coords[i * 4 + 2] = atoms[i].Z;
-                coords[i * 4 + 3] = atoms[i].M;
-            }
-            if (orderedIds.Count == 0)
-            {
-                var root = tree.GetNode(tree.NaturalUnitIndex());
-                tokens.Add(root.Id);
-                orderedIds.Add(root.Id);
-            }
-            return coords;
-        }
-
-        var fallbackRoot = tree.GetNode(tree.NaturalUnitIndex());
         if (orderedIds.Count == 0)
         {
-            tokens.Add(fallbackRoot.Id);
-            orderedIds.Add(fallbackRoot.Id);
+            using var tree = TextDecomposer.Run(utf8);
+            var root = tree.GetNode(tree.NaturalUnitIndex());
+            tokens.Add(root.Id);
+            orderedIds.Add(root.Id);
         }
-        unsafe { return [fallbackRoot.Coord[0], fallbackRoot.Coord[1], fallbackRoot.Coord[2], fallbackRoot.Coord[3]]; }
+        return TextDecomposer.ScalarCurve(text);
     }
-
-    private static HashSet<Hash128> ExtractWordHashes(string text)
-    {
-        var tokens = new HashSet<Hash128>();
-        if (string.IsNullOrWhiteSpace(text)) return tokens;
-        byte[] utf8 = Encoding.UTF8.GetBytes(text);
-        foreach (var seg in TextDecomposer.WordSegments(utf8))
-        {
-            if (seg.Length <= 0) continue;
-            string surface = Encoding.UTF8.GetString(utf8, seg.Offset, seg.Length);
-            if (!string.IsNullOrWhiteSpace(surface))
-                tokens.Add(seg.Id);
-        }
-        return tokens;
-    }
-
+    private static HashSet<Hash128> ExtractWordHashes(string text) =>
+        string.IsNullOrWhiteSpace(text) ? [] : NpgsqlSubstrateReads.FileSearchKeys(text).ToHashSet();
     private static double TokenOverlap(HashSet<Hash128> queryTokens, HashSet<Hash128> docTokens)
     {
         if (queryTokens.Count == 0 || docTokens.Count == 0) return 0.0;

@@ -109,7 +109,8 @@ public sealed class WorkloadIdentityTests : IDisposable
         using var app = factory.WithWebHostBuilder(host => host.ConfigureTestServices(services =>
         {
             services.AddSingleton(service);
-            services.AddSingleton<ISubstrateClient>(_ => new SubstrateClient(connection.ConnectionString));
+            services.AddSingleton(_ => new SubstrateClient(connection.ConnectionString));
+            services.AddSingleton<ISubstrateClient>(sp => sp.GetRequiredService<SubstrateClient>());
             services.PostConfigure<LaplaceAuthOptions>(options => { options.Mode = "identity"; options.DevPrincipal = null; });
         }));
         using var client = app.CreateClient();
@@ -131,6 +132,8 @@ public sealed class WorkloadIdentityTests : IDisposable
         decomposition.EnsureSuccessStatusCode();
         var root = await decomposition.Content.ReadFromJsonAsync<JsonObject>();
         Assert.Equal(data["root_id_hex"]!.ToString(), root!["root_id_hex"]!.ToString());
+        if (Environment.GetEnvironmentVariable("LAPLACE_TEST_OPERATION_CASES") is { Length: > 0 } cases)
+            await OperationReplay.CheckAsync(client, cases);
     }
 
     private static async Task AssertHttp(WorkloadIdentity service, string token, WorkloadGrant grant)
@@ -182,9 +185,23 @@ public sealed class WorkloadIdentityTests : IDisposable
         var names = body!["result"]!["tools"]!.AsArray().Select(t => t!["name"]!.GetValue<string>()).ToArray();
         Assert.Contains("health", names);
         Assert.DoesNotContain("witness", names);
+        Assert.DoesNotContain("op", names);
+        Assert.DoesNotContain("code_search", names);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/v1/op", new { name = "laplace_coord" })).StatusCode);
         foreach (var name in new[] { "op", "witness", "feedback", "chat", "reindex", "ingest" })
             Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/mcp", new
             { jsonrpc = "2.0", id = 3, method = "tools/call", @params = new { name, arguments = new { } } })).StatusCode);
+        Service(_grant with { Scopes = ["mcp.read", "substrate.read"] });
+        var expanded = await (await client.PostAsJsonAsync("/mcp", list)).Content.ReadFromJsonAsync<JsonObject>();
+        Assert.Contains(expanded!["result"]!["tools"]!.AsArray(), tool => tool!["name"]!.ToString() == "op");
+        Assert.Contains(expanded!["result"]!["tools"]!.AsArray(), tool => tool!["name"]!.ToString() == "code_search");
+        var localSearch = new { jsonrpc = "2.0", id = 5, method = "tools/call",
+            @params = new { name = "code_search", arguments = new { query = "test", source = "workspace" } } };
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/mcp", localSearch)).StatusCode);
+        var maintenance = new { jsonrpc = "2.0", id = 4, method = "tools/call",
+            @params = new { name = "op", arguments = new { name = "ops.cancel_backend" } } };
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/mcp", maintenance)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/v1/op", new { name = "ops.cancel_backend" })).StatusCode);
         Service(_grant with { Scopes = ["runtime.read"] });
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/v1/mcp", list)).StatusCode);
         Service(_grant with { Enabled = false });

@@ -750,6 +750,9 @@ phase_publish() {
   [[ -d "$SITE_WORK/stage/app" ]] || fail "nothing staged: run the app phase first"
   revision "$SITE_WORK/stage/app" >/dev/null
   [[ -d "$LAPLACE_APP_DIR" && -w "$LAPLACE_APP_DIR" ]] || fail "$LAPLACE_APP_DIR is missing or not writable: sudo deploy/linux/site-host.sh"
+  # Check the same verifier used by phase_smoke before replacing any installed files.
+  python3 "$ROOT/scripts/verify-application-release.py" --base "${LAPLACE_PUBLIC_BASE_URL:-$LAPLACE_API_URL}" \
+    --check-identity || fail "release verification identity unavailable; installed application left in place"
   if [[ -d "$SITE_WORK/stage/share/laplace" ]]; then
     [[ -d "$LAPLACE_INSTALL_PREFIX/share" && -w "$LAPLACE_INSTALL_PREFIX/share" ]] || fail "$LAPLACE_INSTALL_PREFIX/share is missing or not writable"
     mkdir -p "$LAPLACE_INSTALL_PREFIX/share/laplace"

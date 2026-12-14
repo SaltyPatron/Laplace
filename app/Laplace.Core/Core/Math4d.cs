@@ -120,38 +120,13 @@ public static unsafe class Math4d
 
     public static double SubTrajectoryFrechet(ReadOnlySpan<double> query, ReadOnlySpan<double> target)
     {
-        int m = query.Length / 4;
-        int n = target.Length / 4;
-        if (m == 0 || n == 0) return double.PositiveInfinity;
-        if (m == 1 && n == 1) return Distance(query, target);
-
-        double best = Frechet(query, target);
-        if (best <= 1e-12) return best;
-        if (n >= m)
-        {
-            int maxExtra = Math.Min(n - m, 2);
-            for (int start = 0; start <= n - m; start++)
-            {
-                for (int extra = 0; extra <= maxExtra && start + m + extra <= n; extra++)
-                {
-                    var win = target.Slice(start * 4, (m + extra) * 4);
-                    double d = extra == 0 ? Frechet(query, win) : FrechetOutliers(query, win, (uint)extra);
-                    if (d < best) best = d;
-                }
-            }
-        }
-        else
-        {
-            for (int start = 0; start <= m - n; start++)
-            {
-                var win = query.Slice(start * 4, n * 4);
-                double d = Frechet(target, win);
-                if (d < best) best = d;
-            }
-        }
-        return best;
+        if ((query.Length | target.Length) % 4 != 0)
+            throw new ArgumentException("Each 4D trajectory needs complete vertices.");
+        if (query.IsEmpty || target.IsEmpty) return double.PositiveInfinity;
+        fixed (double* q = query)
+        fixed (double* t = target)
+            return LaplaceNative.lp_frechet4_sub(q, (nuint)(query.Length / 4), t, (nuint)(target.Length / 4), null, null);
     }
-
     public static int ComputeSparseEigenmap(
         ReadOnlySpan<int> rows,
         ReadOnlySpan<int> cols,

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Laplace.Api.Contracts;
+using Laplace.Data;
 using Laplace.Endpoints.OpenAICompat.Auth;
 using Laplace.Engine.Core;
 
@@ -195,13 +196,10 @@ internal static partial class InferenceEndpoints
                 return EndpointJson.BadRequest("unsupported_parameter",
                     "Field 'reindex=true' is not supported over HTTP; run 'laplace ingest' on the substrate.");
 
-            var gate = await QuoteGate.RequireQuoteAsync(request, billing, "embeddings", ct);
-            if (!gate.Allowed)
-                return EndpointJson.PaymentRequired(gate.Code, gate.Message, gate.Quote is null
-                    ? new QuoteServiceDetail("embeddings")
-                    : (object)new QuotePendingDetail(gate.Quote.QuoteId, gate.Quote.Status, gate.Quote.StripeCheckoutUrl));
-            if (gate.Quote is not null) await billing.MarkConsumedAndRecordAsync(gate.Quote, ct);
-
+            var limit = payload.Limit ?? 20;
+            var offset = payload.Offset ?? 0;
+            if (limit is < 1 or > 200 || offset < 0)
+                return EndpointJson.BadRequest("invalid_request_error", "Use a limit of 1–200 and a nonnegative offset.");
             NativeTextDecomposition.Trace queryTrace;
             try
             {
@@ -211,19 +209,25 @@ internal static partial class InferenceEndpoints
             {
                 return EndpointJson.ServiceUnavailable("code_search_unavailable", ex.Message);
             }
+            int keyCount = queryTrace.WordCounts.Count;
+            if (keyCount > NpgsqlSubstrateReads.MaxFileSearchKeys)
+                return EndpointJson.BadRequest("invalid_request_error",
+                    $"File search supports up to {NpgsqlSubstrateReads.MaxFileSearchKeys} distinct keys.");
 
-            var limit = Math.Clamp(payload.Limit ?? 20, 1, 200);
-            var offset = Math.Max(0, payload.Offset ?? 0);
+            var gate = await QuoteGate.RequireQuoteAsync(request, billing, "embeddings", ct);
+            if (!gate.Allowed)
+                return EndpointJson.PaymentRequired(gate.Code, gate.Message, gate.Quote is null
+                    ? new QuoteServiceDetail("embeddings")
+                    : (object)new QuotePendingDetail(gate.Quote.QuoteId, gate.Quote.Status, gate.Quote.StripeCheckoutUrl));
+            if (gate.Quote is not null) await billing.MarkConsumedAndRecordAsync(gate.Quote, ct);
+
             var symbols = await substrate.SearchCodeSymbolsAsync(payload.Query, payload.Path, limit, offset, ct);
-            var semanticPeers = await substrate.ResolveSemanticPeersAsync(queryTrace.WordIds, ct);
-            var salience = await substrate.ResolveWordSalienceAsync(queryTrace.WordIds, ct);
-
+            // The native result is already ranked across all matching files.
+            // Distances describe the shown preview only, never the full unit.
             var rows = symbols.Select(sym =>
             {
-                var docText = $"{sym.Kind} {sym.Name}\n{sym.Snippet}";
-                var docTrace = NativeTextDecomposition.ComputeTrace(docText);
-                var planes = ScoreCandidatePlanes(
-                    payload.Query, docText, queryTrace, docTrace, semanticPeers, salience);
+                var coverage = NpgsqlSubstrateReads.FileSearchCoverage(sym.MatchedKeyCount, keyCount);
+                var preview = NativeTextDecomposition.ComputeTrace(sym.Snippet);
                 return new
                 {
                     file_id = sym.FileIdHex,
@@ -234,23 +238,19 @@ internal static partial class InferenceEndpoints
                     matched_key_count = sym.MatchedKeyCount,
                     language = sym.Language,
                     snippet = sym.Snippet,
-                    relevance_score = Math.Round(planes.WordOverlap, 6),
-                    frechet_distance = Math.Round(planes.FrechetDistance, 6),
-                    centroid_distance = Math.Round(planes.CentroidDistance, 6),
-                    word_overlap = Math.Round(planes.WordOverlap, 6),
-                    shared_words = planes.SharedWords,
+                    relevance_score = coverage,
+                    word_overlap = coverage,
+                    shared_words = sym.MatchedKeyCount,
+                    geometry_scope = "snippet",
+                    frechet_distance = NativeTextDecomposition.NativeFrechet4d(queryTrace.Trajectory, preview.Trajectory),
+                    centroid_distance = NativeTextDecomposition.NativeDistance4d(queryTrace, preview),
                 };
-            })
-            .OrderByDescending(r => r.relevance_score)
-            .ThenBy(r => r.frechet_distance)
-            .ThenBy(r => r.centroid_distance)
-            .ThenBy(r => r.path, StringComparer.Ordinal)
-            .ToArray();
-
+            }).ToArray();
             return Results.Json(new
             {
                 @object = "list",
                 query_entity_id = queryTrace.RootIdHex,
+                distinct_query_keys = keyCount,
                 indexed_files = rows.Select(r => r.file_id).Distinct(StringComparer.Ordinal).Count(),
                 indexed_chunks = rows.Length,
                 rows,

@@ -197,6 +197,8 @@ internal interface ISubstrateClient
     Task<ExploreGraphResponse?> ExploreConsensusGraphAsync(
         string idHex, int hops, int fanout, int maxNodes, CancellationToken ct);
 
+    Task<IReadOnlyList<NpgsqlSubstrateReads.ApiCatalogRow>> OperationCatalogAsync(string filter, CancellationToken ct);
+
     /// <summary>Invokes an installed catalog operation by name; the same call as MCP <c>op</c> and <c>POST /v1/op</c>.</summary>
     Task<InstalledOpInvoker.OpResult> InvokeOpAsync(
         string name, IReadOnlyDictionary<string, JsonNode?>? args, int maxRows,

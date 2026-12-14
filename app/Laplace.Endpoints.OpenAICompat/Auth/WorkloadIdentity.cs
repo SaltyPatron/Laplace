@@ -33,7 +33,7 @@ internal sealed record WorkloadPolicy(string Issuer, string Audience, string Env
             Grants.Any(g => g is null || g.Subject == Guid.Empty || g.PrincipalId == Guid.Empty ||
                 !ConversationContent.IsValidIdentifier(g.Workspace) || string.IsNullOrWhiteSpace(g.Owner) ||
                 string.IsNullOrWhiteSpace(g.Purpose) || g.Scopes is not { Length: > 0 } ||
-                g.Scopes.Any(s => s is not ("runtime.read" or "explore.read" or "mcp.read"))) ||
+                g.Scopes.Any(s => s is not ("runtime.read" or "explore.read" or "mcp.read" or "substrate.read"))) ||
             Grants.DistinctBy(g => g.Subject).Count() != Grants.Length ||
             Grants.DistinctBy(g => g.PrincipalId).Count() != Grants.Length)
             throw new InvalidDataException("Invalid workload identity policy.");

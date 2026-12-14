@@ -31,7 +31,7 @@ public sealed partial class SubstrateTools : IMcpTools
         var resolved = ManagedServiceDatabase.Resolve(connectionString);
         _explicitConnectionString = resolved;
         _db = LaplaceDataSource.Create(SubstrateAccess.Serving, resolved);
-        _dbReadOnly = LaplaceDataSource.Create(SubstrateAccess.Serving, resolved);
+        _dbReadOnly = LaplaceDataSource.CreateReadOnly(resolved);
         _ownsDataSources = true;
         _engine = new Lazy<LaplaceEngineRuntime>(() => new LaplaceEngineRuntime(
             string.IsNullOrWhiteSpace(connectionString) ? null : LaplaceEngineRuntime.ResolveLibpqConnInfo()),
@@ -152,7 +152,7 @@ public sealed partial class SubstrateTools : IMcpTools
             () => Schema(("term", "string", "the surface word", true)),
             (s, a) => s.SenseAudit(a)),
         new("prompt_language", "Which language a prompt is written in, as a ranked tally.",
-            "Estimates prompt language from attested word senses and script codepoints.",
+            "Counts prompt occurrences supported by language claims or lexical senses. No evidence returns an empty list.",
             () => Schema(("prompt", "string", "the prompt", true)),
             (s, a) => s.PromptLanguage(a)),
         new("bubble", "Bubble a surface term to its sense/synset frontier.",
@@ -191,9 +191,9 @@ public sealed partial class SubstrateTools : IMcpTools
             "Invokes whitelisted read-only SQL operations in public.* / ops.*.",
             () => Schema(
                 ("name", "string", "installed function name", true),
-                ("args", "object", "named argument object", false),
-                ("max_rows", "integer", "max rows (default 200)", false),
-                ("timeout_seconds", "integer", "timeout in seconds (default 15)", false)),
+                ("args", "object", "keys from api parameters, including typed ordinals for unnamed inputs", false),
+                ("max_rows", "integer", "max rows, 1–2000 (default 200)", false),
+                ("timeout_seconds", "integer", "timeout in seconds, 1–120 (default 15)", false)),
             (s, a) => s.Op(a)),
         new("pipeline", "Inspect Laplace pipeline build stamps and deployment status.",
             "Reports binary stamps, schema readiness, and substrate counts.",
@@ -227,10 +227,13 @@ public sealed partial class SubstrateTools : IMcpTools
                 ("documents", "array", "array of candidate strings", true),
                 ("top_n", "integer", "max results", false)),
             (s, a) => s.Rerank(a)),
-        new("code_search", "Search workspace source code and named substrate entities with 4-D Fréchet ranking.",
-            "Searches LAPLACE_SRC workspace files and substrate entities.",
+        new("code_search", "Search recorded files in native match order, or explicitly select local workspace files.",
+            "Substrate scores report distinct query key coverage across the recorded file. Peers are separate from ranked rows.",
             () => Schema(
-                ("query", "string", "code symbol, identifier, or query", true),
+                ("query", "string", "code symbol, identifier, or query (up to 64 distinct substrate keys)", true),
+                ("path", "string", "restrict results to matching file paths", false),
+                ("source", "string", "substrate (default) or workspace (local only)", false),
+                ("offset", "integer", "skip this many ranked files", false),
                 ("limit", "integer", "max hits (default 16)", false),
                 ("include_peers", "boolean", "include semantic peers from DB", false)),
             (s, a) => s.CodeSearch(a)),
@@ -373,59 +376,20 @@ public sealed partial class SubstrateTools : IMcpTools
 
     private (string, bool) PromptLanguage(JsonObject? args)
     {
-        string prompt = Req(args, "prompt");
-        if (!string.IsNullOrWhiteSpace(prompt))
-        {
-            const string sql = "SELECT language, score FROM public.laplace_prompt_languages($1::text, 10)";
-            try
+        var prompt = Req(args, "prompt");
+        using var conn = _dbReadOnly.OpenConnection();
+        using var cmd = new NpgsqlCommand("SELECT language, score FROM public.laplace_prompt_languages($1::text)", conn);
+        cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, prompt);
+        var rows = new List<JsonObject>();
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            rows.Add(new JsonObject
             {
-                using var conn = _dbReadOnly.OpenConnection();
-                using var cmd = new Npgsql.NpgsqlCommand(sql, conn);
-                cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, prompt);
-                var rows = new List<JsonObject>();
-                using var r = cmd.ExecuteReader();
-                while (r.Read())
-                {
-                    rows.Add(new JsonObject
-                    {
-                        ["language"] = r.GetString(0),
-                        ["score"] = r.GetInt32(1),
-                        ["source"] = "substrate"
-                    });
-                }
-                if (rows.Count > 0)
-                    return JsonRows(rows);
-            }
-            catch (Exception ex) when (ex is Npgsql.NpgsqlException or TimeoutException)
-            {
-                // Fall through to honest Unicode script classification when substrate is unreachable.
-            }
-        }
-
-        var tallies = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (Rune rune in prompt.EnumerateRunes())
-        {
-            if (Rune.IsWhiteSpace(rune) || Rune.IsPunctuation(rune) || Rune.IsDigit(rune))
-                continue;
-            string bucket = rune.Value switch
-            {
-                <= 0x024F => "und-Latn",
-                >= 0x0400 and <= 0x04FF => "und-Cyrl",
-                >= 0x0600 and <= 0x06FF => "und-Arab",
-                >= 0x4E00 and <= 0x9FFF => "und-Hani",
-                >= 0x3040 and <= 0x30FF => "und-Jpan",
-                >= 0xAC00 and <= 0xD7AF => "und-Hang",
-                >= 0x0900 and <= 0x097F => "und-Deva",
-                _ => "und",
-            };
-            tallies[bucket] = tallies.TryGetValue(bucket, out int n) ? n + 1 : 1;
-        }
-        return JsonRows(tallies.OrderByDescending(kv => kv.Value).Select(kv => new JsonObject
-        {
-            ["language"] = kv.Key,
-            ["score"] = kv.Value,
-            ["source"] = "script_fallback"
-        }));
+                ["language"] = reader.GetString(0),
+                ["score"] = reader.GetInt32(1),
+                ["source"] = "substrate"
+            });
+        return JsonRows(rows);
     }
 
     private (string, bool) Query(JsonObject? args)

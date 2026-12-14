@@ -18,8 +18,10 @@ internal static class WorkloadAuthorization
         {
             ("GET", "/v1/access" or "/v1/auth/me" or "/v1/auth/config" or "/v1/capabilities"
                 or "/v1/billing/catalog" or "/v1/billing/plans" or "/v1/billing/products") => true,
-            ("GET", "/chess/lichess/control" or "/v1/ops/catalog") or
-            ("POST", "/v1/op" or "/v1/explore/decompose" or "/v1/explore/storage-proof")
+            ("GET", "/v1/ops/catalog") or ("POST", "/v1/op")
+                => scopes.Contains("runtime.read") || scopes.Contains("substrate.read"),
+            ("GET", "/chess/lichess/control") or
+            ("POST", "/v1/explore/decompose" or "/v1/explore/storage-proof")
                 => scopes.Contains("runtime.read"),
             ("GET", "/v1/explore/entities/{idHex}" or "/v1/explore/entities/{idHex}/preview"
                 or "/v1/explore/entities/{idHex}/neighbors" or "/v1/explore/entities/{idHex}/members"
@@ -34,25 +36,42 @@ internal static class WorkloadAuthorization
         };
     }
 
-    internal static bool AllowsOperation(string name) => name is "ops.substrate_counts" or "ops.api";
+    // This is a separate grant for inspecting the shared substrate. The
+    // invoker additionally checks exact installed extension membership,
+    // volatility, signature and database privileges on the read connection.
+    private static bool CanInspect(TenantContext tenant) => tenant.Claims["scope"].Split(' ').Contains("substrate.read");
+    internal static bool AllowsOperation(TenantContext tenant, string name) =>
+        name is "ops.substrate_counts" or "ops.api" ? tenant.Claims["scope"].Split(' ').Contains("runtime.read")
+            : CanInspect(tenant) && name.StartsWith("laplace_", StringComparison.Ordinal) && !name.Contains('.');
     private static bool AllowsTool(string? name) => name is "api" or "health" or "help" or "query"
         or "taxonomy" or "translate" or "leaders" or "walk" or "sense_audit" or "prompt_language"
         or "bubble" or "facts" or "embeddings" or "rerank";
 
-    internal static bool AllowsRpc(JsonObject message)
+    internal static bool AllowsRpc(TenantContext tenant, JsonObject message)
     {
         if (message["method"] is not JsonValue method || !method.TryGetValue<string>(out var value)) return false;
-        return value is "initialize" or "notifications/initialized" or "ping" or "tools/list" ||
-            (value is "tools/call" && message["id"] is not null && message["params"] is JsonObject args &&
-             args["name"] is JsonValue tool && tool.TryGetValue<string>(out var name) && AllowsTool(name));
+        if (value is "initialize" or "notifications/initialized" or "ping" or "tools/list") return true;
+        if (value != "tools/call" || message["id"] is null || message["params"] is not JsonObject args ||
+            args["name"] is not JsonValue tool || !tool.TryGetValue<string>(out var name)) return false;
+        if (name == "code_search")
+            return CanInspect(tenant) && args["arguments"] is JsonObject search &&
+                (!search.ContainsKey("source") ||
+                 (search["source"] is JsonValue source && source.TryGetValue<string>(out var target) && target == "substrate"));
+        if (name != "op") return AllowsTool(name);
+        return CanInspect(tenant) && args["arguments"] is JsonObject input &&
+            input["name"] is JsonValue operation && operation.TryGetValue<string>(out var installed) &&
+            AllowsOperation(tenant, installed);
     }
 
-    internal static string RestrictTools(string reply)
+    internal static string RestrictTools(TenantContext tenant, string reply)
     {
         var root = JsonNode.Parse(reply)!.AsObject();
         var tools = root["result"]!["tools"]!.AsArray();
         for (int i = tools.Count - 1; i >= 0; --i)
-            if (!AllowsTool(tools[i]?["name"]?.GetValue<string>())) tools.RemoveAt(i);
+        {
+            var name = tools[i]?["name"]?.GetValue<string>();
+            if (!AllowsTool(name) && !(name is "op" or "code_search" && CanInspect(tenant))) tools.RemoveAt(i);
+        }
         return root.ToJsonString();
     }
 }

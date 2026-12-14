@@ -125,7 +125,8 @@ internal static partial class McpEndpoints
                 return;
             }
 
-            if (owner.Kind == "workload" && !WorkloadAuthorization.AllowsRpc(message))
+            var workload = context.Items[WorkloadMiddleware.Identity] as TenantContext;
+            if (workload is not null && !WorkloadAuthorization.AllowsRpc(workload, message))
             {
                 await WriteJsonRpcErrorAsync(context, 403, "workload_scope_required");
                 return;
@@ -175,7 +176,7 @@ internal static partial class McpEndpoints
                     {
                         reply = await Task.Run(() => session.Server.Handle(message.ToJsonString()), ct);
                         if (string.Equals(method, "tools/list", StringComparison.Ordinal) && reply is not null)
-                            reply = owner.Kind == "workload" ? WorkloadAuthorization.RestrictTools(reply) : EnrichToolsListReply(reply);
+                            reply = workload is not null ? WorkloadAuthorization.RestrictTools(workload, reply) : EnrichToolsListReply(reply);
                     }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)

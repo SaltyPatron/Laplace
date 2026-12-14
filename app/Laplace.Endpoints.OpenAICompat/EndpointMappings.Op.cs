@@ -10,21 +10,18 @@ internal static class OpEndpoints
 {
     public static void MapOpEndpoints(this WebApplication app)
     {
-        app.MapGet("/v1/ops/catalog", async (string? like, int? max_rows, ISubstrateClient substrate, CancellationToken ct) =>
+        app.MapGet("/v1/ops/catalog", async (string? like, int? max_rows, HttpContext http, ISubstrateClient substrate, CancellationToken ct) =>
         {
             var limit = max_rows ?? 2000;
             if (limit < 1)
                 return EndpointJson.BadRequest("invalid_request_error", "max_rows must be a positive integer.");
-            Dictionary<string, JsonNode?>? arguments = string.IsNullOrEmpty(like)
-                ? null : new(StringComparer.Ordinal) { ["p_like"] = JsonValue.Create(like) };
             try
             {
-                var result = await substrate.InvokeOpAsync("ops.api", arguments, limit,
-                    InstalledOpInvoker.DefaultCommandTimeoutSeconds, ct);
-                if (result.Error is not null)
-                    return EndpointJson.BadRequest("invalid_request_error", result.Error);
-                var operations = result.Rows.Select(OpCatalogProjection.Describe).ToArray();
-                return Results.Json(new OpCatalogResponse("op.catalog", operations, result.TruncatedAt));
+                var catalog = await substrate.OperationCatalogAsync(like ?? "", ct);
+                if (http.Items[WorkloadMiddleware.Identity] is TenantContext workload)
+                    catalog = catalog.Where(row => WorkloadAuthorization.AllowsOperation(workload, row.Name)).ToArray();
+                var operations = catalog.Take(limit).Select(OpCatalogProjection.Describe).ToArray();
+                return Results.Json(new OpCatalogResponse("op.catalog", operations, catalog.Count > limit ? limit : null));
             }
             catch (SubstrateUnavailableException ex)
             {
@@ -44,9 +41,11 @@ internal static class OpEndpoints
         {
             if (string.IsNullOrWhiteSpace(payload.Name))
                 return EndpointJson.BadRequest("invalid_request_error", "Field 'name' is required.");
+            if (payload.MaxRows is <= 0)
+                return EndpointJson.BadRequest("invalid_request_error", "max_rows must be a positive integer.");
 
             var name = payload.Name.Trim();
-            if (http.Items.ContainsKey(WorkloadMiddleware.Identity) && !WorkloadAuthorization.AllowsOperation(name))
+            if (http.Items[WorkloadMiddleware.Identity] is TenantContext workload && !WorkloadAuthorization.AllowsOperation(workload, name))
                 return Results.Json(new ErrorResponse(new ErrorBody("authorization_error", "workload_scope_required",
                     "This workload cannot invoke that operation.")), statusCode: 403);
             if (PlatformPolicy.ForOperation(name) is { } permission && !await authorization.AllowsAsync(http, permission, ct))

@@ -29,19 +29,7 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
             : LaplaceDataSource.Create(SubstrateAccess.Serving, baseConnectionString);
         // Read-only is enforced by the server session. Each command sets its own
         // timeout; a datasource-wide statement_timeout would override it.
-        _dataSourceReadOnly = LaplaceDataSource.Create(SubstrateAccess.Serving, dsb =>
-        {
-            if (baseConnectionString is null &&
-                !dsb.ConnectionStringBuilder.ShouldSerialize("Minimum Pool Size"))
-                dsb.ConnectionStringBuilder.MinPoolSize =
-                    Math.Min(2, dsb.ConnectionStringBuilder.MaxPoolSize);
-            dsb.ConnectionStringBuilder.CommandTimeout =
-                InstalledOpInvoker.DefaultCommandTimeoutSeconds;
-            var options = dsb.ConnectionStringBuilder.Options;
-            dsb.ConnectionStringBuilder.Options = string.IsNullOrWhiteSpace(options)
-                ? "-c default_transaction_read_only=on"
-                : options + " -c default_transaction_read_only=on";
-        }, baseConnectionString);
+        _dataSourceReadOnly = LaplaceDataSource.CreateReadOnly(baseConnectionString);
     }
 
     internal NpgsqlDataSource DataSource => _dataSource;
@@ -248,13 +236,8 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
     public async Task<IReadOnlyList<CodeSymbolHit>> SearchCodeSymbolsAsync(
         string query, string? path, int limit, int offset, CancellationToken ct)
     {
-        var trace = NativeTextDecomposition.ComputeTrace(query);
-        var termBytes = trace.WordIds
-            .Where(static id => id != default)
-            .Distinct()
-            .Take(64)
-            .Select(static id => id.ToBytes())
-            .ToArray();
+        var termBytes = NpgsqlSubstrateReads.FileSearchKeys(query)
+            .Select(static id => id.ToBytes()).ToArray();
         if (termBytes.Length == 0)
             return Array.Empty<CodeSymbolHit>();
 
@@ -265,14 +248,13 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
         {
             string fileName = Path.GetFileName(r.FilePath);
             string ext = Path.GetExtension(r.FilePath).TrimStart('.');
-            int matchedCount = System.Numerics.BitOperations.PopCount((ulong)r.MatchedKeys);
             return new CodeSymbolHit(
                 FileIdHex: r.FileIdHex,
                 FilePath: r.FilePath,
                 Kind: $"tier-{r.UnitTier}",
                 Name: string.IsNullOrEmpty(fileName) ? r.UnitIdHex[..Math.Min(12, r.UnitIdHex.Length)] : fileName,
                 UnitIdHex: r.UnitIdHex,
-                MatchedKeyCount: matchedCount,
+                MatchedKeyCount: r.MatchedKeyCount,
                 Snippet: r.Snippet,
                 Language: ext);
         }).ToArray();
@@ -722,6 +704,9 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
             throw new SubstrateUnavailableException("Substrate embedding query failed.", ex);
         }
     }
+
+    public Task<IReadOnlyList<NpgsqlSubstrateReads.ApiCatalogRow>> OperationCatalogAsync(string filter, CancellationToken ct) =>
+        NpgsqlSubstrateReads.ApiCatalogAsync(_dataSourceReadOnly, filter, ct, TranslateSubstrateError);
 
     public async Task<InstalledOpInvoker.OpResult> InvokeOpAsync(
         string name, IReadOnlyDictionary<string, JsonNode?>? args, int maxRows,

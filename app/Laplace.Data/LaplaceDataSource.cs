@@ -58,6 +58,16 @@ public static class LaplaceDataSource
     public static NpgsqlDataSource Create(SubstrateAccess access, string? baseConnectionString = null)
         => Create(access, static _ => { }, baseConnectionString);
 
+    public static NpgsqlDataSource CreateReadOnly(string? baseConnectionString = null) =>
+        Create(SubstrateAccess.Serving, dsb =>
+        {
+            var config = dsb.ConnectionStringBuilder;
+            config.CommandTimeout = InstalledOpInvoker.DefaultCommandTimeoutSeconds;
+            config.Options = string.IsNullOrWhiteSpace(config.Options)
+                ? "-c default_transaction_read_only=on"
+                : config.Options + " -c default_transaction_read_only=on";
+        }, baseConnectionString);
+
     public static NpgsqlDataSource Create(
         SubstrateAccess access,
         Action<NpgsqlDataSourceBuilder> configure,
@@ -66,7 +76,7 @@ public static class LaplaceDataSource
         ArgumentNullException.ThrowIfNull(configure);
         var builder = new NpgsqlDataSourceBuilder(ConnectionStringFor(access, baseConnectionString));
 #pragma warning disable NPG9001 // Public custom-converter API in pinned Npgsql 10.0.2.
-        builder.AddTypeInfoResolverFactory(new Blake3TypeInfoResolverFactory());
+        builder.AddTypeInfoResolverFactory(new SubstrateTypeInfoResolverFactory());
 #pragma warning restore NPG9001
         configure(builder);
         return builder.Build();

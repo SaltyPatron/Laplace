@@ -8,7 +8,9 @@ using Npgsql.Internal.Postgres;
 
 namespace Laplace.Data;
 
-internal sealed class Blake3TypeInfoResolverFactory : PgTypeInfoResolverFactory
+internal readonly record struct PostgisEwkb(string Hex);
+
+internal sealed class SubstrateTypeInfoResolverFactory : PgTypeInfoResolverFactory
 {
     public override IPgTypeInfoResolver CreateResolver() => new Resolver();
     public override IPgTypeInfoResolver CreateArrayResolver() => new ArrayResolver();
@@ -16,6 +18,7 @@ internal sealed class Blake3TypeInfoResolverFactory : PgTypeInfoResolverFactory
     private class Resolver : IPgTypeInfoResolver
     {
         protected static DataTypeName Blake3Name => new("public.blake3");
+        protected static DataTypeName GeometryName => new("public.geometry");
         private TypeInfoMappingCollection? _mappings;
         protected TypeInfoMappingCollection Mappings => _mappings ??= AddMappings();
 
@@ -27,6 +30,9 @@ internal sealed class Blake3TypeInfoResolverFactory : PgTypeInfoResolverFactory
             var mappings = new TypeInfoMappingCollection();
             mappings.AddStructType<Hash128>(Blake3Name,
                 static (options, mapping, _) => mapping.CreateInfo(options, new Converter()),
+                isDefault: true);
+            mappings.AddStructType<PostgisEwkb>(GeometryName,
+                static (options, mapping, _) => mapping.CreateInfo(options, new GeometryConverter()),
                 isDefault: true);
             return mappings;
         }
@@ -44,8 +50,30 @@ internal sealed class Blake3TypeInfoResolverFactory : PgTypeInfoResolverFactory
         {
             var mappings = new TypeInfoMappingCollection(elements);
             mappings.AddStructArrayType<Hash128>(Blake3Name);
+            mappings.AddStructArrayType<PostgisEwkb>(GeometryName);
             return mappings;
         }
+    }
+
+    // PostGIS geometry_send is EWKB. Preserve all four ordinates and the
+    // carrier bits of repeated vertices without converting through GeoJSON.
+    private sealed class GeometryConverter : PgBufferedConverter<PostgisEwkb>
+    {
+        public override bool CanConvert(DataFormat format, out BufferRequirements bufferRequirements)
+        {
+            bufferRequirements = BufferRequirements.Value;
+            return format == DataFormat.Binary;
+        }
+
+        protected override PostgisEwkb ReadCore(PgReader reader)
+        {
+            var bytes = new byte[reader.CurrentRemaining];
+            reader.ReadBytes(bytes);
+            return new(Convert.ToHexString(bytes));
+        }
+
+        protected override void WriteCore(PgWriter writer, PostgisEwkb value) =>
+            throw new NotSupportedException("Bind a geometry input as hex EWKB through its catalog type.");
     }
 
     private sealed class Converter : PgBufferedConverter<Hash128>

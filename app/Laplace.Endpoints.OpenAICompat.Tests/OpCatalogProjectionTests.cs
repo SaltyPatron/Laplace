@@ -32,17 +32,26 @@ public sealed class OpCatalogProjectionTests
     [Fact]
     public void MissingCatalogFieldsDoNotBecomeAUsableEmptySignature()
     {
-        Assert.Throws<InvalidDataException>(() => OpCatalogProjection.Describe(new Dictionary<string, object?> { ["name"] = "ops.example" }));
+        Assert.Throws<InvalidDataException>(() => OpCatalogProjection.Describe(new("ops.example", null, null, null)));
     }
 
     [Fact]
     public void ZeroParametersAndProcedureReturnMeaningRemainDistinct()
     {
-        var row = Row("ops.analyze_substrate", ""); row["kind"] = "procedure"; row["returns"] = null;
+        var row = Row("ops.analyze_substrate", "") with { Kind = "procedure", Returns = null };
         var result = OpCatalogProjection.Describe(row);
         Assert.Empty(result.Parameters); Assert.Null(result.Returns); Assert.Equal("procedure", result.Kind);
     }
 
-    private static Dictionary<string, object?> Row(string name, string args) => new(StringComparer.Ordinal)
-    { ["name"] = name, ["args"] = args, ["returns"] = "TABLE(value text)", ["kind"] = "function" };
+    [Fact]
+    public void UnnamedInputsHaveTypedOrdinalsIndependentOfOutputColumns()
+    {
+        var op = OpCatalogProjection.Describe(Row("laplace_edr4d", "geometry, geometry, double precision, OUT value bigint"));
+        Assert.Equal(["$1::geometry", "$2::geometry", "$3::double precision"], op.Parameters.Select(p => p.Name));
+        Assert.Equal("double precision", op.Parameters[2].Type);
+        Assert.Equal("$1::blake3[]", Assert.Single(OpCatalogProjection.Describe(Row("laplace_path", "blake3[]")).Parameters).Name);
+    }
+
+    private static NpgsqlSubstrateReads.ApiCatalogRow Row(string name, string args) =>
+        new(name, args, "TABLE(value text)", "function");
 }

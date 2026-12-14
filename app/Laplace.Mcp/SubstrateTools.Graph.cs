@@ -49,13 +49,16 @@ public sealed partial class SubstrateTools
     {
         string query = Opt(args, "query") ?? string.Empty;
         var rows = NpgsqlSubstrateReads.ApiCatalogAsync(_dbReadOnly, query, default).GetAwaiter().GetResult();
-        return JsonRows(rows.Select(r => new JsonObject
+        return JsonRows(rows.Where(r => !InstalledOpInvoker.IsWritable(r.Name)).Select(r => new JsonObject
         {
             ["name"] = r.Name,
             ["args"] = r.Args,
+            ["parameters"] = new JsonArray(InstalledOpInvoker.ParseSignature(r.Args)
+                .Select(p => new JsonObject { ["name"] = p.Name, ["type"] = p.Type, ["optional"] = p.Optional })
+                .ToArray()),
             ["returns"] = r.Returns,
             ["kind"] = r.Kind,
-        }), 512);
+        }), rows.Count);
     }
 
     private (string, bool) Op(JsonObject? args)
@@ -64,12 +67,16 @@ public sealed partial class SubstrateTools
         if (InstalledOpInvoker.IsWritable(name))
             return ($"refusing writable op '{name}' via MCP read lane", true);
 
+        if (args?["args"] is not null and not JsonObject)
+            return ("args must be an object keyed by the installed catalog parameters", true);
         var namedArgs = args?["args"] as JsonObject;
         IReadOnlyDictionary<string, JsonNode?>? dictArgs = namedArgs is null
             ? null
             : namedArgs.ToDictionary(static kv => kv.Key, static kv => kv.Value, StringComparer.Ordinal);
-        int maxRows = Math.Clamp(Int(args, "max_rows", InstalledOpInvoker.DefaultRowCap), 1, 2000);
-        int timeoutSeconds = Math.Clamp(Int(args, "timeout_seconds", InstalledOpInvoker.DefaultCommandTimeoutSeconds), 1, 120);
+        int maxRows = args?.ContainsKey("max_rows") == true ? OptInt(args, "max_rows") ?? 0 : InstalledOpInvoker.DefaultRowCap;
+        int timeoutSeconds = args?.ContainsKey("timeout_seconds") == true ? OptInt(args, "timeout_seconds") ?? 0 : InstalledOpInvoker.DefaultCommandTimeoutSeconds;
+        if (maxRows is < 1 or > 2000 || timeoutSeconds is < 1 or > 120)
+            return ("max_rows must be 1–2000 and timeout_seconds must be 1–120", true);
         var result = InstalledOpInvoker.InvokeAsync(_dbReadOnly, name, dictArgs, maxRows, timeoutSeconds, default)
             .GetAwaiter().GetResult();
         if (!string.IsNullOrEmpty(result.Error))
@@ -80,7 +87,9 @@ public sealed partial class SubstrateTools
         {
             var obj = new JsonObject();
             foreach (var kv in dict)
-                obj[kv.Key] = ToJson(kv.Value);
+                obj[kv.Key] = kv.Value is Array or Hash128
+                    ? System.Text.Json.JsonSerializer.SerializeToNode(kv.Value, System.Text.Json.JsonSerializerOptions.Web)
+                    : ToJson(kv.Value);
             rows.Add(obj);
         }
         return (new JsonObject

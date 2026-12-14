@@ -20,6 +20,7 @@ public static class InstalledOpInvoker
             "ops.cancel_backend",
             "ops.terminate_backend",
             "ops.reindex_invalid",
+            "ops.repoint_pg_log",
             "ops.analyze_substrate",
             "ops.evict_source",
         };
@@ -36,7 +37,10 @@ public static class InstalledOpInvoker
     public static bool IsWritable(string? name) =>
         !string.IsNullOrWhiteSpace(name) && WritableOps.Contains(name);
 
-    public sealed record OpParam(string Name, string Type, bool Optional);
+    // The client echoes catalog keys. Only PostgreSQL's own named arguments
+    // become SQL identifiers. A typed ordinal also distinguishes, for example,
+    // laplace_parts(text) from laplace_parts(geometry).
+    public sealed record OpParam(string Name, string Type, bool Optional, bool Positional = false);
 
     public sealed record OpResult(
         IReadOnlyList<IReadOnlyDictionary<string, object?>> Rows,
@@ -112,15 +116,16 @@ public static class InstalledOpInvoker
                     + string.Join(" | ", candidates.Select(c => $"{name}({c.Row.Args})")));
 
             var chosen = candidates[0].Params;
-            if (chosen.Any(p => p.Name.Length == 0) && keys.Count > 0)
-                return new OpResult([], null,
-                    $"'{name}' has unnamed parameters and cannot be called by name: {name}({candidates[0].Row.Args})");
-
+            var lastPositional = chosen.FindLastIndex(p => p.Positional && keys.Contains(p.Name));
+            if (chosen.Take(lastPositional).Any(p => !keys.Contains(p.Name)))
+                return new OpResult([], null, "Cannot omit an argument before a supplied positional input.");
             var bound = new List<(string Name, string Type, NpgsqlParameter Parameter)>();
-            foreach (var p in chosen.Where(p => keys.Contains(p.Name)))
+            for (int i = 0; i < chosen.Count; ++i)
             {
+                var p = chosen[i];
+                if (!keys.Contains(p.Name)) continue;
                 var slot = $"a{bound.Count}";
-                bound.Add((p.Name, p.Type,
+                bound.Add((i <= lastPositional ? string.Empty : p.Name, p.Type,
                     BindArg(slot, CoerceForDeclaredType(OpValue(args![p.Name]), p.Type))));
             }
 
@@ -190,8 +195,9 @@ public static class InstalledOpInvoker
                     text = text[mode.Length..].TrimStart();
 
             var sp = text.IndexOf(' ');
-            result.Add(sp < 0
-                ? new OpParam(string.Empty, text, optional)
+            result.Add(sp < 0 || text is "double precision" or "double precision[]" or
+                "timestamp with time zone" or "timestamp without time zone" or "character varying"
+                ? new OpParam($"${result.Count + 1}::{text}", text, optional, Positional: true)
                 : new OpParam(text[..sp], text[(sp + 1)..].Trim(), optional));
         }
         return result;
@@ -270,6 +276,9 @@ public static class InstalledOpInvoker
     private static object? Normalize(object value) => value switch
     {
         DBNull => null,
+        PostgisEwkb geometry => geometry.Hex,
+        PostgisEwkb[] geometries => Array.ConvertAll(geometries, item => item.Hex),
+        PostgisEwkb?[] geometries => Array.ConvertAll(geometries, item => item?.Hex),
         byte[] bytes => @"\x" + Convert.ToHexStringLower(bytes),
         _ => value,
     };

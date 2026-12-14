@@ -14,7 +14,6 @@ namespace Laplace.Endpoints.OpenAICompat;
 /// </summary>
 internal static class NativeTextDecomposition
 {
-    private const int MaxFrechetPoints = 64;
 
     internal sealed record Trace(
         Hash128 RootId,
@@ -59,37 +58,8 @@ internal static class NativeTextDecomposition
 
         // Native UAX #29 segments: keep word segments holding a letter or digit
         // (tier is bottom-up composition depth and does not select words; see TextDecomposer.WordSegments).
-        var allSegments = TextDecomposer.WordSegments(utf8);
-        var wordSegments = new List<TextDecomposer.WordSegment>(allSegments.Length);
-        foreach (var seg in allSegments)
-        {
-            if (HasLetterOrDigit(utf8.AsSpan(seg.Offset, seg.Length)))
-                wordSegments.Add(seg);
-        }
-
-        if (wordSegments.Count == 0 && allSegments.Length > 0)
-            wordSegments.AddRange(allSegments);
-
-        // Directed Tier-0 codepoint 4D curve: preserves character order so anagrams ("cat" vs "act")
-        // have distinct trajectories even though their word centroids are identical.
-        var atoms = new List<(uint Off, double X, double Y, double Z, double M)>(Math.Min(tree.NodeCount, MaxFrechetPoints));
-        for (uint i = 0; i < tree.NodeCount; i++)
-        {
-            var n = tree.GetNode(i);
-            if (n.Tier != EntityTiers.Codepoint) continue;
-            atoms.Add((n.TextRangeOff, n.Coord[0], n.Coord[1], n.Coord[2], n.Coord[3]));
-        }
-        atoms.Sort(static (a, b) => a.Off.CompareTo(b.Off));
-        int atomCount = Math.Min(atoms.Count, MaxFrechetPoints);
-        var trajectory = new double[atomCount * 4];
-        for (int i = 0; i < atomCount; i++)
-        {
-            trajectory[i * 4] = atoms[i].X;
-            trajectory[i * 4 + 1] = atoms[i].Y;
-            trajectory[i * 4 + 2] = atoms[i].Z;
-            trajectory[i * 4 + 3] = atoms[i].M;
-        }
-
+        var wordSegments = TextDecomposer.SearchSegments(utf8);
+        var trajectory = TextDecomposer.ScalarCurve(text);
         if (wordSegments.Count == 0)
         {
             return new Trace(
@@ -121,28 +91,14 @@ internal static class NativeTextDecomposition
             counts);
     }
 
-    private static bool HasLetterOrDigit(ReadOnlySpan<byte> utf8)
-    {
-        int i = 0;
-        while (i < utf8.Length)
-        {
-            if (Rune.DecodeFromUtf8(utf8[i..], out var rune, out int consumed) != System.Buffers.OperationStatus.Done || consumed <= 0)
-                return false;
-            if (Rune.IsLetterOrDigit(rune))
-                return true;
-            i += consumed;
-        }
-        return false;
-    }
-
     public static double NativeFrechet4d(double[] a, double[] b)
     {
-        int lenA = Math.Min(a.Length - (a.Length % 4), MaxFrechetPoints * 4);
-        int lenB = Math.Min(b.Length - (b.Length % 4), MaxFrechetPoints * 4);
-        if (lenA == 0 || lenB == 0) return 2.0;
-        return Math4d.Frechet(a.AsSpan(0, lenA), b.AsSpan(0, lenB));
+        if ((a.Length | b.Length) % 4 != 0)
+            throw new ArgumentException("Each 4D trajectory needs complete vertices.");
+        if (a.Length == 0 || b.Length == 0)
+            throw new ArgumentException("Both trajectories must contain vertices.");
+        return Math4d.Frechet(a, b);
     }
-
     public static double NativeDistance4d(Trace a, Trace b)
     {
         ReadOnlySpan<double> pa = [a.Cx, a.Cy, a.Cz, a.Cm];

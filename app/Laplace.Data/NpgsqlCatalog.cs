@@ -18,7 +18,11 @@ public static class NpgsqlCatalog
         var slots = new string[arguments.Count];
         using var identifiers = new NpgsqlCommandBuilder();
         for (int i = 0; i < arguments.Count; i++)
-            slots[i] = $"{identifiers.QuoteIdentifier(arguments[i].Name)} => @{arguments[i].Parameter.ParameterName}::{arguments[i].Type}";
+        {
+            var (name, type, parameter) = arguments[i];
+            var prefix = name.Length == 0 ? "" : identifiers.QuoteIdentifier(name) + " => ";
+            slots[i] = $"{prefix}@{parameter.ParameterName}::{type}";
+        }
 
         string joined = string.Join(", ", slots);
         return procedure
