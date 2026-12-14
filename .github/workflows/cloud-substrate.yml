@@ -11,8 +11,55 @@ permissions:
   contents: read
   actions: read
 jobs:
-  substrate:
+  verified:
     if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, laplace, Laplace, staging]
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.release.outputs.sha }}
+      operations: ${{ steps.release.outputs.operations }}
+      inputs: ${{ steps.manifest.outputs.inputs }}
+    steps:
+      - name: Resolve the exact application and component lock exercised on staging
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGING_RUN: ${{ inputs.staging_run }}
+        run: |
+          set -euo pipefail
+          [[ $(hostname -s) == hart-server && "$STAGING_RUN" =~ ^[1-9][0-9]*$ ]]
+          api="repos/$GITHUB_REPOSITORY/actions"
+          run=$(gh api "$api/runs/$STAGING_RUN")
+          sha=$(jq -er 'select(.path == ".github/workflows/laplace.yml" and .head_branch == "main" and
+                     .head_repository.full_name == .repository.full_name and (.event == "push" or .event == "workflow_dispatch")) | .head_sha' <<< "$run")
+          [[ $sha =~ ^[0-9a-f]{40}$ ]]
+          job=$(gh api "$api/runs/$STAGING_RUN/jobs" | jq -er --arg sha "$sha" '
+              [.jobs[] | select(.head_sha == $sha and .conclusion == "success" and
+                 (.name | startswith("Staging —")) and any(.steps[]; .name == "Read back" and .conclusion == "success"))] |
+              select(length == 1) | .[0].id')
+          # Job outputs are not exposed by the runs API. Require one unambiguous
+          # lock SHA from the environment recorded by the Actions runner.
+          ops=$(gh api "$api/jobs/$job/logs" --allow-escape-sequences |
+            sed -nE 's/^[^ ]+ +LAPLACE_OPERATIONS_REVISION: ([0-9a-f]{40})[[:space:]]*$/\1/p' | sort -u)
+          [[ $ops =~ ^[0-9a-f]{40}$ ]]
+          printf 'sha=%s\noperations=%s\n' "$sha" "$ops" | tee -a "$GITHUB_OUTPUT"
+      - name: Identify the exact ROM inputs already qualified on staging
+        id: manifest
+        env:
+          GH_TOKEN: ${{ secrets.LAPLACE_CHECKOUT }}
+          OPS: ${{ steps.release.outputs.operations }}
+        run: |
+          set -euo pipefail
+          native=$(gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY_OWNER/Laplace-Operations/contents/components.lock.tsv?ref=$OPS" |
+            awk -F'\t' '$1=="native" {print $3}')
+          [[ $native =~ ^[0-9a-f]{40}$ ]]
+          path="${LAPLACE_BUILD%/agents/*}/native-prepared-inputs/$native"
+          (cd "$path" && jq -er 'select(keys == ["tier0.bin","tier0.flags","tier0.flags.layout","tier0.highway"]) |
+            to_entries[] | [.value.sha256,.key] | join("  ")' manifest.json | sha256sum -c -)
+          echo "inputs=$(jq -cS 'map_values(.sha256)' "$path/manifest.json")" >> "$GITHUB_OUTPUT"
+
+  substrate:
+    needs: verified
     runs-on: [self-hosted, laplace, Laplace, cloud]
     timeout-minutes: 90
     concurrency:
@@ -30,41 +77,18 @@ jobs:
       LAPLACE_MCP_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-MCP
       LAPLACE_UCI_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-UCI
     steps:
-      - name: Resolve the exact application and component lock exercised on staging
-        id: release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          STAGING_RUN: ${{ inputs.staging_run }}
-        run: |
-          set -euo pipefail
-          [[ $(hostname -s) == hart-cloud && "$STAGING_RUN" =~ ^[1-9][0-9]*$ ]]
-          api="repos/$GITHUB_REPOSITORY/actions"
-          run=$(gh api "$api/runs/$STAGING_RUN")
-          sha=$(jq -er 'select(.path == ".github/workflows/laplace.yml" and .head_branch == "main" and
-                     .head_repository.full_name == .repository.full_name and (.event == "push" or .event == "workflow_dispatch")) | .head_sha' <<< "$run")
-          [[ $sha =~ ^[0-9a-f]{40}$ ]]
-          job=$(gh api "$api/runs/$STAGING_RUN/jobs" | jq -er --arg sha "$sha" '
-              [.jobs[] | select(.head_sha == $sha and .conclusion == "success" and
-                 (.name | startswith("Staging —")) and any(.steps[]; .name == "Read back" and .conclusion == "success"))] |
-              select(length == 1) | .[0].id')
-          # Job outputs are not exposed by the runs API. Require one unambiguous
-          # lock SHA from the environment recorded by the Actions runner.
-          ops=$(gh api "$api/jobs/$job/logs" --allow-escape-sequences |
-            sed -nE 's/^[^ ]+ +LAPLACE_OPERATIONS_REVISION: ([0-9a-f]{40})[[:space:]]*$/\1/p' | sort -u)
-          [[ $ops =~ ^[0-9a-f]{40}$ ]]
-          printf 'sha=%s\noperations=%s\n' "$sha" "$ops" | tee -a "$GITHUB_OUTPUT"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ steps.release.outputs.sha }}
+          ref: ${{ needs.verified.outputs.sha }}
           persist-credentials: false
           clean: false
       - name: Prepare the selected staging checkout
         env:
-          RELEASE: ${{ steps.release.outputs.sha }}
+          RELEASE: ${{ needs.verified.outputs.sha }}
         run: GITHUB_SHA="$RELEASE" bash scripts/ci/prepare-checkout.sh
       - uses: ./.github/actions/components
         with:
-          operations-revision: ${{ steps.release.outputs.operations }}
+          operations-revision: ${{ needs.verified.outputs.operations }}
           token: ${{ secrets.LAPLACE_CHECKOUT }}
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
@@ -76,11 +100,44 @@ jobs:
           operation: begin
       - name: Prepare the native runtime
         env:
-          GH_TOKEN: ${{ secrets.LAPLACE_CHECKOUT }}
-        run: deploy/linux/site.sh externals build
+          INPUTS: ${{ needs.verified.outputs.inputs }}
+        run: |
+          set -euo pipefail
+          # A missing GitHub artifact must never dispatch another Native build.
+          # Reuse byte-identical qualified inputs or generate from the host UCD.
+          base="${LAPLACE_BUILD%/agents/*}/native-prepared-inputs"
+          native=$(git -C "$LAPLACE_NATIVE" rev-parse HEAD)
+          [[ $native =~ ^[0-9a-f]{40}$ ]]
+          verify_inputs() (
+            cd "$1" || exit 1
+            for name in tier0.bin tier0.flags tier0.flags.layout tier0.highway; do
+              expected=$(jq -er --arg name "$name" '.[$name]' <<< "$INPUTS")
+              if [[ $name == tier0.highway && -n ${2:-} ]]; then name=highway.bin; fi
+              [[ $expected =~ ^[0-9a-f]{64}$ && -f $name && ! -L $name ]] || exit 1
+              echo "$expected  $name" | sha256sum -c - || exit 1
+            done
+          )
+          if [[ -d $base/$native ]]; then
+            verify_inputs "$base/$native"
+            if [[ -e $base/$native/highway.bin ]]; then verify_inputs "$base/$native" installed; fi
+          else
+            for source in "$base"/*; do
+              [[ -f "$source/manifest.json" ]] || continue
+              [[ $(jq -cS 'map_values(.sha256)' "$source/manifest.json") == "$INPUTS" ]] || continue
+              verify_inputs "$source"
+              stage=$(mktemp -d "$base/.reuse.XXXXXXXX")
+              cp --reflink=auto "$source"/{manifest.json,tier0.bin,tier0.flags,tier0.flags.layout,tier0.highway} "$stage/"
+              verify_inputs "$stage"
+              chmod 755 "$stage"
+              mv -T "$stage" "$base/$native"
+              break
+            done
+          fi
+          env -u GH_TOKEN deploy/linux/site.sh externals build
+          verify_inputs "${LAPLACE_SITE_BUILD:-$LAPLACE_BUILD/Laplace/release}/share/laplace" installed
       - name: Reconcile the substrate and verify the installed runtime in place
         env:
-          RELEASE: ${{ steps.release.outputs.sha }}
+          RELEASE: ${{ needs.verified.outputs.sha }}
         run: |
           set -euo pipefail
           [[ $(hostname -s) == hart-cloud && $(git rev-parse HEAD) == "$RELEASE" ]]
@@ -93,6 +150,11 @@ jobs:
           [[ $(cat "$LAPLACE_INSTALL_PREFIX/lib/.laplace-source-revision") == "$RELEASE" ]]
           sql -c "SELECT current_database(), current_setting('server_version_num'), laplace_fingerprint(), laplace_highway_fingerprint()"
           sql -c "SELECT DISTINCT probin FROM pg_proc WHERE proname='laplace_compare_curves4d'"
+          rom="$LAPLACE_INSTALL_PREFIX/share/laplace"
+          export LAPLACE_TIER0="$rom/tier0.bin" LAPLACE_PERFCACHE_BIN="$rom/tier0.bin"
+          export LAPLACE_FLAGS="$rom/tier0.flags" LAPLACE_HIGHWAY="$rom/highway.bin"
+          export LAPLACE_CHESS="$rom/tier0.chess" LAPLACE_RECIPES="$rom/recipes"
+          export LAPLACE_FIRMWARE="$rom/firmware/program.firmware"
           LAPLACE_CONNINFO="host=$PGHOST port=$PGPORT user=$PGUSER dbname=$PGDATABASE" \
             "$LAPLACE_INSTALL_PREFIX/bin/laplace" status
       - if: always() && steps.storage.outcome == 'success'
