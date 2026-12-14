@@ -1,0 +1,102 @@
+name: Cloud substrate delivery
+run-name: "Cloud substrate from staging run ${{ inputs.staging_run }}"
+on:
+  workflow_dispatch:
+    inputs:
+      staging_run:
+        description: "Product delivery run whose staging job passed. The cloud runner must already be online."
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  substrate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, laplace, Laplace, cloud]
+    timeout-minutes: 90
+    concurrency:
+      group: laplace-site-cloud
+      cancel-in-progress: false
+      queue: max
+    env:
+      LAPLACE_DBNAME: laplace
+      LAPLACE_SUBSTRATE_RECREATE: ""
+      LAPLACE_CONNINFO: ""
+      LAPLACE_NATIVE: ${{ github.workspace }}/.ci-dependencies/Laplace-Native
+      LAPLACE_OPERATIONS: ${{ github.workspace }}/.ci-dependencies/Laplace-Operations
+      LAPLACE_RECIPE_ENGINE_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-Engine
+      LAPLACE_POSTGRES_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-postgres
+      LAPLACE_MCP_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-MCP
+      LAPLACE_UCI_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-UCI
+    steps:
+      - name: Resolve the exact application and component lock exercised on staging
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGING_RUN: ${{ inputs.staging_run }}
+        run: |
+          set -euo pipefail
+          [[ $(hostname -s) == hart-cloud && "$STAGING_RUN" =~ ^[1-9][0-9]*$ ]]
+          api="repos/$GITHUB_REPOSITORY/actions"
+          run=$(gh api "$api/runs/$STAGING_RUN")
+          sha=$(jq -er 'select(.path == ".github/workflows/laplace.yml" and .head_branch == "main" and
+                     .head_repository.full_name == .repository.full_name and (.event == "push" or .event == "workflow_dispatch")) | .head_sha' <<< "$run")
+          [[ $sha =~ ^[0-9a-f]{40}$ ]]
+          job=$(gh api "$api/runs/$STAGING_RUN/jobs" | jq -er --arg sha "$sha" '
+              [.jobs[] | select(.head_sha == $sha and .conclusion == "success" and
+                 (.name | startswith("Staging —")) and any(.steps[]; .name == "Read back" and .conclusion == "success"))] |
+              select(length == 1) | .[0].id')
+          # Job outputs are not exposed by the runs API. Require one unambiguous
+          # lock SHA from the environment recorded by the Actions runner.
+          ops=$(gh api "$api/jobs/$job/logs" --allow-escape-sequences |
+            sed -nE 's/^[^ ]+ +LAPLACE_OPERATIONS_REVISION: ([0-9a-f]{40})[[:space:]]*$/\1/p' | sort -u)
+          [[ $ops =~ ^[0-9a-f]{40}$ ]]
+          printf 'sha=%s\noperations=%s\n' "$sha" "$ops" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ steps.release.outputs.sha }}
+          persist-credentials: false
+          clean: false
+      - name: Prepare the selected staging checkout
+        env:
+          RELEASE: ${{ steps.release.outputs.sha }}
+        run: GITHUB_SHA="$RELEASE" bash scripts/ci/prepare-checkout.sh
+      - uses: ./.github/actions/components
+        with:
+          operations-revision: ${{ steps.release.outputs.operations }}
+          token: ${{ secrets.LAPLACE_CHECKOUT }}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.90.0
+      - id: storage
+        uses: ./.github/actions/storage
+        with:
+          checkout-token: ${{ secrets.LAPLACE_CHECKOUT }}
+          operation: begin
+      - name: Prepare the native runtime
+        env:
+          GH_TOKEN: ${{ secrets.LAPLACE_CHECKOUT }}
+        run: deploy/linux/site.sh externals build
+      - name: Reconcile the substrate and verify the installed runtime in place
+        env:
+          RELEASE: ${{ steps.release.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ $(hostname -s) == hart-cloud && $(git rev-parse HEAD) == "$RELEASE" ]]
+          source deploy/linux/site.sh install
+          [[ $PGHOST == /tmp && $PGDATABASE == laplace && -z ${LAPLACE_SUBSTRATE_RECREATE:-} ]]
+          phase_database
+          phase_extensions
+          migrations substrate-up
+          migrations substrate-status
+          [[ $(cat "$LAPLACE_INSTALL_PREFIX/lib/.laplace-source-revision") == "$RELEASE" ]]
+          sql -c "SELECT current_database(), current_setting('server_version_num'), laplace_fingerprint(), laplace_highway_fingerprint()"
+          sql -c "SELECT DISTINCT probin FROM pg_proc WHERE proname='laplace_compare_curves4d'"
+          LAPLACE_CONNINFO="host=$PGHOST port=$PGPORT user=$PGUSER dbname=$PGDATABASE" \
+            "$LAPLACE_INSTALL_PREFIX/bin/laplace" status
+      - if: always() && steps.storage.outcome == 'success'
+        uses: ./.github/actions/storage
+        with:
+          checkout-token: ${{ secrets.LAPLACE_CHECKOUT }}
+          receipt: ${{ runner.temp }}/storage.json
