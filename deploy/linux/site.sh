@@ -96,7 +96,9 @@ host_lock() {
   [[ "$wait" == wait || "$wait" =~ ^[0-9]+$ ]] || fail "LAPLACE_HOST_LOCK_WAIT_SECONDS must be a nonnegative integer or wait"
   case "$mode" in shared|exclusive) ;; *) fail "invalid host lock mode: $mode" ;; esac
   [[ -d "$(dirname "$path")" ]] || fail "missing shared host lock directory: $path"
-  host_lock_hold "$mode" 8 "$path" "$wait" || rc=$?      # through the turnstile: a waiting deployment is not overtaken
+  local started=$SECONDS
+  host_lock_hold "$mode" 8 "$path" "$wait" || rc=$?
+  printf 'Host lock %s for [%s]: wait=%ss status=%s\n' "$mode" "${phases[*]:-}" "$((SECONDS-started))" "$rc" >&2
   case $rc in
     0) ;;
     3) fail "host lock deadline expired: $path; no deployment phase ran" ;;
@@ -227,8 +229,9 @@ phase_build() {
       || cp -f "$SITE_BUILD/share/laplace/tier0.highway" "$SITE_BUILD/share/laplace/highway.bin"
   elif [[ -d "$ucd" && -f "$native_source/scripts/ci-inputs.py" ]]; then
     local stage_root stage_inputs
-    mkdir -p "${prepared_inputs%/*}"
-    stage_root=$(mktemp -d "${prepared_inputs%/*}/.stage.XXXXXXXX")
+    # Only Native publishes shared inputs. Never remove another runner's
+    # qualified cache when preparing a missing input in this build.
+    stage_root=$(mktemp -d "$SITE_BUILD/.stage.XXXXXXXX")
     stage_inputs="$stage_root/inputs"
     GITHUB_ENV=/dev/null \
     LD_LIBRARY_PATH="$native_pkg/lib:${LD_LIBRARY_PATH:-}" \
@@ -236,14 +239,9 @@ phase_build() {
     LAPLACE_MANIFEST="$native_source/manifest" \
     LAPLACE_FIRMWARE="$recipe_engine/firmware/program.firmware" \
       python3 "$native_source/scripts/ci-inputs.py" prepare "$stage_inputs" --engine "$engine_pkg/bin/laplace" --ucd "$ucd" 8>&-
-    chmod -R a+rX "$stage_inputs"
-    rm -rf "$prepared_inputs"
-    mv -T "$stage_inputs" "$prepared_inputs"
+    mv -f "$stage_inputs"/tier0.{bin,flags,flags.layout} "$SITE_BUILD/share/laplace/"
+    mv -f "$stage_inputs/tier0.highway" "$SITE_BUILD/share/laplace/highway.bin"
     rm -rf "$stage_root"
-    cp -f "$prepared_inputs/tier0.bin" "$SITE_BUILD/share/laplace/tier0.bin"
-    cp -f "$prepared_inputs/tier0.flags" "$SITE_BUILD/share/laplace/tier0.flags"
-    [[ ! -s "$prepared_inputs/tier0.flags.layout" ]] || cp -f "$prepared_inputs/tier0.flags.layout" "$SITE_BUILD/share/laplace/tier0.flags.layout"
-    cp -f "$prepared_inputs/tier0.highway" "$SITE_BUILD/share/laplace/highway.bin"
   else
     fail "Prepared Native inputs missing for $native_sha and UCD directory unavailable at $ucd"
   fi
@@ -1130,14 +1128,8 @@ phase_migrate_app() {
 
 source "$ROOT/deploy/linux/qualification.sh"
 phases=("$@"); [[ ${#phases[@]} -gt 0 ]] || phases=(externals build install database extensions migrate app publish restart smoke)
-lock_needed=; lock_mode=shared
-for p in "${phases[@]}"; do
-  [[ "$p" == serve ]] && continue
-  lock_needed=1
-  # Bundle reads the installed runtime and writes only this delivery's staging directory.
-  [[ "$p" == smoke || "$p" == status || "$p" == bundle ]] || lock_mode=exclusive
-done
-[[ -z "$lock_needed" ]] || host_lock "$lock_mode"
+lock_mode=$(site_lock_mode "${phases[@]}")
+[[ "$lock_mode" == none ]] || host_lock "$lock_mode"
 for p in "${phases[@]}"; do
   case "$p" in
     chess-lab) phase_chess_lab ;;

@@ -6,7 +6,7 @@ run-name: "Deliver — ${{ github.event_name == 'push' && 'production' || inputs
 # staging; no sudo), with deploy/linux/site.sh: the engine and extensions against the Operations cluster, the database
 # laplace, the API + SPA at /opt/laplace/app behind nginx :8080. The machine's root part is
 # deploy/linux/site-host.sh, run once by a person. Seeding is an operation (product-operator.yml), never part of a delivery;
-# this workflow has no manual dispatch (manual dispatch belongs in product-operator.yml).
+# A verified component lock can also request promotion of the current product.
 #
 # After hart-server verification, hart-prod receives the same staged application and
 # native closure. Its declared substrate connection selects hart-server or hart-cloud;
@@ -68,6 +68,9 @@ on:
       - "!scripts/test-*.sh"
       - "!scripts/tests/**"
       - "!tests/**"
+      - "!app/*.Tests/**"
+      - "!engine/**/tests/**"
+      - "!extension/**/tests/**"
       - "!web/scripts/test-*.mjs"
       - "!web/scripts/verify-*.mjs"
       - "!web/e2e/**"
@@ -153,15 +156,14 @@ jobs:
         # Delivery staging remains owned across separate build/publish steps.
         run: deploy/linux/site.sh externals build
 
-      - name: Install into /opt/laplace
-        run: deploy/linux/site.sh install
+      - name: Install and reconcile extensions and migrations under one write lock
+        run: deploy/linux/site.sh install database extensions migrate
 
-      - name: Database laplace, extensions current (no upgrade path), migrations
-        run: |
-          deploy/linux/site.sh database extensions migrate
+      - name: Stage the API and SPA in the runner workspace
+        run: deploy/linux/site.sh app
 
-      - name: Stage the API + SPA, publish, restart
-        run: deploy/linux/site.sh app publish restart
+      - name: Publish and restart
+        run: deploy/linux/site.sh publish restart
 
 
       - name: Read back
@@ -346,12 +348,8 @@ jobs:
           GH_TOKEN: ${{ secrets.LAPLACE_CHECKOUT }}
         run: deploy/linux/site.sh externals build
 
-      - name: Install into /opt/laplace
-        run: deploy/linux/site.sh install
-
-      - name: Database laplace, extensions current (no upgrade path), migrations (the application database too, LAPLACE_APP_DB)
-        run: |
-          deploy/linux/site.sh database extensions migrate
+      - name: Install and reconcile extensions and migrations under one write lock
+        run: deploy/linux/site.sh install database extensions migrate
 
       - name: Stage and exercise the native CLI with its published dependencies
         run: deploy/linux/site.sh app

@@ -31,7 +31,9 @@ class SiteWorkflow < Minitest::Test
 
   def test_lease_release_waits_for_cloud_qualification_and_handles_failure
     release = @jobs.fetch('cloud-host-release')
-    assert_equal %w[cloud-host production-build], release.fetch('needs')
+    assert_equal %w[deliver cloud-host production-build], release.fetch('needs')
+    controller = release.fetch('steps').find { |step| step.dig('with', 'path') == '.cloud-controller' }
+    assert_equal '${{ needs.deliver.outputs.operations-revision }}', controller.dig('with', 'ref')
     assert_includes release.fetch('if'), 'always()'
   end
 
@@ -41,13 +43,14 @@ class SiteWorkflow < Minitest::Test
     assert_equal 'error', upload.fetch('with').fetch('if-no-files-found')
   end
 
-  def test_delivery_is_automatic_and_maintenance_is_separate
+  def test_delivery_is_automatic_and_accepts_verified_component_promotions
     triggers = @workflow.fetch('on') { @workflow.fetch(true) }
     assert_equal ['main'], triggers.fetch('push').fetch('branches')
-    refute triggers.key?('workflow_dispatch')
+    assert triggers.fetch('workflow_dispatch').fetch('inputs').key?('promote')
     refute triggers.key?('pull_request')
     paths = triggers.fetch('push').fetch('paths')
     assert_includes paths, '!tests/**'
+    assert_includes paths, '!app/*.Tests/**'
     assert_includes paths, '!web/scripts/verify-*.mjs'
     assert_equal false, @workflow.fetch('concurrency').fetch('cancel-in-progress')
     assert_equal 'single', @workflow.fetch('concurrency').fetch('queue')
@@ -60,6 +63,17 @@ class SiteWorkflow < Minitest::Test
     assert_equal groups.uniq, groups
     operator = YAML.load_file(File.expand_path('../.github/workflows/product-operator.yml', __dir__))
     assert (operator['on'] || operator[true]).key?('workflow_dispatch')
+  end
+
+  def test_regression_suites_require_dispatch_and_activation_has_one_lock
+    verify = YAML.load_file(File.expand_path('../.github/workflows/verify.yml', __dir__))
+    assert_equal ['workflow_dispatch'], (verify['on'] || verify[true]).keys
+    assert_includes verify.dig('jobs', 'verify', 'steps').map { |step| step['run'] }, 'deploy/linux/site.sh checks'
+    runs = @jobs.fetch('deliver').fetch('steps').filter_map { |step| step['run'] }
+    phases = runs.grep(/\Adeploy\/linux\/site.sh /)
+    assert_equal ['externals build', 'install database extensions migrate', 'app', 'publish restart', 'smoke'],
+                 phases.first(5).map { |run| run.delete_prefix('deploy/linux/site.sh ') }
+    refute runs.any? { |run| run.include?('site.sh checks') }
   end
 
   def test_policy_pull_requests_run_on_the_repository_runner_and_never_for_forks

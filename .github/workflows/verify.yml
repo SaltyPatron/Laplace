@@ -1,14 +1,10 @@
 name: Product — verification
-run-name: "Verify — ${{ github.event.workflow_run.head_sha || github.sha }}"
+run-name: "Verify — ${{ github.sha }}"
 
-# The invention's executable checks, run against what a delivery installed on hart-server. They never gate delivery:
-# laplace.yml builds, migrates, publishes and reads back the live API/MCP; this workflow runs after a successful
-# delivery (or on demand) and reports what holds. A failure here is a finding to fix, not a blocked deployment.
+# Explicit qualification shares the staging runner and database with delivery.
+# Installation, migrations and live API/MCP readback stay in laplace.yml.
 
 on:
-  workflow_run:
-    workflows: ["Product — main delivery"]
-    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -18,14 +14,13 @@ env:
   LAPLACE_HOST_LOCK_WAIT_SECONDS: ${{ vars.LAPLACE_HOST_LOCK_WAIT_SECONDS || 'wait' }}
 
 concurrency:
-  # Shares hart-server with delivery; only the newest pending verification runs.
   group: laplace-site-hart-server
   cancel-in-progress: false
+  queue: max
 
 jobs:
   verify:
     name: Verify the installed revision on hart-server
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: [self-hosted, laplace, Laplace, staging]
     timeout-minutes: 180
     env:
@@ -40,7 +35,7 @@ jobs:
       - name: Check out the delivered revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
           clean: false

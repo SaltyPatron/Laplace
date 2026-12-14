@@ -11,6 +11,31 @@
 #   host_lock_hold shared|exclusive FD PATH [WAIT]
 #     FD the descriptor that holds the lock after (opened on PATH unless it is already); WAIT seconds, 0 for an
 #     immediate refusal, wait (or none) to wait as long as it takes. 0 held; 3 the deadline expired, nothing held; 2 misused.
+#
+# A runner has one job at a time and private work, package and grammar directories
+# (Operations agents.sh). Preparation reads installed libraries but writes only
+# to that workspace. A local operator or a shared path retains exclusive access.
+site_lock_mode() {
+  local phase mode=none
+  for phase in "$@"; do
+    case "$phase" in
+      serve) continue ;;
+      smoke|status|bundle) ;;
+      externals|build|app)
+        if [[ ${GITHUB_ACTIONS:-} != true || ${LAPLACE_WORK:-} != */agents/Laplace ||
+              ${LAPLACE_BUILD:-} != */agents/Laplace ||
+              $SITE_WORK != "$LAPLACE_WORK/mono-site" || $SITE_BUILD != "$LAPLACE_BUILD/Laplace/release" ||
+              $LAPLACE_EXTERNAL != "$SITE_WORK/external" || ${LAPLACE_GRAMMARS:-} != "$LAPLACE_BUILD/grammars" ]]; then
+          echo exclusive
+          return
+        fi ;;
+      *) echo exclusive; return ;;
+    esac
+    mode=shared
+  done
+  echo "$mode"
+}
+
 if [[ -z "${_laplace_mono_hl_loaded:-}" ]]; then
   _laplace_mono_hl_loaded=1
   _laplace_hl_salty=${SALTY_SUITE_ROOT:-}

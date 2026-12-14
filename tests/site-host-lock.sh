@@ -11,6 +11,32 @@ cat "$root/deploy/linux/host-lock.sh" >> "$work/functions"
 export LAPLACE_LOCKS=$work FUNCTIONS=$work/functions
 fail(){ echo "$*" >&2; exit 1; }
 source "$FUNCTIONS"
+# Reproduce the product runner layout declared by Operations agents.sh.
+(
+  GITHUB_ACTIONS=true
+  LAPLACE_WORK=$work/work/agents/Laplace
+  LAPLACE_BUILD=$work/build/agents/Laplace
+  SITE_WORK=$LAPLACE_WORK/mono-site
+  SITE_BUILD=$LAPLACE_BUILD/Laplace/release
+  LAPLACE_EXTERNAL=$SITE_WORK/external
+  LAPLACE_GRAMMARS=$LAPLACE_BUILD/grammars
+  [[ $(site_lock_mode externals build) == shared && $(site_lock_mode app) == shared ]]
+  [[ $(site_lock_mode smoke) == shared && $(site_lock_mode serve) == none ]]
+  [[ $(site_lock_mode install database extensions migrate) == exclusive ]]
+  [[ $(site_lock_mode app publish restart) == exclusive ]]
+  [[ $(site_lock_mode receive migrate_app publish restart) == exclusive ]]
+  [[ $(site_lock_mode checks) == exclusive ]]
+  exec 9>>"$work/host-resource.lock"
+  flock -s 9
+  host_lock "$(site_lock_mode externals build)"
+  exec 8>&-
+  if (host_lock "$(site_lock_mode install database extensions migrate)") 9>&- 2>/dev/null; then
+    echo 'allowed installation while an ingest held the shared lock'; exit 1
+  fi
+  LAPLACE_GRAMMARS=$work/shared
+  [[ $(site_lock_mode build) == exclusive ]]
+)
+echo 'PASS isolated preparation can overlap an ingest while installation still waits'
 # An operator's restrictive umask must not create a lock that excludes the runner.
 original_mask=$(umask)
 umask 077
@@ -64,12 +90,16 @@ echo 'PASS a waiting deployment is not overtaken by a later ingest, which runs a
 
 # A compiler daemon remains alive after its caller exits. It must not keep the
 # caller's deployment lock; otherwise the next workflow step fails against itself.
-sed -n '/^dotnet_app() /p' "$root/deploy/linux/site.sh" >> "$work/functions"
+sed -n '/^dotnet_app() /,/^}/p' "$root/deploy/linux/site.sh" >> "$work/functions"
+cat > "$work/dotnet" <<'SCRIPT'
+#!/usr/bin/env bash
+( echo "$BASHPID" > "$LAPLACE_LOCKS/daemon.pid"; : > "$LAPLACE_LOCKS/daemon.ready"; exec sleep 30 ) </dev/null >/dev/null 2>&1 &
+SCRIPT
+chmod +x "$work/dotnet"
 bash -c '
   fail(){ exit 1; }; source "$FUNCTIONS"; host_lock
-  dotnet(){
-    bash -c '\''echo "$$" > "$LAPLACE_LOCKS/daemon.pid"; : > "$LAPLACE_LOCKS/daemon.ready"; exec sleep 30'\'' </dev/null >/dev/null 2>&1 &
-  }
+  SITE_BUILD=$LAPLACE_LOCKS
+  PATH="$LAPLACE_LOCKS:$PATH"
   dotnet_app build
   if flock -xn "$LAPLACE_LOCKS/host-resource.lock" true; then exit 1; fi
 '
