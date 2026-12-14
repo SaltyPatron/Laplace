@@ -10,22 +10,8 @@ if($ComponentSelection){$Components=$ComponentSelection.Split(',');foreach($comp
 if(-not $Installation){$Installation=$env:LAPLACE_IIS_INSTALLATION}
 if($Publish -and -not $Plan){
     if(-not $Installation){throw 'Publication requires an IIS installation. Use -Installation or LAPLACE_IIS_INSTALLATION.'}
-    $hasDevIdentity = $false
-    if(-not $env:LAPLACE_API_KEY -and -not $env:LAPLACE_VERIFICATION_TOKEN){
-        $devInstallation=if($env:LAPLACE_DEVELOPMENT_INSTALLATION){$env:LAPLACE_DEVELOPMENT_INSTALLATION}elseif($env:LAPLACE_SRC){Join-Path $env:LAPLACE_SRC 'Laplace-Operations/development/installation.json'}else{''}
-        $credHelper=if($devInstallation){Join-Path (Split-Path -Parent $devInstallation) 'credentials.ps1'}else{''}
-        if($devInstallation -and (Test-Path -LiteralPath $devInstallation -PathType Leaf) -and (Test-Path -LiteralPath $credHelper -PathType Leaf)){
-            try {
-                . $credHelper
-                $devConfig=Read-DevelopmentConfig $devInstallation
-                $credPath=Get-DevelopmentCredentialPath $devConfig
-                if($credPath -and (Test-Path -LiteralPath $credPath -PathType Leaf)){$hasDevIdentity=$true}
-            } catch { Write-Warning ('Development identity preflight failed: '+$_.Exception.GetType().Name+'. Check the declared enrollment and configuration.') }
-        }
-    }
-    if(-not $env:LAPLACE_API_KEY -and -not $env:LAPLACE_VERIFICATION_TOKEN -and -not $hasDevIdentity){throw 'Enroll the verification workload or supply a verification credential.'}
-    . "$PSScriptRoot/iis-runtime.ps1"
-    $null=Read-IisInstallation $Installation
+    # Exercise the same workload exchange as publication before any build or installation.
+    $null=Get-IisVerificationBearer (Read-IisInstallation $Installation)
 }
 if(-not($env:VSCMD_VER -and $env:SETVARS_COMPLETED)) {
     $developerShell = if($env:LAPLACE_DEVSHELL){$env:LAPLACE_DEVSHELL}else{Join-Path $env:LAPLACE_SRC 'Laplace-Operations/toolchain/windows/devshell.ps1'}

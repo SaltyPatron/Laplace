@@ -78,7 +78,7 @@ try {
         $null=Test-IisPackage $target
     }
     $config=Join-Path $web 'web.config';$previous=Get-Content -LiteralPath $config -Raw
-    $desired=Get-IisWebConfig $manifest.revision (Join-Path $c.directory 'state/logs')
+    $desired=Get-IisWebConfig $manifest.revision (Join-Path $c.directory 'state')
     $changed=$previous -cne $desired
     try {
         if ($changed) { Write-IisPublicAtomic $config $desired $readers }

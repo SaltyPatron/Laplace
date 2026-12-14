@@ -24,7 +24,7 @@ try {
     $release=Join-Path $WorkDirectory ('web/releases/'+$manifest.revision)
     if(-not(Test-Path $release)){Copy-Item -LiteralPath $c.publish -Destination $release -Recurse}
     $null=Test-IisPackage $release
-    Write-IisAtomic (Join-Path $WorkDirectory 'web/web.config') (Get-IisWebConfig $manifest.revision (Join-Path $WorkDirectory 'state/logs'))
+    Write-IisAtomic (Join-Path $WorkDirectory 'web/web.config') (Get-IisWebConfig $manifest.revision (Join-Path $WorkDirectory 'state'))
     $express=Join-Path $env:ProgramFiles 'IIS Express'
     [xml]$xml=Get-Content (Join-Path $express 'config/templates/PersonalWebServer/applicationhost.config') -Raw
     $group=$xml.configuration.configSections.sectionGroup|Where-Object name -EQ 'system.webServer'

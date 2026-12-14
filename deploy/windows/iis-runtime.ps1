@@ -281,7 +281,6 @@ function Get-IisEnvironment($c,$records) {
     foreach($key in $identityValues.Keys){$values[$key]=$identityValues[$key]}
     $values.LAPLACE_PUBLIC_BASE_URL=$c.origin.TrimEnd('/')
     $values.LAPLACE_AUTH_MODE='identity';$values.LAPLACE_BILLING_STORE='postgres'
-    $values.LAPLACE_WORKLOAD_POLICY_FILE=Join-Path $state 'workloads.json'
     $values.LAPLACE_DATA_PROTECTION_KEYS=Join-Path $state 'keys'
     $values.LAPLACE_LICHESS_CONTROL_CLIENT=Join-Path $state 'chess-client.json'
     if($c.chess.match_engines){
@@ -290,14 +289,14 @@ function Get-IisEnvironment($c,$records) {
     }
     return $values
 }
-function Get-IisWebConfig([string]$Revision,[string]$LogDirectory) {
-    $log=[Security.SecurityElement]::Escape((Join-Path $LogDirectory 'iis'))
-    return '<configuration><system.webServer><handlers><add name="aspNetCore" path="*" verb="*" modules="AspNetCoreModuleV2" resourceType="Unspecified" /></handlers><aspNetCore processPath=".\releases\'+$Revision+'\Laplace.Endpoints.OpenAICompat.exe" hostingModel="inprocess" stdoutLogEnabled="true" stdoutLogFile="'+$log+'" /></system.webServer></configuration>'
+function Get-IisWebConfig([string]$Revision,[string]$StateDirectory) {
+    $log=[Security.SecurityElement]::Escape((Join-Path $StateDirectory 'logs/iis'))
+    $policy=[Security.SecurityElement]::Escape((Join-Path $StateDirectory 'workloads.json'))
+    return '<configuration><system.webServer><handlers><add name="aspNetCore" path="*" verb="*" modules="AspNetCoreModuleV2" resourceType="Unspecified" /></handlers><aspNetCore processPath=".\releases\'+$Revision+'\Laplace.Endpoints.OpenAICompat.exe" hostingModel="inprocess" stdoutLogEnabled="true" stdoutLogFile="'+$log+'"><environmentVariables><environmentVariable name="LAPLACE_WORKLOAD_POLICY_FILE" value="'+$policy+'" /></environmentVariables></aspNetCore></system.webServer></configuration>'
 }
 function Get-IisVerificationBearer($c) {
-    if($env:LAPLACE_VERIFICATION_TOKEN -and $env:LAPLACE_API_KEY){throw 'Conflicting verification credentials.'}
+    # The interactive client's persistent key belongs to a different principal.
     if($env:LAPLACE_VERIFICATION_TOKEN){return $env:LAPLACE_VERIFICATION_TOKEN}
-    if($env:LAPLACE_API_KEY){return $env:LAPLACE_API_KEY}
     $configFile=if($env:LAPLACE_DEVELOPMENT_INSTALLATION){$env:LAPLACE_DEVELOPMENT_INSTALLATION}else{Join-Path $env:LAPLACE_SRC 'Laplace-Operations/development/installation.json'}
     . (Join-Path (Split-Path -Parent $configFile) 'credentials.ps1')
     $config=Read-DevelopmentConfig $configFile

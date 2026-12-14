@@ -10,7 +10,7 @@ Set-Content -LiteralPath (Join-Path $scripts 'machine-env.ps1') -Value '# Fixtur
 Set-Content -LiteralPath (Join-Path $scripts 'laplace-paths.ps1') -Value 'function Import-LaplaceEnv {}'
 Set-Content -LiteralPath (Join-Path $deploy 'iis-runtime.ps1') -Value 'function Read-IisInstallation { throw "fixture: installation read" }'
 $names=@('VSCMD_VER','SETVARS_COMPLETED','LAPLACE_IIS_INSTALLATION','LAPLACE_API_KEY','LAPLACE_ENGINE_BUILD','LAPLACE_ROOT',
-    'LAPLACE_DEVELOPMENT_INSTALLATION','LAPLACE_OPERATOR_TOKEN','LAPLACE_SRC','LAPLACE_WORK','LAPLACE_BUILD_ROOT',
+    'LAPLACE_DEVELOPMENT_INSTALLATION','LAPLACE_VERIFICATION_TOKEN','LAPLACE_OPERATOR_TOKEN','LAPLACE_SRC','LAPLACE_WORK','LAPLACE_BUILD_ROOT',
     'LAPLACE_PGHOST','LAPLACE_PGPORT','LAPLACE_PGUSER','LAPLACE_TEST_CHECK_FILE','PGSERVICE','PGHOSTADDR','PGOPTIONS','PGPASSWORD',
     'PGSSLMODE','PGSSLROOTCERT','PGREQUIREAUTH','PGCONNECT_TIMEOUT','PGBIN')
 $saved=@{}
@@ -59,7 +59,7 @@ try {
     Remove-Item Env:LAPLACE_IIS_INSTALLATION -ErrorAction SilentlyContinue
     Expect-Failure @{Publish=$true} 'Publication requires an IIS installation. Use -Installation or LAPLACE_IIS_INSTALLATION.'
     $env:LAPLACE_IIS_INSTALLATION=Join-Path $work 'protected/installation.json'
-    Expect-Failure @{Publish=$true} 'Set LAPLACE_API_KEY for authenticated publication verification.'
+    Expect-Failure @{Publish=$true} 'fixture: installation read'
     $env:LAPLACE_API_KEY='fixture-only-not-a-credential'
     Expect-Failure @{Publish=$true} 'fixture: installation read'
     Write-Host 'PASS publication checks its installation and workload credential before building.'
@@ -67,7 +67,14 @@ try {
     # Controlled build/installer boundaries: assert configuration selection,
     # ordering and restoration without touching an installed database or DLL.
     $buildResult=0
-    Set-Content -LiteralPath (Join-Path $deploy 'iis-runtime.ps1') -Value 'function Read-IisInstallation($Path) { Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json }'
+    Set-Content -LiteralPath (Join-Path $deploy 'iis-runtime.ps1') -Value @'
+function Read-IisInstallation($Path) { Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json }
+function Get-IisVerificationBearer($Installation) {
+    if (-not $Installation.database.host) {throw 'Verifier did not receive the installation'}
+    if (-not $env:LAPLACE_TEST_CHECK_FILE) {throw 'fixture: workload unavailable'}
+    'fixture'
+}
+'@
     $certificate=Join-Path $work 'test-root.crt'
     Set-Content -LiteralPath $certificate -Value 'fixture-only'
     $accessPath=Join-Path $work 'access.json'
@@ -76,34 +83,34 @@ try {
     $env:LAPLACE_IIS_INSTALLATION=Join-Path $work 'installation.json'
     @{database_access_file=$accessPath;database=@{host=$env:COMPUTERNAME;port=5432}} |
         ConvertTo-Json | Set-Content -LiteralPath $env:LAPLACE_IIS_INSTALLATION
+    Remove-Item Env:LAPLACE_TEST_CHECK_FILE -ErrorAction SilentlyContinue
+    Expect-Failure @{Publish=$true} 'fixture: workload unavailable'
+    # The PostgreSQL installer has its own connection tests in windows-extension-preflight.ps1.
+    # IIS preflights the selected host and workload before building a release.
     $env:LAPLACE_TEST_CHECK_FILE=Join-Path $work 'preflight-ran'
-    Set-Content -LiteralPath (Join-Path $scripts 'install-extensions.cmd') -Encoding Ascii -Value @'
-@echo off
-if not "%~1"=="--check-connection" exit /b 91
-if defined PGSERVICE exit /b 92
-if defined PGHOSTADDR exit /b 93
-if defined PGOPTIONS exit /b 94
-if defined PGPASSWORD exit /b 95
-if not "%PGSSLMODE%"=="verify-full" exit /b 96
-if not "%PGREQUIREAUTH%"=="sspi" exit /b 97
-if not "%LAPLACE_PGHOST%"=="%COMPUTERNAME%" exit /b 98
-if not "%LAPLACE_PGUSER%"=="fixture_owner" exit /b 99
-if not "%PGBIN%"=="fixture-postgresql-tools" exit /b 100
-echo checked>"%LAPLACE_TEST_CHECK_FILE%"
-exit /b 17
+    $buildResult=73
+    Expect-Failure @{Publish=$true} $buildBoundary
+    . "$PSScriptRoot/../deploy/windows/iis-runtime.ps1"
+    $state=Join-Path $work 'private & protected'
+    [xml]$xml=Get-IisWebConfig ('a'*64) $state
+    $hostConfig=$xml.configuration.'system.webServer'.aspNetCore
+    $setting=$hostConfig.environmentVariables.environmentVariable
+    if ($setting.name -cne 'LAPLACE_WORKLOAD_POLICY_FILE' -or $setting.value -cne (Join-Path $state 'workloads.json') -or
+        $hostConfig.stdoutLogFile -cne (Join-Path $state 'logs/iis')){throw 'Incorrect IIS state or verification policy selection.'}
+    $env:LAPLACE_DEVELOPMENT_INSTALLATION=$accessPath
+    Set-Content -LiteralPath (Join-Path $work 'credentials.ps1') -Value @'
+function Read-DevelopmentConfig($Path) { Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json }
+function Get-DevelopmentWorkloadAssertion($Config,$PolicyFile) { $PolicyFile }
 '@
-    Set-Content -LiteralPath (Join-Path $scripts 'build-extensions.cmd') -Encoding Ascii -Value '@echo unexpected>"%LAPLACE_TEST_CHECK_FILE%.build"'
-    foreach($name in 'PGSERVICE','PGHOSTADDR','PGOPTIONS','PGPASSWORD','LAPLACE_PGHOST','LAPLACE_PGPORT','LAPLACE_PGUSER'){
-        [Environment]::SetEnvironmentVariable($name,'ambient-fixture-value')
+    Remove-Item Env:LAPLACE_VERIFICATION_TOKEN -ErrorAction SilentlyContinue
+    $installation=@{directory=$work;database=@{host=$env:COMPUTERNAME}}
+    if ((Get-IisVerificationBearer $installation) -cne (Join-Path $work 'state/workloads.json')) {
+        throw 'An ambient client key displaced the selected IIS identity.'
     }
-    $env:PGBIN='fixture-postgresql-tools'
-    Expect-Failure @{Publish=$true} 'PostgreSQL extension connection preflight failed; installed extension files were not changed.'
-    if(-not(Test-Path -LiteralPath $env:LAPLACE_TEST_CHECK_FILE)){throw 'Installer did not receive the isolated declared SSPI configuration.'}
-    if(Test-Path -LiteralPath ($env:LAPLACE_TEST_CHECK_FILE+'.build')){throw 'Extension build ran after failed connection preflight.'}
-    foreach($name in 'PGSERVICE','PGHOSTADDR','PGOPTIONS','PGPASSWORD','LAPLACE_PGHOST','LAPLACE_PGPORT','LAPLACE_PGUSER'){
-        if([Environment]::GetEnvironmentVariable($name) -cne 'ambient-fixture-value'){throw "Caller environment was not restored: $name"}
-    }
-    Write-Host 'PASS declared SSPI connection is isolated from ambient settings; failed preflight stops extension installation and restores caller state.'
+    $installation.database.host='other-host'
+    try { $null=Get-IisVerificationBearer $installation; throw 'Mismatched database accepted' }
+    catch { if ($_.Exception.Message -ne 'Verifier and application database selections disagree.') {throw} }
+    Write-Host 'PASS IIS binds the installed policy and rejects a mismatched host with an ambient client key.'
 } finally {
     foreach($name in $names){[Environment]::SetEnvironmentVariable($name,$saved[$name])}
     $resolved=[IO.Path]::GetFullPath($work)
