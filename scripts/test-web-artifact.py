@@ -160,6 +160,18 @@ class WebArtifactTests(unittest.TestCase):
         source.unlink()
         self.assertNotEqual(initial, self.inputs())
 
+    def test_atlas_checkout_location_is_irrelevant_but_bytes_are_required(self):
+        def fingerprint(name, content):
+            root = self.repo.parent / name
+            atlas = root / "docs/operation-atlas"
+            atlas.mkdir(parents=True, exist_ok=True)
+            (atlas / "diagram.svg").write_text(content)
+            with patch.dict(os.environ, {"LAPLACE_DOCUMENTATION_ROOT": str(root)}):
+                return self.inputs()
+        expected = fingerprint("job-1", "diagram")
+        self.assertEqual(expected, fingerprint("job-2", "diagram"))
+        self.assertNotEqual(expected, fingerprint("job-2", "new diagram"))
+
     def test_generated_outputs_do_not_invalidate_their_own_build_inputs(self):
         initial = self.inputs()
         (self.repo / "web/dist/index.html").write_text("rebuilt output\n")

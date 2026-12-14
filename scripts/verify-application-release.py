@@ -172,6 +172,23 @@ def private_enrollment(path: Path) -> bool:
     return path.is_absolute() and not path.is_symlink() and path.is_file() and not (path.stat().st_mode & 0o077)
 
 
+def delivery_login(environment: str, audience: str) -> dict[str, str]:
+    if environment not in ("staging", "production") or audience != f"urn:laplace:{environment}:verification":
+        raise ValueError("Invalid delivery audience")
+    url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL", "")
+    token = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "")
+    parsed = urllib.parse.urlsplit(url)
+    if (not token or parsed.scheme != "https" or parsed.username is not None or parsed.fragment or
+            not (parsed.hostname or "").endswith(".actions.githubusercontent.com") or
+            parsed.port not in (None, 443) or "audience" in urllib.parse.parse_qs(parsed.query)):
+        raise ValueError("GitHub delivery requires the Actions OIDC endpoint and id-token permission")
+    url += ("&" if parsed.query else "?") + urllib.parse.urlencode({"audience": audience})
+    status, _, data = request("GET", url, headers={"Authorization": "Bearer " + token})
+    if status != 200:
+        raise ValueError(f"GitHub delivery assertion returned HTTP {status}")
+    return {"role": environment, "jwt": json_object(data, "GitHub OIDC")["value"]}
+
+
 def workload_assertion() -> str:
     policy_path = Path(os.environ.get("LAPLACE_WORKLOAD_POLICY_FILE", "/etc/laplace/workloads.json"))
     if not policy_path.is_file():
@@ -185,11 +202,6 @@ def workload_assertion() -> str:
     if (origin.scheme != "https" or origin.username is not None or origin.path or origin.query or origin.fragment or
             policy["issuer"] != address + "/v1/identity/oidc"):
         raise ValueError("enrolled workload issuer mismatch")
-    path = Path(os.environ.get("LAPLACE_VERIFICATION_APPROLE", "/etc/laplace/verification-approle.json"))
-    if not private_enrollment(path):
-        raise ValueError("verification requires a private AppRole enrollment file")
-    credentials = json.loads(path.read_text(encoding="utf-8"))
-
     def bao(method, suffix, body=None, session=None):
         headers = {"Content-Type": "application/json"}
         if session:
@@ -200,7 +212,18 @@ def workload_assertion() -> str:
             raise ValueError(f"OpenBao {suffix} returned HTTP {status}")
         return json_object(data, "OpenBao response") if data else {}
 
-    login = bao("POST", "auth/approle/login", {k: credentials[k] for k in ("role_id", "secret_id")})
+    environment = os.environ.get("LAPLACE_DELIVERY_ENVIRONMENT")
+    if environment:
+        if (policy["environment"] != environment or role != f"laplace-{environment}-verify" or
+                address != "https://openbao.hartonomous.com"):
+            raise ValueError("Delivery identity does not match the installation")
+        login = bao("POST", "auth/laplace-delivery/login", delivery_login(environment, policy["audience"]))
+    else:
+        path = Path(os.environ.get("LAPLACE_VERIFICATION_APPROLE", "/etc/laplace/verification-approle.json"))
+        if not private_enrollment(path):
+            raise ValueError("verification requires a private AppRole enrollment file")
+        credentials = json.loads(path.read_text(encoding="utf-8"))
+        login = bao("POST", "auth/approle/login", {k: credentials[k] for k in ("role_id", "secret_id")})
     session = login["auth"]["client_token"]
     try:
         token = bao("GET", "identity/oidc/token/" + role, session=session)["data"]["token"]
@@ -218,6 +241,8 @@ def verification_credential(base: str):
             not origin.hostname or not (origin.scheme == "https" or
             (origin.scheme == "http" and origin.hostname in {"localhost", "127.0.0.1", "::1"}))):
         raise ValueError("verification requires HTTPS or loopback")
+    if os.environ.get("LAPLACE_DELIVERY_ENVIRONMENT") and supplied_bearer():
+        raise ValueError("Delivery requires its own signed workload identity")
     current = _verification.set(supplied_bearer() or workload_assertion())
     try:
         yield

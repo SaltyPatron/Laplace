@@ -295,6 +295,7 @@ jobs:
 
   verify:
     name: Verify the installed application on ${{ inputs.target }}
+    environment: ${{ inputs.target }}
     if: inputs.operation == 'verify' || inputs.operation == 'status'
     runs-on: [self-hosted, laplace, '${{ inputs.target }}']
     timeout-minutes: 10
@@ -313,6 +314,8 @@ jobs:
       - name: Execute the same installed-runtime checks used by promotion
         if: inputs.operation == 'verify'
         env:
+          LAPLACE_DELIVERY_ENVIRONMENT: ${{ inputs.target != 'cloud' && inputs.target || '' }}
+          LAPLACE_WORKLOAD_POLICY_FILE: ${{ inputs.target == 'staging' && '/repos/installation/laplace/workloads.json' || '/etc/laplace/workloads.json' }}
           LAPLACE_VERIFICATION_STATE: ${{ github.workspace }}/artifacts/application-verification.json
         run: env -u GITHUB_SHA bash deploy/linux/site.sh smoke
       - name: Read installed configuration and target connectivity

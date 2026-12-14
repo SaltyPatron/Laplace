@@ -105,6 +105,7 @@ concurrency:
 # remain independently callable; the promotion queue is not a machine lock.
 jobs:
   deliver:
+    environment: staging
     outputs:
       operations-revision: ${{ steps.component-lock.outputs.operations-revision }}
     name: Staging — build, migrate, publish, read back on hart-server
@@ -115,6 +116,8 @@ jobs:
     runs-on: [self-hosted, laplace, Laplace, staging]
     timeout-minutes: 240
     env:
+      LAPLACE_DELIVERY_ENVIRONMENT: staging
+      LAPLACE_WORKLOAD_POLICY_FILE: /repos/installation/laplace/workloads.json
       LAPLACE_CONNINFO: ""
       # Never auto-recreate a populated database on version drift; schema changes migrate explicitly.
       LAPLACE_SUBSTRATE_RECREATE: ""
@@ -133,6 +136,9 @@ jobs:
           clean: false
       - name: Prepare exact candidate while retaining verified build inputs
         run: bash scripts/ci/prepare-checkout.sh
+
+      - name: Verify the staging workload before preparing or changing the runtime
+        run: python3 scripts/verify-application-release.py --check-identity --base http://127.0.0.1:5187
 
       - name: Check out the verified component closure
         id: component-lock
@@ -399,6 +405,7 @@ jobs:
           service-account: ${{ env.LAPLACE_GCP_SERVICE_ACCOUNT }}
 
   production:
+    environment: production
     name: Production — received, published and restarted on the hosting host (hart-prod)
     needs: deliver
     if: needs.deliver.result == 'success' && (github.event_name == 'push' || inputs.promote)
@@ -410,6 +417,8 @@ jobs:
       queue: max
     env:
       LAPLACE_OPERATIONS_REVISION: ${{ needs.deliver.outputs.operations-revision }}
+      LAPLACE_DELIVERY_ENVIRONMENT: production
+      LAPLACE_WORKLOAD_POLICY_FILE: /etc/laplace/workloads.json
       LAPLACE_CONNINFO: ""
       LAPLACE_NATIVE: ${{ github.workspace }}/.ci-dependencies/Laplace-Native
       LAPLACE_OPERATIONS: ${{ github.workspace }}/.ci-dependencies/Laplace-Operations
@@ -423,6 +432,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+
+      - name: Verify the production workload before receiving or changing the runtime
+        run: python3 scripts/verify-application-release.py --check-identity --base http://127.0.0.1:5187
 
       - name: Own received production work until readback
         uses: ./.github/actions/storage

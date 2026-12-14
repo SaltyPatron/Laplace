@@ -1,16 +1,13 @@
 name: Document packaging inputs
-description: Check out the Wiki documents included in operational seed packages.
+description: Materialize the pinned Wiki documents used by packaging.
 runs:
   using: composite
   steps:
-    - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      with:
-        repository: SaltyPatron/Laplace-Wiki
-        ref: 5f2d1488cb99030e1a006d2e867a4335ab9d5492
-        path: .ci-dependencies/Laplace-Wiki
-        persist-credentials: false
-        sparse-checkout-cone-mode: false
-        sparse-checkout: |
+    - id: local
+      shell: bash
+      env:
+        REVISION: 5f2d1488cb99030e1a006d2e867a4335ab9d5492
+        DOCUMENTS: |
           /Repositories/Laplace/docs/operation-atlas/
           /Repositories/Laplace/docs/INVENTION.md
           /Repositories/Laplace/docs/INVENTIONS.md
@@ -23,3 +20,22 @@ runs:
           /Repositories/Laplace/docs/specs/34_Conversational_Provenance.md
           /Repositories/Laplace/docs/specs/36_Laplace_Forward_Pass.md
           /Repositories/Laplace/docs/specs/37_Substrate_Operation_ISA.md
+      run: |
+        set -euo pipefail
+        {
+          echo "revision=$REVISION"
+          echo "documents<<END_DOCUMENTS"
+          printf '%s\n' "$DOCUMENTS"
+          echo "END_DOCUMENTS"
+        } >> "$GITHUB_OUTPUT"
+        bash "$GITHUB_ACTION_PATH/materialize.sh"
+
+    - if: steps.local.outputs.ready != 'true'
+      uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      with:
+        repository: SaltyPatron/Laplace-Wiki
+        ref: ${{ steps.local.outputs.revision }}
+        path: .ci-dependencies/Laplace-Wiki
+        persist-credentials: false
+        sparse-checkout-cone-mode: false
+        sparse-checkout: ${{ steps.local.outputs.documents }}

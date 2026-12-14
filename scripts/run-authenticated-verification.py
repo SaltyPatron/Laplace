@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Run installed application checks with a temporary, revoked workload API key."""
+"""Pass the same scoped assertion to the installed client verification subprocess."""
 import argparse
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 
@@ -19,7 +20,12 @@ def main():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     with module.verification_credential(args.base.rstrip('/')):
-        return subprocess.run(command, check=False).returncode
+        child = {key: value for key, value in os.environ.items()
+                 if not key.startswith(("ACTIONS_ID_TOKEN_", "BAO_", "VAULT_")) and
+                 key not in ("LAPLACE_OPERATOR_TOKEN", "LAPLACE_VERIFICATION_TOKEN",
+                             "GH_TOKEN", "GITHUB_TOKEN", "LAPLACE_VERIFICATION_APPROLE")}
+        child["LAPLACE_API_KEY"] = module.verification_bearer()
+        return subprocess.run(command, env=child, check=False).returncode
 
 
 if __name__ == '__main__':

@@ -110,13 +110,16 @@ def build_inputs(root: Path, tools: dict) -> str:
             paths.add(root.parent / entry['path'])
     inputs = []
     for path in sorted(paths):
-        relative = os.path.relpath(path, root).replace('\\', '/')
+        # A job can extract the exact same atlas from a local object store or a sparse checkout.
+        relative = ('.ci-dependencies/Laplace-Wiki/Repositories/Laplace/docs/operation-atlas/' +
+                    path.relative_to(atlas).as_posix() if path.is_relative_to(atlas)
+                    else os.path.relpath(path, root).replace('\\', '/'))
         if relative.startswith(('web/dist/', 'web/node_modules/', 'web/public/architecture/')) or relative == 'web/src/api/types.gen.ts':
             continue
         inputs.append((relative, sha256_file(path) if path.is_file() else None))
     environment = {key: value for key, value in os.environ.items()
                    if key.startswith('VITE_') or key in ('NODE_ENV', 'LAPLACE_API_URL')}
-    value = {'files': inputs, 'tools': tools, 'environment': environment,
+    value = {'files': sorted(inputs), 'tools': tools, 'environment': environment,
              'builder': sha256_file(Path(__file__))}
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
