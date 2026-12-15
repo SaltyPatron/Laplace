@@ -41,11 +41,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def request(method: str, url: str, body: bytes | None = None,
-            headers: dict[str, str] | None = None) -> tuple[int, str, bytes]:
+            headers: dict[str, str] | None = None, timeout: float = 30.0) -> tuple[int, str, bytes]:
     hdrs = {"User-Agent": "Laplace-Verify/1.0", **(headers or {})}
     req = urllib.request.Request(url, data=body, method=method, headers=hdrs)
     try:
-        with urllib.request.build_opener(NoRedirect).open(req, timeout=10) as response:
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=timeout) as response:
             return response.status, response.headers.get("Content-Type", ""), _read_body(response)
     except urllib.error.HTTPError as error:
         # /health/ready intentionally returns 503 while a structurally healthy DB is
