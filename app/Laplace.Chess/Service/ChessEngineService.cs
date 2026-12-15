@@ -385,12 +385,34 @@ public sealed partial class ChessEngineService : IChessEngineService
             {
                 var conn = _ds.ConnectionString;
                 if (string.IsNullOrWhiteSpace(conn)) return null;
+                var dsBuilder = new NpgsqlConnectionStringBuilder(conn);
+                if (string.IsNullOrEmpty(dsBuilder.Password))
+                {
+                    try
+                    {
+                        var configured = new NpgsqlConnectionStringBuilder(
+                            LaplaceDataSource.ConnectionStringFor(SubstrateAccess.Serving));
+                        if (!string.IsNullOrEmpty(configured.Password)
+                            && string.Equals(configured.Host, dsBuilder.Host, StringComparison.OrdinalIgnoreCase)
+                            && configured.Port == dsBuilder.Port
+                            && string.Equals(configured.Database, dsBuilder.Database, StringComparison.OrdinalIgnoreCase)
+                            && string.Equals(configured.Username, dsBuilder.Username, StringComparison.Ordinal))
+                        {
+                            dsBuilder.Password = configured.Password;
+                            conn = dsBuilder.ConnectionString;
+                        }
+                    }
+                    catch (Exception)
+                    {
+                        // Keep the datasource connection string when Serving config is absent (e.g. unit tests).
+                    }
+                }
                 _ownedRuntime = new LaplaceEngineRuntime(ChessGameRecorder.ToLibpqConnInfo(conn));
                 return _ownedRuntime;
             }
             catch (Exception ex) when (ex is DllNotFoundException or InvalidOperationException or TypeInitializationException)
             {
-                _log.LogDebug(ex, "LaplaceEngineRuntime initialization skipped; chess will use managed Search.");
+                _log.LogError(ex, "LaplaceEngineRuntime initialization failed; native chess runtime unavailable.");
                 return null;
             }
         }

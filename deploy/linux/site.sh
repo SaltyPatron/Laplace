@@ -920,7 +920,7 @@ PY
 # site-host.sh makes.
 phase_bundle() {
   say "bundle for the hosting host"
-  local b="$SITE_WORK/bundle" digest
+  local b="$SITE_WORK/bundle" digest archive
   [[ -d "$SITE_WORK/stage/app" ]] || fail "nothing staged: run the app phase first"
   revision "$SITE_WORK/stage/app" >/dev/null
   verify_runtime "$SITE_WORK/stage/app"
@@ -928,14 +928,20 @@ phase_bundle() {
     cmp -s "$LAPLACE_APP_DIR/.laplace-runtime.sha256" "$SITE_WORK/stage/app/.laplace-runtime.sha256" || fail "active selection changed after smoke"
   fi
   mkdir -p "$b"
-  # Archive directly from the staged and shared trees without a second unpacked copy.
+  # Compress once for both transports. A failed pipeline leaves the previous
+  # verified archive intact and its partial output in the managed scratch tree.
+  archive="$b/laplace-site.tar.gz"
   digest=$(python3 "$ROOT/deploy/linux/deduplicate-release.py" "$SITE_WORK/stage/app" \
-    "$LAPLACE_INSTALL_PREFIX/share/laplace" | tee "$b/laplace-site.tar" | sha256sum)
+    "$LAPLACE_INSTALL_PREFIX/share/laplace" | gzip -1n | tee "$archive" | sha256sum)
   if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    # Keep just the most recent verified staging bundle across scratch cleanup.
+    # The transfer job refuses a replacement with a different SHA-256.
+    mv -fT -- "$archive" "$SITE_WORK/laplace-site.tar.gz"
+    archive="$SITE_WORK/laplace-site.tar.gz"
     printf 'path=%s\nidentity=laplace-site-%s-%s\nsha256=%s\n' \
-      "$b/laplace-site.tar" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "${digest%% *}" >> "$GITHUB_OUTPUT"
+      "$archive" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "${digest%% *}" >> "$GITHUB_OUTPUT"
   fi
-  echo "  $(du -h "$b/laplace-site.tar" | cut -f1) at $b: $(cat "$SITE_WORK/stage/app/.laplace-source-revision")"
+  echo "  $(du -h "$archive" | cut -f1) at $archive: $(cat "$SITE_WORK/stage/app/.laplace-source-revision")"
 }
 
 verify_cli_package() {
@@ -982,15 +988,15 @@ PY
 phase_receive() {
   say "receive the bundle"
   local b="$SITE_WORK/bundle"
-  [[ -f "$b/laplace-site.tar" ]] || fail "no archive at $b/laplace-site.tar: the verified build's bundle phase makes it"
+  [[ -f "$b/laplace-site.tar.gz" ]] || fail "missing verified archive at $b/laplace-site.tar.gz"
   # Both transfer paths must match the independent staging job output before
   # replacing the previous stage, extracting any member or running migrations.
   if [[ "${LAPLACE_DELIVERY_ENVIRONMENT:-}" == production || -n "${LAPLACE_BUNDLE_SHA256:-}" ]]; then
     [[ "${LAPLACE_BUNDLE_SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || fail "missing staging bundle SHA-256"
-    (cd "$b" && printf '%s  laplace-site.tar\n' "$LAPLACE_BUNDLE_SHA256" | sha256sum -c -) || fail "received bundle differs from staging"
+    (cd "$b" && printf '%s  laplace-site.tar.gz\n' "$LAPLACE_BUNDLE_SHA256" | sha256sum -c -) || fail "received bundle differs from staging"
   fi
   rm -rf "$SITE_WORK/stage"; mkdir -p "$SITE_WORK/stage/share"
-  tar -xf "$b/laplace-site.tar" -C "$SITE_WORK/stage" --no-same-owner
+  tar -xzf "$b/laplace-site.tar.gz" -C "$SITE_WORK/stage" --no-same-owner
   [[ -f "$SITE_WORK/stage/app/Laplace.Endpoints.OpenAICompat.dll" ]] || fail "bundle API is missing"
   revision "$SITE_WORK/stage/app" >/dev/null
   verify_runtime "$SITE_WORK/stage/app"

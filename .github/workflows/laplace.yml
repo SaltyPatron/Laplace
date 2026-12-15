@@ -117,6 +117,7 @@ jobs:
     outputs:
       operations-revision: ${{ steps.component-lock.outputs.operations-revision }}
       bundle-id: ${{ steps.bundle.outputs.identity }}
+      bundle-path: ${{ steps.bundle.outputs.path }}
       bundle-sha256: ${{ steps.bundle.outputs.sha256 }}
     name: Staging — build, migrate, publish, read back on hart-server
     concurrency:
@@ -196,30 +197,7 @@ jobs:
         id: bundle
         run: deploy/linux/site.sh bundle
 
-      - name: Retain the verified production package
-        if: (github.event_name == 'push' || inputs.promote) && vars.LAPLACE_ARTIFACT_UPLOAD == 'true'
-        id: upload_bundle
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: ${{ steps.bundle.outputs.identity }}
-          path: ${{ steps.bundle.outputs.path }}
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 1
-
-      - name: Publish verified production bundle via release fallback when artifact storage is full
-        if: (github.event_name == 'push' || inputs.promote) && vars.LAPLACE_ARTIFACT_UPLOAD != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUNDLE_TAR: ${{ steps.bundle.outputs.path }}
-          TAG: promotion-${{ steps.bundle.outputs.identity }}
-        run: |
-          set -euo pipefail
-          gh release create "$TAG" "$BUNDLE_TAR" --repo "$GITHUB_REPOSITORY" \
-            --prerelease --target "$GITHUB_SHA" --title "$TAG" --notes "Staging bundle for $GITHUB_SHA"
-
-      - name: Clean staging delivery work after package upload
+      - name: Clean staging scratch after sealing the verified package
         if: always()
         uses: ./.github/actions/storage
         with:
@@ -233,6 +211,52 @@ jobs:
           path: ${{ runner.temp }}/storage.json
           if-no-files-found: warn
           retention-days: 14
+
+  # Retry only this job after a network interruption. The same host keeps
+  # one sealed archive outside stage/ and bundle/ until the next promotion.
+  transfer:
+    name: Transfer verified staging archive
+    needs: deliver
+    if: github.event_name == 'push' || inputs.promote
+    runs-on: [self-hosted, laplace, Laplace, staging]
+    concurrency:
+      group: laplace-site-hart-server
+      cancel-in-progress: false
+      queue: max
+    env:
+      ARCHIVE: ${{ needs.deliver.outputs.bundle-path }}
+      DIGEST: ${{ needs.deliver.outputs.bundle-sha256 }}
+    steps:
+      - name: Verify retained staging archive before transfer
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^[0-9a-f]{64}$ && -f "$ARCHIVE" && ! -L "$ARCHIVE" ]]
+          printf '%s  %s\n' "$DIGEST" "$ARCHIVE" | sha256sum --check -
+      - name: Retain the verified production package
+        if: vars.LAPLACE_ARTIFACT_UPLOAD == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ needs.deliver.outputs.bundle-id }}
+          path: ${{ needs.deliver.outputs.bundle-path }}
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
+      - name: Publish verified production bundle via release fallback when artifact storage is full
+        if: vars.LAPLACE_ARTIFACT_UPLOAD != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: promotion-${{ needs.deliver.outputs.bundle-id }}
+        run: |
+          set -euo pipefail
+          if target=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish); then
+            [[ "$target" == "$GITHUB_SHA" ]]
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease \
+              --target "$GITHUB_SHA" --title "$TAG" --notes "Staging bundle for $GITHUB_SHA"
+          fi
+          gh release upload "$TAG" "$ARCHIVE" --repo "$GITHUB_REPOSITORY" --clobber
 
   cloud-host:
     name: Cloud qualification — start the explicitly requested host
@@ -369,10 +393,10 @@ jobs:
   production:
     environment: production
     name: Production — received, published and restarted on the hosting host (hart-prod)
-    needs: [deliver, production-build]
+    needs: [deliver, transfer, production-build]
     if: >-
       ${{ !cancelled() && needs.deliver.result == 'success' &&
-      (github.event_name == 'push' || inputs.promote) &&
+      needs.transfer.result == 'success' &&
       (inputs.qualify_cloud != true || needs.production-build.result == 'success') }}
     runs-on: [self-hosted, laplace, Laplace, production]
     timeout-minutes: 120
@@ -430,7 +454,7 @@ jobs:
           TAG: promotion-${{ needs.deliver.outputs.bundle-id }}
         run: |
           set -euo pipefail
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern laplace-site.tar --dir "$BUNDLE_DIR"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern laplace-site.tar.gz --dir "$BUNDLE_DIR"
 
       - name: Receive, migrate application database, publish, restart
         run: deploy/linux/site.sh receive migrate_app publish restart

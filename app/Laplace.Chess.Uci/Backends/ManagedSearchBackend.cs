@@ -259,9 +259,10 @@ public sealed class ManagedSearchBackend : IChessBackend
                     }.ConnectionString;
                     var ds = LaplaceDataSource.Create(SubstrateAccess.Serving, basis);
                     using (ds.OpenConnection()) { } // fail fast while setup time is available
+                    // Pass the credentialed basis (NpgsqlDataSource.ConnectionString strips Password by default)
+                    // and fail loud rather than silently falling back to legacy managed Search.
+                    _nativeEngine ??= new LaplaceEngineRuntime(ChessGameRecorder.ToLibpqConnInfo(basis));
                     _ds = ds;
-                    try { _nativeEngine ??= new LaplaceEngineRuntime(ChessGameRecorder.ToLibpqConnInfo(ds.ConnectionString)); }
-                    catch (Exception) { _nativeEngine = null; }
                 }
                 _providers = new ChessSearchProviders(_ds);
             }
