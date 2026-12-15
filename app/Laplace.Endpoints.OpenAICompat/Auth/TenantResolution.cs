@@ -201,6 +201,7 @@ internal sealed class ApiKeyEnforcementMiddleware
         if (_options.RequiresIdentity && tenant.AuthKind is not ("api_key" or "browser" or "dev" or "workload") && !PublicRead(request, path)
             && !CompetitionEndpoints.IsPublic(request, path)
             && !(IsUnder(path, "/v1/authority/packages") && OperatorAuth.HasCredential(request, _options))
+            && !(IsUnder(path, "/chess/lichess") && OperatorAuth.HasCredential(request, _options))
             && !((path.Equals("/v1/op", StringComparison.OrdinalIgnoreCase) ||
                   path.Equals("/v1/ops/catalog", StringComparison.OrdinalIgnoreCase)) && OperatorAuth.HasCredential(request, _options)))
         {

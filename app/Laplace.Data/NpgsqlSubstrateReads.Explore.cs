@@ -365,9 +365,8 @@ public static partial class NpgsqlSubstrateReads
         const string sql = """
             SELECT r.id, r.label, sc.salience, sc.info_bits
             FROM public.laplace_resolve_refs($1, $2) r
-            JOIN LATERAL public.laplace_salience(
-                ARRAY(SELECT public.blake3_from_bytea(r2.id) FROM public.laplace_resolve_refs($1, $2) r2 WHERE r2.present)
-            ) sc ON sc.id = public.blake3_from_bytea(r.id)
+            JOIN public.laplace_salience(ARRAY(SELECT public.blake3_from_bytea(u) FROM unnest($1::bytea[]) u)) sc
+              ON sc.id = public.blake3_from_bytea(r.id)
             WHERE r.present
             ORDER BY sc.salience DESC, sc.info_bits DESC, r.ordinal
             LIMIT 1
@@ -385,7 +384,7 @@ public static partial class NpgsqlSubstrateReads
             }, ct: ct, label: "resolve_salient_word", onError: onError).ConfigureAwait(false);
         if (rows.Count == 0) return null;
         var top = rows[0];
-        return top.Salience >= 0.30 && top.InfoBits > 0.0
+        return top.Salience > 0.0 && top.InfoBits > 0.0
             ? new ResolvedRefRow(top.Id, top.Label)
             : null;
     }

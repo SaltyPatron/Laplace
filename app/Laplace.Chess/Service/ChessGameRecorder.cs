@@ -147,12 +147,17 @@ public sealed class ChessGameRecorder
         string rootDir = Path.GetDirectoryName(fullPath) ?? _directory;
         if (!string.IsNullOrWhiteSpace(request.SourceName))
         {
+            string trimmedSource = request.SourceName.Trim();
+            string targetPath = string.Equals(trimmedSource, CuratedFideLinksSource, StringComparison.Ordinal)
+                                && !Directory.Exists(fullPath)
+                ? rootDir
+                : fullPath;
             psi.ArgumentList.Add("ingest");
             psi.ArgumentList.Add("-d");
             psi.ArgumentList.Add(connInfo);
             psi.ArgumentList.Add("-s");
-            psi.ArgumentList.Add(request.SourceName);
-            psi.ArgumentList.Add(fullPath);
+            psi.ArgumentList.Add(trimmedSource);
+            psi.ArgumentList.Add(targetPath);
         }
         else if (!string.IsNullOrWhiteSpace(request.Witness))
         {

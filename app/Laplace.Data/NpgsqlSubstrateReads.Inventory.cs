@@ -101,19 +101,12 @@ public static partial class NpgsqlSubstrateReads
         int timeoutSeconds = 0, NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            SELECT est.ev,
-                   est.con,
-                   CASE WHEN est.con > 0 AND est.ev IS NOT NULL THEN round(est.ev::numeric / est.con, 2) ELSE NULL END,
-                   est.avg_w,
-                   est.max_w
-            FROM (
-                SELECT (public.laplace_estate_summary(false)->>'attestations')::bigint AS ev,
-                       count(*)::bigint AS con,
-                       avg(matches)::numeric AS avg_w,
-                       max(matches)::bigint AS max_w
-                FROM public.consensus
-                WHERE matches > 0
-            ) est
+            SELECT attestations,
+                   consensus,
+                   CASE WHEN dedup_ratio IS NOT NULL THEN round(dedup_ratio::numeric, 2) ELSE NULL END,
+                   avg_matches::numeric,
+                   max_matches
+            FROM public.laplace_consensus_stats()
             """;
         var rows = await NpgsqlRead.ReadRowsAsync(conn, sql,
             MapConsensusStats, timeoutSeconds: timeoutSeconds, ct: ct,
@@ -169,9 +162,8 @@ public static partial class NpgsqlSubstrateReads
         int timeoutSeconds = 0, NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            SELECT count(*)::bigint
-            FROM public.consensus
-            WHERE matches >= 2
+            SELECT multi_match_claims
+            FROM public.laplace_consensus_stats()
             """;
         return NpgsqlRead.ExecuteScalarAsync<long?>(conn, sql,
             timeoutSeconds: timeoutSeconds, ct: ct, label: "multi_match_claim_count", onError: onError);
@@ -343,15 +335,8 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            SELECT public.laplace_highway_fingerprint() IS NOT NULL,
-                   EXISTS (
-                       SELECT 1 FROM public.entity
-                       WHERE mask OPERATOR(public.?|) ARRAY[
-                           public.laplace_bank_bit('upos', 'NOUN'),
-                           public.laplace_bank_bit('kind', 'claim')
-                       ]
-                       LIMIT 1
-                   )
+            SELECT registry_ready, has_matching_mask
+            FROM public.laplace_highway_ready()
             """;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new HighwayPopulationRow(r.GetBoolean(0), r.GetBoolean(1)),

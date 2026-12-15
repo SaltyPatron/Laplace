@@ -111,9 +111,7 @@
         "output_utf8_bytes": 15,
         "output_codepoints": 15,
         "output_words": 3,
-        "first_result_ms": 0,
-        "generated_tokens": 3,
-        "generated_tokens_per_second": 0
+        "first_result_ms": 0
       },
       "forward_proof": {
         "session": "<session>",
@@ -154,7 +152,17 @@
             "confidence": 0.5
           }
         ],
-        "trace": "RESOLVE    prompt\nREALIZE    \"the whale sings\"\n"
+        "trace": "RESOLVE    prompt\nREALIZE    \"the whale sings\"\n",
+        "firmware": "program",
+        "authority_scope": {
+          "mode": "Workspace default",
+          "tenant": "golden-chat-sse-tenant",
+          "witness_count": null,
+          "min_trust": 0,
+          "requested_scope": null
+        },
+        "steps_origin": "native",
+        "trace_origin": "formatted_summary"
       }
     }
   },

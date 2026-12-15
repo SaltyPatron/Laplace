@@ -7,8 +7,10 @@ import { existsSync } from 'node:fs';
 const web = fileURLToPath(new URL('../', import.meta.url));
 const repo = path.dirname(web);
 const dependency = path.join(repo, '.ci-dependencies/Laplace-Wiki/Repositories/Laplace');
+const sibling = path.resolve(repo, '../Laplace-Wiki/Repositories/Laplace');
+const archived = path.resolve(repo, '../../Laplace_Archive/Laplace-Wiki/Repositories/Laplace');
 const documentation = process.env.LAPLACE_DOCUMENTATION_ROOT
-  ?? (existsSync(dependency) ? dependency : path.resolve(repo, '../Laplace-Wiki/Repositories/Laplace'));
+  ?? (existsSync(dependency) ? dependency : (existsSync(sibling) ? sibling : archived));
 const atlas = path.join(documentation, 'docs/operation-atlas');
 const out = path.join(web, 'public/architecture');
 const read = async (name) => JSON.parse(await readFile(path.join(atlas, name), 'utf8'));

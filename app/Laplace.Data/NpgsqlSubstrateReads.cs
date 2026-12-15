@@ -185,7 +185,7 @@ public static partial class NpgsqlSubstrateReads
                    lb.witnesses
             FROM (
                 SELECT l.confidence, l.witnesses, coalesce(l.parts_json, '[]')::jsonb AS p
-                FROM public.laplace_leaderboard(ARRAY[1, 2, 3, 4], greatest(1, $1), 0, 1::bigint, 160, NULL, (-1)::smallint, false) l
+                FROM public.laplace_leaderboard(ARRAY[1, 2, 3, 4], greatest(1, $1), 0, 1::bigint, 160, NULL, NULL::smallint, false) l
             ) lb
             WHERE jsonb_typeof(lb.p) = 'array'
               AND jsonb_array_length(lb.p) >= 3

@@ -95,8 +95,11 @@ public static partial class ChessLabRunners
                 bool linked = false;
                 if (fideId.Length > 0)
                 {
+                    string linkHandle = provider == "chesscom" && !string.IsNullOrWhiteSpace(online.DisplayName)
+                        ? online.DisplayName
+                        : online.ProviderId;
                     var link = await ChessFideLinkStore.UpsertAsync(
-                        fideId, provider, online.ProviderId, ct: ct);
+                        fideId, provider, linkHandle, ct: ct);
                     await liveHost.IngestSourceFileAsync(
                         ChessGameRecorder.CuratedFideLinksSource,
                         link.FilePath,
@@ -176,8 +179,11 @@ public static partial class ChessLabRunners
 
         if (ingest && fideId.Length > 0)
         {
+            string linkHandle = provider == "chesscom" && !string.IsNullOrWhiteSpace(online.DisplayName)
+                ? online.DisplayName
+                : online.ProviderId;
             var link = await ChessFideLinkStore.UpsertAsync(
-                fideId, provider, online.ProviderId, ct: ct);
+                fideId, provider, linkHandle, ct: ct);
             var liveHost = await lab.GetLiveHostAsync(ct);
             await liveHost.IngestSourceFileAsync(
                 ChessGameRecorder.CuratedFideLinksSource,

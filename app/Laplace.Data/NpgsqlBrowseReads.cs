@@ -192,6 +192,8 @@ public static class NpgsqlBrowseReads
         NpgsqlConnection conn, int offset, int limit, string sort, short? tier,
         string? preferredLang, CancellationToken ct, NpgsqlRead.ErrorTranslator? onError = null)
     {
+        if (tier is < 0)
+            throw new ArgumentOutOfRangeException(nameof(tier), tier, "Physicality tier must be >= 0 or null.");
         offset = Math.Max(0, offset);
         limit = Math.Clamp(limit, 1, 200);
         string normalizedSort = sort?.Trim().ToLowerInvariant() switch
@@ -219,7 +221,7 @@ public static class NpgsqlBrowseReads
             p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = offset });
             p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = limit });
             p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = string.IsNullOrWhiteSpace(preferredLang) ? DBNull.Value : preferredLang.Trim() });
-            p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Smallint, Value = tier ?? (short)-1 });
+            p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Smallint, Value = tier.HasValue ? tier.Value : DBNull.Value });
             p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Boolean, Value = sortByMatches });
         }, ct: ct, label: "leaderboard_standing", onError: onError).ConfigureAwait(false);
 

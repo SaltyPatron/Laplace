@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using Laplace.Ops;
 using Xunit;
 
 namespace Laplace.Chess.Service.Tests;
@@ -13,7 +13,7 @@ public sealed class FideWorkerFailureTests
         var second = new InvalidOperationException("fide-worker-second-fixture");
         using var canceled = new CancellationTokenSource();
         canceled.Cancel();
-        using var capture = new FailureCapture();
+        using var capture = LogCapture.Start();
         var returned = Assert.Throws<InvalidDataException>((Action)(() =>
         {
             try { throw primary; }
@@ -25,7 +25,12 @@ public sealed class FideWorkerFailureTests
             }
         }));
         Assert.Same(primary, returned);
-        var aggregate = Assert.Single(capture.Failures);
+        var failures = capture.Events
+            .Where(e => e.Message.Contains("FIDE_WORKER_DRAIN_FAILED", StringComparison.Ordinal))
+            .Select(e => e.Exception)
+            .OfType<AggregateException>()
+            .ToList();
+        var aggregate = Assert.Single(failures);
         Assert.Equal(2, aggregate.InnerExceptions.Count);
         Assert.Contains(first, aggregate.InnerExceptions);
         Assert.Contains(second, aggregate.InnerExceptions);
@@ -36,23 +41,13 @@ public sealed class FideWorkerFailureTests
     {
         using var canceled = new CancellationTokenSource();
         canceled.Cancel();
-        using var capture = new FailureCapture();
+        using var capture = LogCapture.Start();
         FideRatingList.DrainFailedWorkers([Task.FromCanceled(canceled.Token), Task.CompletedTask]);
-        Assert.Empty(capture.Failures);
-    }
-
-    private sealed class FailureCapture : TraceListener
-    {
-        public List<AggregateException> Failures { get; } = [];
-        public FailureCapture() => Trace.Listeners.Add(this);
-        public override void Write(string? message) { }
-        public override void WriteLine(string? message) { }
-        public override void TraceEvent(TraceEventCache? cache, string source, TraceEventType type, int id,
-            string? format, params object?[]? args)
-        {
-            if (format?.StartsWith("FIDE_WORKER_DRAIN_FAILED", StringComparison.Ordinal) == true)
-                Failures.AddRange((args ?? []).OfType<AggregateException>());
-        }
-        protected override void Dispose(bool disposing) { Trace.Listeners.Remove(this); base.Dispose(disposing); }
+        var failures = capture.Events
+            .Where(e => e.Message.Contains("FIDE_WORKER_DRAIN_FAILED", StringComparison.Ordinal))
+            .Select(e => e.Exception)
+            .OfType<AggregateException>()
+            .ToList();
+        Assert.Empty(failures);
     }
 }

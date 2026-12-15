@@ -16,7 +16,13 @@ def documentation_root(source: Path) -> Path:
     dependency = source / ".ci-dependencies/Laplace-Wiki/Repositories/Laplace"
     if dependency.is_dir():
         return dependency.resolve()
-    return (source.parent / "Laplace-Wiki/Repositories/Laplace").resolve()
+    sibling = source.parent / "Laplace-Wiki/Repositories/Laplace"
+    if sibling.is_dir():
+        return sibling.resolve()
+    archived = source.parent.parent / "Laplace_Archive/Laplace-Wiki/Repositories/Laplace"
+    if archived.is_dir():
+        return archived.resolve()
+    return sibling.resolve()
 
 
 def prepare_atlas(source: Path, build: Path) -> Path:

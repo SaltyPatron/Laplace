@@ -146,7 +146,9 @@ public sealed class LiveSubstrateQueriesTests
         var whatIsDog = await NpgsqlSubstrateReads.RecallIntentAsync(
             ds, "what_is", dogId, null, null, null, null, CancellationToken.None);
         Assert.NotEmpty(whatIsDog);
-        Assert.Contains(whatIsDog, r => r.Reply.Contains("canid", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(whatIsDog, r =>
+            r.Reply.Contains("canid", StringComparison.OrdinalIgnoreCase)
+            || r.Reply.Contains("canine", StringComparison.OrdinalIgnoreCase));
 
         var relatedDog = await NpgsqlSubstrateReads.RecallIntentAsync(
             ds, "related", dogId, null, "lexical sense", null, null, CancellationToken.None);

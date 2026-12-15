@@ -37,7 +37,8 @@
         "effectiveMu": 0.91,
         "witnesses": 42
       }
-    ]
+    ],
+    "multiMatchClaimCount": null
   },
   "billing": {
     "quote_id": "<quote_id>",

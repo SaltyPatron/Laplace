@@ -17,7 +17,8 @@
         "z": 0.125,
         "m": 0.8125,
         "radius": 1,
-        "n_constituents": 5
+        "n_constituents": 5,
+        "tier": null
       }
     ],
     "salient_facts": [

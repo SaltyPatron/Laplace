@@ -99,7 +99,9 @@ export function PlayerPage() {
         </div>
         <Muted>
           {player.overall.games === 0
-            ? 'No recorded games under this name.'
+            ? player.fide
+              ? 'Official FIDE profile · no recorded games in this database yet.'
+              : 'No recorded games under this name.'
             : `${player.overall.games.toLocaleString()} recorded games under this name`}
         </Muted>
       </header>
@@ -120,11 +122,23 @@ export function PlayerPage() {
       {player.overall.games === 0 ? (
         <Panel title="No recorded games">
           <div className={styles.emptyResult}>
-            <strong>Nobody played a recorded game under this name.</strong>
-            <Muted>
-              A player is the name exactly as a game writes it. <Link to="/chess">Search the players</Link> to
-              find the spelling the games use.
-            </Muted>
+            {player.fide ? (
+              <>
+                <strong>No recorded games are linked to this FIDE profile yet.</strong>
+                <Muted>
+                  Link a Chess.com or Lichess handle or ingest PGN games played by{' '}
+                  {player.fide.name ?? player.name} to populate game statistics.
+                </Muted>
+              </>
+            ) : (
+              <>
+                <strong>Nobody played a recorded game under this name.</strong>
+                <Muted>
+                  A player is the name exactly as a game writes it. <Link to="/chess">Search the players</Link> to
+                  find the spelling the games use.
+                </Muted>
+              </>
+            )}
           </div>
         </Panel>
       ) : (

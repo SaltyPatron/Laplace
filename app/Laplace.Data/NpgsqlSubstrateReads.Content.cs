@@ -16,9 +16,9 @@ public static partial class NpgsqlSubstrateReads
     // and native logical length, including repeats.
     private const string EntityPhysicalitiesSql = """
         SELECT p.tier, f.x, f.y, f.z, f.m, f.radius, public.laplace_path_length(p.path)
-        FROM public.physicality p
+        FROM public.laplace_physicalities(ARRAY[public.blake3_from_bytea($1)]) p
         CROSS JOIN public.laplace_entity_facets(ARRAY[$1::bytea], 0) f
-        WHERE p.entity = public.blake3_from_bytea($1) AND f.present AND f.x IS NOT NULL
+        WHERE f.present AND f.x IS NOT NULL
         ORDER BY p.tier
         """;
 
@@ -33,9 +33,8 @@ public static partial class NpgsqlSubstrateReads
             SELECT p.tier, v.ordinality::integer,
                    encode(public.blake3_send((public.laplace_vertex_ids(v.geom))[1]), 'hex'),
                    public.laplace_path_length(v.geom)::integer, public.ST_M(v.geom)::bigint
-            FROM public.physicality p
+            FROM public.laplace_physicalities(ARRAY[public.blake3_from_bytea($1)]) p
             CROSS JOIN LATERAL public.ST_DumpPoints(p.path) WITH ORDINALITY AS v
-            WHERE p.entity = public.blake3_from_bytea($1)
             ORDER BY p.tier, v.ordinality
             """,
             static r => new PathVertex(r.GetInt16(0), r.GetInt32(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4)),

@@ -22,7 +22,6 @@
   },
   "metadata": {
     "reply_rows": 0,
-    "generated_tokens": 0,
     "session": "golden-empty-session",
     "laplace": {
       "provenance": [],
@@ -35,7 +34,17 @@
         "witnessed": false,
         "disposition": "unresolved: what follows grounds nothing that is owed",
         "steps": [],
-        "trace": "RESOLVE    prompt\nREALIZE    \"\"\n"
+        "trace": "RESOLVE    prompt\nREALIZE    \"\"\n",
+        "firmware": "program",
+        "authority_scope": {
+          "mode": "Workspace default",
+          "tenant": "golden-empty-tenant",
+          "witness_count": null,
+          "min_trust": 0,
+          "requested_scope": null
+        },
+        "steps_origin": "summary_only",
+        "trace_origin": "formatted_summary"
       }
     },
     "performance": {
@@ -43,9 +52,7 @@
       "elapsed_ms": 0,
       "output_utf8_bytes": 0,
       "output_codepoints": 0,
-      "output_words": 0,
-      "generated_tokens": 0,
-      "generated_tokens_per_second": 0
+      "output_words": 0
     }
   }
 }

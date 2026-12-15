@@ -20,21 +20,31 @@
   <Target Name="LaplaceResolveNativeRuntimeItems"
           BeforeTargets="AssignTargetPaths;GenerateOpenApiDocuments"
           Condition="'$(MSBuildProjectName)' == 'Laplace.Core'">
+    <PropertyGroup Condition="'$(OS)' == 'Windows_NT'">
+      <_DesktopArtifactsJson Condition="'$(LAPLACE_BUILD_ROOT)' != '' And Exists('$(LAPLACE_BUILD_ROOT)\desktop-artifacts.json')">$(LAPLACE_BUILD_ROOT)\desktop-artifacts.json</_DesktopArtifactsJson>
+      <_DesktopArtifactsJson Condition="'$(_DesktopArtifactsJson)' == '' And '$(LAPLACE_BUILD)' != '' And Exists('$(LAPLACE_BUILD)\Laplace\desktop-artifacts.json')">$(LAPLACE_BUILD)\Laplace\desktop-artifacts.json</_DesktopArtifactsJson>
+      <_DesktopArtifactsPkg Condition="'$(_DesktopArtifactsJson)' != '' And Exists('$(_DesktopArtifactsJson)')">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(_DesktopArtifactsJson)')), '"package"\s*:\s*"([^"]+)"').Groups[1].Value.Replace('\\', '\'))</_DesktopArtifactsPkg>
+    </PropertyGroup>
     <ItemGroup Condition="'$(OS)' == 'Windows_NT'">
       <_NativeExplicit Include="$(LAPLACE_NATIVE_PACKAGE)\bin\laplace.dll"
                        Condition="'$(LAPLACE_NATIVE_PACKAGE)' != '' And Exists('$(LAPLACE_NATIVE_PACKAGE)\bin\laplace.dll')" />
+      <_NativePackagedReceipt Include="$(_DesktopArtifactsPkg)\laplace.dll"
+                              Condition="'$(_DesktopArtifactsPkg)' != '' And Exists('$(_DesktopArtifactsPkg)\laplace.dll')" />
       <_NativePinned Include="$(LaplacePackagesRoot)\laplace-native\$(_LaplaceNativePin)-*\bin\laplace.dll"
                      Condition="'$(_LaplaceNativePin)' != ''" />
       <_NativeLatest Include="$(LaplacePackagesRoot)\laplace-native\*\bin\laplace.dll" />
       <_NativeLocal Include="$(LAPLACE_BUILD)\Laplace-Native\icx-release\laplace.dll"
                     Condition="Exists('$(LAPLACE_BUILD)\Laplace-Native\icx-release\laplace.dll')" />
       <_NativeCandidate Include="@(_NativeExplicit)" />
-      <_NativeCandidate Include="@(_NativeLocal)" Condition="'@(_NativeCandidate)' == ''" />
+      <_NativeCandidate Include="@(_NativePackagedReceipt)" Condition="'@(_NativeCandidate)' == ''" />
       <_NativeCandidate Include="@(_NativePinned)" Condition="'@(_NativeCandidate)' == ''" />
       <_NativeCandidate Include="@(_NativeLatest)" Condition="'@(_NativeCandidate)' == ''" />
+      <_NativeCandidate Include="@(_NativeLocal)" Condition="'@(_NativeCandidate)' == ''" />
 
       <_EngineExplicit Include="$(LAPLACE_ENGINE_PACKAGE)\bin\laplace_engine_abi.dll"
                        Condition="'$(LAPLACE_ENGINE_PACKAGE)' != '' And Exists('$(LAPLACE_ENGINE_PACKAGE)\bin\laplace_engine_abi.dll')" />
+      <_EnginePackagedReceipt Include="$(_DesktopArtifactsPkg)\laplace_engine_abi.dll"
+                              Condition="'$(_DesktopArtifactsPkg)' != '' And Exists('$(_DesktopArtifactsPkg)\laplace_engine_abi.dll')" />
       <_EnginePinned Include="$(LaplacePackagesRoot)\laplace-engine\$(_LaplaceEnginePin)-*\bin\laplace_engine_abi.dll"
                      Condition="'$(_LaplaceEnginePin)' != ''" />
       <_EngineLatest Include="$(LaplacePackagesRoot)\laplace-engine\*\bin\laplace_engine_abi.dll" />
@@ -44,9 +54,10 @@
                        Condition="Exists('$(LAPLACE_BUILD)\Laplace-Engine\icx-release\laplace_engine_abi.dll')" />
       <_EngineCandidate Include="@(_EngineExplicit)" />
       <_EngineCandidate Include="@(_EngineLocal)" Condition="'@(_EngineCandidate)' == ''" />
-      <_EngineCandidate Include="@(_EngineLocalIcx)" Condition="'@(_EngineCandidate)' == ''" />
+      <_EngineCandidate Include="@(_EnginePackagedReceipt)" Condition="'@(_EngineCandidate)' == ''" />
       <_EngineCandidate Include="@(_EnginePinned)" Condition="'@(_EngineCandidate)' == ''" />
       <_EngineCandidate Include="@(_EngineLatest)" Condition="'@(_EngineCandidate)' == ''" />
+      <_EngineCandidate Include="@(_EngineLocalIcx)" Condition="'@(_EngineCandidate)' == ''" />
     </ItemGroup>
 
     <PropertyGroup Condition="'$(OS)' == 'Windows_NT'">
@@ -114,6 +125,8 @@
       <_WindowsGrammarDir Condition="'$(_ResolvedEngineBinDir)' != '' And Exists('$(_ResolvedEngineBinDir)\grammars\libtree-sitter-pgn.dll')">$(_ResolvedEngineBinDir)\grammars</_WindowsGrammarDir>
       <_WindowsGrammarDir Condition="'$(_WindowsGrammarDir)' == '' And '$(_ResolvedEnginePackageDir)' != '' And Exists('$(_ResolvedEnginePackageDir)\share\grammars\libtree-sitter-pgn.dll')">$(_ResolvedEnginePackageDir)\share\grammars</_WindowsGrammarDir>
       <_WindowsGrammarDir Condition="'$(_WindowsGrammarDir)' == '' And '$(LAPLACE_GRAMMARS)' != '' And Exists('$(LAPLACE_GRAMMARS)\libtree-sitter-pgn.dll')">$(LAPLACE_GRAMMARS)</_WindowsGrammarDir>
+      <_WindowsGrammarDir Condition="'$(_WindowsGrammarDir)' == '' And '$(LAPLACE_BUILD)' != '' And Exists('$(LAPLACE_BUILD)\grammars\libtree-sitter-pgn.dll')">$(LAPLACE_BUILD)\grammars</_WindowsGrammarDir>
+      <_WindowsGrammarDir Condition="'$(_WindowsGrammarDir)' == '' And '$(_DesktopArtifactsPkg)' != '' And Exists('$(_DesktopArtifactsPkg)\grammars\libtree-sitter-pgn.dll')">$(_DesktopArtifactsPkg)\grammars</_WindowsGrammarDir>
     </PropertyGroup>
     <Error Condition="'$(OS)' == 'Windows_NT' And '$(_ResolvedEngineBinDir)' != '' And '$(_WindowsGrammarDir)' == ''"
            Text="The Engine at $(_ResolvedEngineBinDir) resolved without its tree-sitter grammar bundle (looked in $(_ResolvedEngineBinDir)\grammars, $(_ResolvedEnginePackageDir)\share\grammars and LAPLACE_GRAMMARS='$(LAPLACE_GRAMMARS)'). A runtime without grammars cannot ingest pgn, code or table files." />
@@ -124,7 +137,7 @@
     <ItemGroup Condition="'$(OS)' == 'Windows_NT'">
       <None Include="@(LaplaceWindowsRuntimeFile)"
             Link="%(Filename)%(Extension)"
-            CopyToOutputDirectory="PreserveNewest"
+            CopyToOutputDirectory="Always"
             CopyToPublishDirectory="PreserveNewest" />
       <None Include="@(_WindowsGrammarFile)"
             Link="grammars\%(Filename)%(Extension)"

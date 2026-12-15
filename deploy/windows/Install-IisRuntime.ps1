@@ -121,7 +121,14 @@ if($Operation -eq 'Render') {
         $certChanged=(-not $binding[0].CertificateHash -or [BitConverter]::ToString($binding[0].CertificateHash) -ne [BitConverter]::ToString($certificate.GetCertHash()))
         if($certChanged){$binding[0].CertificateHash=$certificate.GetCertHash();$binding[0].CertificateStoreName='My';$binding[0].SslFlags=[Microsoft.Web.Administration.SslFlags]::Sni}
         if($changed -or $certChanged){$manager.CommitChanges()}
-        if($changed -and $pool.State -eq 'Started'){$null=$pool.Recycle()}
+        if($pool.State -eq 'Stopped'){$null=$pool.Start()}
+        elseif($changed -and $pool.State -eq 'Started'){$null=$pool.Recycle()}
+        elseif($pool.State -eq 'Started'){
+            try{
+                $probe=Invoke-WebRequest ($c.origin.TrimEnd('/')+'/health') -NoProxy -SkipHttpErrorCheck -TimeoutSec 5
+                if($probe.StatusCode -eq 503 -and $probe.Content -match '0x800704e7'){$null=$pool.Recycle()}
+            }catch{}
+        }
     } finally {$manager.Dispose()}
     Write-IisAtomic $receiptPath (Iis-Json @{rendered_utc=[DateTime]::UtcNow.ToString('o');source='openbao-agent';pool=$c.pool;environment_changed=$changed;certificate=$certificate.Thumbprint;certificate_digest=$certDigest;platform_owner_policy=$(if($values.Contains('LAPLACE_PLATFORM_OWNER_POLICY_FILE')){'installed-file'}elseif($values.Contains('LAPLACE_PLATFORM_OWNER_POLICY')){'credential-record'}else{'no-owner-config'})})
     return
@@ -277,6 +284,12 @@ if(-not $rendered){throw 'The installed workload agent did not render current cr
 if($databaseAccess){
     & "$PSScriptRoot/Invoke-IisDatabase.ps1" -Installation (Join-Path $root 'installation.json') -AccessConfiguration $AccessConfiguration -MigrationRuntime (Join-Path $release 'migrations/Laplace.Migrations.dll') -Database application -Operation repair -InstalledCredentials
 }
+try{
+    $preProbe=Invoke-WebRequest ($c.origin.TrimEnd('/')+'/health') -NoProxy -SkipHttpErrorCheck -TimeoutSec 5
+    if([int]$preProbe.StatusCode -eq 503 -and [string]$preProbe.Content -match '0x800704e7'){
+        & "$env:windir\System32\iisreset.exe" /restart 2>&1 | Out-Null
+    }
+}catch{}
 $manager=[Microsoft.Web.Administration.ServerManager]::new()
 try{if($manager.ApplicationPools[$c.pool].State -ne 'Started'){$null=$manager.ApplicationPools[$c.pool].Start()};$manager.Sites[$c.site].ServerAutoStart=$true;$manager.CommitChanges();if($manager.Sites[$c.site].State -ne 'Started'){$null=$manager.Sites[$c.site].Start()}}finally{$manager.Dispose()}
 try {

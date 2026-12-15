@@ -123,6 +123,15 @@ internal static class NativeEngineCli
             ?? throw new InvalidOperationException(
                 "Native C engine executable ('laplace') not found; set LAPLACE_ENGINE_EXE or LAPLACE_BUILD.");
 
+        string trimmedSource = sourceName.Trim();
+        string fullPath = Path.GetFullPath(filePath);
+        string targetPath = string.Equals(
+            trimmedSource,
+            Laplace.Chess.Service.ChessGameRecorder.CuratedFideLinksSource,
+            StringComparison.Ordinal) && !Directory.Exists(fullPath)
+            ? (Path.GetDirectoryName(fullPath) ?? fullPath)
+            : fullPath;
+
         var psi = new ProcessStartInfo(exe)
         {
             UseShellExecute = false,
@@ -132,8 +141,8 @@ internal static class NativeEngineCli
         psi.ArgumentList.Add("-d");
         psi.ArgumentList.Add(LaplaceEngineRuntime.ResolveLibpqConnInfo());
         psi.ArgumentList.Add("-s");
-        psi.ArgumentList.Add(sourceName.Trim());
-        psi.ArgumentList.Add(Path.GetFullPath(filePath));
+        psi.ArgumentList.Add(trimmedSource);
+        psi.ArgumentList.Add(targetPath);
 
         using var proc = CapturedProcess.Start(psi);
         var result = await proc.Completion.WaitAsync(ct).ConfigureAwait(false);

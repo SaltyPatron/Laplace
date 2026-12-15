@@ -28,12 +28,19 @@ try {
         $markerStream.Flush($true)
         $markerStream.Dispose()
         $markerStream=$null
+        $lastStatus=0;$lastBody=''
         for($attempt=0;$attempt -lt 15;$attempt++){
             $response=Invoke-WebRequest $origin -NoProxy -SkipHttpErrorCheck -TimeoutSec 10
-            if($response.Content.Contains($token)){$receipt.offline_observed=$true;break}
+            $lastStatus=[int]$response.StatusCode;$lastBody=[string]$response.Content
+            if($lastBody.Contains($token)){$receipt.offline_observed=$true;break}
             Start-Sleep -Milliseconds 200
         }
-        if(-not $receipt.offline_observed){throw 'IIS did not serve the restart marker; the selected website has not confirmed the restart.'}
+        if(-not $receipt.offline_observed){
+            if($lastStatus -eq 503 -and $lastBody -match '0x800704e7'){
+                throw "IIS worker for pool '$($c.pool)' is wedged in AspNetCoreModuleV2 shutdown (HTTP 503.0 / 0x800704e7) and cannot process app_offline.htm without elevation; run elevated: pwsh -NoProfile -File `"$PSScriptRoot/Install-IisRuntime.ps1`" -Installation `"$Installation`" -Operation Repair"
+            }
+            throw 'IIS did not serve the restart marker; the selected website has not confirmed the restart.'
+        }
     }finally{
         if($markerStream){$markerStream.Dispose()}
         if($created){

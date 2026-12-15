@@ -60,10 +60,13 @@ internal static class SynthesisDownloads
         FileStream stream;
         try { stream = File.OpenRead(artifact.Path); }
         catch (IOException) { return Results.NotFound(); }
-        http.Response.RegisterForDispose(stream);
         if (stream.Length != artifact.Size || Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, ct)) != artifact.Digest)
+        {
+            await stream.DisposeAsync();
             return Results.Conflict();
+        }
         stream.Position = 0;
+        http.Response.RegisterForDispose(stream);
         return Results.File(stream, "application/octet-stream", Path.GetFileName(artifact.Path));
     }
 }

@@ -145,10 +145,11 @@ public sealed class LichessControlAccessTests : IDisposable
         Assert.Empty(factory.Controller.Selections);
 
         // The installation credential holds every platform permission, as it does for /v1/admin services.
-        key.DefaultRequestHeaders.Add(OperatorAuth.TokenHeader, "test-installation");
-        using var allowed = JsonDocument.Parse(await key.GetStringAsync("/chess/lichess/control"));
+        using var installation = factory.Client(signedIn: false);
+        installation.DefaultRequestHeaders.Add(OperatorAuth.TokenHeader, "test-installation");
+        using var allowed = JsonDocument.Parse(await installation.GetStringAsync("/chess/lichess/control"));
         Assert.True(allowed.RootElement.GetProperty("canControl").GetBoolean());
-        Assert.Equal(HttpStatusCode.OK, (await key.PostAsJsonAsync("/chess/lichess/selection", new { profile = "staging", expectedRevision = 1 })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await installation.PostAsJsonAsync("/chess/lichess/selection", new { profile = "staging", expectedRevision = 1 })).StatusCode);
         Assert.Contains("installation-credential", factory.Controller.Selections.Single());
     }
 }

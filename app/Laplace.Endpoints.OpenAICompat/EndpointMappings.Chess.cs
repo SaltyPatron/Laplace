@@ -537,6 +537,7 @@ internal static class ChessEndpoints
             => new(tenant.TenantId, user, "browser", tenant.Claims.GetValueOrDefault("provider")),
         "api_key" when tenant.Claims.TryGetValue("key_prefix", out var key) && !string.IsNullOrWhiteSpace(key)
             => new(tenant.TenantId, key, "api_key"),
+        "dev" => new(tenant.TenantId, tenant.TenantId, "dev"),
         _ => null,
     };
 
