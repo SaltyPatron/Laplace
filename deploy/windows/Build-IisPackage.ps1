@@ -44,6 +44,7 @@ $null=New-Item -ItemType Directory -Path $run -Force
 $buildReceipt=Join-Path $run 'components.json'
 $buildNames=@('native','api','cli','uci','migrations','web' | Where-Object {$selected.Contains($_)})
 $buildOptions=@()
+if(-not $EngineBuild -and @($buildNames | Where-Object {$_ -ne 'web'}).Count){$buildOptions+='--package-native'}
 if($Plan){$buildOptions+='--plan'}
 if($Force){$buildOptions+='--force'}
 if($ForceWeb){$buildOptions+='--force-web'}

@@ -203,11 +203,10 @@ public sealed class ChessGameRecorder
 
     private static void EnsureWritableWorkDir(ProcessStartInfo psi)
     {
-        var work = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_WORK")
-            ?? LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_WORK_ROOT");
+        var work = LaplaceInstall.TryResolveWorkDir();
         if (string.IsNullOrWhiteSpace(work))
         {
-            var opsLogs = Environment.GetEnvironmentVariable("LAPLACE_OPS_LOG_DIR");
+            var opsLogs = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_OPS_LOG_DIR");
             work = !string.IsNullOrWhiteSpace(opsLogs)
                 ? Path.GetDirectoryName(Path.GetFullPath(opsLogs.Trim()))
                 : null;
@@ -237,57 +236,7 @@ public sealed class ChessGameRecorder
     }
 
     internal static string? ResolveNativeBinary()
-    {
-        var explicitExe = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_ENGINE_EXE")
-            ?? LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_ENGINE_BIN");
-        var exeName = OperatingSystem.IsWindows() ? "laplace.exe" : "laplace";
-        if (!string.IsNullOrWhiteSpace(explicitExe))
-            return File.Exists(explicitExe.Trim()) ? Path.GetFullPath(explicitExe.Trim()) : null;
-
-        foreach (var probe in new[]
-        {
-            Path.Combine(AppContext.BaseDirectory, exeName),
-            Path.Combine(AppContext.BaseDirectory, "bin", exeName),
-        })
-            if (File.Exists(probe)) return Path.GetFullPath(probe);
-
-        var prefix = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_INSTALL_PREFIX");
-        if (!string.IsNullOrWhiteSpace(prefix))
-        {
-            var installed = Path.Combine(prefix.Trim(), "bin", exeName);
-            if (File.Exists(installed)) return Path.GetFullPath(installed);
-        }
-
-        var declaredBuild = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_BUILD");
-        if (!string.IsNullOrWhiteSpace(declaredBuild))
-        {
-            foreach (var sub in new[]
-            {
-                Path.Combine("Laplace-Engine", "icx-release", exeName),
-                Path.Combine("Laplace-Engine", "icx-release", "src", exeName),
-            })
-            {
-                var candidate = Path.Combine(declaredBuild.Trim(), sub);
-                if (File.Exists(candidate)) return Path.GetFullPath(candidate);
-            }
-        }
-
-        if (LaplaceInstall.TryDefaultBuildRoot(out var buildRoot))
-        {
-            foreach (var sub in new[]
-            {
-                Path.Combine("Laplace-Engine", "icx-release", exeName),
-                Path.Combine("icx-release", exeName),
-                Path.Combine("engine", exeName),
-            })
-            {
-                var candidate = Path.Combine(buildRoot, sub);
-                if (File.Exists(candidate)) return Path.GetFullPath(candidate);
-            }
-        }
-
-        return null;
-    }
+        => LaplaceInstall.TryResolveNativeEngineExecutable();
 
     /// <summary>
     /// What the Engine said, bounded: its first lines carry the cause (a grammar that did not load, a recipe that did

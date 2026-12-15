@@ -13,7 +13,7 @@ public static class EnvFlag
     /// unreadable value never flips the flag.
     /// </remarks>
     public static bool IsSet(string name, bool whenUnset = false)
-        => Parse(Environment.GetEnvironmentVariable(name), whenUnset);
+        => Parse(LaplaceConfiguration.TryGetSetting(name), whenUnset);
 
     /// <summary>The parse itself, exposed for callers holding the string already.</summary>
     public static bool Parse(string? value, bool whenUnset = false)

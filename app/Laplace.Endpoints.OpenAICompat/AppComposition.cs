@@ -24,7 +24,7 @@ internal static class AppComposition
     // LAPLACE_SKIP_HOSTED_SERVICES=1 also suppresses hosted services, but unlike
     // OpenAPI generation it leaves the billing store selection unchanged.
     private static bool IsDocumentGenerationHost => IsOpenApiDocumentGeneration
-        || Environment.GetEnvironmentVariable("LAPLACE_SKIP_HOSTED_SERVICES") == "1";
+        || LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_SKIP_HOSTED_SERVICES") == "1";
 
     private static IServiceCollection AddServerHostedService<T>(this IServiceCollection services)
         where T : class, IHostedService
@@ -130,7 +130,7 @@ internal static class AppComposition
         services.AddHttpClient<ILichessStatusClient, LichessStatusClient>(client =>
         {
             // the managed service's loopback status port (LichessServiceHost, LAPLACE_LICHESS_PORT)
-            var port = int.TryParse(Environment.GetEnvironmentVariable("LAPLACE_LICHESS_PORT"), out var p) && p is > 0 and < 65536 ? p : 5189;
+            var port = int.TryParse(LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_LICHESS_PORT"), out var p) && p is > 0 and < 65536 ? p : 5189;
             client.BaseAddress = new Uri($"http://127.0.0.1:{port}");
             client.Timeout = TimeSpan.FromSeconds(5);
         });

@@ -75,8 +75,8 @@ internal sealed class NativeChessReaderService : IDisposable
 
     private static Uri? TryGetExternalEndpoint()
     {
-        var raw = Environment.GetEnvironmentVariable("LAPLACE_MODULAR_HTTP_ENDPOINT")
-            ?? Environment.GetEnvironmentVariable("LAPLACE_NATIVE_READER_URL");
+        var raw = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_MODULAR_HTTP_ENDPOINT")
+            ?? LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_NATIVE_READER_URL");
         if (string.IsNullOrWhiteSpace(raw)) return null;
         if (!Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttp || !uri.IsLoopback)
             throw new SubstrateUnavailableException("LAPLACE_MODULAR_HTTP_ENDPOINT must be a loopback http URL.");
@@ -85,28 +85,21 @@ internal sealed class NativeChessReaderService : IDisposable
 
     private static string? ReadExternalToken()
     {
-        var direct = Environment.GetEnvironmentVariable("LAPLACE_MODULAR_MCP_TOKEN")
-            ?? Environment.GetEnvironmentVariable("LAPLACE_MCP_TOKEN");
+        var direct = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_MODULAR_MCP_TOKEN")
+            ?? LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_MCP_TOKEN");
         if (!string.IsNullOrWhiteSpace(direct) && direct.Trim().Length >= 32)
             return direct.Trim();
 
         foreach (var candidate in new[]
         {
-            Environment.GetEnvironmentVariable("LAPLACE_MODULAR_MCP_TOKEN_FILE"),
+            LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_MODULAR_MCP_TOKEN_FILE"),
+            LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_MCP_TOKEN_FILE"),
             "/etc/laplace/secrets/modular-mcp.env",
         })
         {
-            if (string.IsNullOrWhiteSpace(candidate) || !File.Exists(candidate)) continue;
-            try
-            {
-                foreach (var line in File.ReadLines(candidate))
-                {
-                    if (!line.StartsWith("LAPLACE_MCP_TOKEN=", StringComparison.Ordinal)) continue;
-                    var value = line["LAPLACE_MCP_TOKEN=".Length..].Trim().Trim('"', '\'');
-                    if (value.Length >= 32) return value;
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            var token = LaplaceConfiguration.TryReadTokenFile(candidate, "LAPLACE_MCP_TOKEN");
+            if (!string.IsNullOrWhiteSpace(token) && token.Length >= 32)
+                return token;
         }
         return null;
     }
@@ -157,11 +150,28 @@ internal sealed class NativeChessReaderService : IDisposable
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
+        var activeJson = LaplaceConfiguration.TryGetActiveJson();
+        if (activeJson is not null && string.Equals(activeJson.Source, "cli", StringComparison.Ordinal))
+        {
+            psi.ArgumentList.Add("--config");
+            psi.ArgumentList.Add(activeJson.ConfigPath);
+            if (!string.IsNullOrWhiteSpace(activeJson.Profile))
+            {
+                psi.ArgumentList.Add("--profile");
+                psi.ArgumentList.Add(activeJson.Profile);
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(connInfo))
+        {
+            psi.ArgumentList.Add("-d");
+            psi.ArgumentList.Add(connInfo);
+        }
         psi.ArgumentList.Add("serve");
+        psi.ArgumentList.Add("--host");
         psi.ArgumentList.Add("127.0.0.1");
+        psi.ArgumentList.Add("--port");
         psi.ArgumentList.Add(port.ToString(System.Globalization.CultureInfo.InvariantCulture));
         psi.Environment["LAPLACE_MCP_TOKEN"] = secret;
-        psi.Environment["LAPLACE_CONNINFO"] = connInfo;
         psi.Environment["LAPLACE_TIER0"] = tier0;
         psi.Environment["LAPLACE_FLAGS"] = flags;
         psi.Environment["LAPLACE_HIGHWAY"] = highway;
@@ -213,56 +223,7 @@ internal sealed class NativeChessReaderService : IDisposable
         throw new SubstrateUnavailableException("The native chess reader did not answer /health within 15 seconds.");
     }
 
-    private static string? ResolveLpmBinary()
-    {
-        var exeName = OperatingSystem.IsWindows() ? "lpm.exe" : "lpm";
-        var explicitExe = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_MCP_EXE");
-        if (!string.IsNullOrWhiteSpace(explicitExe) && File.Exists(explicitExe.Trim()))
-            return Path.GetFullPath(explicitExe.Trim());
-
-        var candidates = new List<string>
-        {
-            Path.Combine(AppContext.BaseDirectory, exeName),
-            Path.Combine(AppContext.BaseDirectory, "bin", exeName),
-        };
-
-        if (!OperatingSystem.IsWindows())
-            candidates.Add("/hosting/laplace/modular/current/bin/lpm");
-
-        if (LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_INSTALL_PREFIX") is { Length: > 0 } prefix)
-            candidates.Add(Path.Combine(prefix.Trim(), "bin", exeName));
-
-        // Installed Windows modular client selection (installation.json -> <release>/bin/lpm.exe)
-        if (LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_DATA_ROOT") is { Length: > 0 } dataRoot)
-        {
-            var installJson = Path.Combine(dataRoot.Trim(), "clients", "laplace", "installation.json");
-            if (TryReadReleaseFromInstallation(installJson) is { } release)
-                candidates.Add(Path.Combine(release, "bin", exeName));
-        }
-
-        if (LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_BUILD") is { Length: > 0 } build)
-            candidates.Add(Path.Combine(build.Trim(), "Laplace-MCP", "icx-release", exeName));
-
-        foreach (var path in candidates)
-        {
-            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
-                return Path.GetFullPath(path);
-        }
-        return null;
-    }
-
-    private static string? TryReadReleaseFromInstallation(string jsonPath)
-    {
-        if (!File.Exists(jsonPath)) return null;
-        try
-        {
-            using var doc = JsonDocument.Parse(File.ReadAllText(jsonPath));
-            if (doc.RootElement.TryGetProperty("release", out var rel) && rel.ValueKind == JsonValueKind.String)
-                return rel.GetString();
-        }
-        catch { }
-        return null;
-    }
+    private static string? ResolveLpmBinary() => LaplaceInstall.TryResolveNativeMcpExecutable();
 
     private static string? ResolveAsset(string envVar, string primaryName, string? releaseRoot, string? altName = null)
     {

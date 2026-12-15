@@ -70,7 +70,7 @@ internal static class IngestDataPaths
                         ? parent.FullName
                         : throw new InvalidOperationException("Declare LAPLACE_SRC for workspace-code.")),
                 "HOME" => NativeRecipeCatalog.HomeDirectory(),
-                _ => Environment.GetEnvironmentVariable(name),
+                _ => LaplaceInstall.TryGetProcessOrMachineSetting(name),
             };
             if (string.IsNullOrEmpty(value)) { resolved = false; return ""; }
             return value;

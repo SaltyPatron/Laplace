@@ -60,7 +60,7 @@ function Restart-PublishedIisPool {
 $verificationBearer=Get-IisVerificationBearer $c
 $manifest=Test-IisPackage $Package
 if($manifest.revision -notmatch '^[a-f0-9]{7,64}$'){throw 'Invalid package revision.'}
-foreach($component in @('','cli','uci')) {
+foreach($component in @('','cli','uci','migrations')) {
     & "$PSScriptRoot/Test-NativeSqlCatalog.ps1" -Library (Join-Path (Join-Path $Package $component) 'laplace_engine_abi.dll')
 }
 $web=Join-Path $c.directory 'web';$target=Join-Path $web ('releases/'+$manifest.revision)
@@ -78,7 +78,9 @@ try {
         $null=Test-IisPackage $target
     }
     $config=Join-Path $web 'web.config';$previous=Get-Content -LiteralPath $config -Raw
-    $desired=Get-IisWebConfig $manifest.revision (Join-Path $c.directory 'state')
+    $state=Join-Path $c.directory 'state'
+    $runtime=New-IisRuntimeConfig $target $state $readers
+    $desired=Get-IisWebConfig $manifest.revision $state $runtime
     $changed=$previous -cne $desired
     try {
         if ($changed) { Write-IisPublicAtomic $config $desired $readers }

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Reflection;
 using System.Threading.RateLimiting;
+using Laplace.Engine.Core;
 using Laplace.Ops;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
@@ -34,13 +35,26 @@ public static class LaplaceHost
         "GetDocument.Insider",
         StringComparison.Ordinal);
 
-    public static async Task<int> RunAsync(
+    public static Task<int> RunAsync(
         string serviceName,
         string[] args,
         Func<Task<int>> run)
+        => RunAsync(serviceName, args, _ => run());
+
+    public static async Task<int> RunAsync(
+        string serviceName,
+        string[] args,
+        Func<string[], Task<int>> run)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(serviceName);
         ArgumentNullException.ThrowIfNull(run);
+
+        if (IsOpenApiDocumentGeneration)
+            return await run(args);
+
+        var component = $"laplace-{serviceName}";
+        if (!LaplaceConfiguration.TryParseCliArgs(args, component, out var remainingArgs, out var cliExit))
+            return cliExit;
 
         if (OperatingSystem.IsWindows() && ManagedServiceState.OperatorStopped(serviceName))
         {
@@ -48,14 +62,10 @@ public static class LaplaceHost
             return 0;
         }
 
-        if (IsOpenApiDocumentGeneration)
-            return await run();
-
-        var component = $"laplace-{serviceName}";
         int exitCode;
         try
         {
-            exitCode = await run();
+            exitCode = await run(remainingArgs);
         }
         catch (Microsoft.Extensions.Hosting.HostAbortedException)
         {
@@ -230,7 +240,7 @@ public static class LaplaceHostingExtensions
             return;
         }
 
-        var portValue = Environment.GetEnvironmentVariable("LAPLACE_PORT");
+        var portValue = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_PORT");
         int port = int.TryParse(portValue, out var parsed) && parsed is > 0 and < 65536
             ? parsed
             : options.DefaultPort;
@@ -244,7 +254,7 @@ public static class LaplaceHostingExtensions
         if (LaplaceHost.IsOpenApiDocumentGeneration)
             return;
 
-        var otlpEndpoint = Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT");
+        var otlpEndpoint = LaplaceInstall.TryGetProcessOrMachineSetting("OTEL_EXPORTER_OTLP_ENDPOINT");
         bool hasOtlp = !string.IsNullOrWhiteSpace(otlpEndpoint);
 
         builder.Services.AddOpenTelemetry()

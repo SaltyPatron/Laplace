@@ -145,10 +145,10 @@ def resource_environment(config, sql):
     environment = {key: value for key, value in os.environ.items() if not key.startswith('TUNE_FACT_')}
     environment.update(config['resource_settings'])
     environment.update(LAPLACE_PG_PROFILE='app', LAPLACE_PGDATA=str(data), LAPLACE_PGWAL=str(data / 'pg_wal'),
-        LAPLACE_PG_DIR=str(Path(config['pgbin']).parent), LAPLACE_PGUSER=config['pg_os_user'],
+        LAPLACE_PG_DIR=str(Path(config['pgbin']).parent), LAPLACE_PG_SERVICE_ACCOUNT=config['pg_os_user'],
         LAPLACE_PGSERVICE=config['database_service'], TUNE_SOCKET=config['pgsocket'], TUNE_PORT=str(config['port']),
         TUNE_CONN=f"host={config['pgsocket']} port={config['port']} user={config['pg_os_user']} dbname=postgres",
-        TUNE_PGDATA=str(data), PGWAL=str(data / 'pg_wal'), PGBIN=config['pgbin'], PGUSER=config['pg_os_user'],
+        TUNE_PGDATA=str(data), PGWAL=str(data / 'pg_wal'), PGBIN=config['pgbin'],
         SERVICE=config['database_service'],
         LAPLACE_CONNINFO=f"host={config['pgsocket']} port={config['port']} user={config['pg_os_user']} dbname={config['database']}")
     return data, environment

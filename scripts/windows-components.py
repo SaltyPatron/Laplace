@@ -69,7 +69,63 @@ def documentation_root(root: Path) -> Path:
     return candidate if candidate.is_dir() else root.parent / "Laplace-Wiki/Repositories/Laplace"
 
 
-def managed_inputs(root: Path, name: str, native: Path, sdk: str) -> dict:
+def select_native_packages(root: Path) -> dict:
+    """Resolve the same CMake dependency chain as the modular Windows client."""
+    spec = importlib.util.spec_from_file_location("windows_packages", _operations / "installation/windows_packages.py")
+    packages = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(packages)
+    sources = Path(os.environ.get("LAPLACE_SRC", root.parent))
+    config = {"native": os.environ.get("LAPLACE_NATIVE") or sources / "Laplace-Native",
+              "engine": os.environ.get("LAPLACE_RECIPE_ENGINE_SOURCE") or sources / "Laplace-Engine"}
+    native = packages.native_package(config).parents[2]
+    engine = packages.engine_package(config)
+    for path in (native / "bin/laplace.dll", native / "csharp/LaplaceNative.g.cs", native / "csharp/Abi.g.cs",
+                 engine / "bin/laplace_engine_abi.dll", engine / "bin/laplace.exe"):
+        if not path.is_file():
+            raise ValueError("Selected package is missing " + str(path))
+    os.environ.update(LAPLACE_NATIVE_PACKAGE=str(native), LAPLACE_ENGINE_PACKAGE=str(engine),
+                      LaplaceNativeGenerated=str(native / "csharp"))
+    return {"component": "native", "action": "package", "native": str(native), "engine": str(engine)}
+
+
+def publication_runtime(root: Path, native: Path, build: Path, name: str) -> tuple[dict, dict]:
+    """Ask the same target that selects the published Engine and its resources."""
+    result = subprocess.run([
+        "dotnet", "msbuild", "app/Laplace.Core/Laplace.Core.csproj",
+        "-nologo", "-v:q", "-t:LaplaceResolveNativeRuntimeItems", "-getItem:None",
+        "-getProperty:LaplaceNativeGenerated,LaplaceNativeInteropProject,_RecipesSourceDir",
+        "-p:Configuration=Release", "-p:DefaultItemExcludes=wwwroot/**",
+        f"-p:LAPLACE_BUILD_ROOT={build}", f"-p:LAPLACE_ENGINE_BUILD={native}",
+        f"-p:PublishReadyToRun={'true' if name == 'cli' else 'false'}",
+    ], cwd=root, check=True, stdout=subprocess.PIPE)
+    selected = {}
+    items = json.loads(result.stdout)
+    for item in items["Items"]["None"]:
+        if not item.get("Link") or item.get("CopyToPublishDirectory") not in ("Always", "PreserveNewest", "IfDifferent"):
+            continue
+        link = item["Link"].replace("\\", "/")
+        value = digest(Path(item["FullPath"]))
+        if selected.setdefault(link, value) != value:
+            raise ValueError("Conflicting publish inputs for " + link)
+    for required in ("laplace.dll", "laplace_engine_abi.dll", "laplace.exe", "share/laplace/firmware/program.firmware"):
+        if required not in selected:
+            raise ValueError("Laplace.Core did not resolve " + required + " for " + name)
+    props = items["Properties"]
+    if not props["_RecipesSourceDir"]:
+        raise ValueError("Laplace.Core did not select a recipe directory")
+    recipes = Path(props["_RecipesSourceDir"])
+    for table in (recipes / "vocabularies").rglob("*.tsv"):
+        link = "share/laplace/recipes/" + table.relative_to(recipes).as_posix()
+        if selected.get(link) != digest(table):
+            raise ValueError("Incorrect publication path for " + link)
+    generated = Path(props["LaplaceNativeGenerated"])
+    bindings = {file: digest(generated / file) for file in ("LaplaceNative.g.cs", "Abi.g.cs")}
+    if props["LaplaceNativeInteropProject"]:
+        bindings["project"] = digest(Path(props["LaplaceNativeInteropProject"]))
+    return selected, bindings
+
+
+def managed_inputs(root: Path, name: str, native: Path, sdk: str, build: Path | None = None) -> dict:
     projects = closure(root, name)
     tracked = subprocess.run(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "app"],
@@ -120,26 +176,8 @@ def managed_inputs(root: Path, name: str, native: Path, sdk: str) -> dict:
         if "/wwwroot/" in relative or project_output:
             continue
         payload.append((relative, digest(path) if path.is_file() else None))
-    libraries = {}
-    engine_root = Path(os.environ.get("LAPLACE_BUILD") or native.parent.parent) / "Laplace-Engine" / "icx-release"
-    for relative in ("laplace_engine_abi.dll", "laplace.exe"):
-        candidate = native / relative
-        if not candidate.is_file():
-            candidate = engine_root / relative
-        libraries[relative] = digest(candidate) if candidate.is_file() else None
-    native_root = Path(os.environ.get("LAPLACE_BUILD") or native.parent.parent) / "Laplace-Native" / "icx-release"
-    native_dll = native_root / "laplace.dll"
-    libraries["laplace.dll"] = digest(native_dll) if native_dll.is_file() else None
-    # The Engine's run-time tree-sitter grammars ship beside it (Directory.Build.targets); a changed or newly
-    # available grammar bundle must invalidate the published component, never reuse one built without it.
-    for grammars in (native / "grammars", engine_root / "grammars",
-                     Path(os.environ["LAPLACE_GRAMMARS"]) if os.environ.get("LAPLACE_GRAMMARS") else None):
-        if grammars and (grammars / "libtree-sitter-pgn.dll").is_file():
-            for grammar in sorted(grammars.glob("*.dll")):
-                libraries["grammars/" + grammar.name] = digest(grammar)
-            break
-    else:
-        libraries["grammars"] = None
+    # Laplace.Core's MSBuild target owns the DLL, grammar and resource selection.
+    # Only external publication tools add dependencies outside its item list.
     dependency_roots = []
     runtime_patterns = {
         "LAPLACE_ONEAPI": ("mkl/latest/bin/mkl_*.dll", "compiler/latest/bin/libmmd.dll",
@@ -149,7 +187,6 @@ def managed_inputs(root: Path, name: str, native: Path, sdk: str) -> dict:
         "LAPLACE_DEPENDENCY_LIBXML2_PREFIX": ("bin/libxml2.dll",),
         "ICU_ROOT": ("bin64/icu*78.dll",),
         "LAPLACE_DEPENDENCY_ZSTD_PREFIX": ("bin/zstd.dll",),
-        "LAPLACE_PG_DIR": ("bin/libpq.dll", "bin/libcrypto-*.dll", "bin/libssl-*.dll"),
     }
     for variable, patterns in runtime_patterns.items():
         directory = os.environ.get(variable)
@@ -157,8 +194,11 @@ def managed_inputs(root: Path, name: str, native: Path, sdk: str) -> dict:
             for pattern in patterns:
                 dependency_roots.extend((variable + "/" + str(path.relative_to(directory)), digest(path))
                                         for path in sorted(Path(directory).glob(pattern)))
+    runtime_files, bindings = (publication_runtime(root, native, build or native.parent, name)
+                               if "app/Laplace.Core/Laplace.Core.csproj" in projects else ({}, {}))
     return {"schema": SCHEMA, "component": name, "projects": sorted(projects), "sources": payload,
-            "native": libraries, "runtime_dependencies": dependency_roots, "sdk": sdk,
+            "runtime_files": runtime_files, "bindings": bindings,
+            "runtime_dependencies": dependency_roots, "sdk": sdk,
             "publication": PUBLISH_OPTIONS, "platform": sys.platform,
             "properties": {"Configuration": "Release", "PublishReadyToRun": name == "cli"}}
 
@@ -167,6 +207,7 @@ def read_artifact(path: Path, inputs: dict) -> dict | None:
     try:
         receipt = json.loads((path / "artifact.json").read_text(encoding="utf-8"))
         if (receipt["schema"] == SCHEMA and identity(receipt["inputs"]) == identity(inputs) and receipt["files"]
+                and all(receipt["files"].get(link) == value for link, value in inputs["runtime_files"].items())
                 and receipt["files"] == files(path / "payload")
                 and (inputs["component"] != "api" or receipt.get("openapi") == digest(path / "openapi.json"))):
             return receipt
@@ -177,7 +218,7 @@ def read_artifact(path: Path, inputs: dict) -> dict | None:
 
 def managed(root: Path, name: str, build: Path, native: Path, store: Path,
             sdk: str, *, plan=False, force=False) -> dict:
-    inputs = managed_inputs(root, name, native, sdk)
+    inputs = managed_inputs(root, name, native, sdk, build)
     key = identity(inputs)
     target = store / name / key
     receipt = read_artifact(target, inputs)
@@ -195,9 +236,12 @@ def managed(root: Path, name: str, build: Path, native: Path, store: Path,
                  *PUBLISH_OPTIONS, "-o", published,
                  f"-p:LAPLACE_BUILD_ROOT={build}", f"-p:LAPLACE_ENGINE_BUILD={native}",
                  f"-p:PublishReadyToRun={'true' if name == 'cli' else 'false'}"], cwd=root)
-        if managed_inputs(root, name, native, sdk) != inputs:
+        if managed_inputs(root, name, native, sdk, build) != inputs:
             raise ValueError("Component inputs changed during publication: " + name)
         inventory = materialize(published, temporary / "payload", store)
+        for link, expected in inputs["runtime_files"].items():
+            if inventory.get(link) != expected:
+                raise ValueError(f"{name} published a missing or different runtime file: {link}")
         record = {"schema": SCHEMA, "inputs": inputs, "files": inventory}
         if name == "api":
             contract = root / "web/openapi/openapi.json"
@@ -224,13 +268,17 @@ def managed(root: Path, name: str, build: Path, native: Path, store: Path,
 
 
 def run(root: Path, build: Path, native: Path, store: Path, components: list[str],
-        *, plan=False, force=False, force_web=False) -> dict:
+        *, plan=False, force=False, force_web=False, package_native=False) -> dict:
     selected = list(dict.fromkeys(components))
     sdk = (subprocess.run(["dotnet", "--version"], cwd=root, check=True, text=True, capture_output=True).stdout.strip()
            if any(name in PROJECTS for name in selected) else "")
     results = []
-    if "native" in selected:
-        results.append({"component": "native", "action": "reuse", "targets": []})
+    if package_native and not plan:
+        selection = select_native_packages(root)
+        native = Path(selection["engine"]) / "bin"
+        results.append(selection)
+    elif package_native or "native" in selected:
+        results.append({"component": "native", "action": "inspect" if plan else "external", "directory": str(native)})
     for name in PROJECTS:
         if name in selected:
             result = managed(root, name, build, native, store, sdk, plan=plan, force=force)
@@ -243,6 +291,9 @@ def run(root: Path, build: Path, native: Path, store: Path, components: list[str
                 if not destination.is_file() or digest(destination) != digest(contract):
                     shutil.copy2(contract, destination)
     if "web" in selected:
+        if not plan:
+            from documentation import prepare_atlas
+            os.environ["LAPLACE_DOCUMENTATION_ROOT"] = str(prepare_atlas(root, build))
         script = root / "scripts/web-artifact.py"
         spec = importlib.util.spec_from_file_location("web_artifact", script)
         web = importlib.util.module_from_spec(spec)
@@ -261,6 +312,7 @@ def main() -> int:
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--build", type=Path, required=True)
     parser.add_argument("--native", type=Path, required=True)
+    parser.add_argument("--package-native", action="store_true")
     parser.add_argument("--store", type=Path, required=True)
     parser.add_argument("--components", default="api,cli,uci,migrations,web")
     parser.add_argument("--output", type=Path, required=True)
@@ -271,12 +323,13 @@ def main() -> int:
     selected = args.components.split(",")
     if set(selected) - {*PROJECTS, "native", "web"}:
         parser.error("Unknown component selection")
+    options = dict(plan=args.plan, force=args.force, force_web=args.force_web, package_native=args.package_native)
     try:
         if args.plan:
-            result = run(args.root.resolve(), args.build.resolve(), args.native.resolve(), args.store.resolve(), selected, plan=True, force=args.force, force_web=args.force_web)
+            result = run(args.root.resolve(), args.build.resolve(), args.native.resolve(), args.store.resolve(), selected, **options)
         else:
             with store_lock(args.store.resolve()):
-                result = run(args.root.resolve(), args.build.resolve(), args.native.resolve(), args.store.resolve(), selected, force=args.force, force_web=args.force_web)
+                result = run(args.root.resolve(), args.build.resolve(), args.native.resolve(), args.store.resolve(), selected, **options)
         atomic(args.output.resolve(), result)
         print(json.dumps(result))
         return 0

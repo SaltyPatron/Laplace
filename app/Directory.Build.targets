@@ -162,7 +162,7 @@
       <_LaplacePerfcacheFile Include="$(_PerfcacheCandidate)/tier0.flags" Condition="Exists('$(_PerfcacheCandidate)/tier0.flags')" />
       <_LaplacePerfcacheFile Include="$(_PerfcacheCandidate)/tier0.flags.layout" Condition="Exists('$(_PerfcacheCandidate)/tier0.flags.layout')" />
       <_LaplacePerfcacheFile Include="$(_PerfcacheCandidate)/tier0.highway" Condition="Exists('$(_PerfcacheCandidate)/tier0.highway')" />
-      <_LaplacePerfcacheFile Include="$(_PerfcacheCandidate)/highway.bin" Condition="Exists('$(_PerfcacheCandidate)/highway.bin')" />
+      <_LaplacePerfcacheFile Include="$(_PerfcacheCandidate)/highway.bin" Condition="!Exists('$(_PerfcacheCandidate)/tier0.highway') And Exists('$(_PerfcacheCandidate)/highway.bin')" />
       <_LaplacePerfcacheFile Include="$(_PerfcacheCandidate)/tier0.chess" Condition="Exists('$(_PerfcacheCandidate)/tier0.chess')" />
     </ItemGroup>
 
@@ -191,7 +191,13 @@
     </ItemGroup>
 
     <ItemGroup Condition="'$(_RecipesSourceDir)' != '' And Exists('$(_RecipesSourceDir)')">
-      <_LaplaceRecipeFile Include="$(_RecipesSourceDir)/**/*.recipe;$(_RecipesSourceDir)/**/*.format;$(_RecipesSourceDir)/**/*.LICENSE;$(_RecipesSourceDir)/**/source;$(_RecipesSourceDir)/order;$(_RecipesSourceDir)/vocabularies/*.tsv" />
+      <_LaplaceRecipeFile Include="$(_RecipesSourceDir)/**/*.recipe;$(_RecipesSourceDir)/**/*.format;$(_RecipesSourceDir)/**/*.LICENSE;$(_RecipesSourceDir)/**/source;$(_RecipesSourceDir)/order" />
+      <_LaplaceVocabularyFile Include="$(_RecipesSourceDir)/vocabularies/**/*.tsv" />
+    </ItemGroup>
+    <ItemGroup Condition="'@(_LaplaceVocabularyFile)' != ''">
+      <None Include="@(_LaplaceVocabularyFile)"
+            Link="share/laplace/recipes/vocabularies/%(RecursiveDir)%(Filename)%(Extension)"
+            CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
     <ItemGroup Condition="'@(_LaplaceRecipeFile)' != ''">
       <None Include="@(_LaplaceRecipeFile)"

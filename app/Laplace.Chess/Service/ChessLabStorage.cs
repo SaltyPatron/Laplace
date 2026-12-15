@@ -1,3 +1,5 @@
+using Laplace.Engine.Core;
+
 namespace Laplace.Chess.Service;
 
 internal static class ChessLabStorage
@@ -6,7 +8,7 @@ internal static class ChessLabStorage
 
     internal static string ResolveSpoolRoot()
     {
-        var configured = Environment.GetEnvironmentVariable(SpoolEnvironmentVariable);
+        var configured = LaplaceInstall.TryGetProcessOrMachineSetting(SpoolEnvironmentVariable);
         if (!string.IsNullOrWhiteSpace(configured))
             return Path.GetFullPath(configured.Trim());
 

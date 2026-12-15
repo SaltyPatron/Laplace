@@ -554,7 +554,7 @@ public static partial class CpuTopology
     private static HashSet<int> ParseExcludedLps()
     {
         var set = new HashSet<int>();
-        var raw = Environment.GetEnvironmentVariable("LAPLACE_EXCLUDE_LPS");
+        var raw = LaplaceConfiguration.TryGetSetting("LAPLACE_EXCLUDE_LPS");
         if (string.IsNullOrWhiteSpace(raw)) return set;
         foreach (var part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             if (int.TryParse(part, out int lp)) set.Add(lp);

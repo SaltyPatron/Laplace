@@ -89,12 +89,12 @@ internal sealed class IngestJournalService
     public static IReadOnlyList<string> ResolveRunsDirectories()
     {
         var dirs = new List<string>();
-        var explicitDir = Environment.GetEnvironmentVariable("LAPLACE_INGEST_RUNS_DIR");
+        var explicitDir = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_INGEST_RUNS")
+            ?? LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_INGEST_RUNS_DIR");
         if (!string.IsNullOrWhiteSpace(explicitDir))
             dirs.Add(explicitDir.Trim());
 
-        var work = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_WORK")
-            ?? LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_WORK_ROOT");
+        var work = LaplaceInstall.TryResolveWorkDir();
         if (!string.IsNullOrWhiteSpace(work))
         {
             var trimmed = work.Trim();
@@ -116,7 +116,7 @@ internal sealed class IngestJournalService
                 }
             }
         }
-        var opsLogs = Environment.GetEnvironmentVariable("LAPLACE_OPS_LOG_DIR");
+        var opsLogs = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_OPS_LOG_DIR");
         if (!string.IsNullOrWhiteSpace(opsLogs))
         {
             var opsTrimmed = opsLogs.Trim();

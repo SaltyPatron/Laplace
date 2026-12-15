@@ -73,6 +73,21 @@ public static class LaplaceCoreGate
             }
         }
 
+        var activeRelease = LaplaceConfiguration.TryGetActiveJson()?.Release;
+        if (!string.IsNullOrWhiteSpace(activeRelease))
+        {
+            var relBin = Path.Combine(activeRelease, "bin");
+            if (Directory.Exists(relBin))
+                dirs.Add(relBin);
+        }
+        var engineExe = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_ENGINE");
+        if (!string.IsNullOrWhiteSpace(engineExe))
+        {
+            var engineDir = Path.GetDirectoryName(engineExe);
+            if (!string.IsNullOrWhiteSpace(engineDir) && Directory.Exists(engineDir))
+                dirs.Add(engineDir);
+        }
+
         var existingPath = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
         var extra = dirs
             .Where(Directory.Exists)
@@ -115,17 +130,13 @@ public static class LaplaceCoreGate
         if (!string.IsNullOrWhiteSpace(work))
             candidates.Add(Path.Combine(work, "tier0", "tier0.bin"));
 
-        if (OperatingSystem.IsWindows())
-        {
-            candidates.Add(@"E:\Data\Laplace\work\tier0\tier0.bin");
-            candidates.Add(@"E:\Data\Laplace\deploy\share\tier0.bin");
-        }
-
         foreach (var path in candidates)
         {
             if (File.Exists(path))
             {
-                Environment.SetEnvironmentVariable("LAPLACE_TIER0", Path.GetFullPath(path));
+                var full = Path.GetFullPath(path);
+                Environment.SetEnvironmentVariable("LAPLACE_TIER0", full);
+                LaplaceConfiguration.RecordAutoSeededEnv("LAPLACE_TIER0", full);
                 return;
             }
         }
@@ -182,6 +193,22 @@ public static class LaplaceCoreGate
         }
 
         var subDir = OperatingSystem.IsWindows() ? "bin" : "lib";
+        var activeRelease = LaplaceConfiguration.TryGetActiveJson()?.Release;
+        if (!string.IsNullOrWhiteSpace(activeRelease))
+        {
+            candidates.Add(Path.Combine(activeRelease, subDir, abiName));
+            candidates.Add(Path.Combine(activeRelease, subDir, nativeName));
+        }
+        var engineExe = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_ENGINE");
+        if (!string.IsNullOrWhiteSpace(engineExe))
+        {
+            var engineDir = Path.GetDirectoryName(engineExe);
+            if (!string.IsNullOrWhiteSpace(engineDir))
+            {
+                candidates.Add(Path.Combine(engineDir, abiName));
+                candidates.Add(Path.Combine(engineDir, nativeName));
+            }
+        }
         var envPkg = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_ENGINE_PACKAGE");
         if (!string.IsNullOrWhiteSpace(envPkg))
             candidates.Add(Path.Combine(envPkg, subDir, abiName));

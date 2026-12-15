@@ -174,9 +174,10 @@ function Get-IisPageAssets([string]$Html) {
     @([regex]::Matches($Html,'(?:src|href)="(/assets/[^"]+)"') | ForEach-Object {$_.Groups[1].Value} | Select-Object -Unique)
 }
 function Test-IisCacheClosure([string]$Path) {
-    foreach($name in 'tier0.bin','tier0.flags','tier0.flags.layout','highway.bin','tier0.chess') {
+    $highway=if(Test-Path -LiteralPath (Join-Path $Path 'share/laplace/tier0.highway')){'tier0.highway'}else{'highway.bin'}
+    foreach($name in 'tier0.bin','tier0.flags','tier0.flags.layout',$highway,'tier0.chess') {
         $expected=$null
-        foreach($component in @('','cli','uci')) {
+        foreach($component in @('','cli','uci','migrations')) {
             $file=Join-Path (Join-Path $Path $component) ('share/laplace/'+$name)
             if(-not(Test-Path -LiteralPath $file -PathType Leaf)){throw "Incomplete IIS cache: $file"}
             $digest=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
@@ -188,7 +189,7 @@ function Test-IisCacheClosure([string]$Path) {
 function Test-IisNativeClosure([string]$Path) {
     foreach($name in 'laplace.dll','laplace_engine_abi.dll','laplace.exe') {
         $expected=$null
-        foreach($component in @('','cli','uci')) {
+        foreach($component in @('','cli','uci','migrations')) {
             $file=Join-Path (Join-Path $Path $component) $name
             if(-not(Test-Path -LiteralPath $file -PathType Leaf)){throw "Incomplete IIS native runtime: $file"}
             $digest=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
@@ -289,10 +290,44 @@ function Get-IisEnvironment($c,$records) {
     }
     return $values
 }
-function Get-IisWebConfig([string]$Revision,[string]$StateDirectory) {
+function New-IisRuntimeConfig([string]$Release,[string]$StateDirectory,[string[]]$Readers) {
+    # Keep non-secret paths beside the service state. Switching web.config
+    # selects the executable and its configuration together, including rollback.
+    $root=[IO.Path]::GetFullPath($Release)
+    $share=Join-Path $root 'share/laplace'
+    $highway=if(Test-Path -LiteralPath "$share/tier0.highway"){'tier0.highway'}else{'highway.bin'}
+    $paths=[ordered]@{
+        release=$root; engine=(Join-Path $root 'laplace.exe'); grammars=(Join-Path $root 'grammars')
+        tier0=(Join-Path $share 'tier0.bin'); flags=(Join-Path $share 'tier0.flags')
+        highway=(Join-Path $share $highway); chess=(Join-Path $share 'tier0.chess')
+        recipes=(Join-Path $share 'recipes'); manifest=(Join-Path $share 'manifest')
+        firmware=(Join-Path $share 'firmware/program.firmware')
+        chess_firmware=(Join-Path $share 'firmware/chess.firmware')
+    }
+    foreach($file in $paths.Values){if(-not(Test-Path -LiteralPath $file)){throw "Missing IIS resource $file"}}
+    $content=Iis-Json ([ordered]@{schema='laplace.config/v1';paths=$paths})
+    $id=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($content))).ToLowerInvariant()
+    $file=Join-Path $StateDirectory "runtime-$id.json"
+    if(-not(Test-Path -LiteralPath $file) -or [IO.File]::ReadAllText($file) -cne $content){
+        if($Readers){Write-IisPublicAtomic $file $content $Readers}else{Write-IisAtomic $file $content}
+    }
+    foreach($name in 'laplace.exe','Laplace.Endpoints.OpenAICompat.exe'){
+        $output=Invoke-IisNativeCommand (Join-Path $root $name) @('--config',$file,'--where')
+        $selection=$output | ConvertFrom-Json
+        if([IO.Path]::GetFullPath($selection.release) -ine $root -or [IO.Path]::GetFullPath($selection.configuration) -ine $file){
+            throw "$name selected a different IIS release or configuration"
+        }
+        foreach($key in 'tier0','flags','highway','chess','recipes','manifest','grammars','firmware','engine'){
+            if([IO.Path]::GetFullPath($selection.resolved.$key) -ine $paths[$key]){throw "$name selected a different IIS resource for $key"}
+        }
+    }
+    return $file
+}
+function Get-IisWebConfig([string]$Revision,[string]$StateDirectory,[string]$RuntimeConfig) {
     $log=[Security.SecurityElement]::Escape((Join-Path $StateDirectory 'logs/iis'))
     $policy=[Security.SecurityElement]::Escape((Join-Path $StateDirectory 'workloads.json'))
-    return '<configuration><system.webServer><handlers><add name="aspNetCore" path="*" verb="*" modules="AspNetCoreModuleV2" resourceType="Unspecified" /></handlers><aspNetCore processPath=".\releases\'+$Revision+'\Laplace.Endpoints.OpenAICompat.exe" hostingModel="inprocess" stdoutLogEnabled="true" stdoutLogFile="'+$log+'"><environmentVariables><environmentVariable name="LAPLACE_WORKLOAD_POLICY_FILE" value="'+$policy+'" /></environmentVariables></aspNetCore></system.webServer></configuration>'
+    $selection=if($RuntimeConfig){'<environmentVariable name="LAPLACE_CONFIG" value="'+[Security.SecurityElement]::Escape($RuntimeConfig)+'" />'}else{''}
+    return '<configuration><system.webServer><handlers><add name="aspNetCore" path="*" verb="*" modules="AspNetCoreModuleV2" resourceType="Unspecified" /></handlers><aspNetCore processPath=".\releases\'+$Revision+'\Laplace.Endpoints.OpenAICompat.exe" hostingModel="inprocess" stdoutLogEnabled="true" stdoutLogFile="'+$log+'"><environmentVariables><environmentVariable name="LAPLACE_WORKLOAD_POLICY_FILE" value="'+$policy+'" />'+$selection+'</environmentVariables></aspNetCore></system.webServer></configuration>'
 }
 function Get-IisVerificationBearer($c) {
     # The interactive client's persistent key belongs to a different principal.

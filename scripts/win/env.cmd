@@ -107,14 +107,27 @@ if not defined CTEST_PARALLEL_LEVEL (
     if defined CMAKE_BUILD_PARALLEL_LEVEL set "CTEST_PARALLEL_LEVEL=%CMAKE_BUILD_PARALLEL_LEVEL%"
   )
 )
-if not defined LAPLACE_PERFCACHE_BIN set "LAPLACE_PERFCACHE_BIN=%LAPLACE_ENGINE_BUILD%\core\perfcache\tier0.bin"
-if not defined LAPLACE_HIGHWAY_PERFCACHE_BIN set "LAPLACE_HIGHWAY_PERFCACHE_BIN=%LAPLACE_ENGINE_BUILD%\core\perfcache\highway.bin"
+if not defined LAPLACE_TIER0 (
+  if exist "%LAPLACE_WORK%\tier0\tier0.bin" (
+    set "LAPLACE_TIER0=%LAPLACE_WORK%\tier0\tier0.bin"
+  ) else (
+    set "LAPLACE_TIER0=%LAPLACE_ENGINE_BUILD%\core\perfcache\tier0.bin"
+  )
+)
+if not defined LAPLACE_HIGHWAY (
+  if exist "%LAPLACE_WORK%\tier0\tier0.highway" (
+    set "LAPLACE_HIGHWAY=%LAPLACE_WORK%\tier0\tier0.highway"
+  ) else (
+    set "LAPLACE_HIGHWAY=%LAPLACE_ENGINE_BUILD%\core\perfcache\highway.bin"
+  )
+)
 rem Extension deploy MUST stay outside PGDATA (fsync/sharing-violation if under D:\Data\Postgres\laplace).
 if not defined LAPLACE_PGDATA set "LAPLACE_PGDATA=%LAPLACE_WORK%\pgdata"
 if not defined INGEST if defined LAPLACE_DATA set "INGEST=%LAPLACE_DATA%"
 
 rem UCD seed inputs live with ingest data, not under the build tree.
-if not defined LAPLACE_UCD_ROOT set "LAPLACE_UCD_ROOT=%INGEST%\UCD\Public\UCD\latest"
+if not defined LAPLACE_UCD set "LAPLACE_UCD=%INGEST%\UCD"
+if not defined LAPLACE_UCD_ROOT set "LAPLACE_UCD_ROOT=%LAPLACE_UCD%\Public\UCD\latest"
 if not defined REPOS if defined LAPLACE_SRC set "REPOS=%LAPLACE_SRC%"
 
 if not defined LAPLACE_MODEL_HUB set "LAPLACE_MODEL_HUB=%LAPLACE_MODELS%\hub"

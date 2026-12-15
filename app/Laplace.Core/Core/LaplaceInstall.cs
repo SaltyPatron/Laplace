@@ -1,7 +1,6 @@
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace Laplace.Engine.Core;
 
@@ -92,17 +91,17 @@ public static class LaplaceInstall
     /// </summary>
     public static string AppConnectionString()
     {
-        var fromEnv = Environment.GetEnvironmentVariable("LAPLACE_APP_DB");
+        var fromEnv = TryGetProcessOrMachineSetting("LAPLACE_APP_DB");
         return string.IsNullOrWhiteSpace(fromEnv) ? PostgresConnectionString() : fromEnv.Trim();
     }
 
     /// <summary>True when LAPLACE_APP_DB names a database of its own for the <c>app</c> schema.</summary>
     public static bool HasSeparateAppDatabase =>
-        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LAPLACE_APP_DB"));
+        !string.IsNullOrWhiteSpace(TryGetProcessOrMachineSetting("LAPLACE_APP_DB"));
 
     public static string PostgresConnectionString(string database = "laplace")
     {
-        var fromEnv = Environment.GetEnvironmentVariable("LAPLACE_DB");
+        var fromEnv = TryGetProcessOrMachineSetting("LAPLACE_DB");
         string s;
         if (!string.IsNullOrWhiteSpace(fromEnv))
         {
@@ -122,7 +121,12 @@ public static class LaplaceInstall
             var dbName = OperatingSystem.IsWindows()
                 ? database
                 : ResolveLinuxDatabaseName(database);
-            if (OperatingSystem.IsWindows())
+            var fromConfig = LaplaceConfiguration.TryBuildNpgsqlConnectionString(dbName);
+            if (!string.IsNullOrWhiteSpace(fromConfig))
+            {
+                s = fromConfig;
+            }
+            else if (OperatingSystem.IsWindows())
             {
                 var host = TryGetProcessOrMachineSetting("LAPLACE_PGHOST") ?? "localhost";
                 var port = TryGetProcessOrMachineSetting("LAPLACE_PGPORT") ?? "5432";
@@ -292,7 +296,7 @@ public static class LaplaceInstall
 
     public static string ResolveHighwayPerfcache()
     {
-        var configured = Environment.GetEnvironmentVariable("LAPLACE_HIGHWAY");
+        var configured = TryGetProcessOrMachineSetting("LAPLACE_HIGHWAY");
         if (!string.IsNullOrWhiteSpace(configured))
         {
             var path = Path.GetFullPath(configured.Trim());
@@ -319,7 +323,7 @@ public static class LaplaceInstall
             var sibling = Path.Combine(t0Dir, fileName);
             if (File.Exists(sibling)) return Path.GetFullPath(sibling);
         }
-        var prefix = Environment.GetEnvironmentVariable("LAPLACE_INSTALL_PREFIX");
+        var prefix = TryGetProcessOrMachineSetting("LAPLACE_INSTALL_PREFIX");
         var installed = Path.Combine(string.IsNullOrWhiteSpace(prefix) ? InstallRoot : prefix, "share", "laplace", "highway.bin");
         if (File.Exists(installed)) return Path.GetFullPath(installed);
         throw new InvalidOperationException("Native highway.bin not found. Set LAPLACE_HIGHWAY to the cache built by Laplace-Engine.");
@@ -384,61 +388,123 @@ public static class LaplaceInstall
     }
 
     /// <summary>
-    /// Reads a setting from the process environment first, falling back to the machine-level
-    /// installation declaration (<c>C:\ProgramData\Laplace\machine.env</c> on Windows,
-    /// <c>/etc/laplace/machine.env</c> on Linux, or the file named by <c>LAPLACE_MACHINE_ENV</c>).
+    /// Reads a setting from unified <see cref="LaplaceConfiguration"/>:
+    /// explicit <c>--config</c>/<c>LAPLACE_CONFIG</c> &gt; process environment &gt; auto-discovered JSON &gt; <c>machine.env</c>.
     /// </summary>
     public static string? TryGetProcessOrMachineSetting(string key)
+        => LaplaceConfiguration.TryGetSetting(key);
+
+    public static string? TryResolveWorkDir()
+        => TryGetProcessOrMachineSetting("LAPLACE_WORK")
+           ?? TryGetProcessOrMachineSetting("LAPLACE_WORK_ROOT");
+
+    public static string? TryResolveNativeEngineExecutable()
     {
-        var fromEnv = Environment.GetEnvironmentVariable(key);
-        if (!string.IsNullOrWhiteSpace(fromEnv))
-            return fromEnv.Trim();
-
-        var machineEnvPath = Environment.GetEnvironmentVariable("LAPLACE_MACHINE_ENV");
-        if (string.IsNullOrWhiteSpace(machineEnvPath))
+        var name = OperatingSystem.IsWindows() ? "laplace.exe" : "laplace";
+        var candidates = new List<string>();
+        foreach (var envKey in new[] { "LAPLACE_ENGINE_EXE", "LAPLACE_ENGINE_BIN", "LAPLACE_ENGINE" })
         {
-            machineEnvPath = OperatingSystem.IsWindows()
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Laplace", "machine.env")
-                : "/etc/laplace/machine.env";
+            var v = TryGetProcessOrMachineSetting(envKey);
+            if (!string.IsNullOrWhiteSpace(v)) candidates.Add(v);
         }
-        else
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, name));
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, "native", "recipe-engine", "bin", name));
+
+        var pkg = TryGetProcessOrMachineSetting("LAPLACE_ENGINE_PACKAGE");
+        if (!string.IsNullOrWhiteSpace(pkg))
+            candidates.Add(Path.Combine(pkg, "bin", name));
+
+        var activeRelease = LaplaceConfiguration.TryGetActiveJson()?.Release;
+        if (!string.IsNullOrWhiteSpace(activeRelease))
+            candidates.Add(Path.Combine(activeRelease, "bin", name));
+
+        var declaredBuild = TryGetProcessOrMachineSetting("LAPLACE_BUILD");
+        if (!string.IsNullOrWhiteSpace(declaredBuild))
+            candidates.Add(Path.Combine(declaredBuild, "Laplace-Engine", "icx-release", name));
+
+        var prefix = TryGetProcessOrMachineSetting("LAPLACE_INSTALL_PREFIX");
+        if (!string.IsNullOrWhiteSpace(prefix))
+            candidates.Add(Path.Combine(prefix, "bin", name));
+
+        foreach (var path in candidates)
         {
-            machineEnvPath = machineEnvPath.Trim();
-            if (!File.Exists(machineEnvPath))
-                return null;
+            if (string.IsNullOrWhiteSpace(path)) continue;
+            var full = Path.GetFullPath(path);
+            if (File.Exists(full)) return full;
         }
+        return null;
+    }
 
-        if (!File.Exists(machineEnvPath))
-            return null;
+    public static string ResolveNativeEngineExecutable()
+        => TryResolveNativeEngineExecutable()
+           ?? throw new FileNotFoundException("Canonical native engine executable ('laplace') not found.");
 
-        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var rawLine in File.ReadLines(machineEnvPath))
+    public static string? TryResolveNativeMcpExecutable()
+    {
+        var exeName = OperatingSystem.IsWindows() ? "lpm.exe" : "lpm";
+        var explicitExe = TryGetProcessOrMachineSetting("LAPLACE_MCP_EXE");
+        if (!string.IsNullOrWhiteSpace(explicitExe) && File.Exists(explicitExe.Trim()))
+            return Path.GetFullPath(explicitExe.Trim());
+
+        var candidates = new List<string>
         {
-            var line = rawLine.Trim();
-            if (line.Length == 0 || line.StartsWith('#'))
-                continue;
-            if (line.StartsWith("export ", StringComparison.Ordinal))
-                line = line["export ".Length..].TrimStart();
-            var eq = line.IndexOf('=');
-            if (eq <= 0)
-                continue;
-            var k = line[..eq].Trim();
-            var v = line[(eq + 1)..].Trim();
-            if (v.Length >= 2 && ((v[0] == '"' && v[^1] == '"') || (v[0] == '\'' && v[^1] == '\'')))
-                v = v[1..^1];
-            v = Environment.ExpandEnvironmentVariables(v);
-            v = Regex.Replace(v, @"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)|%([A-Za-z_][A-Za-z0-9_]*)%", m =>
+            Path.Combine(AppContext.BaseDirectory, exeName),
+            Path.Combine(AppContext.BaseDirectory, "bin", exeName),
+        };
+
+        if (!OperatingSystem.IsWindows())
+            candidates.Add("/hosting/laplace/modular/current/bin/lpm");
+
+        var prefix = TryGetProcessOrMachineSetting("LAPLACE_INSTALL_PREFIX");
+        if (!string.IsNullOrWhiteSpace(prefix))
+            candidates.Add(Path.Combine(prefix.Trim(), "bin", exeName));
+
+        var activeRelease = LaplaceConfiguration.TryGetActiveJson()?.Release;
+        if (!string.IsNullOrWhiteSpace(activeRelease))
+            candidates.Add(Path.Combine(activeRelease, "bin", exeName));
+
+        var build = TryGetProcessOrMachineSetting("LAPLACE_BUILD");
+        if (!string.IsNullOrWhiteSpace(build))
+            candidates.Add(Path.Combine(build.Trim(), "Laplace-MCP", "icx-release", exeName));
+
+        foreach (var path in candidates)
+        {
+            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+                return Path.GetFullPath(path);
+        }
+        return null;
+    }
+
+    public static string ResolveRecipesDir()
+    {
+        var configured = TryGetProcessOrMachineSetting("LAPLACE_RECIPES");
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            var candidates = new List<string>
             {
-                var refKey = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value;
-                return Environment.GetEnvironmentVariable(refKey)
-                       ?? (values.TryGetValue(refKey, out var refVal) ? refVal : m.Value);
-            });
-            values[k] = v;
-        }
+                Path.Combine(AppContext.BaseDirectory, "native", "recipe-engine", "share", "laplace", "recipes"),
+                Path.Combine(AppContext.BaseDirectory, "share", "laplace", "recipes"),
+            };
+            var pkg = TryGetProcessOrMachineSetting("LAPLACE_ENGINE_PACKAGE");
+            if (!string.IsNullOrWhiteSpace(pkg))
+                candidates.Add(Path.Combine(pkg, "share", "laplace", "recipes"));
+            var activeRelease = LaplaceConfiguration.TryGetActiveJson()?.Release;
+            if (!string.IsNullOrWhiteSpace(activeRelease))
+                candidates.Add(Path.Combine(activeRelease, "share", "recipes"));
+            var workspace = TryGetProcessOrMachineSetting("LAPLACE_SRC");
+            if (!string.IsNullOrWhiteSpace(workspace))
+                candidates.Add(Path.Combine(workspace, "Laplace-Engine", "recipes"));
+            if (TryRepoRoot(out var repository))
+                candidates.Add(Path.Combine(Path.GetDirectoryName(repository)!, "Laplace-Engine", "recipes"));
+            candidates.Add(Path.Combine(AppContext.BaseDirectory, "recipes"));
 
-        return values.TryGetValue(key, out var result) && !string.IsNullOrWhiteSpace(result)
-            ? result.Trim()
-            : null;
+            configured = candidates.FirstOrDefault(dir => File.Exists(Path.Combine(dir, "order")))
+                ?? candidates[^1];
+        }
+        var root = Path.GetFullPath(configured);
+        if (!File.Exists(Path.Combine(root, "order")))
+            throw new InvalidOperationException($"Native recipe estate has no order declaration: {root}. Declare LAPLACE_RECIPES.");
+        return root;
     }
 
     private static string? TryStampedRepoRoot()
@@ -496,7 +562,7 @@ public static class LaplaceInstall
     {
         // Install-prefix secrets drop (Linux): setup-host seeds
         // /opt/laplace/secrets/{fileName} from ~/.config/shell/secrets.env.
-        var prefix = Environment.GetEnvironmentVariable("LAPLACE_INSTALL_PREFIX");
+        var prefix = TryGetProcessOrMachineSetting("LAPLACE_INSTALL_PREFIX");
         if (string.IsNullOrWhiteSpace(prefix))
             prefix = OperatingSystem.IsWindows() ? null : "/opt/laplace";
         if (!string.IsNullOrWhiteSpace(prefix))

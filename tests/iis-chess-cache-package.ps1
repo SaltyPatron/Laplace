@@ -3,8 +3,8 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/../deploy/windows/iis-runtime.ps1"
 $work=Join-Path ([IO.Path]::GetTempPath()) ('iis-cache-closure-'+[Guid]::NewGuid().ToString('N'))
 $files=@()
-$names=@('tier0.bin','tier0.flags','tier0.flags.layout','highway.bin','tier0.chess')
-foreach($component in @('','cli','uci')) {
+$names=@('tier0.bin','tier0.flags','tier0.flags.layout','tier0.highway','tier0.chess')
+foreach($component in @('','cli','uci','migrations')) {
     $share=Join-Path (Join-Path $work $component) 'share/laplace'
     $null=New-Item -ItemType Directory -Path $share -Force
     foreach($name in $names) {
@@ -24,7 +24,7 @@ foreach($path in $files) {
     } finally {[IO.File]::WriteAllBytes($path,$bytes)}
     if(-not $caught){throw "Missing cache was accepted: $path"}
 }
-foreach($component in 'cli','uci') {
+foreach($component in 'cli','uci','migrations') {
   foreach($name in $names) {
     $path=Join-Path $work "$component/share/laplace/$name"
     [IO.File]::WriteAllBytes($path,[byte[]]@(4,3,2,1))
@@ -37,4 +37,4 @@ foreach($component in 'cli','uci') {
   }
 }
 Test-IisCacheClosure $work
-Write-Host 'PASS package closure requires matching Tier-0 and highway files for API, CLI and UCI; binary semantics are checked by the cache loader.'
+Write-Host 'API, CLI, UCI and migrations must carry identical Tier-0, highway and chess caches.'

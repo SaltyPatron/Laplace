@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Laplace.Engine.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Console;
@@ -124,7 +125,7 @@ public static class LaplaceLogging
 
     private static void Configure(ILoggingBuilder builder, string role)
     {
-        var level = Enum.TryParse<LogLevel>(Environment.GetEnvironmentVariable("LAPLACE_LOG_LEVEL"), ignoreCase: true, out var declared)
+        var level = Enum.TryParse<LogLevel>(LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_LOG_LEVEL"), ignoreCase: true, out var declared)
             ? declared : LogLevel.Information;
         builder.SetMinimumLevel(level);
         builder.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
@@ -134,7 +135,7 @@ public static class LaplaceLogging
         builder.Configure(o => o.ActivityTrackingOptions =
             ActivityTrackingOptions.TraceId | ActivityTrackingOptions.SpanId | ActivityTrackingOptions.ParentId);
 
-        string? mode = Environment.GetEnvironmentVariable("LAPLACE_INGEST_CONSOLE");
+        string? mode = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_INGEST_CONSOLE");
         bool quiet = mode is not null && (mode.Equals("ci", StringComparison.OrdinalIgnoreCase) || mode.Equals("quiet", StringComparison.OrdinalIgnoreCase))
             || mode is null && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GITHUB_ACTIONS"));
         if (quiet) builder.AddFilter<ConsoleLoggerProvider>(null, LogLevel.Warning);
@@ -145,7 +146,7 @@ public static class LaplaceLogging
             builder.AddSimpleConsole(o => { o.SingleLine = true; o.IncludeScopes = false; o.TimestampFormat = "HH:mm:ss.fff "; });
         builder.Services.Configure<ConsoleLoggerOptions>(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
 
-        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT")))
+        if (!string.IsNullOrWhiteSpace(LaplaceInstall.TryGetProcessOrMachineSetting("OTEL_EXPORTER_OTLP_ENDPOINT")))
             builder.AddOpenTelemetry(o =>
             {
                 o.SetResourceBuilder(ResourceBuilder.CreateDefault().AddService($"laplace-{role}"));

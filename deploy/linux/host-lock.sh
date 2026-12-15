@@ -20,7 +20,7 @@ site_lock_mode() {
   for phase in "$@"; do
     case "$phase" in
       serve) continue ;;
-      smoke|status|bundle) ;;
+      smoke|readback|status|bundle) ;;
       externals|build|app)
         if [[ ${GITHUB_ACTIONS:-} != true || ${LAPLACE_WORK:-} != */agents/Laplace ||
               ${LAPLACE_BUILD:-} != */agents/Laplace ||

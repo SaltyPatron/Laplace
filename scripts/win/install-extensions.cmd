@@ -35,9 +35,9 @@ if "%FILES_ONLY%"=="0" (
 )
 if "%CHECK_CONNECTION%"=="1" exit /b 0
 
-set "T0_SRC=%LAPLACE_PERFCACHE_BIN%"
+set "T0_SRC=%LAPLACE_TIER0%"
 for %%F in ("%T0_SRC%") do set "FLAGS_SRC=%%~dpnF.flags"
-set "HW_SRC=%LAPLACE_HIGHWAY_PERFCACHE_BIN%"
+set "HW_SRC=%LAPLACE_HIGHWAY%"
 set "T0_DST=%DEPLOY%\share\tier0.bin"
 set "HW_DST=%DEPLOY%\share\highway.bin"
 

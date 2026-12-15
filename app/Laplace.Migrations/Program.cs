@@ -18,6 +18,8 @@ internal static class Program
         int exitCode = 1;
         try
         {
+            if (!LaplaceConfiguration.TryParseCliArgs(args, "laplace-migrations", out args, out var cfgExit))
+                return cfgExit;
             logs = Laplace.Ops.LaplaceLogging.Start("migrations");
             NpgsqlLoggingConfiguration.InitializeLogging(logs, parameterLoggingEnabled: false);
             exitCode = Run(args, logs);
@@ -393,7 +395,7 @@ internal static class Program
             if (args[i] == "--database") return LaplaceInstall.PostgresConnectionString(args[i + 1]);
         }
 
-        var databaseUrl = Environment.GetEnvironmentVariable("DATABASE_URL");
+        var databaseUrl = LaplaceInstall.TryGetProcessOrMachineSetting("DATABASE_URL");
         if (!string.IsNullOrWhiteSpace(databaseUrl))
             return ParsePostgresUrl(databaseUrl);
 

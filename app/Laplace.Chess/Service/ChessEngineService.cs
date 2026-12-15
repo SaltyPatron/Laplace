@@ -347,7 +347,7 @@ public sealed partial class ChessEngineService : IChessEngineService
         Board board, ChessVariantRules rules, int maxDepth,
         int quiesceDepth = 4, ulong maxNodes = 200_000, ulong maxWallUs = 250_000)
     {
-        if (string.Equals(Environment.GetEnvironmentVariable("LAPLACE_CHESS_NATIVE"), "0", StringComparison.Ordinal))
+        if (string.Equals(LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_CHESS_NATIVE"), "0", StringComparison.Ordinal))
             return null;
 
         var runtime = ResolveNativeRuntime();

@@ -21,6 +21,10 @@ run-name: "Deliver — ${{ github.event_name == 'push' && 'production' || inputs
 on:
   workflow_dispatch:
     inputs:
+      operations_revision:
+        description: "Exact Operations lock commit supplied by a verified component promotion"
+        type: string
+        required: false
       promote:
         description: "Promote the verified staging package to hart-prod"
         type: boolean
@@ -31,6 +35,10 @@ on:
         default: false
   workflow_call:
     inputs:
+      operations_revision:
+        description: "Exact Operations lock commit supplied by a verified component promotion"
+        type: string
+        required: false
       promote:
         description: "Promote the verified staging package to hart-prod"
         type: boolean
@@ -52,7 +60,6 @@ on:
       - "!scripts/ci-qualification-cache.py"
       - "!scripts/ci-product-freshness.py"
       - "!scripts/ci_product_scope.py"
-      - "!scripts/web-artifact.py"
       - "!scripts/windows-components.py"
       - "!scripts/site-status.py"
       - "!scripts/platform-access-audit.py"
@@ -81,6 +88,7 @@ on:
       # Re-include this workflow and the component action it uses.
       - ".github/workflows/laplace.yml"
       - ".github/actions/components/**"
+      - ".github/actions/documentation/**"
       - ".github/actions/storage/**"
 
 permissions:
@@ -108,6 +116,8 @@ jobs:
     environment: staging
     outputs:
       operations-revision: ${{ steps.component-lock.outputs.operations-revision }}
+      bundle-id: ${{ steps.bundle.outputs.identity }}
+      bundle-sha256: ${{ steps.bundle.outputs.sha256 }}
     name: Staging — build, migrate, publish, read back on hart-server
     concurrency:
       group: laplace-site-hart-server
@@ -144,6 +154,7 @@ jobs:
         id: component-lock
         uses: ./.github/actions/components
         with:
+          operations-revision: ${{ inputs.operations_revision }}
           token: ${{ secrets.LAPLACE_CHECKOUT }}
 
       - name: Provide the pinned Rust compiler for the Tree-sitter generator
@@ -190,7 +201,7 @@ jobs:
         id: upload_bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: laplace-site-${{ github.sha }}
+          name: ${{ steps.bundle.outputs.identity }}
           path: ${{ steps.bundle.outputs.path }}
           include-hidden-files: true
           if-no-files-found: error
@@ -202,60 +213,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BUNDLE_TAR: ${{ steps.bundle.outputs.path }}
-          TAG: promotion-bundle-${{ github.sha }}
-          REPO: ${{ github.repository }}
+          TAG: promotion-${{ steps.bundle.outputs.identity }}
         run: |
           set -euo pipefail
-          sha256sum "$BUNDLE_TAR" | awk '{print $1}' > "${BUNDLE_TAR}.sha256"
-          python3 - <<'PY'
-          import json, os, urllib.error, urllib.parse, urllib.request
-          token = os.environ["GH_TOKEN"]
-          repo = os.environ["REPO"]
-          tag = os.environ["TAG"]
-          tar_path = os.environ["BUNDLE_TAR"]
-          sha_path = tar_path + ".sha256"
-          headers = {
-              "Authorization": f"Bearer {token}",
-              "Accept": "application/vnd.github+json",
-              "X-GitHub-Api-Version": "2022-11-28",
-          }
-          def api(url, method="GET", data=None, content_type=None):
-              h = dict(headers)
-              if content_type:
-                  h["Content-Type"] = content_type
-              req = urllib.request.Request(url, data=data, method=method, headers=h)
-              with urllib.request.urlopen(req, timeout=300) as resp:
-                  raw = resp.read()
-                  return json.loads(raw) if raw else {}
-          try:
-              existing = api(f"https://api.github.com/repos/{repo}/releases/tags/{tag}")
-              api(f"https://api.github.com/repos/{repo}/releases/{existing['id']}", method="DELETE")
-          except urllib.error.HTTPError as e:
-              if e.code != 404:
-                  raise
-          try:
-              api(f"https://api.github.com/repos/{repo}/git/refs/tags/{tag}", method="DELETE")
-          except urllib.error.HTTPError as e:
-              if e.code not in (404, 422):
-                  raise
-          rel = api(
-              f"https://api.github.com/repos/{repo}/releases",
-              method="POST",
-              data=json.dumps({
-                  "tag_name": tag,
-                  "target_commitish": os.environ["GITHUB_SHA"],
-                  "name": tag,
-                  "body": f"Transient promotion bundle for {os.environ['GITHUB_SHA']}",
-                  "prerelease": True,
-              }).encode("utf-8"),
-              content_type="application/json",
-          )
-          upload_base = rel["upload_url"].split("{", 1)[0]
-          for path, ctype in ((tar_path, "application/x-tar"), (sha_path, "text/plain")):
-              name = urllib.parse.quote(os.path.basename(path))
-              api(f"{upload_base}?name={name}", method="POST", data=open(path, "rb").read(), content_type=ctype)
-          print(f"Published transient release fallback {tag}")
-          PY
+          gh release create "$TAG" "$BUNDLE_TAR" --repo "$GITHUB_REPOSITORY" \
+            --prerelease --target "$GITHUB_SHA" --title "$TAG" --notes "Staging bundle for $GITHUB_SHA"
 
       - name: Clean staging delivery work after package upload
         if: always()
@@ -407,8 +369,11 @@ jobs:
   production:
     environment: production
     name: Production — received, published and restarted on the hosting host (hart-prod)
-    needs: deliver
-    if: needs.deliver.result == 'success' && (github.event_name == 'push' || inputs.promote)
+    needs: [deliver, production-build]
+    if: >-
+      ${{ !cancelled() && needs.deliver.result == 'success' &&
+      (github.event_name == 'push' || inputs.promote) &&
+      (inputs.qualify_cloud != true || needs.production-build.result == 'success') }}
     runs-on: [self-hosted, laplace, Laplace, production]
     timeout-minutes: 120
     concurrency:
@@ -418,6 +383,7 @@ jobs:
     env:
       LAPLACE_OPERATIONS_REVISION: ${{ needs.deliver.outputs.operations-revision }}
       LAPLACE_DELIVERY_ENVIRONMENT: production
+      LAPLACE_BUNDLE_SHA256: ${{ needs.deliver.outputs.bundle-sha256 }}
       LAPLACE_WORKLOAD_POLICY_FILE: /etc/laplace/workloads.json
       LAPLACE_CONNINFO: ""
       LAPLACE_NATIVE: ${{ github.workspace }}/.ci-dependencies/Laplace-Native
@@ -453,7 +419,7 @@ jobs:
         id: download_bundle
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: laplace-site-${{ github.sha }}
+          name: ${{ needs.deliver.outputs.bundle-id }}
           path: ${{ steps.bundle.outputs.path }}
 
       - name: Receive verified bundle from release fallback
@@ -461,67 +427,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BUNDLE_DIR: ${{ steps.bundle.outputs.path }}
-          TAG: promotion-bundle-${{ github.sha }}
-          REPO: ${{ github.repository }}
+          TAG: promotion-${{ needs.deliver.outputs.bundle-id }}
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import hashlib, json, os, time, urllib.request
-          token = os.environ["GH_TOKEN"]
-          repo = os.environ["REPO"]
-          tag = os.environ["TAG"]
-          bundle_dir = os.environ["BUNDLE_DIR"]
-          headers = {
-              "Authorization": f"Bearer {token}",
-              "Accept": "application/vnd.github+json",
-              "X-GitHub-Api-Version": "2022-11-28",
-          }
-          req = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", headers=headers)
-          with urllib.request.urlopen(req, timeout=60) as resp:
-              rel = json.loads(resp.read())
-          for asset in rel["assets"]:
-              if asset["name"] not in ("laplace-site.tar", "laplace-site.tar.sha256"):
-                  continue
-              expected_size = asset.get("size")
-              out = os.path.join(bundle_dir, asset["name"])
-              for attempt in range(1, 4):
-                  dl = urllib.request.Request(
-                      asset["url"],
-                      headers={
-                          "Authorization": f"Bearer {token}",
-                          "Accept": "application/octet-stream",
-                          "X-GitHub-Api-Version": "2022-11-28",
-                      },
-                  )
-                  try:
-                      with urllib.request.urlopen(dl, timeout=300) as r, open(out, "wb") as f:
-                          while True:
-                              chunk = r.read(1024 * 1024)
-                              if not chunk:
-                                  break
-                              f.write(chunk)
-                      actual_size = os.path.getsize(out)
-                      if expected_size is not None and actual_size != expected_size:
-                          raise IOError(f"truncated download for {asset['name']}: got {actual_size} of {expected_size} bytes")
-                      break
-                  except Exception as exc:
-                      if attempt == 3:
-                          raise
-                      print(f"Download attempt {attempt} failed for {asset['name']}: {exc}; retrying...", flush=True)
-                      time.sleep(5 * attempt)
-          expected = open(os.path.join(bundle_dir, "laplace-site.tar.sha256"), encoding="utf-8").read().strip()
-          h = hashlib.sha256()
-          with open(os.path.join(bundle_dir, "laplace-site.tar"), "rb") as f:
-              while True:
-                  chunk = f.read(1024 * 1024)
-                  if not chunk:
-                      break
-                  h.update(chunk)
-          actual = h.hexdigest()
-          if actual != expected:
-              raise SystemExit(f"SHA256 mismatch on promotion bundle: expected {expected}, got {actual}")
-          print(f"Downloaded and verified {tag} ({actual})")
-          PY
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern laplace-site.tar --dir "$BUNDLE_DIR"
 
       - name: Receive, migrate application database, publish, restart
         run: deploy/linux/site.sh receive migrate_app publish restart
@@ -540,38 +449,12 @@ jobs:
         if: failure()
         run: deploy/linux/site.sh status
 
-      - name: Clean transient promotion bundle release
-        if: always() && vars.LAPLACE_ARTIFACT_UPLOAD != 'true'
+      - name: Remove the transient release after successful production readback
+        if: success() && vars.LAPLACE_ARTIFACT_UPLOAD != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: promotion-bundle-${{ github.sha }}
-          REPO: ${{ github.repository }}
-        run: |
-          python3 - <<'PY'
-          import json, os, urllib.error, urllib.request
-          token = os.environ["GH_TOKEN"]
-          repo = os.environ["REPO"]
-          tag = os.environ["TAG"]
-          headers = {
-              "Authorization": f"Bearer {token}",
-              "Accept": "application/vnd.github+json",
-              "X-GitHub-Api-Version": "2022-11-28",
-          }
-          def call(url, method="GET"):
-              req = urllib.request.Request(url, method=method, headers=headers)
-              with urllib.request.urlopen(req, timeout=30) as resp:
-                  raw = resp.read()
-                  return json.loads(raw) if raw else {}
-          try:
-              rel = call(f"https://api.github.com/repos/{repo}/releases/tags/{tag}")
-              call(f"https://api.github.com/repos/{repo}/releases/{rel['id']}", method="DELETE")
-          except urllib.error.HTTPError:
-              pass
-          try:
-              call(f"https://api.github.com/repos/{repo}/git/refs/tags/{tag}", method="DELETE")
-          except urllib.error.HTTPError:
-              pass
-          PY
+          TAG: promotion-${{ needs.deliver.outputs.bundle-id }}
+        run: gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
 
       - name: Clean received production package after readback
         if: always()

@@ -40,23 +40,28 @@ LAPLACE_APP_DB=fixture bash "$work/run.sh"
 [[ "$(cat "$work/order")" == $'migrate\npublish' ]]
 echo 'PASS successful staged migration precedes publication'
 # Receiving a release must not replace serving caches before migrations succeed.
-sed -n '/^phase_receive() {/,/^}/p; /^verify_cli_package() {/,/^}/p' "$root/deploy/linux/site.sh" >> "$work/functions.sh"
+sed -n '/^runtime_inventory() {/,/^}/p; /^record_runtime() (/,/^)/p; /^verify_runtime() {/,/^}/p; /^phase_receive() {/,/^}/p; /^verify_cli_package() {/,/^}/p' "$root/deploy/linux/site.sh" >> "$work/functions.sh"
 mkdir -p "$work/bundle/app/wwwroot" "$work/bundle/share/laplace" "$work/installed/share/laplace"
 cp "$work/stage/app/.laplace-source-revision" "$work/bundle/app/"
 cp "$work/stage/app/wwwroot/.laplace-web-source-revision" "$work/bundle/app/wwwroot/"
-touch "$work/bundle/app/Laplace.Endpoints.OpenAICompat.dll"
+for file in wwwroot/index.html Laplace.Endpoints.OpenAICompat.dll mcp-runtime/Laplace.Endpoints.Mcp.dll \
+    migrations/Laplace.Migrations.dll lichess-runtime/Laplace.Endpoints.Lichess.dll cli/Laplace.Cli.dll \
+    bin/lpm uci/laplace-uci uci-connector/laplace-uci-connect uci-connector/revision.txt \
+    {.,cli,mcp-runtime,uci,lichess-runtime}/{liblaplace.so,liblaplace_engine_abi.so} \
+    {.,cli,mcp-runtime}/share/laplace/{firmware/program.firmware,manifest/banks.tsv}; do
+  mkdir -p "$work/bundle/app/$(dirname "$file")"
+  printf '%s\n' "$file" > "$work/bundle/app/$file"
+done
 mkdir -p "$work/bundle/app/cli/share/laplace"
 for cache in tier0 highway; do
   printf fixture > "$work/bundle/app/cli/share/laplace/$cache.bin"
 done
-for cache in tier0.flags tier0.flags.layout; do
+for cache in tier0.flags tier0.flags.layout tier0.chess; do
   printf fixture > "$work/bundle/app/cli/share/laplace/$cache"
 done
 printf '#!/bin/sh\nexit 0\n' > "$work/bundle/app/cli/Laplace.Cli"
 chmod 755 "$work/bundle/app/cli/Laplace.Cli"
-mkdir -p "$work/bundle/app/cli/native/recipe-engine/bin" "$work/bundle/app/cli/native/recipe-engine/share/laplace/firmware"
-printf fixture > "$work/bundle/app/cli/native/recipe-engine/share/laplace/firmware/program.firmware"
-cat > "$work/bundle/app/cli/native/recipe-engine/bin/laplace" <<'ENGINE'
+cat > "$work/bundle/app/cli/laplace" <<'ENGINE'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ $1 == firmware && $2 == --operation && $3 == pull && $4 == --firmware && -s $5 ]]
@@ -64,23 +69,42 @@ set -euo pipefail
 [[ "$LAPLACE_GRAMMARS" == "$(dirname "$0")/grammars" ]]
 printf '{"paths":[]}\n'
 ENGINE
-chmod 755 "$work/bundle/app/cli/native/recipe-engine/bin/laplace"
+chmod 755 "$work/bundle/app/cli/laplace"
 printf new > "$work/bundle/share/laplace/cache"
 printf old > "$work/installed/share/laplace/cache"
-tar -cf "$work/bundle/laplace-site.tar" -C "$work/bundle" app share
-LAPLACE_INSTALL_PREFIX="$work/installed" bash -c 'set -euo pipefail; fail() { echo "$*" >&2; exit 1; }; say() { :; }; source "$SITE_WORK/functions.sh"; phase_receive' > "$work/receive-result"
+unset LAPLACE_DELIVERY_ENVIRONMENT LAPLACE_OPERATIONS_REVISION
+source "$work/functions.sh"
+record_runtime "$work/bundle/app"
+python3 "$root/deploy/linux/deduplicate-release.py" "$work/bundle/app" "$work/bundle/share/laplace" > "$work/bundle/laplace-site.tar"
+export LAPLACE_BUNDLE_SHA256
+LAPLACE_BUNDLE_SHA256=$(sha256sum "$work/bundle/laplace-site.tar" | cut -d' ' -f1)
+if LAPLACE_BUNDLE_SHA256=$(printf '%064d' 0) bash -c 'set -euo pipefail; fail() { echo "$*" >&2; exit 1; }; say() { :; }; source "$SITE_WORK/functions.sh"; phase_receive' > "$work/mismatch" 2>&1; then
+  echo 'FAIL accepted a different archive'; exit 1
+fi
+grep -q 'received bundle differs from staging' "$work/mismatch"
+[[ -d "$work/stage/app/migrations/db/schema" ]]
+# The archive is well formed, but neither executable supplies an actual firmware identity.
+if LAPLACE_INSTALL_PREFIX="$work/installed" bash -c 'set -euo pipefail; fail() { echo "$*" >&2; exit 1; }; say() { :; }; source "$SITE_WORK/functions.sh"; phase_receive' > "$work/receive-result" 2>&1; then
+  echo 'FAIL accepted empty declarations from a zero-exit compiler'; exit 1
+fi
+grep -q 'Native compiler returned no valid pull program identity' "$work/receive-result"
 [[ "$(cat "$work/installed/share/laplace/cache")" == old ]]
 [[ "$(cat "$work/stage/share/laplace/cache")" == new ]]
 [[ -x "$work/stage/app/cli/Laplace.Cli" ]]
-echo 'PASS receive stages caches without replacing the serving copy'
-mv "$work/stage/app/cli/native/recipe-engine/bin/laplace" "$work/stage/app/cli/native/recipe-engine/bin/laplace.expected"
-printf '#!/bin/sh\nexit 127\n' > "$work/stage/app/cli/native/recipe-engine/bin/laplace"
-chmod 755 "$work/stage/app/cli/native/recipe-engine/bin/laplace"
+echo 'PASS empty compiler output blocks promotion and leaves the serving caches intact'
+mv "$work/stage/app/cli/laplace" "$work/stage/app/cli/laplace.expected"
+printf '#!/bin/sh\nexit 127\n' > "$work/stage/app/cli/laplace"
+chmod 755 "$work/stage/app/cli/laplace"
+if bash -c 'set -euo pipefail; fail() { echo "$*" >&2; exit 1; }; source "$SITE_WORK/functions.sh"; verify_runtime "$SITE_WORK/stage/app"' > "$work/wrong-engine" 2>&1; then
+  echo 'FAIL accepted a changed Engine with matching source receipts'; exit 1
+fi
+grep -q 'runtime file mismatch' "$work/wrong-engine"
 if bash -c 'set -euo pipefail; source "$SITE_WORK/functions.sh"; verify_cli_package "$SITE_WORK/stage/app/cli"' > "$work/missing-native-result" 2>&1; then
   echo 'FAIL accepted Native query compiler loader failure'; exit 1
 fi
-mv "$work/stage/app/cli/native/recipe-engine/bin/laplace.expected" "$work/stage/app/cli/native/recipe-engine/bin/laplace"
-echo 'PASS Native query compiler failure blocks receipt even when managed decomposition passes'
+mv "$work/stage/app/cli/laplace.expected" "$work/stage/app/cli/laplace"
+grep -q 'failed with exit 127' "$work/missing-native-result"
+echo 'PASS Native query compiler launch failure blocks receipt'
 rm "$work/stage/app/cli/share/laplace/highway.bin"
 if bash -c 'set -euo pipefail; source "$SITE_WORK/functions.sh"; verify_cli_package "$SITE_WORK/stage/app/cli"' > "$work/missing-cache-result" 2>&1; then
   echo 'FAIL accepted CLI package without its highway cache'; exit 1
@@ -101,7 +125,7 @@ sed -n '/^export PGHOST=/,/^export LAPLACE_EXTERNAL=/p' "$root/deploy/linux/site
 )
 echo 'PASS substrate selection preserves the distinct application identity'
 
-sed -n '/^api_env() {/,/^}/p' "$root/deploy/linux/site.sh" >> "$work/functions.sh"
+sed -n '/^runtime_env() {/,/^}/p; /^api_env() {/,/^}/p' "$root/deploy/linux/site.sh" >> "$work/functions.sh"
 mkdir -p "$work/runtime" "$work/prefix/share/laplace"
 touch "$work/runtime/laplace-api.env"
 printf fixture > "$work/prefix/share/laplace/tier0.bin"
@@ -109,7 +133,7 @@ export LAPLACE_APP_DIR="$work/runtime" LAPLACE_INSTALL_PREFIX="$work/prefix" LAP
 export LAPLACE_DB='Host=substrate;Username=substrate_runtime;Database=substrate'
 export LAPLACE_APP_DB='Host=application;Username=schema_owner;Database=app'
 export LAPLACE_APP_RUNTIME_DB='Host=application;Username=runtime;Database=app;Maximum Pool Size=2'
-export LAPLACE_DATA="$work/corpus" LAPLACE_DATA_ROOT="$work/state"
+export LAPLACE_DATA="$work/corpus & data|archive" LAPLACE_DATA_ROOT="$work/state"
 bash -c 'set -euo pipefail; fail(){ exit 1; }; source "$SITE_WORK/functions.sh"; api_env; [[ "$LAPLACE_APP_DB" == *Username=schema_owner* ]]'
 grep -Fxq "LAPLACE_APP_DB=$LAPLACE_APP_RUNTIME_DB" "$work/runtime/laplace-api.env"
 grep -Fxq "LAPLACE_DATA=$LAPLACE_DATA" "$work/runtime/laplace-api.env"

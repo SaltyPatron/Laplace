@@ -17,10 +17,32 @@ internal static class ApiClientCommands
         laplace-mono content get <file-id>
         laplace-mono content export <file-id> <destination>
         laplace-mono chat [--session <session>] <prompt>
+        Options (before command): [--url HTTPS_ORIGIN] [--key-file PATH]
         """;
 
     public static async Task<int> RunAsync(string[] args, Action<Exception, string>? logError = null)
     {
+        string? cliUrl = null;
+        string? cliKeyFile = null;
+        int offset = 0;
+        while (offset < args.Length)
+        {
+            if (args[offset] == "--url")
+            {
+                if (offset + 1 >= args.Length) { await Console.Error.WriteLineAsync("laplace-mono: --url requires an HTTPS origin."); return 2; }
+                cliUrl = args[offset + 1];
+                offset += 2;
+            }
+            else if (args[offset] == "--key-file")
+            {
+                if (offset + 1 >= args.Length) { await Console.Error.WriteLineAsync("laplace-mono: --key-file requires a file path."); return 2; }
+                cliKeyFile = args[offset + 1];
+                offset += 2;
+            }
+            else break;
+        }
+        if (offset > 0) args = args[offset..];
+
         if (args.Length == 0 || args[0] is "--help" or "-h")
         {
             await Console.Out.WriteLineAsync(Usage);
@@ -31,8 +53,8 @@ internal static class ApiClientCommands
         Console.CancelKeyPress += cancel;
         try
         {
-            var origin = ParseOrigin(Environment.GetEnvironmentVariable("LAPLACE_API_URL")!);
-            var keyPath = Environment.GetEnvironmentVariable("LAPLACE_API_KEY_FILE");
+            var origin = ParseOrigin(cliUrl ?? LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_API_URL")!);
+            var keyPath = cliKeyFile ?? LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_API_KEY_FILE");
             if (string.IsNullOrWhiteSpace(keyPath) || !Path.IsPathFullyQualified(keyPath))
                 throw new ArgumentException("The API profile requires an absolute LAPLACE_API_KEY_FILE path.");
             var key = (await File.ReadAllTextAsync(keyPath, cancellation.Token)).Trim();

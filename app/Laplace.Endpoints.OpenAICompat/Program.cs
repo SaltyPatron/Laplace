@@ -4,11 +4,11 @@ using Laplace.Engine.Core;
 using Laplace.Hosting;
 using Microsoft.Extensions.Options;
 
-return await LaplaceHost.RunAsync("api", args, async () =>
+return await LaplaceHost.RunAsync("api", args, async remainingArgs =>
 {
     var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     {
-        Args = args,
+        Args = remainingArgs,
         ContentRootPath = LaplaceInstall.InstallRoot,
         WebRootPath = LaplaceInstall.WebRoot,
     });

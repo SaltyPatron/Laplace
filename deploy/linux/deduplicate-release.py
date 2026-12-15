@@ -1,44 +1,38 @@
 #!/usr/bin/env python3
-"""Store identical regular files once in an isolated Linux release bundle."""
+"""Stream one Linux promotion archive without modifying either source tree."""
 import hashlib
-import json
-import os
 from pathlib import Path
-import stat
 import sys
+import tarfile
 
-def deduplicate(root):
-    root = Path(root).resolve(strict=True)
-    sizes = {}
-    for folder in ('app', 'share'):
-        for path in (root / folder).rglob('*'):
-            if path.is_symlink() or not path.is_file():
-                continue
-            info = path.stat()
-            sizes.setdefault((info.st_size, stat.S_IMODE(info.st_mode)), []).append(path)
-    saved = linked = 0
-    for (size, _), paths in sizes.items():
-        if size == 0 or len(paths) < 2:
-            continue
-        hashes = {}
-        for path in paths:
-            with path.open('rb') as stream:
-                hasher = hashlib.sha256()
-                for block in iter(lambda: stream.read(1024 * 1024), b''):
-                    hasher.update(block)
-                digest = hasher.digest()
-            previous = hashes.setdefault(digest, path)
-            if previous == path or os.path.samefile(previous, path):
-                continue
-            temporary = path.with_name(path.name + '.deduplicating')
-            try:
-                os.link(previous, temporary)
-                os.replace(temporary, path)
-            finally:
-                temporary.unlink(missing_ok=True)
-            saved += size
-            linked += 1
-    return {'identical_files_linked': linked, 'duplicate_bytes_removed': saved}
+
+def bundle(app, share, output):
+    seen = {}
+    # TarFile already recognizes hard links within the source trees. For
+    # independent copies, emit a link only when content and permissions match.
+    def add(tree, base, name):
+        def member(info):
+            if info.isreg() and info.size:
+                path = base / Path(info.name).relative_to(name)
+                digest = hashlib.sha256()
+                with path.open('rb') as stream:
+                    for block in iter(lambda: stream.read(1024 * 1024), b''):
+                        digest.update(block)
+                key = (info.size, info.mode, digest.digest())
+                first = seen.setdefault(key, info.name)
+                if first != info.name:
+                    info.type, info.size, info.linkname = tarfile.LNKTYPE, 0, first
+            return info
+
+        if not base.is_dir() or base.is_symlink():
+            raise ValueError('Missing or redirected release tree: ' + str(base))
+        tree.add(base, arcname=name, filter=member)
+
+    with tarfile.open(fileobj=output, mode='w|', bufsize=1024 * 1024,
+                      copybufsize=1024 * 1024, dereference=False) as archive:
+        add(archive, Path(app), 'app')
+        add(archive, Path(share), 'share/laplace')
+
 
 if __name__ == '__main__':
-    print(json.dumps(deduplicate(sys.argv[1])))
+    bundle(sys.argv[1], sys.argv[2], sys.stdout.buffer)

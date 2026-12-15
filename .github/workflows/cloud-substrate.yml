@@ -151,7 +151,7 @@ jobs:
           sql -c "SELECT current_database(), current_setting('server_version_num'), laplace_fingerprint(), laplace_highway_fingerprint()"
           sql -c "SELECT DISTINCT probin FROM pg_proc WHERE proname='laplace_compare_curves4d'"
           rom="$LAPLACE_INSTALL_PREFIX/share/laplace"
-          export LAPLACE_TIER0="$rom/tier0.bin" LAPLACE_PERFCACHE_BIN="$rom/tier0.bin"
+          export LAPLACE_TIER0="$rom/tier0.bin"
           export LAPLACE_FLAGS="$rom/tier0.flags" LAPLACE_HIGHWAY="$rom/highway.bin"
           export LAPLACE_CHESS="$rom/tier0.chess" LAPLACE_RECIPES="$rom/recipes"
           export LAPLACE_FIRMWARE="$rom/firmware/program.firmware"

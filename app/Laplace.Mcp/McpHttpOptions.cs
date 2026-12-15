@@ -10,9 +10,13 @@ public sealed record McpHttpOptions(
     int IdleMinutes = 30)
 {
     public static McpHttpOptions FromEnvironment() => new(
-        LaplaceInstall.TryReadConfig("LAPLACE_MCP_TOKEN", "mcp.env") ?? "",
+        LaplaceConfiguration.TryReadTokenFile(LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_MCP_TOKEN_FILE"))
+            ?? LaplaceInstall.TryReadConfig("LAPLACE_MCP_TOKEN", "mcp.env") ?? "",
         LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_MCP_ORIGIN") ?? "https://hart-server:8443",
-        int.TryParse(LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_MCP_HTTP_PORT"), out var port) ? port : 5188);
+        int.TryParse(
+            LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_MCP_HTTP_PORT")
+                ?? LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_MCP_PORT"),
+            out var port) ? port : 5188);
 
     public void Validate()
     {

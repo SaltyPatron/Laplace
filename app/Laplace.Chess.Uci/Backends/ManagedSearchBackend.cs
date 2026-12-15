@@ -22,7 +22,7 @@ public sealed class ManagedSearchBackend : IChessBackend
     // the learned PST residual and exact Syzygy. "off" is the explicit classical control.
     // Provider setup happens on isready/ucinewgame, never after a move clock starts.
     private string _substrateMode =
-        NormalizeMode(Environment.GetEnvironmentVariable("LAPLACE_UCI_SUBSTRATE")) ?? "substrate";
+        NormalizeMode(LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_UCI_SUBSTRATE")) ?? "substrate";
     private bool _substrateTried;
     private bool _searchStale = true;
     private string? _builtMode;
@@ -131,7 +131,7 @@ public sealed class ManagedSearchBackend : IChessBackend
             search.Reconfigure(null, null, null, null, null, continuations);
         var nativeEngine = _substrateMode != "off" ? _nativeEngine : null;
         bool useNative = nativeEngine is not null && !uciLimits.Infinite
-            && !string.Equals(Environment.GetEnvironmentVariable("LAPLACE_CHESS_NATIVE"), "0", StringComparison.Ordinal);
+            && !string.Equals(LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_CHESS_NATIVE"), "0", StringComparison.Ordinal);
         return (ct, emit) =>
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();

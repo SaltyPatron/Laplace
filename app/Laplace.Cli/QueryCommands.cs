@@ -190,7 +190,7 @@ internal static class QueryCommands
     private static string CliParticipant => Environment.UserName;
 
     private static string CliSession =>
-        Environment.GetEnvironmentVariable("LAPLACE_SESSION_KEY") is { Length: > 0 } k && IsValidIdentifier(k)
+        LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_SESSION_KEY") is { Length: > 0 } k && IsValidIdentifier(k)
             ? k
             : "cli";
 

@@ -70,7 +70,7 @@ public sealed partial class LichessBot : IAsyncDisposable
     public static string? ResolveToken(string? explicitToken = null)
     {
         if (!string.IsNullOrWhiteSpace(explicitToken)) return explicitToken.Trim();
-        var file = Environment.GetEnvironmentVariable("LICHESS_TOKEN_FILE");
+        var file = LaplaceInstall.TryGetProcessOrMachineSetting("LICHESS_TOKEN_FILE");
         if (!string.IsNullOrWhiteSpace(file)) return File.ReadAllText(file).Trim();
         return LaplaceInstall.TryReadConfig("LICHESS_API", "lichess.env")
             ?? LaplaceInstall.TryReadConfig("LICHESS_TOKEN", "lichess.env");

@@ -152,37 +152,7 @@ internal static class NativeRecipeCatalog
 {
     private static readonly Lazy<NativeIngestCatalog> _catalog = new(() => NativeIngestCatalog.Read(RecipesRoot));
 
-    public static string RecipesRoot
-    {
-        get
-        {
-            var configured = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_RECIPES");
-            if (string.IsNullOrWhiteSpace(configured))
-            {
-                var candidates = new List<string>
-                {
-                    Path.Combine(AppContext.BaseDirectory, "native", "recipe-engine", "share", "laplace", "recipes"),
-                    Path.Combine(AppContext.BaseDirectory, "share", "laplace", "recipes"),
-                };
-                var pkg = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_ENGINE_PACKAGE");
-                if (!string.IsNullOrWhiteSpace(pkg))
-                    candidates.Add(Path.Combine(pkg, "share", "laplace", "recipes"));
-                var workspace = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_SRC");
-                if (!string.IsNullOrWhiteSpace(workspace))
-                    candidates.Add(Path.Combine(workspace, "Laplace-Engine", "recipes"));
-                if (LaplaceInstall.TryRepoRoot(out var repository))
-                    candidates.Add(Path.Combine(Path.GetDirectoryName(repository)!, "Laplace-Engine", "recipes"));
-                candidates.Add(Path.Combine(AppContext.BaseDirectory, "recipes"));
-
-                configured = candidates.FirstOrDefault(dir => File.Exists(Path.Combine(dir, "order")))
-                    ?? candidates[^1];
-            }
-            var root = Path.GetFullPath(configured);
-            if (!File.Exists(Path.Combine(root, "order")))
-                throw new InvalidOperationException($"Native recipe estate has no order declaration: {root}. Declare LAPLACE_RECIPES.");
-            return root;
-        }
-    }
+    public static string RecipesRoot => LaplaceInstall.ResolveRecipesDir();
 
     public static NativeIngestCatalog Catalog => _catalog.Value;
     public static IReadOnlyList<string> SourceOrder => Catalog.Sources.Select(s => s.Name).ToArray();
@@ -193,32 +163,7 @@ internal static class NativeRecipeCatalog
         => Environment.GetEnvironmentVariable("HOME") is { Length: > 0 } home
             ? home : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-    public static string ResolveNativeExecutable()
-    {
-        string name = OperatingSystem.IsWindows() ? "laplace.exe" : "laplace";
-        var candidates = new List<string>();
-        var explicitExe = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_ENGINE_EXE")
-            ?? LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_ENGINE_BIN");
-        if (!string.IsNullOrWhiteSpace(explicitExe))
-            candidates.Add(explicitExe);
-        candidates.Add(Path.Combine(AppContext.BaseDirectory, name));
-        candidates.Add(Path.Combine(AppContext.BaseDirectory, "native", "recipe-engine", "bin", name));
-
-        var pkg = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_ENGINE_PACKAGE");
-        if (!string.IsNullOrWhiteSpace(pkg))
-            candidates.Add(Path.Combine(pkg, "bin", name));
-
-        var declaredBuild = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_BUILD");
-        if (!string.IsNullOrWhiteSpace(declaredBuild))
-            candidates.Add(Path.Combine(declaredBuild, "Laplace-Engine", "icx-release", name));
-
-        var prefix = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_INSTALL_PREFIX");
-        if (!string.IsNullOrWhiteSpace(prefix))
-            candidates.Add(Path.Combine(prefix, "bin", name));
-
-        return candidates.Select(Path.GetFullPath).FirstOrDefault(File.Exists)
-            ?? throw new FileNotFoundException("Canonical native engine executable ('laplace') not found.");
-    }
+    public static string ResolveNativeExecutable() => LaplaceInstall.ResolveNativeEngineExecutable();
 
     public static string ConnectionInfoFromNpgsql(string connectionString)
     {
@@ -257,22 +202,27 @@ internal static class NativeRecipeCatalog
             UseShellExecute = false,
             CreateNoWindow = false,
         };
-        psi.Environment["LAPLACE_RECIPES"] = RecipesRoot;
-        psi.Environment["LAPLACE_TIER0"] = LaplaceInstall.ResolveT0Perfcache();
-        psi.Environment["LAPLACE_HIGHWAY"] = LaplaceInstall.ResolveHighwayPerfcache();
         psi.Environment["HOME"] = HomeDirectory();
-        var workDir = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_WORK")
-            ?? LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_WORK_ROOT");
-        if (!string.IsNullOrWhiteSpace(workDir) && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LAPLACE_WORK")))
-            psi.Environment["LAPLACE_WORK"] = workDir;
         psi.Environment["LAPLACE_WORKING_SET_BYTES"] = MemoryTopology.WorkingSetFlushEnvelopeBytes.ToString(CultureInfo.InvariantCulture);
-        if (!expandPrerequisites) psi.Environment["LAPLACE_INGEST_ONE"] = "1";
-        else psi.Environment.Remove("LAPLACE_INGEST_ONE");
+
+        var activeJson = LaplaceConfiguration.TryGetActiveJson();
+        if (activeJson is not null && string.Equals(activeJson.Source, "cli", StringComparison.Ordinal))
+        {
+            psi.ArgumentList.Add("--config");
+            psi.ArgumentList.Add(activeJson.ConfigPath);
+            if (!string.IsNullOrWhiteSpace(activeJson.Profile))
+            {
+                psi.ArgumentList.Add("--profile");
+                psi.ArgumentList.Add(activeJson.Profile);
+            }
+        }
         if (!string.IsNullOrWhiteSpace(connectionInfo))
             psi.Environment["LAPLACE_CONNINFO"] = connectionInfo;
 
         foreach (var arg in args)
             psi.ArgumentList.Add(arg);
+        if (!expandPrerequisites)
+            psi.ArgumentList.Add("--one");
 
         using var proc = Process.Start(psi)
             ?? throw new InvalidOperationException($"Failed to start native engine executable: {exe}");

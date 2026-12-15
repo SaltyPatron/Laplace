@@ -234,12 +234,14 @@ public static class Conductor
     }
 
     public static string DefaultLadderDir()
-        => Environment.GetEnvironmentVariable("LAPLACE_CHESS_LADDER_DIR") is { Length: > 0 } d ? d
-            : OperatingSystem.IsWindows() ? @"D:\Data\Laplace\work\chess\ladder" : "/vault/work/chess/ladder";
+        => Laplace.Engine.Core.LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_CHESS_LADDER_DIR") is { Length: > 0 } d ? d
+            : Laplace.Engine.Core.LaplaceInstall.TryResolveWorkDir() is { Length: > 0 } w ? Path.Combine(w, "chess", "ladder")
+            : OperatingSystem.IsWindows() ? Path.Combine(Path.GetTempPath(), "laplace", "chess", "ladder") : "/vault/work/chess/ladder";
 
     public static string DefaultMatchDir()
-        => Environment.GetEnvironmentVariable("LAPLACE_CHESS_MATCH_DIR") is { Length: > 0 } d ? d
-            : OperatingSystem.IsWindows() ? @"D:\Data\Laplace\work\chess\match" : "/vault/work/chess/match";
+        => Laplace.Engine.Core.LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_CHESS_MATCH_DIR") is { Length: > 0 } d ? d
+            : Laplace.Engine.Core.LaplaceInstall.TryResolveWorkDir() is { Length: > 0 } w ? Path.Combine(w, "chess", "match")
+            : OperatingSystem.IsWindows() ? Path.Combine(Path.GetTempPath(), "laplace", "chess", "match") : "/vault/work/chess/match";
 }
 
 internal static class Json

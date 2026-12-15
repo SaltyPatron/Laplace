@@ -153,16 +153,31 @@ def load_policy(path, missing_ok=False):
     return environment(record)
 
 
-def apply_api_environment(path, values):
+def apply_api_environment(path, values, runtime=()):
     path = Path(path)
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode):
         raise ValueError('API environment must be a regular file')
-    # systemd decodes the outer quoting; the result remains a JSON string.
+    # Merge generated values as literal assignments. Connection strings and URLs
+    # can contain '=' and characters with special meaning in sed replacements.
+    updates = {}
+    for line in runtime:
+        if not line.strip():
+            continue
+        key, separator, value = line.rstrip('\n').partition('=')
+        if (not separator or not re.fullmatch('[A-Z][A-Z0-9_]*', key) or key in updates
+                or key == POLICY_ENV or has_control(value)):
+            raise ValueError('Invalid runtime assignment')
+        updates[key] = value
+    replaced = {POLICY_ENV, *updates}
+    if 'LAPLACE_TIER0' in updates:
+        replaced.add('LAPLACE_PERFCACHE_BIN')
     lines = [line for line in path.read_text().splitlines(keepends=True)
-             if line.partition('=')[0].strip() != POLICY_ENV]
+             if line.partition('=')[0].strip() not in replaced]
     if lines and not lines[-1].endswith('\n'):
         lines[-1] += '\n'
+    lines.extend(f'{key}={value}\n' for key, value in updates.items() if value)
+    # systemd decodes the outer quoting; the result remains a JSON string.
     if POLICY_ENV in values:
         lines.append(POLICY_ENV + '=' + json.dumps(values[POLICY_ENV]) + '\n')
     fd, temporary = tempfile.mkstemp(prefix='.owner-policy-', dir=path.parent)
@@ -196,8 +211,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--policy-file')
     parser.add_argument('--apply-api-env')
+    parser.add_argument('--runtime-stdin', action='store_true')
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
+    if args.runtime_stdin and not args.apply_api_env:
+        parser.error('--runtime-stdin requires --apply-api-env')
     command = args.command[1:] if args.command[:1] == ['--'] else args.command
     if not command and not args.apply_api_env:
         parser.error('a migration command is required')
@@ -209,7 +227,7 @@ if __name__ == '__main__':
             phase = 'load policy'
             values = load_policy(path, missing_ok)
             phase = 'apply API environment'
-            apply_api_environment(args.apply_api_env, values)
+            apply_api_environment(args.apply_api_env, values, sys.stdin if args.runtime_stdin else ())
             print('Platform owner policy: ' + ('configured' if POLICY_ENV in values else 'no-owner-config'))
         else:
             phase = 'run migration'

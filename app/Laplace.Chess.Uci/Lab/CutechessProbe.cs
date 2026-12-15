@@ -148,7 +148,7 @@ public static class CutechessProbe
         string version = lock_["version"]!.GetValue<string>(), qtVersion = lock_["qt_version"]!.GetValue<string>();
         var inventory = GuiInventory(qtPrefix, lock_);
         string before = LabFiles.Sha256(binary);
-        string scratch = work ?? Path.Combine(Environment.GetEnvironmentVariable("LAPLACE_WORK_ROOT") is { Length: > 0 } w ? w : Path.GetTempPath(), "chess-tools");
+        string scratch = work ?? Path.Combine(Laplace.Engine.Core.LaplaceInstall.TryResolveWorkDir() is { Length: > 0 } w ? w : Path.GetTempPath(), "chess-tools");
         Directory.CreateDirectory(scratch);
         var env = new Dictionary<string, string?>(StringComparer.Ordinal);
         foreach (var (k, v) in GuiEnvironment(qtPrefix)) env[k] = v;

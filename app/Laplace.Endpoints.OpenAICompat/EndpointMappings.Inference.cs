@@ -433,7 +433,7 @@ internal static partial class InferenceEndpoints
         string firmwareId = ModelCatalog.ResolveFirmwareModel(requestedModel);
         string? firmwarePath = null;
         bool allowDefaultDiskLookup = !string.Equals(firmwareId, "program", StringComparison.Ordinal)
-            || string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LAPLACE_FIRMWARE"));
+            || string.IsNullOrWhiteSpace(LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_FIRMWARE"));
         if (allowDefaultDiskLookup && FirmwareCatalog.TryResolve(firmwareId, out var fallback) && fallback.AvailableOnDisk)
             firmwarePath = fallback.Path;
 

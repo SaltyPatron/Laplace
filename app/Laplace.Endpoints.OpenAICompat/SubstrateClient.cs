@@ -467,7 +467,7 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
 
     // The optional scan counts claims with multiple matches. Distinct sources are not measured.
     private static bool MultiSourceCountEnabled =>
-        Environment.GetEnvironmentVariable("LAPLACE_AUDIT_MULTISOURCE") == "1";
+        LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_AUDIT_MULTISOURCE") == "1";
 
     private static async Task<long?> TryReadMultiMatchCountAsync(
         NpgsqlConnection conn, int budgetSeconds, CancellationToken ct)

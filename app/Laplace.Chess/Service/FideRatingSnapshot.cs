@@ -36,7 +36,7 @@ internal static class FideRatingSnapshot
     {
         get
         {
-            string? configured = Environment.GetEnvironmentVariable("LAPLACE_FIDE_SNAPSHOT");
+            string? configured = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_FIDE_SNAPSHOT");
             if (!string.IsNullOrWhiteSpace(configured))
                 return Path.GetFullPath(configured.Trim());
 

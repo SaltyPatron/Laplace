@@ -26,7 +26,7 @@ public static class ChessShrink
 
     private static double Resolve() =>
         double.TryParse(
-            Environment.GetEnvironmentVariable("LAPLACE_CHESS_SHRINK_K0"),
+            Laplace.Engine.Core.LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_CHESS_SHRINK_K0"),
             System.Globalization.NumberStyles.Float,
             System.Globalization.CultureInfo.InvariantCulture,
             out var v) && v >= 0

@@ -13,7 +13,10 @@ class SiteWorkflow < Minitest::Test
   def test_production_requires_staging_and_cloud_qualification_is_explicit
     assert_equal 'deliver', @jobs.fetch('cloud-host').fetch('needs')
     assert_equal %w[deliver cloud-host], @jobs.fetch('production-build').fetch('needs')
-    assert_equal 'deliver', @jobs.fetch('production').fetch('needs')
+    production = @jobs.fetch('production')
+    assert_equal %w[deliver production-build], production.fetch('needs')
+    assert_includes production.fetch('if'), "needs.deliver.result == 'success'"
+    assert_includes production.fetch('if'), "inputs.qualify_cloud != true || needs.production-build.result == 'success'"
     assert_includes @jobs.fetch('cloud-host').fetch('if'), 'inputs.qualify_cloud == true'
     %w[deliver production-build production].each do |name|
       refute @jobs.fetch(name).fetch('steps').any? { |step| step['continue-on-error'] }
@@ -52,12 +55,18 @@ class SiteWorkflow < Minitest::Test
     upload = @jobs.fetch('deliver').fetch('steps').find { |step| step.fetch('name', '') == 'Retain the verified production package' }
     assert_equal true, upload.fetch('with').fetch('include-hidden-files')
     assert_equal 'error', upload.fetch('with').fetch('if-no-files-found')
+    assert_equal '${{ steps.bundle.outputs.identity }}', upload.dig('with', 'name')
+    assert_equal '${{ steps.bundle.outputs.sha256 }}', @jobs.dig('deliver', 'outputs', 'bundle-sha256')
+    assert_equal '${{ needs.deliver.outputs.bundle-sha256 }}', @jobs.dig('production', 'env', 'LAPLACE_BUNDLE_SHA256')
   end
 
   def test_delivery_is_automatic_and_accepts_verified_component_promotions
     triggers = @workflow.fetch('on') { @workflow.fetch(true) }
     assert_equal ['main'], triggers.fetch('push').fetch('branches')
     assert triggers.fetch('workflow_dispatch').fetch('inputs').key?('promote')
+    assert triggers.fetch('workflow_dispatch').fetch('inputs').key?('operations_revision')
+    lock = @jobs.fetch('deliver').fetch('steps').find { |step| step['id'] == 'component-lock' }
+    assert_equal '${{ inputs.operations_revision }}', lock.dig('with', 'operations-revision')
     refute triggers.key?('pull_request')
     paths = triggers.fetch('push').fetch('paths')
     assert_includes paths, '!tests/**'
@@ -80,6 +89,11 @@ class SiteWorkflow < Minitest::Test
     verify = YAML.load_file(File.expand_path('../.github/workflows/verify.yml', __dir__))
     assert_equal ['workflow_dispatch'], (verify['on'] || verify[true]).keys
     assert_includes verify.dig('jobs', 'verify', 'steps').map { |step| step['run'] }, 'deploy/linux/site.sh checks'
+    steps = verify.dig('jobs', 'verify', 'steps')
+    components = steps.find { |step| step['uses'] == './.github/actions/components' }
+    assert_equal '${{ steps.installed.outputs.revision }}', components.dig('with', 'operations-revision')
+    assert_operator steps.index { |step| step['run'] == 'deploy/linux/site.sh readback' }, :<,
+                    steps.index { |step| step['id'] == 'build' }
     runs = @jobs.fetch('deliver').fetch('steps').filter_map { |step| step['run'] }
     phases = runs.grep(/\Adeploy\/linux\/site.sh /)
     assert_equal ['externals build', 'install database extensions migrate', 'app', 'publish restart', 'smoke'],
@@ -118,7 +132,7 @@ class SiteWorkflow < Minitest::Test
     else
       ignored = push.fetch('paths-ignore')
     end
-    %w[deploy/linux/site.sh app/Laplace.Migrations/Program.cs db/schema/example.sql engine/core/src/example.c].each do |path|
+    %w[deploy/linux/site.sh scripts/web-artifact.py app/Laplace.Migrations/Program.cs db/schema/example.sql engine/core/src/example.c].each do |path|
       refute ignored.any? { |pattern| File.fnmatch?(pattern, path, File::FNM_PATHNAME | File::FNM_DOTMATCH) }, path
     end
   end

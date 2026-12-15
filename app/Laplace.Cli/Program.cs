@@ -15,6 +15,9 @@ internal static class Program
         int exitCode = 1;
         try
         {
+            if (!LaplaceConfiguration.TryParseCliArgs(args, "laplace-cli", out args, out var cfgExit))
+                return cfgExit;
+
             if (args.Length >= 2 && args[0] == "ingest" && args[1] is "catalog" or "--catalog" or "--list-sources")
                 return IngestCatalogCommands.Run(args[1..]);
             if (args.Length >= 2 && args[0] == "decompose")
@@ -85,7 +88,7 @@ internal static class Program
                 Console.Error.WriteLine($"error: {ex.GetType().Name}: {ex.Message}");
                 for (var inner = ex.InnerException; inner is not null; inner = inner.InnerException)
                     Console.Error.WriteLine($"  inner: {inner.GetType().Name}: {inner.Message}");
-                if (Environment.GetEnvironmentVariable("LAPLACE_STACK") is "1" or "true")
+                if (LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_STACK") is "1" or "true")
                     Console.Error.WriteLine(ex.ToString());
                 return 1;
             });

@@ -113,6 +113,55 @@ revision() {
   [[ -z "${GITHUB_SHA:-}" || "$rev" == "$GITHUB_SHA" ]] || fail "bundle revision $rev differs from workflow revision $GITHUB_SHA"
   printf '%s\n' "$rev"
 }
+
+# The same application commit can be built against several component locks.
+# Record the lock and the runtime files actually shipped to each entry point.
+runtime_inventory() {
+  local -a files=(.laplace-source-revision wwwroot/.laplace-web-source-revision wwwroot/index.html
+    Laplace.Endpoints.OpenAICompat.dll mcp-runtime/Laplace.Endpoints.Mcp.dll
+    migrations/Laplace.Migrations.dll lichess-runtime/Laplace.Endpoints.Lichess.dll
+    cli/Laplace.Cli.dll cli/laplace bin/lpm uci/laplace-uci
+    uci-connector/laplace-uci-connect uci-connector/revision.txt)
+  if [[ -e .laplace-operations-revision ]]; then
+    files+=(.laplace-operations-revision .laplace-components.tsv)
+  fi
+  local component
+  for component in . cli mcp-runtime uci lichess-runtime; do
+    files+=("$component/liblaplace.so" "$component/liblaplace_engine_abi.so")
+  done
+  for component in . cli mcp-runtime; do
+    files+=("$component/share/laplace/firmware/program.firmware" "$component/share/laplace/manifest/banks.tsv")
+  done
+  sha256sum "${files[@]}"
+}
+
+record_runtime() (
+  cd "$1" || exit 1
+  if [[ -n "${LAPLACE_OPERATIONS_REVISION:-}" ]]; then
+    local ops="$ROOT/.ci-dependencies/Laplace-Operations"
+    [[ "$(git -C "$ops" rev-parse HEAD)" == "$LAPLACE_OPERATIONS_REVISION" ]] || fail "Operations checkout changed before staging"
+    cp "$ops/components.lock.tsv" .laplace-components.tsv
+    printf '%s\n' "$LAPLACE_OPERATIONS_REVISION" > .laplace-operations-revision
+    [[ "$(<uci-connector/revision.txt)" == "$(awk -F'\t' '$1=="uci"{print $3}' .laplace-components.tsv)" ]] || fail "UCI connector differs from selected lock"
+  elif [[ -n "${LAPLACE_DELIVERY_ENVIRONMENT:-}" ]]; then
+    fail "delivery requires an Operations revision"
+  fi
+  runtime_inventory > .laplace-runtime.sha256
+)
+
+verify_runtime() {
+  local app=$1 expected=${2:-$1}
+  [[ -s "$app/.laplace-runtime.sha256" ]] || fail "missing runtime inventory at $app"
+  [[ -z "${LAPLACE_DELIVERY_ENVIRONMENT:-}" || -n "${LAPLACE_OPERATIONS_REVISION:-}" ]] || fail "delivery requires an Operations revision"
+  if [[ -n "${LAPLACE_OPERATIONS_REVISION:-}" ]]; then
+    [[ "$(<"$app/.laplace-operations-revision")" == "$LAPLACE_OPERATIONS_REVISION" ]] || fail "different Operations revision in $app"
+    cmp -s "$ROOT/.ci-dependencies/Laplace-Operations/components.lock.tsv" "$app/.laplace-components.tsv" || fail "different component lock in $app"
+  fi
+  if [[ "$app" != "$expected" ]]; then
+    cmp -s "$expected/.laplace-runtime.sha256" "$app/.laplace-runtime.sha256" || fail "installed runtime differs from the staged selection"
+  fi
+  (cd "$app" && runtime_inventory | diff -u .laplace-runtime.sha256 -) || fail "runtime file mismatch in $app"
+}
 sql()  { psql -X -v ON_ERROR_STOP=1 -At "$@"; }
 oneapi() {
   [[ -n "${SETVARS_COMPLETED:-}" ]] && return 0
@@ -186,8 +235,9 @@ phase_build() {
     bash "$operations_source/native-package.sh" "$native_source") 8>&-
 
   mkdir -p "$SITE_BUILD/csharp"
-  if [[ -s "${LAPLACE_BUILD:-/repos/build}/Laplace-Native/package/csharp/LaplaceNative.g.cs" && -s "${LAPLACE_BUILD:-/repos/build}/Laplace-Native/package/csharp/Abi.g.cs" ]]; then
-    cp -f "${LAPLACE_BUILD:-/repos/build}/Laplace-Native/package/csharp/"*.g.cs "$SITE_BUILD/csharp/"
+  # The incremental build directory can belong to a later or earlier package.
+  if [[ -s "$native_pkg/csharp/LaplaceNative.g.cs" && -s "$native_pkg/csharp/Abi.g.cs" ]]; then
+    cp -f "$native_pkg/csharp/"{LaplaceNative,Abi}.g.cs "$SITE_BUILD/csharp/"
   else
     cmake -DCC=icx -DNODE="$(command -v node)" -DSOURCE="$native_source" -DOUT="$SITE_BUILD/csharp" -P "$native_source/tools/csharp/generate.cmake" 8>&-
   fi
@@ -637,12 +687,13 @@ phase_app() {
   # before its host reads environment files. Ship its canonical floor alongside
   # the native libraries; the promotion bundle deduplicates identical files.
   local component cache cache_src
-  for component in . cli mcp-runtime uci lichess-runtime; do
-    mkdir -p "$stage/app/$component/share/laplace"
-    for cache in tier0.bin tier0.flags tier0.flags.layout highway.bin tier0.chess; do
-      cache_src="$SITE_BUILD/share/laplace/$cache"
-      [[ -f "$cache_src" ]] || cache_src="$LAPLACE_INSTALL_PREFIX/share/laplace/$cache"
-      cp "$cache_src" "$stage/app/$component/share/laplace/"
+  for cache in tier0.bin tier0.flags tier0.flags.layout highway.bin tier0.chess; do
+    cache_src="$SITE_BUILD/share/laplace/$cache"
+    [[ -f "$cache_src" ]] || cache_src="$LAPLACE_INSTALL_PREFIX/share/laplace/$cache"
+    install -D -m 0644 "$cache_src" "$stage/app/share/laplace/$cache"
+    for component in cli mcp-runtime uci lichess-runtime; do
+      mkdir -p "$stage/app/$component/share/laplace"
+      ln -f "$stage/app/share/laplace/$cache" "$stage/app/$component/share/laplace/$cache"
     done
   done
   install -m 0775 "$LAPLACE_INSTALL_PREFIX/bin/laplace" "$stage/app/cli/laplace"
@@ -666,81 +717,65 @@ phase_app() {
   cp -a "$stage/app/third-party-licenses/zstd" "$stage/app/cli/third-party-licenses/"
   [[ -x "$stage/app/cli/Laplace.Cli" ]] || fail "CLI not staged"
   verify_cli_package "$stage/app/cli" || fail "staged CLI runtime verification failed"
+  record_runtime "$stage/app"
   echo "  staged $(du -sh "$stage/app" | cut -f1) at $stage/app"
 }
 
-api_env() {
-  local env_file="$LAPLACE_APP_DIR/laplace-api.env" key val t0
-  # Migrations keep their schema-owning identity; only the serving environment
-  # receives the explicitly declared application runtime connection.
-  local runtime_app_db="${LAPLACE_APP_RUNTIME_DB:-${LAPLACE_APP_DB:-}}"
-  local runtime_substrate_db="${LAPLACE_DATABASE_RUNTIME_DB:-$LAPLACE_DB}"
-  [[ -z "${LAPLACE_APP_RUNTIME_DB:-}" || -n "${LAPLACE_APP_DB:-}" ]] || fail "application runtime selection requires the migration database declaration"
-  [[ -f "$env_file" ]] || install -m 0664 "$ROOT/deploy/linux/laplace-api.env.example" "$env_file"
-  t0="$LAPLACE_INSTALL_PREFIX/share/laplace/tier0.bin"
-  [[ -s "$t0" ]] || fail "installed canonical Tier-0 cache is missing: $t0"
-  while IFS='=' read -r key val; do
-    [[ -n "$key" ]] || continue
-    if grep -q "^$key=" "$env_file"; then sed -i "s|^$key=.*|$key=$val|" "$env_file"; else printf '%s=%s\n' "$key" "$val" >> "$env_file"; fi
-  done <<EOF
-LAPLACE_DB=$runtime_substrate_db
-${runtime_app_db:+LAPLACE_APP_DB=$runtime_app_db}
-LD_LIBRARY_PATH=$LAPLACE_APP_DIR:$LAPLACE_INSTALL_PREFIX/lib
-LAPLACE_PERFCACHE_BIN=$t0
-LAPLACE_TIER0=$t0
-LAPLACE_FLAGS=$LAPLACE_INSTALL_PREFIX/share/laplace/tier0.flags
-LAPLACE_HIGHWAY=$LAPLACE_INSTALL_PREFIX/share/laplace/highway.bin
-LAPLACE_CHESS=$LAPLACE_INSTALL_PREFIX/share/laplace/tier0.chess
-LAPLACE_RECIPES=$LAPLACE_INSTALL_PREFIX/share/laplace/recipes
+runtime_env() {
+  local state=$1 share="$LAPLACE_INSTALL_PREFIX/share/laplace"
+  [[ -s "$share/tier0.bin" ]] || fail "installed canonical Tier-0 cache is missing: $share/tier0.bin"
+  cat <<EOF
+LAPLACE_CLI_EXE=$LAPLACE_APP_DIR/cli/Laplace.Cli
+LAPLACE_TIER0=$share/tier0.bin
+LAPLACE_FLAGS=$share/tier0.flags
+LAPLACE_HIGHWAY=$share/highway.bin
+LAPLACE_CHESS=$share/tier0.chess
+LAPLACE_RECIPES=$share/recipes
 LAPLACE_GRAMMARS=$LAPLACE_APP_DIR/cli/grammars
-LAPLACE_MANIFEST=$LAPLACE_INSTALL_PREFIX/share/laplace/manifest
-LAPLACE_FIRMWARE=$LAPLACE_INSTALL_PREFIX/share/laplace/firmware/program.firmware
-ASPNETCORE_URLS=$LAPLACE_API_URL
+LAPLACE_MANIFEST=$share/manifest
+LAPLACE_FIRMWARE=$share/firmware/program.firmware
 LAPLACE_EXTERNAL=$LAPLACE_EXTERNAL
 LAPLACE_DATA=$LAPLACE_DATA
 LAPLACE_INSTALL_PREFIX=$LAPLACE_INSTALL_PREFIX
-LAPLACE_CLI_EXE=$LAPLACE_APP_DIR/cli/Laplace.Cli
+${state:+LAPLACE_AGENTS_CONFIG=$state/agents.json}
+${state:+LAPLACE_OUT=$state/out}
+${state:+LAPLACE_WORK=$state/work}
+EOF
+}
+
+api_env() {
+  local env_file="$LAPLACE_APP_DIR/laplace-api.env"
+  # Only the serving process uses the restricted login. Migrations retain the owner.
+  [[ -z "${LAPLACE_APP_RUNTIME_DB:-}" || -n "${LAPLACE_APP_DB:-}" ]] || fail "application runtime selection requires the migration database declaration"
+  [[ -f "$env_file" ]] || install -m 0664 "$ROOT/deploy/linux/laplace-api.env.example" "$env_file"
+  local shared
+  shared=$(runtime_env "${LAPLACE_API_STATE_DIR:-}") || fail "API runtime selection failed"
+  python3 "$ROOT/deploy/linux/platform-owner-policy.py" --apply-api-env "$env_file" --runtime-stdin <<EOF
+$shared
+LAPLACE_DB=${LAPLACE_DATABASE_RUNTIME_DB:-$LAPLACE_DB}
+LAPLACE_APP_DB=${LAPLACE_APP_RUNTIME_DB:-${LAPLACE_APP_DB:-}}
+LD_LIBRARY_PATH=$LAPLACE_APP_DIR:$LAPLACE_INSTALL_PREFIX/lib
+ASPNETCORE_URLS=$LAPLACE_API_URL
 LAPLACE_UCI=$LAPLACE_APP_DIR/uci/laplace-uci
 LAPLACE_DATA_PROTECTION_KEYS=${LAPLACE_DATA_PROTECTION_KEYS:-$LAPLACE_INSTALL_PREFIX/secrets/data-protection}
 ${LAPLACE_WORKLOAD_POLICY_FILE:+LAPLACE_WORKLOAD_POLICY_FILE=$LAPLACE_WORKLOAD_POLICY_FILE}
-${LAPLACE_API_STATE_DIR:+LAPLACE_AGENTS_CONFIG=$LAPLACE_API_STATE_DIR/agents.json}
-${LAPLACE_API_STATE_DIR:+LAPLACE_OUT=$LAPLACE_API_STATE_DIR/out}
-${LAPLACE_API_STATE_DIR:+LAPLACE_WORK=$LAPLACE_API_STATE_DIR/work}
 ${LAPLACE_PUBLIC_BASE_URL:+LAPLACE_PUBLIC_BASE_URL=$LAPLACE_PUBLIC_BASE_URL}
 EOF
-  python3 "$ROOT/deploy/linux/platform-owner-policy.py" --apply-api-env "$env_file"
-  chmod 0664 "$env_file"
 }
 
-# The MCP server's non-secret environment, beside the API's: the same database and perf-cache, its own port and
-# origin. Its token is the host's ($LAPLACE_INSTALL_PREFIX/secrets/mcp.env, made by site-host.sh), never written here.
 mcp_env() {
-  local env_file="$LAPLACE_APP_DIR/laplace-mcp.env" t0
-  t0="$LAPLACE_INSTALL_PREFIX/share/laplace/tier0.bin"
-  [[ -s "$t0" ]] || fail "installed canonical Tier-0 cache is missing: $t0"
-  cat > "$env_file.new" <<EOF
+  local env_file="$LAPLACE_APP_DIR/laplace-mcp.env"
+  {
+    runtime_env "${LAPLACE_MCP_STATE_DIR:-}"
+    cat <<EOF
 LAPLACE_DB=${LAPLACE_MCP_RUNTIME_DB:-$LAPLACE_DB}
 LAPLACE_PGPORT=$PGPORT
-LAPLACE_CLI_EXE=$LAPLACE_APP_DIR/cli/Laplace.Cli
 LD_LIBRARY_PATH=$LAPLACE_APP_DIR/mcp-runtime:$LAPLACE_INSTALL_PREFIX/lib
-LAPLACE_PERFCACHE_BIN=$t0
-LAPLACE_TIER0=$t0
-LAPLACE_FLAGS=$LAPLACE_INSTALL_PREFIX/share/laplace/tier0.flags
-LAPLACE_HIGHWAY=$LAPLACE_INSTALL_PREFIX/share/laplace/highway.bin
-LAPLACE_CHESS=$LAPLACE_INSTALL_PREFIX/share/laplace/tier0.chess
-LAPLACE_RECIPES=$LAPLACE_INSTALL_PREFIX/share/laplace/recipes
-LAPLACE_GRAMMARS=$LAPLACE_APP_DIR/cli/grammars
-LAPLACE_MANIFEST=$LAPLACE_INSTALL_PREFIX/share/laplace/manifest
-LAPLACE_FIRMWARE=$LAPLACE_INSTALL_PREFIX/share/laplace/firmware/program.firmware
 LAPLACE_MCP_HTTP_PORT=$LAPLACE_MCP_HTTP_PORT
 LAPLACE_MCP_ORIGIN=$LAPLACE_MCP_ORIGIN
-${LAPLACE_MCP_STATE_DIR:+LAPLACE_AGENTS_CONFIG=$LAPLACE_MCP_STATE_DIR/agents.json}
-${LAPLACE_MCP_STATE_DIR:+LAPLACE_OUT=$LAPLACE_MCP_STATE_DIR/out}
-${LAPLACE_MCP_STATE_DIR:+LAPLACE_WORK=$LAPLACE_MCP_STATE_DIR/work}
-LAPLACE_EXTERNAL=$LAPLACE_EXTERNAL
-LAPLACE_DATA=$LAPLACE_DATA
-LAPLACE_INSTALL_PREFIX=$LAPLACE_INSTALL_PREFIX
+${LAPLACE_MCP_LOG_DIR:+LAPLACE_OPS_LOG_DIR=$LAPLACE_MCP_LOG_DIR}
 EOF
+  } > "$env_file.new"
   chmod 0664 "$env_file.new"; mv -f "$env_file.new" "$env_file"
 }
 
@@ -757,9 +792,10 @@ phase_publish() {
     mkdir -p "$LAPLACE_INSTALL_PREFIX/share/laplace"
     rsync -a --delete "$SITE_WORK/stage/share/laplace/" "$LAPLACE_INSTALL_PREFIX/share/laplace/"
   fi
-  rsync -a --delete --delay-updates \
+  rsync -aH --delete --delay-updates \
     --exclude 'laplace-api.env' --exclude 'laplace-mcp.env' --exclude 'agents.json' --exclude 'logs/' --exclude 'releases/' \
     "$SITE_WORK/stage/app/" "$LAPLACE_APP_DIR/"
+  verify_runtime "$LAPLACE_APP_DIR" "$SITE_WORK/stage/app"
   mkdir -p "$LAPLACE_APP_DIR/logs"
   api_env
   mcp_env
@@ -884,19 +920,22 @@ PY
 # site-host.sh makes.
 phase_bundle() {
   say "bundle for the hosting host"
-  local b="$SITE_WORK/bundle"
+  local b="$SITE_WORK/bundle" digest
   [[ -d "$SITE_WORK/stage/app" ]] || fail "nothing staged: run the app phase first"
   revision "$SITE_WORK/stage/app" >/dev/null
-  rm -rf "$b"; mkdir -p "$b/share"
-  cp -a "$SITE_WORK/stage/app" "$b/app"
-  cp -a "$LAPLACE_INSTALL_PREFIX/share/laplace" "$b/share/laplace"
-  # The entry points share identical managed/native dependencies. Tar preserves
-  # hardlinks, so the network carries each byte-identical file once.
-  python3 "$ROOT/deploy/linux/deduplicate-release.py" "$b"
-  # Artifact upload normalizes file modes; tar preserves executable CLI permissions.
-  tar -cf "$b/laplace-site.tar" -C "$b" app share
-  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then printf 'path=%s\n' "$b/laplace-site.tar" >> "$GITHUB_OUTPUT"; fi
-  echo "  $(du -sh "$b" | cut -f1) at $b: $(cat "$b/app/.laplace-source-revision")"
+  verify_runtime "$SITE_WORK/stage/app"
+  if [[ "${LAPLACE_DELIVERY_ENVIRONMENT:-}" == staging ]]; then
+    cmp -s "$LAPLACE_APP_DIR/.laplace-runtime.sha256" "$SITE_WORK/stage/app/.laplace-runtime.sha256" || fail "active selection changed after smoke"
+  fi
+  mkdir -p "$b"
+  # Archive directly from the staged and shared trees without a second unpacked copy.
+  digest=$(python3 "$ROOT/deploy/linux/deduplicate-release.py" "$SITE_WORK/stage/app" \
+    "$LAPLACE_INSTALL_PREFIX/share/laplace" | tee "$b/laplace-site.tar" | sha256sum)
+  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    printf 'path=%s\nidentity=laplace-site-%s-%s\nsha256=%s\n' \
+      "$b/laplace-site.tar" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "${digest%% *}" >> "$GITHUB_OUTPUT"
+  fi
+  echo "  $(du -h "$b/laplace-site.tar" | cut -f1) at $b: $(cat "$SITE_WORK/stage/app/.laplace-source-revision")"
 }
 
 verify_cli_package() {
@@ -907,34 +946,54 @@ verify_cli_package() {
   for cache in tier0.flags tier0.flags.layout tier0.chess; do
     [[ -s "$cli/share/laplace/$cache" ]] || { echo "CLI package is missing $cache" >&2; return 1; }
   done
-  (cd "$SITE_WORK"; env -u LAPLACE_ENGINE_BUILD -u LAPLACE_INSTALL_PREFIX \
-    LD_LIBRARY_PATH="$cli" \
-    LAPLACE_TIER0="$cli/share/laplace/tier0.bin" \
-    LAPLACE_PERFCACHE_BIN="$cli/share/laplace/tier0.bin" \
-    LAPLACE_HIGHWAY="$cli/share/laplace/highway.bin" \
-    "$cli/Laplace.Cli" decompose Laplace) || return $?
-  local engine="$cli/laplace" estate="$cli/share/laplace" gdir="$cli/grammars" program
+  local engine="$cli/laplace" estate="$cli/share/laplace" gdir="$cli/grammars"
   if [[ ! -x "$engine" ]]; then
     engine="$cli/native/recipe-engine/bin/laplace"
     estate="$cli/native/recipe-engine/share/laplace"
     gdir="$(dirname "$engine")/grammars"
   fi
   [[ -x "$engine" && -s "$estate/firmware/program.firmware" ]] || { echo "CLI Native query compiler is missing" >&2; return 1; }
-  program=$(env -u LAPLACE_ENGINE_BUILD -u LAPLACE_INSTALL_PREFIX \
+  # The managed path composes the file bytes, including the last newline.
+  # The native path independently opens and decodes the pull program.
+  env -u LAPLACE_ENGINE_BUILD -u LAPLACE_INSTALL_PREFIX \
     LD_LIBRARY_PATH="$cli" LAPLACE_RECIPES="$estate/recipes" LAPLACE_GRAMMARS="$gdir" \
     LAPLACE_TIER0="$cli/share/laplace/tier0.bin" LAPLACE_HIGHWAY="$cli/share/laplace/highway.bin" \
-    "$engine" firmware --operation pull --firmware "$estate/firmware/program.firmware") || return 1
-  [[ -n "$program" ]] || { echo "Native query compiler returned no declarations" >&2; return 1; }
+    python3 - "$SITE_WORK" "$cli/Laplace.Cli" "$engine" "$estate/firmware/program.firmware" <<'PY'
+import json, re, subprocess, sys
+from pathlib import Path
+work, cli, engine, firmware = sys.argv[1:]
+def read(*args):
+    result = subprocess.run(args, cwd=work, stdout=subprocess.PIPE)
+    if result.returncode:
+        raise SystemExit(f"{args[0]} failed with exit {result.returncode}")
+    return result.stdout
+
+program = json.loads(read(engine, "firmware", "--operation", "pull", "--firmware", firmware))
+identity = program.get("firmware_id")
+if program.get("operation") != "pull" or not re.fullmatch("[0-9a-f]{32}", identity or "") or not int(identity, 16):
+    raise SystemExit("Native compiler returned no valid pull program identity")
+tree = read(cli, "decompose", Path(firmware).read_bytes()).decode().rstrip("\r\n")
+if not re.fullmatch(identity + r"\ttier=[0-9]+\tnodes=[1-9][0-9]*", tree):
+    raise SystemExit("Managed decomposition differs from the selected native firmware")
+print("Managed and native firmware identity:", tree)
+PY
 }
 
 phase_receive() {
   say "receive the bundle"
   local b="$SITE_WORK/bundle"
   [[ -f "$b/laplace-site.tar" ]] || fail "no archive at $b/laplace-site.tar: the verified build's bundle phase makes it"
+  # Both transfer paths must match the independent staging job output before
+  # replacing the previous stage, extracting any member or running migrations.
+  if [[ "${LAPLACE_DELIVERY_ENVIRONMENT:-}" == production || -n "${LAPLACE_BUNDLE_SHA256:-}" ]]; then
+    [[ "${LAPLACE_BUNDLE_SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || fail "missing staging bundle SHA-256"
+    (cd "$b" && printf '%s  laplace-site.tar\n' "$LAPLACE_BUNDLE_SHA256" | sha256sum -c -) || fail "received bundle differs from staging"
+  fi
   rm -rf "$SITE_WORK/stage"; mkdir -p "$SITE_WORK/stage/share"
   tar -xf "$b/laplace-site.tar" -C "$SITE_WORK/stage" --no-same-owner
   [[ -f "$SITE_WORK/stage/app/Laplace.Endpoints.OpenAICompat.dll" ]] || fail "bundle API is missing"
   revision "$SITE_WORK/stage/app" >/dev/null
+  verify_runtime "$SITE_WORK/stage/app"
   [[ -d "$SITE_WORK/stage/share/laplace" ]] || fail "bundle perf-caches are missing"
   [[ -x "$SITE_WORK/stage/app/cli/Laplace.Cli" ]] || fail "bundle CLI is missing or not executable"
   verify_cli_package "$SITE_WORK/stage/app/cli" || fail "received CLI runtime verification failed"
@@ -945,6 +1004,11 @@ phase_receive() {
 phase_smoke() {
   say smoke
   local rc=0 url code installed_revision client_origin
+  if [[ -n "${LAPLACE_DELIVERY_ENVIRONMENT:-}" ]]; then
+    verify_runtime "$LAPLACE_APP_DIR" "$SITE_WORK/stage/app"
+  else
+    verify_runtime "$LAPLACE_APP_DIR"
+  fi
   if ! installed_revision=$(revision "$LAPLACE_APP_DIR"); then installed_revision=unknown; rc=1; fi
   if verify_cli_package "$LAPLACE_APP_DIR/cli"; then
     echo '| Installed monorepo CLI caches and native decomposition | passed |' >> "$SUMMARY"
@@ -1046,6 +1110,11 @@ phase_smoke() {
   return "$rc"
 }
 
+phase_readback() {
+  revision "$LAPLACE_APP_DIR"
+  verify_runtime "$LAPLACE_APP_DIR"
+}
+
 phase_status() {
   python3 "$ROOT/scripts/site-status.py" --app-dir "$LAPLACE_APP_DIR" \
     --machine-file "${LAPLACE_MACHINE_ENV:-/etc/laplace/machine.env}"
@@ -1090,7 +1159,7 @@ phase_serve() {
   cd "$app"
   exec 8>&- # The foreground runtime is not a deployment transaction.
   LD_LIBRARY_PATH="$app:$LAPLACE_INSTALL_PREFIX/lib" ASPNETCORE_URLS="$LAPLACE_API_URL" ASPNETCORE_ENVIRONMENT=Production \
-    LAPLACE_TIER0="$t0" LAPLACE_PERFCACHE_BIN="$t0" LAPLACE_FLAGS="$LAPLACE_INSTALL_PREFIX/share/laplace/tier0.flags" \
+    LAPLACE_TIER0="$t0" LAPLACE_FLAGS="$LAPLACE_INSTALL_PREFIX/share/laplace/tier0.flags" \
     LAPLACE_HIGHWAY="$LAPLACE_INSTALL_PREFIX/share/laplace/highway.bin" LAPLACE_CHESS="$LAPLACE_INSTALL_PREFIX/share/laplace/tier0.chess" \
     LAPLACE_RECIPES="$LAPLACE_INSTALL_PREFIX/share/laplace/recipes" LAPLACE_GRAMMARS="$app/cli/grammars" \
     LAPLACE_MANIFEST="$LAPLACE_INSTALL_PREFIX/share/laplace/manifest" LAPLACE_FIRMWARE="$LAPLACE_INSTALL_PREFIX/share/laplace/firmware/program.firmware" \
@@ -1134,7 +1203,7 @@ lock_mode=$(site_lock_mode "${phases[@]}")
 for p in "${phases[@]}"; do
   case "$p" in
     chess-lab) phase_chess_lab ;;
-    externals|build|install|database|reset|migrate|migrate_app|extensions|app|bundle|receive|publish|configure|restart|smoke|checks|status|reconcile|seed|serve|qualification|competitive) "phase_$p" ;;
+    externals|build|install|database|reset|migrate|migrate_app|extensions|app|bundle|receive|publish|configure|restart|smoke|checks|readback|status|reconcile|seed|serve|qualification|competitive) "phase_$p" ;;
     *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
   esac
 done

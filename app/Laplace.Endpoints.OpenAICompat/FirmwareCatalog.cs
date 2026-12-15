@@ -239,9 +239,7 @@ internal static class FirmwareCatalog
     }
 
     private static string? ReadSetting(string name) =>
-        Environment.GetEnvironmentVariable(name) is { Length: > 0 } envVal
-            ? envVal.Trim()
-            : LaplaceInstall.TryGetProcessOrMachineSetting(name);
+        LaplaceInstall.TryGetProcessOrMachineSetting(name);
 
     private static string ModalityFor(string id, IReadOnlyDictionary<string, string>? directives = null)
     {

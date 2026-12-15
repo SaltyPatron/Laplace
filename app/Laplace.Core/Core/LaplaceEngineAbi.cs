@@ -175,6 +175,29 @@ public unsafe struct LpEngineMoldResponse
     public fixed byte error[256];
 }
 
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct LpEngineConfig
+{
+    public byte* config_path;
+    public byte* profile;
+    public byte* conninfo;
+    public byte* tier0_path;
+    public byte* flags_path;
+    public byte* highway_path;
+    public byte* chess_path;
+    public byte* recipes_path;
+    public byte* grammars_path;
+    public byte* firmware_path;
+    public byte* chess_firmware_path;
+    public byte* manifest_path;
+    public byte* ucd_path;
+    public byte* syzygy_path;
+    public byte* data_path;
+    public byte* work_path;
+    public int threads;
+    public int abi_trace;
+}
+
 public static unsafe class LaplaceEngineAbi
 {
     public const string LibraryName = "laplace_engine_abi";
@@ -182,11 +205,21 @@ public static unsafe class LaplaceEngineAbi
     private static readonly Lazy<nint> Handle = new(LoadLibrary, LazyThreadSafetyMode.ExecutionAndPublication);
 
     private static delegate* unmanaged[Cdecl]<byte*, byte*, nuint, nint> _init;
+    private static delegate* unmanaged[Cdecl]<LpEngineConfig*, byte*, nuint, nint> _initConfig;
     private static delegate* unmanaged[Cdecl]<nint, LpEngineTurnRequest*, LpEngineTurnResponse*, int> _turn;
     private static delegate* unmanaged[Cdecl]<LpEngineTurnResponse*, void> _turnResponseFree;
     private static delegate* unmanaged[Cdecl]<nint, LpEngineChessRequest*, LpEngineChessResponse*, int> _chessPlay;
     private static delegate* unmanaged[Cdecl]<nint, LpEngineMoldRequest*, LpEngineMoldResponse*, int> _moldCheckpoint;
     private static delegate* unmanaged[Cdecl]<nint, void> _free;
+
+    public static bool SupportsInitConfig
+    {
+        get
+        {
+            EnsureLoaded();
+            return _initConfig != null;
+        }
+    }
 
     private static nint EnsureLoaded() => Handle.Value;
 
@@ -198,6 +231,10 @@ public static unsafe class LaplaceEngineAbi
         var baseDir = AppContext.BaseDirectory;
         if (!string.IsNullOrWhiteSpace(baseDir))
             candidates.Add(Path.Combine(baseDir, fileName));
+
+        var activeRelease = LaplaceConfiguration.TryGetActiveJson()?.Release;
+        if (!string.IsNullOrWhiteSpace(activeRelease))
+            candidates.Add(Path.Combine(activeRelease, OperatingSystem.IsWindows() ? "bin" : "lib", fileName));
 
         var envPkg = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_ENGINE_PACKAGE");
         if (!string.IsNullOrWhiteSpace(envPkg))
@@ -242,6 +279,8 @@ public static unsafe class LaplaceEngineAbi
             throw new DllNotFoundException($"Unable to load {fileName}. Checked: {string.Join("; ", candidates)}");
 
         _init = (delegate* unmanaged[Cdecl]<byte*, byte*, nuint, nint>)NativeLibrary.GetExport(handle, "lp_engine_init");
+        if (NativeLibrary.TryGetExport(handle, "lp_engine_init_config", out var initCfgAddr))
+            _initConfig = (delegate* unmanaged[Cdecl]<LpEngineConfig*, byte*, nuint, nint>)initCfgAddr;
         _turn = (delegate* unmanaged[Cdecl]<nint, LpEngineTurnRequest*, LpEngineTurnResponse*, int>)NativeLibrary.GetExport(handle, "lp_engine_turn");
         _turnResponseFree = (delegate* unmanaged[Cdecl]<LpEngineTurnResponse*, void>)NativeLibrary.GetExport(handle, "lp_engine_turn_response_free");
         _chessPlay = (delegate* unmanaged[Cdecl]<nint, LpEngineChessRequest*, LpEngineChessResponse*, int>)NativeLibrary.GetExport(handle, "lp_engine_chess_play");
@@ -271,6 +310,12 @@ public static unsafe class LaplaceEngineAbi
             var pgBin = Path.Combine(pgDir, "bin");
             if (Directory.Exists(pgBin)) extra.Add(pgBin);
         }
+        var activeRelease = LaplaceConfiguration.TryGetActiveJson()?.Release;
+        if (!string.IsNullOrWhiteSpace(activeRelease))
+        {
+            var relBin = Path.Combine(activeRelease, "bin");
+            if (Directory.Exists(relBin)) extra.Add(relBin);
+        }
         var current = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
         var missing = extra.Where(d => current.IndexOf(d, StringComparison.OrdinalIgnoreCase) < 0).ToArray();
         if (missing.Length > 0)
@@ -281,6 +326,14 @@ public static unsafe class LaplaceEngineAbi
     {
         EnsureLoaded();
         return _init(conninfo, err, err_cap);
+    }
+
+    public static nint lp_engine_init_config(LpEngineConfig* cfg, byte* err, nuint err_cap)
+    {
+        EnsureLoaded();
+        if (_initConfig == null)
+            throw new EntryPointNotFoundException("lp_engine_init_config is not exported by the loaded laplace_engine_abi library.");
+        return _initConfig(cfg, err, err_cap);
     }
 
     public static int lp_engine_turn(nint h, LpEngineTurnRequest* req, LpEngineTurnResponse* @out)
@@ -466,40 +519,17 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime
     private nint _handle;
     private bool _disposed;
 
-    private static readonly delegate* unmanaged[Cdecl]<byte*, byte*, int> s_putenv = ResolvePutEnv();
-
-    private static delegate* unmanaged[Cdecl]<byte*, byte*, int> ResolvePutEnv()
+    private static void EnsureOpenMpThreadPinning()
     {
-        if (!OperatingSystem.IsWindows()) return null;
-        if (NativeLibrary.TryLoad("ucrtbase.dll", out var lib)
-            && NativeLibrary.TryGetExport(lib, "_putenv_s", out var addr))
+        static void SetIfUnset(string name, string value)
         {
-            return (delegate* unmanaged[Cdecl]<byte*, byte*, int>)addr;
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name)))
+                Environment.SetEnvironmentVariable(name, value);
         }
-        return null;
-    }
 
-    private static void SyncNativeEnv(string name, string value, bool overwrite = false)
-    {
-        if (overwrite || string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name)))
-            Environment.SetEnvironmentVariable(name, value);
-        if (s_putenv != null)
-        {
-            byte[] nameBytes = Encoding.UTF8.GetBytes(name + '\0');
-            byte[] valBytes = Encoding.UTF8.GetBytes(value + '\0');
-            fixed (byte* pName = nameBytes)
-            fixed (byte* pVal = valBytes)
-            {
-                _ = s_putenv(pName, pVal);
-            }
-        }
-    }
-
-    private static void EnsureBundledNativeEnvironment()
-    {
-        SyncNativeEnv("OMP_NUM_THREADS", "1");
-        SyncNativeEnv("MKL_NUM_THREADS", "1");
-        SyncNativeEnv("KMP_BLOCKTIME", "0");
+        SetIfUnset("OMP_NUM_THREADS", "1");
+        SetIfUnset("MKL_NUM_THREADS", "1");
+        SetIfUnset("KMP_BLOCKTIME", "0");
 
         if (OperatingSystem.IsWindows())
         {
@@ -508,64 +538,103 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime
             {
                 var writableTmp = Path.Combine(laplaceOut, "tmp");
                 Directory.CreateDirectory(writableTmp);
-                SyncNativeEnv("TMP", writableTmp, overwrite: true);
-                SyncNativeEnv("TEMP", writableTmp, overwrite: true);
+                Environment.SetEnvironmentVariable("TMP", writableTmp);
+                Environment.SetEnvironmentVariable("TEMP", writableTmp);
             }
         }
+    }
 
-        string baseDir = AppContext.BaseDirectory;
-        string highwayCandidate = Path.Combine(baseDir, "share", "laplace", "tier0.highway");
-        if (!File.Exists(highwayCandidate))
+    private static string? ResolveAssetPath(string key, string bundledRelativePath, bool isDir = false, string? altBundledRelativePath = null)
+    {
+        var existing = LaplaceInstall.TryGetProcessOrMachineSetting(key);
+        if (!string.IsNullOrWhiteSpace(existing))
+            return existing;
+
+        var baseDir = AppContext.BaseDirectory;
+        var primary = Path.Combine(baseDir, bundledRelativePath);
+        if (isDir ? Directory.Exists(primary) : File.Exists(primary))
+            return primary;
+
+        if (!string.IsNullOrWhiteSpace(altBundledRelativePath))
         {
-            string altHighway = Path.Combine(baseDir, "share", "laplace", "highway.bin");
-            if (File.Exists(altHighway)) highwayCandidate = altHighway;
+            var alt = Path.Combine(baseDir, altBundledRelativePath);
+            if (isDir ? Directory.Exists(alt) : File.Exists(alt))
+                return alt;
         }
-        (string EnvName, string Candidate, bool IsDir)[] entries =
-        [
-            ("LAPLACE_TIER0", Path.Combine(baseDir, "share", "laplace", "tier0.bin"), false),
-            ("LAPLACE_FLAGS", Path.Combine(baseDir, "share", "laplace", "tier0.flags"), false),
-            ("LAPLACE_HIGHWAY", highwayCandidate, false),
-            ("LAPLACE_FIRMWARE", Path.Combine(baseDir, "share", "laplace", "firmware", "program.firmware"), false),
-            ("LAPLACE_MANIFEST", Path.Combine(baseDir, "share", "laplace", "manifest"), true),
-            ("LAPLACE_RECIPES", Path.Combine(baseDir, "share", "laplace", "recipes"), true),
-            ("LAPLACE_GRAMMARS", Path.Combine(baseDir, "grammars"), true),
-        ];
 
-        foreach (var (envName, candidate, isDir) in entries)
-        {
-            var existing = LaplaceInstall.TryGetProcessOrMachineSetting(envName);
-            if (!string.IsNullOrWhiteSpace(existing))
-            {
-                SyncNativeEnv(envName, existing);
-                continue;
-            }
-
-            if (isDir ? Directory.Exists(candidate) : File.Exists(candidate))
-                SyncNativeEnv(envName, candidate);
-        }
+        return null;
     }
 
     public LaplaceEngineRuntime(string? conninfo = null)
     {
-        EnsureBundledNativeEnvironment();
+        EnsureOpenMpThreadPinning();
 
         var effectiveConn = string.IsNullOrWhiteSpace(conninfo)
             ? ResolveLibpqConnInfo()
             : conninfo.Trim();
 
-        byte[] connBytes = Encoding.UTF8.GetBytes(effectiveConn + '\0');
         Span<byte> errBuf = stackalloc byte[512];
         errBuf.Clear();
 
-        fixed (byte* pConn = connBytes)
-        fixed (byte* pErr = errBuf)
+        if (LaplaceEngineAbi.SupportsInitConfig)
         {
-            _handle = LaplaceEngineAbi.lp_engine_init(pConn, pErr, (nuint)errBuf.Length);
-            if (_handle == nint.Zero)
+            var allocs = new List<nint>();
+            try
             {
-                string msg = LaplaceEngineAbi.ReadFixedUtf8(pErr, errBuf.Length);
-                throw new InvalidOperationException(
-                    string.IsNullOrEmpty(msg) ? "lp_engine_init failed." : $"lp_engine_init failed: {msg}");
+                byte* AllocZ(string? s) => AllocHGlobalUtf8(s, allocs, out _);
+                var json = LaplaceConfiguration.TryGetActiveJson();
+                var cfg = new LpEngineConfig
+                {
+                    config_path = AllocZ(json?.ConfigPath),
+                    profile = AllocZ(json?.Profile),
+                    conninfo = AllocZ(effectiveConn),
+                    tier0_path = AllocZ(ResolveAssetPath("LAPLACE_TIER0", Path.Combine("share", "laplace", "tier0.bin"))),
+                    flags_path = AllocZ(ResolveAssetPath("LAPLACE_FLAGS", Path.Combine("share", "laplace", "tier0.flags"))),
+                    highway_path = AllocZ(ResolveAssetPath("LAPLACE_HIGHWAY", Path.Combine("share", "laplace", "tier0.highway"),
+                        altBundledRelativePath: Path.Combine("share", "laplace", "highway.bin"))),
+                    chess_path = AllocZ(ResolveAssetPath("LAPLACE_CHESS", Path.Combine("share", "laplace", "tier0.chess"))),
+                    recipes_path = AllocZ(ResolveAssetPath("LAPLACE_RECIPES", Path.Combine("share", "laplace", "recipes"), isDir: true)),
+                    grammars_path = AllocZ(ResolveAssetPath("LAPLACE_GRAMMARS", "grammars", isDir: true)),
+                    firmware_path = AllocZ(ResolveAssetPath("LAPLACE_FIRMWARE", Path.Combine("share", "laplace", "firmware", "program.firmware"))),
+                    chess_firmware_path = AllocZ(LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_CHESS_FIRMWARE")),
+                    manifest_path = AllocZ(ResolveAssetPath("LAPLACE_MANIFEST", Path.Combine("share", "laplace", "manifest"), isDir: true)),
+                    ucd_path = AllocZ(LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_UCD")),
+                    syzygy_path = AllocZ(LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_SYZYGY")),
+                    data_path = AllocZ(LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_DATA")),
+                    work_path = AllocZ(LaplaceInstall.TryResolveWorkDir()),
+                    threads = 0,
+                    abi_trace = 0,
+                };
+
+                fixed (byte* pErr = errBuf)
+                {
+                    _handle = LaplaceEngineAbi.lp_engine_init_config(&cfg, pErr, (nuint)errBuf.Length);
+                    if (_handle == nint.Zero)
+                    {
+                        string msg = LaplaceEngineAbi.ReadFixedUtf8(pErr, errBuf.Length);
+                        throw new InvalidOperationException(
+                            string.IsNullOrEmpty(msg) ? "lp_engine_init_config failed." : $"lp_engine_init_config failed: {msg}");
+                    }
+                }
+            }
+            finally
+            {
+                foreach (var p in allocs) Marshal.FreeHGlobal(p);
+            }
+        }
+        else
+        {
+            byte[] connBytes = Encoding.UTF8.GetBytes(effectiveConn + '\0');
+            fixed (byte* pConn = connBytes)
+            fixed (byte* pErr = errBuf)
+            {
+                _handle = LaplaceEngineAbi.lp_engine_init(pConn, pErr, (nuint)errBuf.Length);
+                if (_handle == nint.Zero)
+                {
+                    string msg = LaplaceEngineAbi.ReadFixedUtf8(pErr, errBuf.Length);
+                    throw new InvalidOperationException(
+                        string.IsNullOrEmpty(msg) ? "lp_engine_init failed." : $"lp_engine_init failed: {msg}");
+                }
             }
         }
     }
@@ -637,6 +706,14 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime
         var env = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_CONNINFO");
         if (!string.IsNullOrWhiteSpace(env))
             return env.Trim();
+
+        var dbEnv = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_DB");
+        if (!string.IsNullOrWhiteSpace(dbEnv))
+            return FormatLibpqConnInfo(LaplaceInstall.PostgresConnectionString());
+
+        var fromConfig = LaplaceConfiguration.TryBuildLibpqConnInfo();
+        if (!string.IsNullOrWhiteSpace(fromConfig))
+            return fromConfig;
 
         return FormatLibpqConnInfo(LaplaceInstall.PostgresConnectionString());
     }

@@ -107,7 +107,9 @@ def build_inputs(root: Path, tools: dict) -> str:
             evidence.extend(trace.get('evidence', []))
     for entry in evidence:
         if isinstance(entry, dict) and entry.get('sha256'):
-            paths.add(root.parent / entry['path'])
+            # Frozen repositories have historical evidence only.
+            if entry['path'].split('/', 1)[0] != 'Laplace-Refactor':
+                paths.add(root.parent / entry['path'])
     inputs = []
     for path in sorted(paths):
         # A job can extract the exact same atlas from a local object store or a sparse checkout.

@@ -35,9 +35,9 @@ public static class ChessLabConfig
     /// <summary>LAPLACE_INSTALL_PREFIX, else LAPLACE_TOOLS\chess on Windows and /opt/laplace elsewhere.</summary>
     public static string DefaultPrefix()
     {
-        if (Environment.GetEnvironmentVariable("LAPLACE_INSTALL_PREFIX") is { Length: > 0 } prefix) return prefix;
+        if (LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_INSTALL_PREFIX") is { Length: > 0 } prefix) return prefix;
         return OperatingSystem.IsWindows()
-            ? Path.Combine(Environment.GetEnvironmentVariable("LAPLACE_TOOLS") is { Length: > 0 } tools ? tools : "tools", "chess")
+            ? Path.Combine(LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_TOOLS") is { Length: > 0 } tools ? tools : "tools", "chess")
             : "/opt/laplace";
     }
 
@@ -53,7 +53,7 @@ public static class ChessLabConfig
             api, Path.Combine(prefix, "app", "chess-lab.env"), Path.Combine(prefix, "chess-lab.env"),
             Path.Combine(prefix, "secrets", "chess-lab.env"),
         };
-        if (includeEnvironment && Environment.GetEnvironmentVariable("LAPLACE_CHESS_ENV") is { Length: > 0 } declaration)
+        if (includeEnvironment && LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_CHESS_ENV") is { Length: > 0 } declaration)
         {
             if (!Path.IsPathFullyQualified(declaration) || !File.Exists(declaration))
                 throw new InvalidOperationException("LAPLACE_CHESS_ENV must name an existing absolute configuration file.");
@@ -88,9 +88,9 @@ public static class ChessLabConfig
         if (includeEnvironment)
         {
             foreach (var key in allowed)
-                if (Environment.GetEnvironmentVariable(key) is { } v && v.Trim().Length > 0) result[key] = v.Trim();
-            if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LAPLACE_STOCKFISH_SOURCE"))
-                && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LAPLACE_STOCKFISH")))
+                if (LaplaceInstall.TryGetProcessOrMachineSetting(key) is { } v && v.Trim().Length > 0) result[key] = v.Trim();
+            if (!string.IsNullOrWhiteSpace(LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_STOCKFISH_SOURCE"))
+                && string.IsNullOrWhiteSpace(LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_STOCKFISH")))
                 result.Remove("LAPLACE_STOCKFISH");
         }
         return result;

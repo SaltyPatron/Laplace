@@ -39,10 +39,26 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
           clean: false
+      - name: Resolve the installed application and its Operations lock
+        id: installed
+        shell: bash
+        run: |
+          set -euo pipefail
+          machine_values=$(python3 scripts/machine-env.py)
+          eval "$machine_values"
+          app=${LAPLACE_APP_DIR:-${LAPLACE_INSTALL_PREFIX:-/opt/laplace}/app}
+          [[ "$(<"$app/.laplace-source-revision")" == "$GITHUB_SHA" ]] || { echo "::error::Requested application is not installed on staging"; exit 1; }
+          revision=$(<"$app/.laplace-operations-revision")
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
       - name: Check out the verified component closure
         uses: ./.github/actions/components
         with:
+          operations-revision: ${{ steps.installed.outputs.revision }}
           token: ${{ secrets.LAPLACE_CHECKOUT }}
+      - name: Check the installed files against that selection
+        id: selection
+        run: deploy/linux/site.sh readback
       - name: Provide the pinned Rust compiler for the Tree-sitter generator
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
@@ -54,10 +70,11 @@ jobs:
           operation: begin
 
       - name: Build the native closure for the managed checks
+        id: build
         run: deploy/linux/site.sh externals build
 
       - name: Native identity, composition, interop and read-path contracts
-        if: always()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           LAPLACE_DB: Host=127.0.0.1;Port=1;Username=unavailable;Database=unavailable;Timeout=1
           PGHOST: 127.0.0.1
@@ -73,7 +90,6 @@ jobs:
           export LAPLACE_REUSE_INSTALLED_NATIVE=0
           export LAPLACE_RECIPES="$LAPLACE_RECIPE_ENGINE_SOURCE/recipes"
           export LAPLACE_TIER0="$SITE_BUILD/share/laplace/tier0.bin"
-          export LAPLACE_PERFCACHE_BIN="$LAPLACE_TIER0"
           export LAPLACE_FLAGS="$SITE_BUILD/share/laplace/tier0.flags"
           export LAPLACE_HIGHWAY="$SITE_BUILD/share/laplace/highway.bin"
           dotnet test "app/Laplace.Core.Tests/Laplace.Core.Tests.csproj" -c Release --nologo \
@@ -84,26 +100,26 @@ jobs:
             --filter 'FullyQualifiedName~ReadPathArchitectureGateTests'
 
       - name: Installed shared SQL and native contracts
-        if: always()
+        if: ${{ !cancelled() && steps.selection.outcome == 'success' }}
         run: |
           set -euo pipefail
           source scripts/lib/database.sh
           python3 tests/sql-native-foundation.py --pgbin "$LAPLACE_PG_PREFIX/bin" --results "$RUNNER_TEMP/native-sql-results"
 
       - name: Database checks against the installed revision
-        if: always()
+        if: ${{ !cancelled() && steps.selection.outcome == 'success' }}
         run: deploy/linux/site.sh checks
 
       - name: GIN maintenance with owner and restricted database roles
-        if: always()
+        if: ${{ !cancelled() && steps.selection.outcome == 'success' }}
         run: bash tests/ingest-completion.sh
 
       - name: Database profiles, BLAKE3 transport and UCI database identity
-        if: always()
+        if: ${{ !cancelled() && steps.selection.outcome == 'success' }}
         run: bash tests/database-names.sh
 
       - name: Clean verification work
-        if: always()
+        if: always() && steps.selection.outcome == 'success'
         uses: ./.github/actions/storage
         with:
           checkout-token: ${{ secrets.LAPLACE_CHECKOUT }}

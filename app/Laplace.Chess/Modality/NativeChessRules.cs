@@ -372,13 +372,13 @@ internal static class NativeChessRules
             return false;
         }
 
-        if (TryFile(Environment.GetEnvironmentVariable("LAPLACE_CHESS_FIRMWARE"), out var configured))
+        if (TryFile(Laplace.Engine.Core.LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_CHESS_FIRMWARE"), out var configured))
             return configured;
-        if (Environment.GetEnvironmentVariable("LAPLACE_FIRMWARE") is { Length: > 0 } programFirmware
+        if (Laplace.Engine.Core.LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_FIRMWARE") is { Length: > 0 } programFirmware
             && Path.GetDirectoryName(Path.GetFullPath(programFirmware.Trim())) is { } fwDir
             && TryFile(Path.Combine(fwDir, "chess.firmware"), out var besideProgram))
             return besideProgram;
-        if (Environment.GetEnvironmentVariable("LAPLACE_RECIPES") is { Length: > 0 } recipes
+        if (Laplace.Engine.Core.LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_RECIPES") is { Length: > 0 } recipes
             && Directory.GetParent(Path.GetFullPath(recipes.Trim()))?.FullName is { } recParent
             && TryFile(Path.Combine(recParent, "firmware", "chess.firmware"), out var besideRecipes))
             return besideRecipes;

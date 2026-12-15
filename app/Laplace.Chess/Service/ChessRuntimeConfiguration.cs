@@ -13,31 +13,31 @@ internal static class ChessRuntimeConfiguration
     {
         get
         {
-            if (Environment.GetEnvironmentVariable("LAPLACE_INSTALL_PREFIX") is { Length: > 0 } prefix)
+            if (LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_INSTALL_PREFIX") is { Length: > 0 } prefix)
                 return Path.GetFullPath(prefix.Trim());
             if (!OperatingSystem.IsWindows())
                 return "/opt/laplace";
-            if (LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_INSTALL_PREFIX") is { Length: > 0 } configured)
-                return Path.GetFullPath(configured.Trim());
             if (LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_ENGINE_PACKAGE") is { Length: > 0 } enginePkg
                 && Directory.Exists(enginePkg.Trim()))
                 return Path.GetFullPath(enginePkg.Trim());
-            const string desktopPkg = @"D:\Libraries\build\Laplace\Laplace-Engine\pkg";
-            return Directory.Exists(desktopPkg) ? desktopPkg : null;
+            if (LaplaceConfiguration.TryGetActiveJson()?.Release is { Length: > 0 } release
+                && Directory.Exists(release))
+                return Path.GetFullPath(release);
+            return null;
         }
     }
 
     internal static string? Read(string key)
     {
-        var environment = Environment.GetEnvironmentVariable(key);
+        var environment = LaplaceInstall.TryGetProcessOrMachineSetting(key);
         if (!string.IsNullOrWhiteSpace(environment)) return environment.Trim();
         // A caller selecting another source checkout does not inherit the deployed
         // binary path; an explicit executable still wins above.
         if (key == "LAPLACE_STOCKFISH"
-            && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LAPLACE_STOCKFISH_SOURCE")))
+            && !string.IsNullOrWhiteSpace(LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_STOCKFISH_SOURCE")))
             return null;
 
-        if (Environment.GetEnvironmentVariable("LAPLACE_CHESS_ENV") is { Length: > 0 } declaration)
+        if (LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_CHESS_ENV") is { Length: > 0 } declaration)
         {
             if (!Path.IsPathFullyQualified(declaration) || !File.Exists(declaration))
                 throw new InvalidOperationException("LAPLACE_CHESS_ENV must name an existing absolute configuration file.");

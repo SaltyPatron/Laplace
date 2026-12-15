@@ -223,7 +223,7 @@ internal static partial class MachineCostAnalyzer
     private static async Task<Tool> RequireToolAsync(
         string environmentKey, string baseName, string workingDirectory, CancellationToken ct)
     {
-        string? configured = Environment.GetEnvironmentVariable(environmentKey);
+        string? configured = LaplaceInstall.TryGetProcessOrMachineSetting(environmentKey);
         IEnumerable<string> candidates = string.IsNullOrWhiteSpace(configured)
             ? ToolCandidates(baseName)
             : [configured.Trim()];
@@ -552,8 +552,7 @@ internal static partial class MachineCostAnalyzer
 
     private static string ResolveWorkRoot()
     {
-        string? configured = Environment.GetEnvironmentVariable("LAPLACE_WORK_ROOT");
-        if (string.IsNullOrWhiteSpace(configured)) configured = Environment.GetEnvironmentVariable("LAPLACE_WORK");
+        string? configured = LaplaceInstall.TryResolveWorkDir();
         if (!string.IsNullOrWhiteSpace(configured))
             return Path.GetFullPath(Path.Combine(configured.Trim(), "machine-cost"));
 

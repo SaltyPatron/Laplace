@@ -1,21 +1,22 @@
 using Laplace.Chess.Service;
 using Laplace.Data;
 using Laplace.Endpoints.Lichess;
+using Laplace.Engine.Core;
 using Laplace.Hosting;
 using Laplace.Ops;
 
-return await LaplaceHost.RunAsync("lichess", args, async () =>
+return await LaplaceHost.RunAsync("lichess", args, async remainingArgs =>
 {
     var logging = LaplaceLogging.Start("lichess");
     try
     {
         Npgsql.NpgsqlLoggingConfiguration.InitializeLogging(logging, parameterLoggingEnabled: false);
-        if (args.Length is 2 or 4 && args[0] == "--verify-routing")
-            return VerifyRouting(args);
-        if (args.Length != 0)
+        if (remainingArgs.Length is 2 or 4 && remainingArgs[0] == "--verify-routing")
+            return VerifyRouting(remainingArgs);
+        if (remainingArgs.Length != 0)
             throw new ArgumentException("Usage: --verify-routing <configuration> [--selection <state>], or no arguments to run the installed service.");
 
-        await using var app = Environment.GetEnvironmentVariable("LAPLACE_LICHESS_CONTROL_CONFIG") is { Length: > 0 } control
+        await using var app = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_LICHESS_CONTROL_CONFIG") is { Length: > 0 } control
             ? ControlledLichessHost.Build(control)
             : LichessServiceHost.Build(LichessOptions.FromEnvironment());
         await app.RunAsync();

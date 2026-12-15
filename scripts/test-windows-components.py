@@ -89,12 +89,17 @@ class Components(unittest.TestCase):
                     self.assertEqual(self.root / "property", COMPONENTS.documentation_root(root))
 
     def test_native_abi_change_invalidates_managed_consumers(self):
+        project = self.root / "app/Laplace.Endpoints.OpenAICompat/Laplace.Endpoints.OpenAICompat.csproj"
+        project.write_text('<Project><ItemGroup><None Include="$(LAPLACE_ENGINE_BUILD)/laplace_engine_abi.dll" />'
+                           '</ItemGroup></Project>')
         library = self.native / "laplace_engine_abi.dll"
         library.parent.mkdir(parents=True)
         library.write_bytes(b"native ABI one")
         before = self.inputs("api")
+        unrelated = self.inputs("migrations")
         library.write_bytes(b"native ABI two")
         self.assertNotEqual(before, self.inputs("api"))
+        self.assertEqual(unrelated, self.inputs("migrations"))
 
     def test_semicolon_lists_and_recipe_runtime_resources_are_tracked(self):
         project = self.root / "app/Laplace.Cli/Laplace.Cli.csproj"
@@ -140,7 +145,7 @@ class Components(unittest.TestCase):
         source.mkdir()
         (source / "runtime.dll").write_bytes(b"same runtime")
         store = self.root / "store"
-        inputs = {"component": "cli"}
+        inputs = {"component": "cli", "runtime_files": {"runtime.dll": COMPONENTS.digest(source / "runtime.dll")}}
         for name in ("one", "two"):
             artifact = store / name
             inventory = COMPONENTS.materialize(source, artifact / "payload", store)
@@ -163,6 +168,14 @@ class Components(unittest.TestCase):
         inventory = COMPONENTS.materialize(source, artifact / "payload", store)
         COMPONENTS.atomic(artifact / "artifact.json", {"schema": COMPONENTS.SCHEMA, "inputs": inputs, "files": inventory})
         self.assertIsNotNone(COMPONENTS.read_artifact(artifact, inputs))
+        # Even a self-consistent payload and receipt must match MSBuild's selected files.
+        inputs["runtime_files"] = {"app.dll": COMPONENTS.digest(source / "app.dll")}
+        COMPONENTS.atomic(artifact / "artifact.json", {"schema": COMPONENTS.SCHEMA, "inputs": inputs, "files": inventory})
+        self.assertIsNotNone(COMPONENTS.read_artifact(artifact, inputs))
+        (source / "app.dll").write_bytes(b"different runtime")
+        inputs["runtime_files"]["app.dll"] = COMPONENTS.digest(source / "app.dll")
+        COMPONENTS.atomic(artifact / "artifact.json", {"schema": COMPONENTS.SCHEMA, "inputs": inputs, "files": inventory})
+        self.assertIsNone(COMPONENTS.read_artifact(artifact, inputs))
 
 
 if __name__ == "__main__":

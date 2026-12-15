@@ -28,7 +28,7 @@ public static partial class ChessLabRunners
 
         var ds = liveHost.DataSource;
         var nativeRuntime = mode == "off"
-            || string.Equals(Environment.GetEnvironmentVariable("LAPLACE_CHESS_NATIVE"), "0", StringComparison.Ordinal)
+            || string.Equals(LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_CHESS_NATIVE"), "0", StringComparison.Ordinal)
             ? null
             : lab.ResolveNativeRuntime(ds);
 

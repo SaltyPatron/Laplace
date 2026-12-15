@@ -3,8 +3,8 @@ setlocal EnableDelayedExpansion
 call "%~dp0env.cmd" || exit /b 1
 set "DEPLOY=%LAPLACE_DEPLOY%"
 set "PSQL=%PGBIN%\psql.exe"
-set "T0_SRC=%LAPLACE_PERFCACHE_BIN%"
-set "HW_SRC=%LAPLACE_HIGHWAY_PERFCACHE_BIN%"
+set "T0_SRC=%LAPLACE_TIER0%"
+set "HW_SRC=%LAPLACE_HIGHWAY%"
 set "T0_DST=%DEPLOY%\share\tier0.bin"
 set "HW_DST=%DEPLOY%\share\highway.bin"
 

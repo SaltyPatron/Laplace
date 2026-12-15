@@ -282,9 +282,9 @@ public static class IngestProcessRunner
         // BIN is the existing explicit API override; EXE is the path selected by
         // the build/ingest scripts. A missing explicit selection must not silently
         // launch an older executable from a different checkout.
-        var selected = Environment.GetEnvironmentVariable("LAPLACE_CLI_BIN");
+        var selected = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_CLI_BIN");
         if (string.IsNullOrWhiteSpace(selected))
-            selected = Environment.GetEnvironmentVariable("LAPLACE_CLI_EXE");
+            selected = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_CLI_EXE");
         return ResolveCliBinary(selected, LaplaceInstall.InstallRoot,
             LaplaceInstall.TryDefaultBuildRoot(out var build) ? build : null,
             LaplaceInstall.TryRepoRoot(out var repo) ? repo : null);

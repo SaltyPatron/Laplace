@@ -4,8 +4,12 @@ using Laplace.Chess.Uci;
 using Laplace.Chess.Uci.Commands;
 using Laplace.Chess.Uci.Engines;
 using Laplace.Chess.Uci.Lab;
+using Laplace.Engine.Core;
 using Laplace.Ops;
 using Microsoft.Extensions.Logging;
+
+if (!LaplaceConfiguration.TryParseCliArgs(args, "laplace-uci", out args, out var cfgExit))
+    return cfgExit;
 
 ILoggerFactory? loggerFactory = null;
 int exitCode = 1;

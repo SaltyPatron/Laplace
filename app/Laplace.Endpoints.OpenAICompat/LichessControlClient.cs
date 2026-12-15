@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Text.Json;
 using Laplace.Endpoints.OpenAICompat.Auth;
+using Laplace.Engine.Core;
 
 namespace Laplace.Endpoints.OpenAICompat;
 
@@ -18,7 +19,7 @@ internal sealed class LichessControlClient(IHttpClientFactory clients, PlatformA
 
     internal static LichessControlClientConfiguration? Configuration()
     {
-        var path = Environment.GetEnvironmentVariable("LAPLACE_LICHESS_CONTROL_CLIENT");
+        var path = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_LICHESS_CONTROL_CLIENT");
         if (string.IsNullOrWhiteSpace(path)) return null;
         var c = JsonSerializer.Deserialize<LichessControlClientConfiguration>(File.ReadAllText(path), Json)
             ?? throw new InvalidDataException("Empty Lichess control client configuration.");

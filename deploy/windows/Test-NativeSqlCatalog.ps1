@@ -116,15 +116,34 @@ try {
     if ($catalogPath) {
         $source = Read-ExpandedCatalog $catalogPath
         $literal = '"(?:\\.|[^"\\])*"'
+        # C concatenates adjacent string literals across comments. Preserve SQL
+        # comment markers inside a quoted literal and ignore only C comments.
+        $source = [regex]::Replace($source, '(?<quoted>' + $literal + ')|/\*[\s\S]*?\*/|//[^\r\n]*', {
+            param($m)
+            if ($m.Groups['quoted'].Success) { return $m.Value }
+            return ' '
+        })
         $pattern = 'LP_SQL\(\s*(?<name>[A-Z0-9_]+)\s*,\s*(?<arity>\d+)\s*,\s*(?<text>(?:' + $literal + '\s*)+)\)'
         $queries = [regex]::Matches($source, $pattern)
         $rawCalls = ([regex]::Matches($source, '\bLP_SQL\(').Count - [regex]::Matches($source, 'define LP_SQL\(').Count)
         if ($queries.Count -eq 0 -or $queries.Count -ne $rawCalls) {
             throw "Cannot parse every LP_SQL contract in $catalogPath; package verification is incomplete."
         }
+        # The modular reader compiles the unexpanded UTF-8 templates into SQL_META.
+        # Check their bytes in this package even when it has no query lookup export.
+        $image = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($libraryPath))
+        foreach ($query in $queries) {
+            $expected = -join @([regex]::Matches($query.Groups['text'].Value, $literal) | ForEach-Object {
+                [regex]::Unescape($_.Value.Substring(1, $_.Value.Length - 2))
+            })
+            $bytes = [Text.Encoding]::UTF8.GetBytes($expected + [char]0)
+            if (-not $image.Contains([Text.Encoding]::Latin1.GetString($bytes), [StringComparison]::Ordinal)) {
+                throw "Compiled SQL template missing for $($query.Groups['name'].Value) in $libraryPath"
+            }
+        }
         $contractCount = $queries.Count
     }
-    Write-Host "Verified modular native ABI closure ($contractCount SQL catalog entries checked): $libraryPath"
+    Write-Host "Verified modular native ABI exports and $contractCount SQL template byte strings in $libraryPath"
 } finally {
     if ($nativeHandle -ne [IntPtr]::Zero) {
         [Runtime.InteropServices.NativeLibrary]::Free($nativeHandle)

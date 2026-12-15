@@ -1,3 +1,4 @@
+using Laplace.Engine.Core;
 using Laplace.Ops;
 using System.Net;
 using Laplace.Chess.Service;
@@ -13,9 +14,9 @@ internal sealed record LichessOptions(
 {
     public static LichessOptions FromEnvironment()
     {
-        static int Number(string name, int fallback) => Environment.GetEnvironmentVariable(name) is { } text
+        static int Number(string name, int fallback) => LaplaceInstall.TryGetProcessOrMachineSetting(name) is { } text
             ? int.Parse(text, System.Globalization.CultureInfo.InvariantCulture) : fallback;
-        var speeds = Environment.GetEnvironmentVariable("LAPLACE_LICHESS_SPEEDS")?
+        var speeds = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_LICHESS_SPEEDS")?
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         return new(
             Number("LAPLACE_LICHESS_MAX_CONCURRENT", LichessDefaults.MaxConcurrent),
@@ -24,7 +25,7 @@ internal sealed record LichessOptions(
             Challenges: new LichessChallengePolicy(
                 speeds is { Length: > 0 } ? speeds.ToHashSet(StringComparer.OrdinalIgnoreCase) : null,
                 // rated challenges only when LAPLACE_LICHESS_RATED=true; casual games otherwise
-                Rated: Environment.GetEnvironmentVariable("LAPLACE_LICHESS_RATED") == "true"));
+                Rated: LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_LICHESS_RATED") is "true" or "1"));
     }
     public void Validate()
     {
