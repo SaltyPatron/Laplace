@@ -726,6 +726,7 @@ runtime_env() {
   [[ -s "$share/tier0.bin" ]] || fail "installed canonical Tier-0 cache is missing: $share/tier0.bin"
   cat <<EOF
 LAPLACE_CLI_EXE=$LAPLACE_APP_DIR/cli/Laplace.Cli
+LAPLACE_ENGINE_EXE=$LAPLACE_APP_DIR/cli/laplace
 LAPLACE_TIER0=$share/tier0.bin
 LAPLACE_FLAGS=$share/tier0.flags
 LAPLACE_HIGHWAY=$share/highway.bin

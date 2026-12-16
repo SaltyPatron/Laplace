@@ -24,6 +24,9 @@ internal static class NativeEngineCli
         var binDir = Path.Combine(AppContext.BaseDirectory, "bin", exeName);
         if (File.Exists(binDir)) return Path.GetFullPath(binDir);
 
+        var cliDir = Path.Combine(AppContext.BaseDirectory, "cli", exeName);
+        if (File.Exists(cliDir)) return Path.GetFullPath(cliDir);
+
         var prefix = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_INSTALL_PREFIX");
         if (!string.IsNullOrWhiteSpace(prefix))
         {

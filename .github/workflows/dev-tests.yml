@@ -79,7 +79,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: SaltyPatron/Laplace-Operations
-          ref: 84c50ef7479adcd1b556dbb20a853b75e387eb15
+          ref: main
           path: .ci-dependencies/operations-source
           token: ${{ secrets.LAPLACE_CHECKOUT }}
           persist-credentials: false
@@ -88,7 +88,7 @@ jobs:
           set -euo pipefail
           source="$GITHUB_WORKSPACE/.ci-dependencies/operations-source"
           bash scripts/ci/materialize-operations-contract.sh "$source" "$LAPLACE_CI_OPERATIONS_SOURCE"
-          echo "Operations build contract: 84c50ef7479adcd1b556dbb20a853b75e387eb15"
+          echo "Operations build contract: $(git -C "$source" rev-parse HEAD)"
       - name: Provide the pinned Rust compiler for the Tree-sitter generator
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
