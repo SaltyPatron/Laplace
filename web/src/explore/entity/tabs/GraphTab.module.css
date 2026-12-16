@@ -15,6 +15,30 @@
     align-items: center;
   }
 
+  .neighbors {
+    display: flex;
+    gap: var(--space-2);
+    flex: none;
+    overflow-x: auto;
+    padding-block: var(--space-1);
+  }
+
+  .neighbors a {
+    display: grid;
+    gap: var(--space-1);
+    flex: none;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--color-border-default);
+    border-radius: var(--radius-sm);
+    color: var(--color-text);
+    text-decoration: none;
+    white-space: nowrap;
+    font-size: var(--text-sm);
+  }
+
+  .neighbors span { color: var(--color-text-muted); font-size: var(--text-xs); }
+  .neighbors a:hover, .neighbors a:focus-visible { border-color: var(--color-accent); }
+
   .settings {
     position: relative;
   }

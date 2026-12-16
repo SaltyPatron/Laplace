@@ -46,6 +46,7 @@ function ForwardProofRedirect() {
   const { search } = useLocation();
   return <Navigate to={`/explore/walk${search}`} replace />;
 }
+const WriterView = lazy(() => import('./writer/WriterView'));
 const DataView = lazy(() => loadData().then((m) => ({ default: m.DataView })));
 const FoundryView = lazy(() => loadFoundry().then((m) => ({ default: m.FoundryView })));
 const CodeView = lazy(() => loadCode().then((m) => ({ default: m.CodeView })));
@@ -140,6 +141,7 @@ function Shell() {
           <Route path="/chat" element={<ChatView />} />
           <Route path="/query" element={<ExploreView page="query" />} />
           <Route path="/developers" element={<DeveloperRead />} />
+          <Route path="/writer/*" element={<WriterView />} />
           <Route path="/data" element={<DataView />} />
           <Route path="/foundry" element={<FoundryView />} />
           <Route path="/code" element={<CodeView />} />

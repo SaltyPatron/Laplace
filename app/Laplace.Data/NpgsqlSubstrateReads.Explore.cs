@@ -543,7 +543,7 @@ public static partial class NpgsqlSubstrateReads
                    witnesses,
                    complete_weight,
                    refuted
-            FROM public.laplace_entity_web($1::bytea, greatest(1, $2), greatest(1, $3), greatest(1, $4))
+            FROM public.laplace_entity_web($1::bytea, $2, $3, $4)
             """;
 
         return NpgsqlRead.ReadRowsAsync(conn, sql,

@@ -27,6 +27,8 @@
   }
 
   .relations {
+    max-height: 5rem;
+    overflow: auto;
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-1) var(--space-2);

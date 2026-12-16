@@ -1,6 +1,7 @@
 import { Button, Muted, Panel, Stack, Table, Td, Th } from '@ui';
 import { exploreContainers, exploreDecompose } from '../../api';
 import { EntityLink } from '../../components/EntityLink';
+import { StoredBranch } from '../../components/StoredBranch';
 import { GatePrompt } from '../../components/GatePrompt';
 import type { ExploreEntityPreviewResponse, ExploreEntityResponse } from '../../types';
 import { decomposableSurface } from '../decomposeSurface';
@@ -29,6 +30,7 @@ export function StructureTab({
   const decomposable = surface !== null;
   return (
     <Stack gap={4}>
+      <StoredBranch key={entity.id_hex} id={entity.id_hex} />
       <Panel title="Constituents">
         {entity.constituents.length === 0 ? (
           <Muted>None</Muted>

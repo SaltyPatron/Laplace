@@ -1,5 +1,6 @@
 /** A small, consistent icon set (24px grid, 1.75 stroke, currentColor). */
 const PATHS = {
+  writer: 'M3 21l4.5-1L21 6.5 17.5 3 4 16.5 3 21Zm12-15 3 3M11 21h10',
   code: 'M8 6l-6 6 6 6M16 6l6 6-6 6M14 4l-4 16',
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm9 16-4.35-4.35',
   compare: 'M8 3v18M16 3v18M3 8h5M16 16h5M3 16h5M16 8h5',

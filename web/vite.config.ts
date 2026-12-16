@@ -9,6 +9,7 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
+      '@writer-host': fileURLToPath(new URL('./src/WriterHost.tsx', import.meta.url)),
       '@ui': fileURLToPath(new URL('./src/ui', import.meta.url)),
     },
     // One Matrix4 prototype across R3F + force-graph (avoids determinantAffine crashes).

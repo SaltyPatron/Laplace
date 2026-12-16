@@ -43,9 +43,13 @@ export function Graph2D({
       enableZoomInteraction
       nodeLabel={(n: WebNode) => nodeTooltip(n, nodeVisuals)}
       linkLabel={(l: WebEdge) => strandTooltip(l)}
-      linkWidth={(l: WebEdge) => 0.3 + binding(l.weight) * 1.25 + witnessMass(l.witnesses) * 0.65}
+      linkWidth={(l: WebEdge) => l.kind === 'attestation' ? 2 : l.kind === 'path' ? (l.hop === 1 ? 2 : 0.7) : 0.6 + binding(l.weight) * 1.25 + witnessMass(l.witnesses) * 0.65}
+      linkDirectionalArrowLength={(l: WebEdge) => l.hop <= 1 ? 5 : 0}
+      linkDirectionalArrowRelPos={0.75}
       linkColor={(l: WebEdge) => {
         if (l.walk) return palette.signal;
+        if (l.kind === 'path') return rgba(l.hop === 1 ? palette.primary : palette.steel, l.hop === 1 ? 0.94 : 0.36);
+        if (l.kind === 'attestation') return palette.signal;
         if (l.refuted || l.weight < 0) return palette.error;
         return rgba(palette.steel, 0.22 + 0.72 * binding(l.weight));
       }}

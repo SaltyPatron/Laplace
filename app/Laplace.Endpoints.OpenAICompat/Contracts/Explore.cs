@@ -159,6 +159,25 @@ public sealed record ExploreSenseRow(
     [property: JsonPropertyName("eff_mu")] decimal EffMu,
     [property: JsonPropertyName("witnesses")] long Witnesses);
 
+public sealed record ExploreParents(
+    [property: JsonPropertyName("id_hex")] string IdHex,
+    [property: JsonPropertyName("offset")] int Offset,
+    [property: JsonPropertyName("parent_ids")] IReadOnlyList<string> ParentIds,
+    [property: JsonPropertyName("has_more")] bool HasMore);
+
+public sealed record ExploreBranch(
+    [property: JsonPropertyName("id_hex")] string IdHex,
+    [property: JsonPropertyName("offset")] int Offset,
+    [property: JsonPropertyName("total")] long Total,
+    [property: JsonPropertyName("vertices")] IReadOnlyList<ExploreBranchVertex> Vertices);
+
+public sealed record ExploreBranchVertex(
+    [property: JsonPropertyName("tier")] short Tier,
+    [property: JsonPropertyName("ordinal")] int Ordinal,
+    [property: JsonPropertyName("child_id_hex")] string ChildIdHex,
+    [property: JsonPropertyName("run_length")] int RunLength,
+    [property: JsonPropertyName("flags")] string Flags);
+
 public sealed record ExploreConstituentRow(
     [property: JsonPropertyName("ordinal")] int Ordinal,
     [property: JsonPropertyName("child_id_hex")] string ChildIdHex,
@@ -299,7 +318,14 @@ public sealed record ExploreGraphEdge(
     [property: JsonPropertyName("refuted")] bool Refuted = false,
     [property: JsonPropertyName("rating")] decimal Rating = 0,
     [property: JsonPropertyName("rd")] decimal Rd = 0,
-    [property: JsonPropertyName("volatility")] decimal Volatility = 0);
+    [property: JsonPropertyName("volatility")] decimal Volatility = 0,
+    [property: JsonPropertyName("kind")] string Kind = "consensus",
+    [property: JsonPropertyName("ordinal")] long? Ordinal = null,
+    [property: JsonPropertyName("run_length")] long? RunLength = null,
+    [property: JsonPropertyName("said")] int? Said = null,
+    [property: JsonPropertyName("claim_id_hex")] string? ClaimIdHex = null,
+    [property: JsonPropertyName("predicate_id_hex")] string? PredicateIdHex = null,
+    [property: JsonPropertyName("matches")] long? Matches = null);
 
 public sealed record ExploreGraphResponse(
     [property: JsonPropertyName("id_hex")] string IdHex,

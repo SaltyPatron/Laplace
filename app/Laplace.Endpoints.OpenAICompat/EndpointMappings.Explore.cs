@@ -123,6 +123,65 @@ internal static partial class ExploreEndpoints
         .Produces<ErrorResponse>(StatusCodes.Status404NotFound)
         .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
 
+        app.MapGet("/v1/explore/entities/{idHex}/parents", async (
+            HttpRequest request, string idHex, int? offset, int? limit, ISubstrateClient substrate,
+            IBillingOrchestrator billing, CancellationToken ct) =>
+        {
+            if (offset < 0 || limit is < 1 or > 64)
+                return EndpointJson.BadRequest("invalid_request_error", "Use a nonnegative offset and a limit from 1 to 64.");
+            return await RunGatedExploreAsync(request, billing, "visualization.deep_export", ct, async gateQuote =>
+            {
+                var page = await substrate.ExploreParentsAsync(idHex, offset ?? 0, limit ?? 24, ct);
+                if (page is null)
+                    return EndpointJson.BadRequest("invalid_request_error", "Invalid entity ID or page outside this branch.");
+                if (gateQuote is not null) await billing.MarkConsumedAndRecordAsync(gateQuote, ct);
+                return Results.Json(page);
+            });
+        })
+        .RequireRateLimiting("public-query")
+        .WithTags("explore")
+        .Produces<ExploreParents>()
+        .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ErrorResponse>(StatusCodes.Status402PaymentRequired)
+        .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapGet("/v1/explore/entities/{idHex}/branch", async (
+            HttpRequest request, string idHex, int? offset, int? limit, ISubstrateClient substrate,
+            IBillingOrchestrator billing, CancellationToken ct) =>
+        {
+            if (offset < 0 || limit is < 1 or > 64)
+                return EndpointJson.BadRequest("invalid_request_error", "Use a nonnegative offset and a limit from 1 to 64.");
+            return await RunGatedExploreAsync(request, billing, "inspect", ct, async gateQuote =>
+            {
+                var page = await substrate.ExploreBranchAsync(idHex, offset ?? 0, limit ?? 24, ct);
+                if (page is null)
+                    return EndpointJson.BadRequest("invalid_request_error", "Invalid entity ID or page outside this branch.");
+                if (gateQuote is not null) await billing.MarkConsumedAndRecordAsync(gateQuote, ct);
+                return Results.Json(page);
+            });
+        })
+        .RequireRateLimiting("public-query")
+        .WithTags("explore")
+        .Produces<ExploreBranch>()
+        .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapPost("/v1/explore/entities/labels", async (
+            string[] ids, short? max_tier, ISubstrateClient substrate, CancellationToken ct) =>
+        {
+            if (max_tier < 0)
+                return EndpointJson.BadRequest("invalid_request_error", "The inline text tier must be nonnegative.");
+            var labels = await substrate.ExploreLabelsAsync(ids, max_tier ?? 7, ct);
+            return labels is null
+                ? EndpointJson.BadRequest("invalid_request_error", "Supply 1 to 64 entity IDs, each 32 hexadecimal characters.")
+                : Results.Json(labels);
+        })
+        .RequireRateLimiting("public-query")
+        .WithTags("explore")
+        .Produces<Dictionary<string, string?>>()
+        .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
+
         app.MapGet("/v1/explore/entities/{idHex}/preview", async (
             string idHex, ISubstrateClient substrate, CancellationToken ct) =>
         {
@@ -536,8 +595,10 @@ internal static partial class ExploreEndpoints
         {
             return await RunGatedExploreAsync(request, billing, "visualization.deep_export", ct, async gateQuote =>
             {
-                var normalizedHops = Math.Max(0, hops ?? 2);
-                var normalizedFanout = Math.Max(0, fanout ?? 10);
+                if (hops < 0 || fanout < 0 || max_nodes < 0)
+                    return EndpointJson.BadRequest("invalid_request_error", "Graph bounds cannot be negative.");
+                var normalizedHops = hops ?? 2;
+                var normalizedFanout = fanout ?? 10;
                 var derivedNodes = DeriveGraphNodeCapacity(normalizedHops, normalizedFanout);
                 if (max_nodes is null && derivedNodes is null)
                     return EndpointJson.BadRequest(
@@ -546,7 +607,7 @@ internal static partial class ExploreEndpoints
 
                 var graph = await substrate.ExploreConsensusGraphAsync(
                     idHex, normalizedHops, normalizedFanout,
-                    Math.Max(0, max_nodes ?? derivedNodes!.Value), ct);
+                    max_nodes ?? derivedNodes!.Value, ct);
                 if (graph is null)
                     return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");
 

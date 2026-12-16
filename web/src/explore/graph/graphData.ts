@@ -19,6 +19,10 @@ export interface WebNode {
 }
 
 export interface WebEdge {
+  kind?: 'path' | 'attestation' | 'consensus';
+  ordinal?: number | null;
+  run?: number | null;
+  matches?: number | null;
   source: string;
   target: string;
   type: string;
@@ -145,6 +149,13 @@ export function graphForDimension(base: GraphData, dim: Dim, centerId: string): 
 export function binding(weight: number): number {
   if (!Number.isFinite(weight)) return 0;
   return Math.min(1, Math.max(0, weight));
+}
+
+// Physics for connected topology is separate from the native belief weights.
+export function spring(l: WebEdge): number {
+  if (l.walk || l.kind === 'attestation') return 1;
+  if (l.kind === 'path') return 0.6;
+  return binding(l.weight);
 }
 
 /** Witness mass is visual evidence only; Glicko already folded it into standing. */

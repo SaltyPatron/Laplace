@@ -15,6 +15,7 @@
     "types": ["vite/client"],
     "baseUrl": ".",
     "paths": {
+      "@writer-host": ["src/WriterHost.tsx"],
       "@ui": ["src/ui/index.ts"],
       "@ui/*": ["src/ui/*"]
     }

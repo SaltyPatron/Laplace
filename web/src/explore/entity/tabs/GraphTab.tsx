@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import { Button, ErrorText, Field, Input, LoadingText, Muted, Panel } from '@ui';
 import { PaymentRequiredError } from '../../../api/client';
 import { exploreConsensusGraph } from '../../api';
 import { GatePrompt } from '../../components/GatePrompt';
 import { ConsensusGraph, type WebGraph } from '../../graph/ConsensusGraph';
 import { useAppStore } from '../../../store';
+import { useEntityLabels } from '../../../shell/inspector';
 import { useExploreStore } from '../../store';
 import type { BillingReceipt, ExploreConsensusRow } from '../../types';
 import { captureRows, type RowSnapshot } from '../../../ui/lib/resultRows';
@@ -41,7 +43,7 @@ export function GraphTab({
   const [hops, setHops] = useState(4);
   const [fanout, setFanout] = useState(24);
   const [nodeCapacity, setNodeCapacity] = useState(256);
-  const [dim, setDim] = useState<'belief' | '2d' | '3d'>('belief');
+  const [dim, setDim] = useState<'belief' | '2d' | '3d'>('2d');
   const [web, setWeb] = useState<WebGraph | null>(null);
   const [busy, setBusy] = useState(false);
   const [needsGate, setNeedsGate] = useState(false);
@@ -53,6 +55,9 @@ export function GraphTab({
     () => [...edgesOut, ...edgesIn],
     [edgesOut, edgesIn],
   );
+  const names = useMemo(() => new Map(web?.nodes.map(n => [n.id, n.label])), [web]);
+  const direct = useMemo(() => edges?.rows.filter(e =>
+    e.source_id_hex === centerId || e.target_id_hex === centerId) ?? [], [centerId, edges]);
 
   async function expand() {
     request.current?.abort();
@@ -67,8 +72,10 @@ export function GraphTab({
       if (controller.signal.aborted) return;
       const graph = res.graph;
       if (graph.id_hex.toLowerCase() !== centerId.toLowerCase()) throw new Error('Graph subject does not match this selection.');
+      useEntityLabels.getState().remember(centerId, graph.label);
       const boundary = [
         `${graph.nodes.length} subjects · ${graph.edges.length} links`,
+        `${graph.edges.filter(e => e.kind === 'path').length} placements · ${graph.edges.filter(e => e.kind === 'attestation').length} attestations · ${graph.edges.filter(e => e.kind === 'consensus').length} consensus relations`,
         `Hop limit ${graph.hops} · fanout ${graph.fanout} · capacity ${graph.max_nodes ?? 'unreported'}`,
         graph.truncated ? 'Partial graph returned' : graph.truncated === false ? 'Within reported limits' : 'Truncation unknown',
       ].join(' · ');
@@ -87,6 +94,10 @@ export function GraphTab({
         edges: res.graph.edges.map((e) => ({
           source: e.source_id_hex,
           target: e.target_id_hex,
+          kind: e.kind,
+          ordinal: e.ordinal,
+          run: e.run_length,
+          matches: e.matches,
           type: e.type,
           mu: e.eff_mu,
           witnesses: e.witnesses,
@@ -126,13 +137,25 @@ export function GraphTab({
       {needsGate ? (
         <GatePrompt
           serviceId="visualization.deep_export"
-          label="Expand the multi-hop consensus web."
+          label="Explore paths, witnesses and consensus."
           units={Math.max(1, Math.min(nodeCapacity, hops * fanout))}
           receipt={receipt}
           onReady={() => void expand()}
         />
       ) : null}
       <div className={styles.graphBody}>
+        {direct.length > 0 && <nav className={styles.neighbors} aria-label="Recenter graph">
+          {direct.map((edge, index) => {
+            const incoming = edge.target_id_hex === centerId;
+            const other = incoming ? edge.source_id_hex : edge.target_id_hex;
+            const role = edge.kind === 'path' ? (incoming ? 'Parent' : edge.type) : edge.type;
+            return <Link key={index} to={`/explore/entity/${other}?lens=graph`}
+              title={other} data-handle={other} data-kind={edge.kind} data-position={edge.ordinal}>
+              <span>{incoming ? '←' : '→'} {role}{edge.ordinal ? ` · ${edge.ordinal}` : ''}</span>
+              {names.get(other) || other}{edge.run_length && edge.run_length > 1 ? ` ×${edge.run_length}` : ''}
+            </Link>;
+          })}
+        </nav>}
         <ConsensusGraph
           centerId={centerId}
           centerLabel={centerLabel}
@@ -189,7 +212,7 @@ export function GraphTab({
               <Button type="button" size="sm" onClick={() => void expand()} disabled={busy}>
                 {busy ? 'Walking…' : web ? 'Walk again' : 'Walk the web'}
               </Button>
-              {web ? (
+              {web && starEdges.length > 0 ? (
                 <Button type="button" size="sm" variant="ghost" onClick={() => { setWeb(null); setEdges(null); }} disabled={busy}>
                   Back to direct strands
                 </Button>
@@ -203,10 +226,14 @@ export function GraphTab({
             <summary>Inspect and export returned links</summary>
             <ResultWorkspace compact scopeKey={edges.id} label="Graph links" snapshot={edges}
               columns={[
-                {key:'source_id_hex',label:'From',render:row => <Button variant="ghost" onClick={() => onNodeClick(row.source_id_hex)}>{row.source_id_hex}</Button>},
+                {key:'source_id_hex',label:'From',render:row => <Button variant="ghost" title={row.source_id_hex} onClick={() => onNodeClick(row.source_id_hex)}>{names.get(row.source_id_hex) || row.source_id_hex}</Button>},
+                {key:'kind',label:'Link'},
                 {key:'type',label:'Relation'},
-                {key:'target_id_hex',label:'To',render:row => <Button variant="ghost" onClick={() => onNodeClick(row.target_id_hex)}>{row.target_id_hex}</Button>},
-                {key:'hop',label:'Hop'}, {key:'witnesses',label:'Witnesses'},
+                {key:'target_id_hex',label:'To',render:row => <Button variant="ghost" title={row.target_id_hex} onClick={() => onNodeClick(row.target_id_hex)}>{names.get(row.target_id_hex) || row.target_id_hex}</Button>},
+                {key:'hop',label:'Hop'}, {key:'ordinal',label:'Position'}, {key:'run_length',label:'Run'},
+                {key:'witnesses',label:'Witnesses',render:row => row.kind === 'path' ? '—' : row.witnesses},
+                {key:'matches',label:'Matches'},
+                {key:'claim_id_hex',label:'Claim',render:row => row.claim_id_hex ? <Link to={`/explore/entity/${row.claim_id_hex}?lens=graph`}>{row.claim_id_hex}</Link> : '—'},
               ]} />
           </details>
         </> : <Muted className={styles.note}>{starEdges.length} direct links returned</Muted>}

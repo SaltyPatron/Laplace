@@ -9,6 +9,7 @@ import { useAppStore } from '../../store';
 import { exploreCatalog, exploreSourceRoster } from '../api';
 import { useExploreStore } from '../store';
 import { EntityLink } from '../components/EntityLink';
+import { StoredBranch } from '../components/StoredBranch';
 import type { ExploreSourceRow, SourceRosterRow } from '../types';
 import styles from '../catalog/WarehouseHome.module.css';
 
@@ -26,17 +27,19 @@ function SourceWorkspace({ embedded, sourceKey, sourceId, tenant, quoteId }: { e
   const { permissions } = usePlatformAccess();
   const catalog = useReadResource({
     // The parent collection already owns and refreshes this exact read.
-    enabled: !embedded,
+    // An explicit handle can be opened without waiting on global counts.
+    enabled: !embedded && !sourceId,
     key: JSON.stringify(['source-catalog', tenant, quoteId]),
     read: (signal) => exploreCatalog({ tenant, quoteId, signal }),
   });
   const matches = catalog.data?.sources.filter(item => sourceId ? item.id_hex === sourceId : item.key === sourceKey) ?? [];
   const source = matches.length === 1 ? matches[0] : undefined;
+  const root = sourceId ?? source?.id_hex;
   useEffect(() => {
     setBreadcrumb({ stage: source?.stage ?? undefined, source: source?.key ?? sourceKey });
   }, [source?.stage, source?.key, sourceKey, setBreadcrumb]);
   return <Stack gap={4}>
-    <Panel title={source?.key || sourceKey || 'Source'} actions={!embedded && <Button variant="ghost" disabled={catalog.busy} onClick={() => void catalog.refreshWith(signal => exploreCatalog({tenant, quoteId, signal}, true))}>Reload catalogue</Button>}>
+    <Panel title={source?.key || sourceKey || 'Source'} actions={!embedded && <Button variant="ghost" disabled={catalog.busy} onClick={() => void catalog.refreshWith(signal => exploreCatalog({tenant, quoteId, signal}, true))}>{sourceId && !catalog.data ? 'Load catalogue details' : 'Reload catalogue'}</Button>}>
       {!embedded && <ReadStatus label="Source catalog" resource={catalog} />}
       {catalog.data && !matches.length && <><ErrorText>No source matches “{sourceId ?? sourceKey}” in this catalogue.</ErrorText><Link to="/explore/sources">Browse available sources</Link></>}
       {matches.length > 1 && <><p>Several source records have this name. Select the source identity:</p><ul>{matches.map(item => <li key={item.id_hex}><Link to={`/explore/source/${item.id_hex}`}>{item.key} · {item.id_hex}</Link></li>)}</ul></>}
@@ -57,6 +60,7 @@ function SourceWorkspace({ embedded, sourceKey, sourceId, tenant, quoteId }: { e
           {source.id_hex && <>{permissions.includes('platform.read') && ' · '}<EntityLink idHex={source.id_hex} label="Inspect source entity" /></>}</p>
       </>}
     </Panel>
+    {root && <StoredBranch key={root} id={root} />}
     {source && <SourceRows key={JSON.stringify([source.id_hex, tenant, quoteId])} source={source} tenant={tenant} quoteId={quoteId} />}
   </Stack>;
 }

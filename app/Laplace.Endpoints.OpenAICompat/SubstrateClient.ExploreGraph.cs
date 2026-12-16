@@ -15,109 +15,65 @@ internal sealed partial class SubstrateClient
         var seed = TryParseIdHex(idHex);
         if (seed is null) return null;
 
-        hops = Math.Max(0, hops);
-        fanout = Math.Max(0, fanout);
-        maxNodes = Math.Max(0, maxNodes);
-
+        if (hops < 0 || fanout < 0 || maxNodes < 0) return null;
         try
         {
-            await using var conn = await _dataSource.OpenConnectionAsync(ct);
-            var (label, tier, _, _) = await ReadEntityFacetsAsync(conn, seed, ct);
-            if (label is null) return null;
-
+            await using var conn = await _dataSourceReadOnly.OpenConnectionAsync(ct);
             var seedHex = idHex.ToLowerInvariant();
+            var rows = await NpgsqlSubstrateReads.GraphWalkAsync(conn, seed, hops, fanout, maxNodes, ct);
+            var depth = new Dictionary<string,int>(StringComparer.Ordinal) { [seedHex] = 0 };
+            var names = new HashSet<string>(StringComparer.Ordinal) { seedHex };
+            foreach (var row in rows)
+            {
+                depth[row.From] = row.FromHop;
+                depth[row.To] = row.ToHop;
+                names.Add(row.From);
+                names.Add(row.To);
+                if (row.Predicate is { } predicate) names.Add(predicate);
+            }
+            // No label or geometry participates in discovery. Use the same
+            // bounded display projection as the branch inspector.
+            var keys = names.ToArray();
+            var handles = keys.Select(Convert.FromHexString).ToArray();
+            var points = (await NpgsqlSubstrateReads.GraphPointsAsync(conn, handles, ct))
+                .ToDictionary(p => p.Id, StringComparer.Ordinal);
+            var labels = await PreviewLabelsAsync(conn, keys, handles, 7, ct);
+            foreach (var row in rows)
+                if (row.Said == 4 && string.IsNullOrEmpty(labels[row.From]))
+                    labels[row.From] = labels[row.To];
+
+            string Display(string id) => labels[id] switch
+            {
+                " " => "␠",
+                "\n" => "↵",
+                "\t" => "⇥",
+                { Length: > 0 } text => TrimGraphLabel(text, id),
+                _ when points.TryGetValue(id, out var point) && point.Tier is { } tier =>
+                    $"Tier {tier} · {id[..8]}",
+                _ => IdentityDisplayLabel(id)
+            };
+            var label = Display(seedHex);
             if (maxNodes == 0)
                 return new ExploreGraphResponse(seedHex, label, hops, fanout, [], [], true, 0);
-
-            var nodes = new Dictionary<string, ExploreGraphNode>(StringComparer.OrdinalIgnoreCase)
-            {
-                [seedHex] = new ExploreGraphNode(seedHex, label, 0, tier),
-            };
-
-            void AdmitNode(string hex, int candidateHop)
-            {
-                if (!nodes.TryGetValue(hex, out var node))
+            var nodes = depth.ToDictionary(e => e.Key, e => new ExploreGraphNode(
+                e.Key, Display(e.Key), e.Value, points.GetValueOrDefault(e.Key).Tier), StringComparer.Ordinal);
+            var edges = rows.Select(row => new ExploreGraphEdge(
+                row.From, row.To, row.Kind switch
                 {
-                    nodes[hex] = new ExploreGraphNode(hex, hex, candidateHop, null);
-                    return;
-                }
-                if (candidateHop < node.Hop)
-                    nodes[hex] = node with { Hop = candidateHop };
-            }
+                    "path" => row.Said switch
+                    {
+                        1 => "claim", 2 => "record", 3 => "tuple", 4 => "metadata",
+                        5 => "content", 6 => "voice", 7 => "dependence", _ => "constituent"
+                    },
+                    "attestation" => "attests",
+                    "consensus" => row.Predicate is { } predicate ? Display(predicate) : "member",
+                    _ => throw new InvalidOperationException("Unknown native graph link.")
+                }, row.Confidence, row.Witnesses, Math.Max(row.FromHop, row.ToHop),
+                row.Kind == "consensus" ? row.Weight : 0, row.Refuted, row.Rating,
+                row.Deviation, row.Volatility, row.Kind, row.Ordinal, row.Run,
+                row.Said, row.Claim, row.Predicate, row.Matches)).ToList();
 
-            // Consensus-ranked crawl selects the bounded vertex set.
-            var discovery = await NpgsqlSubstrateReads.ExploreWebAsync(
-                conn, seed, hops, fanout, maxNodes,
-                Math.Max(SubstrateClient.DefaultCommandTimeoutSeconds, 60), ct);
-            foreach (var row in discovery)
-            {
-                AdmitNode(row.SourceIdHex.ToLowerInvariant(), row.Hop);
-                AdmitNode(row.ObjectIdHex.ToLowerInvariant(), row.Hop);
-            }
-
-            // The crawl is a tree; the induced edges among the selected vertices restore
-            // cross-links and cycles before projection.
-            var nodeIds = nodes.Keys
-                .OrderBy(static x => x, StringComparer.Ordinal)
-                .Select(Convert.FromHexString)
-                .ToArray();
-            var induced = await NpgsqlSubstrateReads.ExploreInducedEdgesAsync(
-                conn, nodeIds, Math.Max(SubstrateClient.DefaultCommandTimeoutSeconds, 60), ct);
-
-            var edges = new List<ExploreGraphEdge>(induced.Count);
-            var edgeKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var typeIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var row in induced)
-            {
-                var sourceHex = row.SourceIdHex.ToLowerInvariant();
-                var typeHex = row.TypeIdHex.ToLowerInvariant();
-                var objectHex = row.ObjectIdHex.ToLowerInvariant();
-                if (!nodes.ContainsKey(sourceHex) || !nodes.ContainsKey(objectHex) || sourceHex == objectHex)
-                    continue;
-                if (!edgeKeys.Add($"{sourceHex}|{typeHex}|{objectHex}")) continue;
-
-                typeIds.Add(typeHex);
-                edges.Add(new ExploreGraphEdge(
-                    SourceIdHex: sourceHex,
-                    TargetIdHex: objectHex,
-                    Type: typeHex,
-                    EffMu: row.EffMu,
-                    Witnesses: row.WitnessCount,
-                    Hop: Math.Max(nodes[sourceHex].Hop, nodes[objectHex].Hop),
-                    CompleteWeight: row.CompleteWeight,
-                    Refuted: row.Refuted,
-                    Rating: row.Rating,
-                    Rd: row.Rd,
-                    Volatility: row.Volatility));
-            }
-
-            var idsToLabel = nodes.Keys
-                .Where(hex => !hex.Equals(seedHex, StringComparison.OrdinalIgnoreCase))
-                .Concat(typeIds)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            if (idsToLabel.Count > 0)
-            {
-                var labels = await ReadDisplayLabelsAsync(conn, idsToLabel, ct);
-                foreach (var (hex, entry) in labels)
-                    if (nodes.TryGetValue(hex, out var node))
-                        nodes[hex] = node with
-                        {
-                            Label = TrimGraphLabel(entry.Label, hex),
-                            Tier = node.Tier ?? entry.Tier,
-                        };
-
-                for (var i = 0; i < edges.Count; i++)
-                {
-                    var edge = edges[i];
-                    if (labels.TryGetValue(edge.Type, out var typeLabel))
-                        edges[i] = edge with { Type = TrimGraphLabel(typeLabel.Label, edge.Type) };
-                }
-            }
-
-            // Native normalized-Laplacian eigenmap. Only positive, unrefuted standing
-            // is affinity; refuted edges remain in the response but add no weight.
-            var belief = BuildBeliefProjection(nodes.Values, edges);
+            var belief = BuildBeliefProjection(nodes.Values, edges, points);
             if (belief is not null)
                 foreach (var (hex, xyz) in belief)
                     if (nodes.TryGetValue(hex, out var node))
@@ -135,7 +91,7 @@ internal sealed partial class SubstrateClient
                 Fanout: fanout,
                 Nodes: nodes.Values.OrderBy(n => n.Hop).ThenBy(n => n.Label).ToList(),
                 Edges: edges,
-                Truncated: nodes.Count >= maxNodes,
+                Truncated: rows.Any(r => r.Truncated),
                 MaxNodes: maxNodes);
         }
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException or OperationCanceledException)
@@ -147,11 +103,15 @@ internal sealed partial class SubstrateClient
 
     private static unsafe Dictionary<string, (double X, double Y, double Z)>? BuildBeliefProjection(
         IReadOnlyCollection<ExploreGraphNode> nodes,
-        IReadOnlyList<ExploreGraphEdge> edges)
+        IReadOnlyList<ExploreGraphEdge> edges,
+        IReadOnlyDictionary<string,NpgsqlSubstrateReads.GraphPoint> points)
     {
         if (nodes.Count < 3) return null;
 
-        var ordered = nodes.OrderBy(static n => n.IdHex, StringComparer.Ordinal).ToArray();
+        var connected = edges.Where(e => e.Kind == "consensus" && e.CompleteWeight > 0 && !e.Refuted)
+            .SelectMany(e => new[] { e.SourceIdHex, e.TargetIdHex }).ToHashSet(StringComparer.Ordinal);
+        if (connected.Count < 3) return null;
+        var ordered = nodes.Where(n => connected.Contains(n.IdHex)).OrderBy(static n => n.IdHex, StringComparer.Ordinal).ToArray();
         var ordinal = new Dictionary<string, int>(ordered.Length, StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < ordered.Length; i++) ordinal[ordered[i].IdHex] = i;
 
@@ -193,13 +153,9 @@ internal sealed partial class SubstrateClient
         var anchors = new double[checked(ordered.Length * dimensions)];
         for (var i = 0; i < ordered.Length; i++)
         {
-            var lbl = ordered[i].Label;
-            if (string.IsNullOrWhiteSpace(lbl)) continue;
-            using var tree = TextDecomposer.Run(System.Text.Encoding.UTF8.GetBytes(lbl));
-            if (tree.NodeCount == 0) continue;
-            var root = tree.GetNode(tree.NaturalUnitIndex());
+            if (!points.TryGetValue(ordered[i].IdHex, out var point)) continue;
             for (var d = 0; d < dimensions; d++)
-                anchors[i * dimensions + d] = root.Coord[d];
+                anchors[i * dimensions + d] = point.Coordinate[d];
         }
         _ = Math4d.AlignToAnchors(projected, anchors, ordered.Length, dimensions);
 

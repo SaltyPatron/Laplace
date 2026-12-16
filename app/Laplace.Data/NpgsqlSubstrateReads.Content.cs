@@ -25,6 +25,90 @@ public static partial class NpgsqlSubstrateReads
 
     public readonly record struct PathVertex(short Tier, int Ordinal, string ChildId, int Run, long StoredFlags);
 
+    public readonly record struct BranchVertex(short Tier, int Ordinal, string ChildId, int Run,
+        string Flags, long Total);
+
+    // Navigation never reads text. Preserve placements and runs,
+    // including multiple paths for an entity. Flags cross JSON as decimal strings.
+    public static Task<IReadOnlyList<BranchVertex>> BranchAsync(
+        NpgsqlConnection conn, byte[] id, int offset, int limit, CancellationToken ct) =>
+        NpgsqlRead.ReadRowsAsync(conn, """
+            SELECT tier, ordinal, encode(child,'hex'), run, flags, total
+            FROM (
+                SELECT p.tier, v.ordinality::integer AS ordinal,
+                       public.blake3_send((public.laplace_vertex_ids(v.geom))[1]) AS child,
+                       public.laplace_path_length(v.geom)::integer AS run,
+                       public.ST_M(v.geom)::bigint::text AS flags, count(*) OVER () AS total
+                FROM public.laplace_physicalities(ARRAY[public.blake3_from_bytea($1)]) p
+                CROSS JOIN LATERAL public.ST_DumpPoints(p.path) WITH ORDINALITY AS v
+                ORDER BY p.tier, v.ordinality OFFSET $2 LIMIT $3
+            ) page ORDER BY tier, ordinal
+            """,
+            static r => new BranchVertex(r.GetInt16(0), r.GetInt32(1), r.GetString(2), r.GetInt32(3),
+                r.GetString(4), r.GetInt64(5)),
+            p => {
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id });
+                p.AddWithValue(offset);
+                p.AddWithValue(limit);
+            }, ct: ct, label: "branch");
+
+    // Ask for one extra parent to indicate continuation without estimating a total.
+    public static Task<IReadOnlyList<string>> BranchParentsAsync(
+        NpgsqlConnection conn, byte[] id, int offset, int limit, CancellationToken ct) =>
+        NpgsqlRead.ReadRowsAsync(conn, """
+            SELECT encode(public.blake3_send(entity), 'hex')
+            FROM public.laplace_above(ARRAY[public.blake3_from_bytea($1)], 1, $2)
+                 WITH ORDINALITY AS a
+            ORDER BY a.ordinality OFFSET $3
+            """,
+            static r => r.GetString(0),
+            p => {
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id });
+                p.AddWithValue((long)offset + limit + 1);
+                p.AddWithValue(offset);
+            }, ct: ct, label: "branch_parents");
+
+    public readonly record struct BranchShape(string Id, short MaxTier, long Length, bool HasMetadata);
+
+    public static Task<IReadOnlyList<BranchShape>> BranchShapesAsync(
+        NpgsqlConnection conn, byte[][] ids, CancellationToken ct) =>
+        NpgsqlRead.ReadRowsAsync(conn, """
+            SELECT encode(public.blake3_send(entity),'hex'), max(tier),
+                   max(public.laplace_path_length(path)),
+                   bool_or(public.laplace_path_has_roles(path, (1 << 4)::smallint)) -- LP_SAID_METADATA
+            FROM public.laplace_physicalities(
+                ARRAY(SELECT public.blake3_from_bytea(id) FROM unnest($1::bytea[]) AS id))
+            GROUP BY entity
+            """,
+            static r => new BranchShape(r.GetString(0), r.GetInt16(1), r.GetInt64(2), r.GetBoolean(3)),
+            p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = ids }),
+            ct: ct, label: "branch_shapes");
+
+    public static Task<IReadOnlyList<string?>> BranchLabelsAsync(
+        NpgsqlConnection conn, byte[][] ids, CancellationToken ct) =>
+        NpgsqlRead.ReadRowsAsync(conn, """
+            SELECT left(label, 128)
+            FROM unnest(public.laplace_label_array($1::bytea[], true)) WITH ORDINALITY AS l(label, ord)
+            ORDER BY ord
+            """,
+            static r => r.IsDBNull(0) ? null : r.GetString(0),
+            p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = ids }),
+            ct: ct, label: "branch_labels");
+
+    // Opaque file vertices carry their names in metadata. Use the same native
+    // metadata resolver as code search and do not request the file text.
+    public static Task<IReadOnlyList<(string Id, string Path)>> BranchFileNamesAsync(
+        NpgsqlConnection conn, byte[][] ids, CancellationToken ct) =>
+        NpgsqlRead.ReadRowsAsync(conn, """
+            SELECT DISTINCT encode(public.blake3_send(file),'hex'), file_path
+            FROM public.laplace_code_symbols(
+                ARRAY(SELECT public.blake3_from_bytea(id) FROM unnest($1::bytea[]) AS id), false)
+            WHERE file_path <> ''
+            """,
+            static r => (r.GetString(0), r.GetString(1)),
+            p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = ids }),
+            ct: ct, label: "branch_file_names");
+
     // Fetch each physicality's packed EWKB once and decode vertices locally via Laplace-Native
     // (avoiding per-vertex ST_DumpPoints / laplace_vertex_ids / ST_M calls inside PostgreSQL).
     public static async Task<IReadOnlyList<PathVertex>> PathVerticesAsync(

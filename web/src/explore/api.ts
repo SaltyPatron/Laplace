@@ -38,6 +38,32 @@ export function explorePreview(idHex: string, opts: ApiOptions = {}) {
   return apiGet<ExploreEntityPreviewResponse>(`/v1/explore/entities/${idHex}/preview`, opts);
 }
 
+export interface BranchPage {
+  id_hex: string;
+  offset: number;
+  total: number;
+  vertices: { tier: number; ordinal: number; child_id_hex: string; run_length: number; flags: string }[];
+}
+
+export function exploreLabels(ids: string[], maxTier: number, opts: ApiOptions) {
+  return apiPost<Record<string, string | null>>('/v1/explore/entities/labels?max_tier=' + maxTier, ids, opts);
+}
+
+export interface ParentPage {
+  id_hex: string;
+  offset: number;
+  parent_ids: string[];
+  has_more: boolean;
+}
+
+export function exploreParents(idHex: string, offset: number, limit: number, opts: ApiOptions) {
+  return apiGet<ParentPage>(`/v1/explore/entities/${idHex}/parents?offset=${offset}&limit=${limit}`, opts);
+}
+
+export function exploreBranch(idHex: string, offset: number, limit: number, opts: ApiOptions) {
+  return apiGet<BranchPage>(`/v1/explore/entities/${idHex}/branch?offset=${offset}&limit=${limit}`, opts);
+}
+
 export function exploreNotFound(reference: string, opts: ApiOptions = {}) {
   return apiGet<ExploreNotFoundResponse>(
     `/v1/explore/notfound?reference=${encodeURIComponent(reference)}`,
@@ -192,6 +218,13 @@ export function exploreConsensusGraph(
         source_id_hex: string;
         target_id_hex: string;
         type: string;
+        kind: 'path' | 'attestation' | 'consensus';
+        ordinal?: number | null;
+        run_length?: number | null;
+        said?: number | null;
+        matches?: number | null;
+        claim_id_hex?: string | null;
+        predicate_id_hex?: string | null;
         eff_mu: number;
         witnesses: number;
         hop: number;

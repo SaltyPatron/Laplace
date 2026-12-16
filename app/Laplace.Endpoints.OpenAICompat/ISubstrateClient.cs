@@ -148,6 +148,9 @@ internal interface ISubstrateClient
         ExploreLeaderboardAsync(offset, limit, sort, tier, ct);
 
     Task<ExploreEntityPreviewResponse?> ExploreEntityPreviewAsync(string idHex, CancellationToken ct);
+    Task<ExploreParents?> ExploreParentsAsync(string idHex, int offset, int limit, CancellationToken ct);
+    Task<ExploreBranch?> ExploreBranchAsync(string idHex, int offset, int limit, CancellationToken ct);
+    Task<Dictionary<string, string?>?> ExploreLabelsAsync(string[] ids, short maxTier, CancellationToken ct);
 
     Task<ExploreEntityResponse?> ExploreEntityAsync(
         string idHex, int consensusLimit, int evidenceLimit, CancellationToken ct);

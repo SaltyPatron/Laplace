@@ -49,12 +49,13 @@ export function buildNodeVisuals(
     raw.set(node.id, { support: 0, opposition: 0, witnesses: 0 });
 
   for (const edge of data.links) {
+    if (edge.walk || edge.kind === 'path') continue;
     const source = endpointId(edge.source as unknown as string | WebNode);
     const target = endpointId(edge.target as unknown as string | WebNode);
     const signed = Number.isFinite(edge.weight) ? edge.weight : 0;
     const opposition = edge.refuted || signed < 0 ? Math.abs(signed) : 0;
     const support = edge.refuted ? 0 : Math.max(0, signed);
-    const witnesses = Number.isFinite(edge.witnesses) ? Math.max(0, edge.witnesses) : 0;
+    const witnesses = edge.kind === 'attestation' ? 1 : Number.isFinite(edge.witnesses) ? Math.max(0, edge.witnesses) : 0;
     for (const id of [source, target]) {
       const value = raw.get(id);
       if (!value) continue;
@@ -70,7 +71,7 @@ export function buildNodeVisuals(
     const standing = value.support + value.opposition;
     const balance = standing > 0 ? (value.support - value.opposition) / standing : 0;
     const intensity = Math.min(1, standing / 3);
-    let color = palette.muted;
+    let color = node.hop === 1 ? palette.primary : palette.muted;
     if (node.id === centerId || node.walk) {
       color = palette.signal;
     } else if (standing > 0 && balance < -0.08) {
@@ -147,6 +148,12 @@ export const hopWords = (hop: number) => (hop === 0 ? 'centre' : `${hop} ${hop =
 export function strandTooltip(l: WebEdge): string {
   if (l.walk) return 'your walk';
   const parts = [relationWords(l.type)];
+  if (l.kind === 'path') {
+    parts.push(`position ${l.ordinal}`);
+    if (l.run && l.run > 1) parts.push(`repeated ${l.run} times`);
+    return parts.join(' · ');
+  }
+  if (l.matches != null) parts.push(`${l.matches.toLocaleString()} ${l.matches === 1 ? 'match' : 'matches'}`);
   if (l.witnesses > 0) parts.push(`${l.witnesses.toLocaleString()} ${l.witnesses === 1 ? 'witness' : 'witnesses'}`);
   if (l.rating) parts.push(`standing ${l.rating.toFixed(0)} ± ${(2 * l.rd).toFixed(0)}`);
   if (l.refuted) parts.push('refuted');

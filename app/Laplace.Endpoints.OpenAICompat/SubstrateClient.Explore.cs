@@ -225,6 +225,94 @@ internal sealed partial class SubstrateClient
         }
     }
 
+    public async Task<ExploreParents?> ExploreParentsAsync(string idHex, int offset, int limit, CancellationToken ct)
+    {
+        var id = TryParseIdHex(idHex);
+        if (id is null) return null;
+        try
+        {
+            await using var conn = await _dataSourceReadOnly.OpenConnectionAsync(ct);
+            var page = await NpgsqlSubstrateReads.BranchParentsAsync(conn, id, offset, limit, ct);
+            if (offset > 0 && page.Count == 0) return null;
+            return new ExploreParents(idHex.ToLowerInvariant(), offset, page.Take(limit).ToArray(), page.Count > limit);
+        }
+        catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
+        {
+            throw new SubstrateUnavailableException("Stored parent query failed.", ex);
+        }
+    }
+
+    public async Task<ExploreBranch?> ExploreBranchAsync(string idHex, int offset, int limit, CancellationToken ct)
+    {
+        var id = TryParseIdHex(idHex);
+        if (id is null) return null;
+        try
+        {
+            await using var conn = await _dataSource.OpenConnectionAsync(ct);
+            var page = await NpgsqlSubstrateReads.BranchAsync(conn, id, offset, limit, ct);
+            if (offset > 0 && page.Count == 0) return null;
+            return new ExploreBranch(idHex.ToLowerInvariant(), offset, page.Count == 0 ? 0 : page[0].Total,
+                page.Select(v => new ExploreBranchVertex(v.Tier, v.Ordinal, v.ChildId, v.Run, v.Flags)).ToArray());
+        }
+        catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
+        {
+            throw new SubstrateUnavailableException("Stored branch query failed.", ex);
+        }
+    }
+
+    public async Task<Dictionary<string, string?>?> ExploreLabelsAsync(string[] ids, short maxTier, CancellationToken ct)
+    {
+        if (ids.Length is < 1 or > 64) return null;
+        var keys = ids.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var handles = new byte[keys.Length][];
+        for (int i = 0; i < keys.Length; i++)
+        {
+            if (TryParseIdHex(keys[i]) is not { } handle) return null;
+            handles[i] = handle;
+            keys[i] = keys[i].ToLowerInvariant();
+        }
+        try
+        {
+            await using var conn = await _dataSourceReadOnly.OpenConnectionAsync(ct);
+            return await PreviewLabelsAsync(conn, keys, handles, maxTier, ct);
+        }
+        catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
+        {
+            throw new SubstrateUnavailableException("Display label query failed.", ex);
+        }
+    }
+
+    private static async Task<Dictionary<string, string?>> PreviewLabelsAsync(
+        NpgsqlConnection conn, string[] keys, byte[][] handles, short maxTier, CancellationToken ct)
+    {
+        // A truncated label still walks the underlying tree. Inspect direct
+        // placement sizes first and keep document bodies out of inline text.
+        var shapes = (await NpgsqlSubstrateReads.BranchShapesAsync(conn, handles, ct))
+            .ToDictionary(s => s.Id, StringComparer.Ordinal);
+        var result = keys.ToDictionary(key => key, _ => (string?)null, StringComparer.Ordinal);
+        var files = new List<byte[]>();
+        var inline = new List<int>();
+        for (int i = 0; i < keys.Length; i++)
+        {
+            // Unicode atoms have no physicality. The preview policy applies
+            // only to text in the row, never to a branch, file name or ID.
+            if (!shapes.TryGetValue(keys[i], out var shape)) inline.Add(i);
+            else if (shape.HasMetadata) files.Add(handles[i]);
+            else if (shape.MaxTier <= maxTier && shape.Length <= 128) inline.Add(i);
+        }
+        if (files.Count > 0)
+            foreach (var row in await NpgsqlSubstrateReads.BranchFileNamesAsync(conn, files.ToArray(), ct))
+                if (result.ContainsKey(row.Id)) result[row.Id] = row.Path;
+        if (inline.Count > 0)
+        {
+            var labels = await NpgsqlSubstrateReads.BranchLabelsAsync(conn, inline.Select(i => handles[i]).ToArray(), ct);
+            if (labels.Count != inline.Count)
+                throw new InvalidOperationException("Display labels lost input positions.");
+            for (int i = 0; i < inline.Count; i++) result[keys[inline[i]]] = labels[i];
+        }
+        return result;
+    }
+
     public async Task<ExploreEntityPreviewResponse?> ExploreEntityPreviewAsync(string idHex, CancellationToken ct)
     {
         var id = TryParseIdHex(idHex);

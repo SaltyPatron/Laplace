@@ -57,6 +57,13 @@ internal sealed class UnreachableSubstrateClient : ISubstrateClient
     public Task<ExploreResolveResponse?> ExploreResolveAsync(string reference, CancellationToken ct) =>
         throw new SubstrateUnavailableException("substrate unreachable", new InvalidOperationException());
 
+    public Task<ExploreParents?> ExploreParentsAsync(string idHex, int offset, int limit, CancellationToken ct) =>
+        throw new NotSupportedException();
+    public Task<Dictionary<string, string?>?> ExploreLabelsAsync(string[] ids, short maxTier, CancellationToken ct) =>
+        throw new NotSupportedException();
+    public Task<ExploreBranch?> ExploreBranchAsync(string idHex, int offset, int limit, CancellationToken ct) =>
+        throw new SubstrateUnavailableException("substrate unreachable", new InvalidOperationException());
+
     public Task<ExploreEntityPreviewResponse?> ExploreEntityPreviewAsync(string idHex, CancellationToken ct) =>
         throw new SubstrateUnavailableException("substrate unreachable", new InvalidOperationException());
 
@@ -359,6 +366,13 @@ internal sealed class FakeSubstrateClient : ISubstrateClient
             WhaleIdHex, "whale", "word", true,
             [new SalientFactRow("IS_A", "cetacean", 0.91m, 42)]));
     }
+
+    public Task<ExploreParents?> ExploreParentsAsync(string idHex, int offset, int limit, CancellationToken ct) =>
+        throw new NotSupportedException();
+    public Task<Dictionary<string, string?>?> ExploreLabelsAsync(string[] ids, short maxTier, CancellationToken ct) =>
+        throw new NotSupportedException();
+    public Task<ExploreBranch?> ExploreBranchAsync(string idHex, int offset, int limit, CancellationToken ct) =>
+        throw new NotSupportedException("The branch requires a populated substrate.");
 
     public Task<ExploreEntityPreviewResponse?> ExploreEntityPreviewAsync(string idHex, CancellationToken ct) =>
         Task.FromResult<ExploreEntityPreviewResponse?>(new ExploreEntityPreviewResponse(

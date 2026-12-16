@@ -25,6 +25,7 @@ return await LaplaceHost.RunAsync("api", args, async remainingArgs =>
 
     builder.Services.AddOpenAiCompatServices();
     builder.Services.AddSingleton<AdminPostgresDataSources>();
+    builder.Services.AddWriterWorkspace();
     builder.Services.AddOpenApi();
 
     var app = builder.Build();
@@ -75,6 +76,7 @@ return await LaplaceHost.RunAsync("api", args, async remainingArgs =>
     app.MapCompetitionEndpoints();
     app.MapFeedbackEndpoints();
     app.MapUserContentEndpoints();
+    app.MapWriterWorkspace();
     app.MapMcpEndpoints();
     app.MapArenaEndpoints();
 

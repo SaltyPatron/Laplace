@@ -30,6 +30,11 @@ export const NAV: NavItem[] = [
   },
   { id: 'ask', label: 'Ask', path: '/chat', icon: 'chat', description: 'Ask a question and inspect available evidence.', owns: ['/chat'] },
   {
+    id: 'writer', label: 'Write', path: '/writer', icon: 'writer',
+    description: 'Write scenes, rehearse dialogue and trace what each character knows.',
+    owns: ['/writer'],
+  },
+  {
     id: 'compare', label: 'Compare', path: '/explore/matchup', icon: 'compare',
     description: 'Two subjects side by side: meaning, usage and shape.',
     owns: ['/explore/matchup', '/explore/mesh', '/explore/shape'],

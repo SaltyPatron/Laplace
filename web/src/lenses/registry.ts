@@ -45,7 +45,7 @@ export const LENSES: LensDef[] = [
     load: () => import('./visual/StructureLens') },
   { kind: 'visual', id: 'comparison', label: 'Compare', question: 'Put it side by side with another subject.',
     load: () => import('./visual/CompareLens') },
-  { kind: 'visual', id: 'graph', label: 'Web', question: 'Everything connected to it, as a web you can walk. Thicker strands pull harder.',
+  { kind: 'visual', id: 'graph', label: 'Web', question: 'Follow a parent, an ordered part, or a witnessed relation to recenter the graph.',
     load: () => import('./visual/GraphLens') },
   { kind: 'facet', id: 'shape', label: 'Shape', question: 'Content with a similar composition. Shape is not meaning.', facet: 'shape', groupByKind: false,
     empty: 'No shape-similar content found.' },

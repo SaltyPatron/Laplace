@@ -1,19 +1,11 @@
-import { describeFailure } from '../../api/client';
-import { readEntity } from '../../data/facets';
 import { GraphTab } from '../../explore/entity/tabs/GraphTab';
-import { useInspector } from '../../shell/inspector';
-import { useAppStore } from '../../store';
-import { useReadResource } from '../../ui/hooks/useReadResource';
-import { LoadingText } from '../../ui/primitives/Text';
+import { useInspector, useEntityLabels } from '../../shell/inspector';
 
-/** The consensus web around the subject. Clicking a node opens it in the inspector without leaving the page. */
+// The native graph has its own identity and neighborhood. Full entity detail
+// would also walk every strand and realize the document before this request.
 export default function GraphLens({ id }: { id: string }) {
-  const { tenant, quoteId } = useAppStore();
   const inspector = useInspector();
-  const read = useReadResource({ key: JSON.stringify(['entity', id, tenant, quoteId]), read: (signal) => readEntity(id, { tenant, quoteId, signal }) });
-  if (read.error) return <p role="alert">{describeFailure(read.error).message}</p>;
-  if (!read.data) return <LoadingText>Reading the web…</LoadingText>;
-  const e = read.data;
-  return <GraphTab centerId={e.id_hex} centerLabel={e.label} edgesOut={e.consensus_out} edgesIn={e.consensus_in}
+  const label = useEntityLabels(s => s.labels[id]);
+  return <GraphTab centerId={id} centerLabel={label || id} edgesOut={[]} edgesIn={[]}
     walkPath={[]} onNodeClick={(node) => inspector.open(node)} />;
 }

@@ -9,7 +9,7 @@ import styles from './ConsensusGraph.module.css';
 import { useGraphFlyControls } from './useGraphFlyControls';
 import { useDeferredWebGlMount } from '../useDeferredWebGlMount';
 import {
-  binding,
+  spring,
   CHARGE,
   fromStar,
   fromWeb,
@@ -158,7 +158,7 @@ export function ConsensusGraph({
       const bp = b.id === centerId ? Number.POSITIVE_INFINITY
         : b.walk ? Number.MAX_SAFE_INTEGER
           : nodeVisuals.get(b.id)?.val ?? 0;
-      return bp - ap || a.hop - b.hop || a.id.localeCompare(b.id);
+      return a.hop - b.hop || bp - ap || a.id.localeCompare(b.id);
     });
     return new Set(ordered.slice(0, MAX_VISIBLE_LABELS).map((node) => node.id));
   }, [data.nodes, centerId, nodeVisuals]);
@@ -196,10 +196,10 @@ export function ConsensusGraph({
       fg.d3Force('charge',
         forceManyBody().strength(CHARGE).distanceMax(SHELL_RADIUS * (maxHop + 2) * 2));
       linkForce?.distance?.((l) => {
-        const bind = l.walk ? 1 : binding(l.weight);
+        const bind = spring(l);
         return LINK_BASE + Math.max(1, l.hop || 1) * 10 + (1 - bind) * 86 + (l.refuted ? 48 : 0);
       });
-      linkForce?.strength?.((l) => (l.walk ? 0.82 : binding(l.weight) * 0.9));
+      linkForce?.strength?.((l) => (l.walk ? 0.82 : spring(l) * 0.9));
       fg.d3Force('radial',
         forceRadial((n: unknown) => ((n as WebNode).hop || 0) * SHELL_RADIUS).strength(0.06));
       fg.d3Force('collide', forceCollide(NODE_REL_SIZE * 2.2).strength(1));
@@ -238,10 +238,10 @@ export function ConsensusGraph({
       strength?: (fn: (l: WebEdge) => number) => unknown;
     } | undefined;
     linkForce?.distance?.((l) => {
-      const bind = l.walk ? 1 : binding(l.weight);
+      const bind = spring(l);
       return LINK_BASE + Math.max(1, l.hop || 1) * 8 + (1 - bind) * 72 + (l.refuted ? 40 : 0);
     });
-    linkForce?.strength?.((l) => (l.walk ? 0.85 : binding(l.weight) * 0.92));
+    linkForce?.strength?.((l) => (l.walk ? 0.85 : spring(l) * 0.92));
     fg.d3Force?.(
       'radial',
       forceRadial((n: unknown) => ((n as WebNode).hop || 0) * (SHELL_RADIUS * 0.85)).strength(0.05),

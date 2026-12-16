@@ -24,10 +24,10 @@ export function EntityPage() {
   const exploreQuote = useExploreStore((s) => s.quoteId);
   const quoteId = exploreQuote || appQuote;
   const known = useEntityLabels((s) => s.labels[id]);
-  const identity = useReadResource({ enabled: /^[0-9a-f]{32}$/.test(id), key: JSON.stringify(['identity', id, tenant, quoteId]), read: (signal) => readIdentity(id, { tenant, quoteId, signal }) });
+  const lens = params.get('lens') ?? LEGACY_DETAIL[params.get('detail') ?? ''] ?? 'means';
+  const identity = useReadResource({ enabled: lens !== 'graph' && /^[0-9a-f]{32}$/.test(id), key: JSON.stringify(['identity', id, tenant, quoteId]), read: (signal) => readIdentity(id, { tenant, quoteId, signal }) });
   const label = identity.data?.ref.label ?? known;
   const surfaceText = label && label.toLowerCase() !== id && !label.startsWith('Entity · ') ? label : null;
-  const lens = params.get('lens') ?? LEGACY_DETAIL[params.get('detail') ?? ''] ?? 'means';
   if (!/^[0-9a-f]{32}$/.test(id)) return <section className={styles.page}><h1>Not an entity address</h1><p>Entity addresses are 32 hexadecimal characters.</p></section>;
   return <article className={styles.page} aria-labelledby="entity-title">
     <header className={styles.header}>

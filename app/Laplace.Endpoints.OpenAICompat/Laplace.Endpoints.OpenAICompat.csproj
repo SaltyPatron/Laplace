@@ -48,6 +48,7 @@
          copies wwwroot there, but plain build does not, so `serve.cmd` (dotnet run)
          served 404 for the entire SPA. Mirror the build-web.cmd-staged wwwroot into
          the build output so dev serve and publish see the same tree. -->
+    <Content Include="Writer/manuscript.recipe" Link="Recipes/manuscript.recipe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Update="wwwroot\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

@@ -14,6 +14,7 @@ import { Button } from '../ui/primitives/Button';
 import { Tab, TabList } from '../ui/primitives/Tabs';
 import { UnstyledButton } from '../ui/primitives/UnstyledButton';
 import { useEntityLabels } from '../shell/inspector';
+import { StoredBranch } from '../explore/components/StoredBranch';
 import { lensesFor, type FacetLens, type LensDef, type VisualLens } from './registry';
 import styles from './SubjectView.module.css';
 
@@ -114,10 +115,10 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
   const quoteId = useQuote();
   const navigate = useNavigate();
   const remember = useEntityLabels((s) => s.remember);
-  const identity = useReadResource({ key: JSON.stringify(['identity', id, tenant, quoteId]),
-    read: async (signal) => { const value = await readIdentity(id, { tenant, quoteId, signal }); signal.throwIfAborted(); remember(id, value.ref.label); return value; } });
   const [own, setOwn] = useState(initialLens);
   const active = controlled ?? own;
+  const identity = useReadResource({ enabled: active !== 'graph', key: JSON.stringify(['identity', id, tenant, quoteId]),
+    read: async (signal) => { const value = await readIdentity(id, { tenant, quoteId, signal }); signal.throwIfAborted(); remember(id, value.ref.label); return value; } });
   const lenses: LensDef[] = lensesFor(identity.data?.ref ?? null, active).filter((l) => !exclude.includes(l.id));
   const current = lenses.find((l) => l.id === active) ?? lenses[0];
   const choose = (next: string) => { if (onLensChange) onLensChange(next); else setOwn(next); };
@@ -199,6 +200,8 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
       </TabList>
       <section role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${current.id}`} aria-label={current.label} className={styles.panel}>
         <p className={styles.question}>{current.question}</p>
+        {current.id === 'made-of' && <StoredBranch key={id} id={id} />}
+        {current.id === 'appears-in' && <StoredBranch key={id} id={id} initial="parents" />}
         {current.kind === 'facet'
           ? <FacetBody key={`${id}-${current.id}`} id={id} lens={current} />
           : <VisualBody key={`${id}-${current.id}`} id={id} lens={current} />}

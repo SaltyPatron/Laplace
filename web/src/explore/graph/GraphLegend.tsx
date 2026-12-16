@@ -138,11 +138,11 @@ export function GraphLegend({
       <details className={styles.key}>
         <summary>How to read this</summary>
         <ul>
-          <li>Each dot is a subject; each line is a strand that sources attest. Thicker, brighter strands pull harder; red strands are disputed or refuted.</li>
-          <li>Larger dots have more witnesses. Dot colour shows whether the strands around it are supported or opposed.</li>
+          <li>Each dot is an entity. Path links run from a parent to its ordered parts. Repeated positions can lead to the same dot.</li>
+          <li>Highlighted attestation links run from a witness to a claim. Only consensus relations contribute to the belief projection. Red marks opposition or refutation.</li>
           <li>{beliefMode
-            ? 'Belief layout: positions come from the standing of the strands themselves, so subjects that sources tie together sit together.'
-            : 'Force layout: strands pull subjects together in proportion to their standing.'}</li>
+            ? 'Belief places connected subjects by their positive standing. Other entities appear around the outside.'
+            : 'The force layout keeps related entities near each other. Distance does not establish a claim.'}</li>
           <li>{dim !== '2d'
             ? 'Move with WASD or the arrow keys, Q/E to turn, PgUp/PgDn for up and down. Drag to orbit, right-drag to pan. Click a subject to fly to it; double-click to open it.'
             : 'Drag to pan, scroll to zoom. Double-click a subject to open it.'}</li>

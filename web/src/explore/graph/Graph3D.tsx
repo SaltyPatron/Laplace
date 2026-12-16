@@ -71,9 +71,11 @@ export function Graph3D({
         powerPreference: 'high-performance',
         failIfMajorPerformanceCaveat: false,
       }}
-      linkWidth={(l: WebEdge) => 0.05 + binding(l.weight) * 0.48 + witnessMass(l.witnesses) * 0.22}
+      linkWidth={(l: WebEdge) => l.kind === 'path' ? (l.hop === 1 ? 0.6 : 0.18) : l.kind === 'attestation' ? 0.6 : 0.05 + binding(l.weight) * 0.48 + witnessMass(l.witnesses) * 0.22}
       linkColor={(l: WebEdge) => {
         if (l.walk) return palette.signal;
+          if (l.kind === 'path') return l.hop === 1 ? palette.primary : palette.steel;
+          if (l.kind === 'attestation') return palette.signal;
         if (l.refuted || l.weight < 0) return rgba(palette.error, 0.42 + 0.42 * Math.abs(l.weight));
         return rgba(palette.steel, 0.14 + 0.8 * binding(l.weight));
       }}
