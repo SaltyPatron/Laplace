@@ -283,7 +283,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            SELECT w.src_name, w.src_id, true, (coalesce(w.readings, 0) > 0), NULL::bigint,
+            SELECT w.src_name, w.src_id, true, (coalesce(w.readings, 0) > 0), w.readings::bigint,
                    (coalesce(w.parts, 0) > 0), NULL::text, NULL::timestamp,
                    NULL::text, false, NULL::float8, NULL::float8, NULL::float8
             FROM (

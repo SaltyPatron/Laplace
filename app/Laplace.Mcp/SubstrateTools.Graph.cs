@@ -18,18 +18,20 @@ public sealed partial class SubstrateTools
         var id = NpgsqlSubstrateReads.ResolveRefAsync(_dbReadOnly, term, default).GetAwaiter().GetResult()
             ?? Hash128.Text(term).ToBytes();
 
-        using var conn = _dbReadOnly.OpenConnection();
-        var senses = NpgsqlSubstrateReads.SensesAsync(conn, id, default).GetAwaiter().GetResult();
-        if (senses.Count > 0)
+        using (var conn = _dbReadOnly.OpenConnection())
         {
-            return JsonRows(senses.Take(k).Select(r => new JsonObject
+            var senses = NpgsqlSubstrateReads.SensesAsync(conn, id, default).GetAwaiter().GetResult();
+            if (senses.Count > 0)
             {
-                ["sense_id"] = r.SenseIdHex,
-                ["synset_id"] = r.SynsetIdHex,
-                ["synset"] = r.SynsetLabel,
-                ["eff_mu"] = r.EffMu,
-                ["witnesses"] = r.Witnesses,
-            }));
+                return JsonRows(senses.Take(k).Select(r => new JsonObject
+                {
+                    ["sense_id"] = r.SenseIdHex,
+                    ["synset_id"] = r.SynsetIdHex,
+                    ["synset"] = r.SynsetLabel,
+                    ["eff_mu"] = r.EffMu,
+                    ["witnesses"] = r.Witnesses,
+                }), Math.Max(k, DefaultRowCap));
+            }
         }
 
         var mesh = NpgsqlSubstrateReads.MeshPositionAsync(_dbReadOnly, id, k, k, default)
@@ -42,7 +44,7 @@ public sealed partial class SubstrateTools
             ["relation"] = r.Relation,
             ["eff_mu"] = r.EffMu,
             ["witnesses"] = r.Witnesses,
-        }));
+        }), Math.Max(k * 2, DefaultRowCap));
     }
 
     private (string, bool) Api(JsonObject? args)
@@ -193,7 +195,7 @@ public sealed partial class SubstrateTools
         string prompt = Req(args, "prompt");
         string session = Opt(args, "session") ?? _processSessionKey;
         string participant = Opt(args, "user") ?? McpTenant;
-        bool readOnly = args?["read_only"]?.GetValue<bool>() == true;
+        bool readOnly = OptBool(args, "read_only") == true;
         return TurnAsync(prompt, session, participant, readOnly);
     }
 
@@ -290,9 +292,8 @@ public sealed partial class SubstrateTools
             UseShellExecute = false,
             CreateNoWindow = true,
         };
+        psi.Environment["LAPLACE_CONNINFO"] = connInfo;
         psi.ArgumentList.Add("witness");
-        psi.ArgumentList.Add("-d");
-        psi.ArgumentList.Add(connInfo);
         psi.ArgumentList.Add("--as");
         psi.ArgumentList.Add(McpTenant);
         psi.ArgumentList.Add("--class");
@@ -305,13 +306,21 @@ public sealed partial class SubstrateTools
             psi.ArgumentList.Add(file);
 
         using var proc = CapturedProcess.Start(psi);
-        var result = proc.Completion.GetAwaiter().GetResult();
-        if (result.ExitCode != 0)
+        try
         {
-            string detail = string.IsNullOrWhiteSpace(result.Stderr) ? result.Stdout : result.Stderr;
-            throw new InvalidOperationException($"Native witness command exited with code {result.ExitCode}: {detail.Trim()}");
+            var result = proc.Completion.WaitAsync(TimeSpan.FromSeconds(120)).GetAwaiter().GetResult();
+            if (result.ExitCode != 0)
+            {
+                string detail = string.IsNullOrWhiteSpace(result.Stderr) ? result.Stdout : result.Stderr;
+                throw new InvalidOperationException($"Native witness command exited with code {result.ExitCode}: {detail.Trim()}");
+            }
+            return (result.Stdout, result.Stderr);
         }
-        return (result.Stdout, result.Stderr);
+        catch (TimeoutException)
+        {
+            proc.Dispose();
+            throw new TimeoutException("Native witness command timed out after 120 seconds.");
+        }
     }
 
     private static string ToLibpqConnInfo(string npgsqlConn)
@@ -363,5 +372,5 @@ public sealed partial class SubstrateTools
         return null;
     }
 
-    private ExternalAgentClient AgentClient => _agents ??= new ExternalAgentClient();
+    private ExternalAgentClient AgentClient => _agents.Value;
 }

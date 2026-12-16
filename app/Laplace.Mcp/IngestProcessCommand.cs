@@ -34,11 +34,23 @@ internal static class IngestProcessCommand
             }
             catch
             {
-                // Preserve wait for observed child termination even if stop raced with exit.
+                // Preserve bounded wait for observed child termination even if stop raced with exit.
             }
-            completed = IngestProcessRunner.WaitForCompletionAsync(started.ProcessRunId)
-                .GetAwaiter()
-                .GetResult();
+            try
+            {
+                completed = IngestProcessRunner.WaitForCompletionAsync(started.ProcessRunId)
+                    .WaitAsync(TimeSpan.FromSeconds(10))
+                    .GetAwaiter()
+                    .GetResult();
+            }
+            catch (TimeoutException)
+            {
+                completed = new IngestProcessRunner.CompletionReceipt(
+                    started, DateTimeOffset.UtcNow, "timeout_unresponsive", null, true)
+                {
+                    Stderr = "child process did not exit within 10s after stop request",
+                };
+            }
         }
 
         var row = new JsonObject

@@ -336,4 +336,23 @@ public static partial class NpgsqlSubstrateReads
             p => p.AddWithValue(limit),
             ct: ct, label: "named_witness_ids", onError: onError);
     }
+
+    public readonly record struct PromptLanguageRow(string Language, int Score);
+
+    public static Task<IReadOnlyList<PromptLanguageRow>> PromptLanguagesAsync(
+        NpgsqlDataSource dataSource, string prompt, int limit, CancellationToken ct,
+        NpgsqlRead.ErrorTranslator? onError = null)
+    {
+        const string sql = """
+            SELECT language, score
+            FROM public.laplace_prompt_languages($1::text, greatest(1, $2))
+            """;
+        return NpgsqlRead.ReadRowsAsync(dataSource, sql,
+            static r => new PromptLanguageRow(r.GetString(0), r.GetInt32(1)),
+            p =>
+            {
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = prompt });
+                p.AddWithValue(Math.Max(1, limit));
+            }, ct: ct, label: "prompt_languages", onError: onError);
+    }
 }

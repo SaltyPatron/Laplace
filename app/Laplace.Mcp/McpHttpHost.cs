@@ -59,7 +59,10 @@ public static class McpHttpHost
                     context.Request.Method, context.Request.Path.Value, context.Response.StatusCode);
             }
         });
-        var checkReady = readiness ?? (ct => ReadyAsync(database!, ct));
+        var readinessDb = readiness is null ? LaplaceDataSource.CreateReadOnly(database!) : null;
+        var checkReady = readiness ?? (ct => ReadyAsync(readinessDb!, ct));
+        if (readinessDb is not null)
+            app.Lifetime.ApplicationStopping.Register(() => readinessDb.Dispose());
         app.MapGet("/health/live", () => Results.Json(new { service = "laplace-mcp", live = true }));
         app.MapGet("/health/ready", async (CancellationToken ct) =>
         {
@@ -81,9 +84,8 @@ public static class McpHttpHost
         return app;
     }
 
-    private static async Task<bool> ReadyAsync(string database, CancellationToken ct)
+    private static async Task<bool> ReadyAsync(Npgsql.NpgsqlDataSource db, CancellationToken ct)
     {
-        await using var db = LaplaceDataSource.Create(SubstrateAccess.Serving, database);
         await using var connection = await db.OpenConnectionAsync(ct);
         return await ReadyFromProbesAsync(
             token => NpgsqlSubstrateReads.EntitiesAndConsensusExistAsync(connection, token),

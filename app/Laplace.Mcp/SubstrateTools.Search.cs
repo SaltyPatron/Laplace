@@ -80,8 +80,10 @@ public sealed partial class SubstrateTools
         }));
     }
 
-    private static (string, bool) Ingest(JsonObject? args)
+    private (string, bool) Ingest(JsonObject? args)
     {
+        if (_owner is not null)
+            return ("ingest is not available to remote sessions.", true);
         string source = Req(args, "source");
         string? path = Opt(args, "path");
         int timeoutSeconds = Math.Clamp(Int(args, "timeout_seconds", 600), 1, 7200);
@@ -141,11 +143,14 @@ public sealed partial class SubstrateTools
         var required = new JsonArray();
         foreach (var (name, type, description, isRequired) in props)
         {
-            properties[name] = new JsonObject
+            var propSchema = new JsonObject
             {
                 ["type"] = type,
                 ["description"] = description,
             };
+            if (string.Equals(type, "array", StringComparison.Ordinal))
+                propSchema["items"] = new JsonObject { ["type"] = "string" };
+            properties[name] = propSchema;
             if (isRequired) required.Add(name);
         }
 
@@ -194,6 +199,9 @@ public sealed partial class SubstrateTools
     private static double? OptDouble(JsonObject? args, string name) =>
         args?[name] is JsonValue val && val.TryGetValue<double>(out var v) ? v : null;
 
+    private static bool? OptBool(JsonObject? args, string name) =>
+        args?[name] is JsonValue val && val.TryGetValue<bool>(out var v) ? v : null;
+
     private (string, bool) Embeddings(JsonObject? args)
     {
         var inputs = new List<string>();
@@ -209,8 +217,10 @@ public sealed partial class SubstrateTools
         }
         if (inputs.Count == 0)
             return ("embeddings requires 'input' or non-empty 'inputs'", true);
+        if (inputs.Count > 128)
+            return ("embeddings supports at most 128 inputs per call", true);
 
-        bool includeMeaning = args?["include_meaning"]?.GetValue<bool>() == true;
+        bool includeMeaning = OptBool(args, "include_meaning") == true;
         int meaningLimit = Math.Clamp(Int(args, "meaning_limit", 8), 1, 32);
 
         NpgsqlConnection? conn = includeMeaning ? _dbReadOnly.OpenConnection() : null;
@@ -219,7 +229,8 @@ public sealed partial class SubstrateTools
             var results = new JsonArray();
             foreach (var text in inputs)
             {
-                var tree = TextDecomposer.Run(Encoding.UTF8.GetBytes(text));
+                byte[] utf8 = Encoding.UTF8.GetBytes(text);
+                using var tree = TextDecomposer.Run(utf8);
                 uint rootIdx = tree.NaturalUnitIndex();
                 var root = tree.GetNode(rootIdx);
                 double x, y, z, m;
@@ -244,8 +255,7 @@ public sealed partial class SubstrateTools
 
                 if (conn is not null)
                 {
-                    var segs = TextDecomposer.WordSegments(Encoding.UTF8.GetBytes(text));
-                    var utf8 = Encoding.UTF8.GetBytes(text);
+                    var segs = TextDecomposer.WordSegments(utf8);
                     var words = segs.Select(s => Encoding.UTF8.GetString(utf8, s.Offset, s.Length)).Distinct().ToArray();
                     var lookupRows = NpgsqlSubstrateReads.EmbeddingLookupAsync(conn, text, meaningLimit, true, default, constituentTerms: words)
                         .GetAwaiter().GetResult();
@@ -362,17 +372,17 @@ public sealed partial class SubstrateTools
                 ["word_overlap"] = Math.Round(x.Overlap, 6),
                 ["frechet_distance"] = double.IsFinite(x.FrechetDistance) ? Math.Round(x.FrechetDistance, 6) : null,
                 ["document"] = x.Document,
-            }));
+            }), Math.Max(topN, DefaultRowCap));
     }
 
     private (string, bool) CodeSearch(JsonObject? args)
     {
         string query = Req(args, "query");
-        int limit = args?["limit"]?.GetValue<int>() ?? 16;
-        int offset = args?["offset"]?.GetValue<int>() ?? 0;
-        if (limit < 1 || offset < 0) return ("limit must be positive and offset nonnegative", true);
+        int limit = Int(args, "limit", 16);
+        int offset = Int(args, "offset", 0);
+        if (limit is < 1 or > 200 || offset < 0) return ("limit must be 1–200 and offset nonnegative", true);
         string? pathFilter = Opt(args, "path");
-        bool includePeers = args?["include_peers"]?.GetValue<bool>() == true;
+        bool includePeers = OptBool(args, "include_peers") == true;
         string source = Opt(args, "source") ?? "substrate";
         if (source is not ("substrate" or "workspace")) return ("source must be substrate or workspace", true);
         var hits = new List<JsonObject>();
@@ -474,9 +484,11 @@ public sealed partial class SubstrateTools
             ["peers"] = new JsonArray(peers[id].Select(p => (JsonNode)JsonValue.Create(p.ToHex())!).ToArray()),
         }).ToArray());
     }
-    private static (string, bool) Reindex(JsonObject? args)
+    private (string, bool) Reindex(JsonObject? args)
     {
-        bool force = args?["force"]?.GetValue<bool>() == true;
+        if (_owner is not null)
+            return ("reindex is not available to remote sessions.", true);
+        bool force = OptBool(args, "force") == true;
         var snapshot = EnsureIndex(force);
         return (new JsonObject
         {
@@ -553,7 +565,7 @@ public sealed partial class SubstrateTools
                 string path = paths[i];
                 try
                 {
-                    using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                     using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
                     string content = reader.ReadToEnd();
                     HashSet<Hash128> tokens = ExtractWordHashes(content);

@@ -24,7 +24,9 @@ public sealed partial class SubstrateTools : IMcpTools
     private readonly string? _explicitConnectionString;
     private readonly Lazy<LaplaceEngineRuntime> _engine;
     private readonly string _processSessionKey = $"s-{Guid.NewGuid():N}";
-    private ExternalAgentClient? _agents;
+    private readonly Lazy<ExternalAgentClient> _agents = new(
+        () => new ExternalAgentClient(),
+        LazyThreadSafetyMode.ExecutionAndPublication);
 
     public SubstrateTools(string? connectionString = null)
     {
@@ -34,7 +36,7 @@ public sealed partial class SubstrateTools : IMcpTools
         _dbReadOnly = LaplaceDataSource.CreateReadOnly(resolved);
         _ownsDataSources = true;
         _engine = new Lazy<LaplaceEngineRuntime>(() => new LaplaceEngineRuntime(
-            string.IsNullOrWhiteSpace(connectionString) ? null : LaplaceEngineRuntime.ResolveLibpqConnInfo()),
+            ToLibpqConnInfo(_explicitConnectionString!)),
             LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
@@ -43,16 +45,19 @@ public sealed partial class SubstrateTools : IMcpTools
         _owner = owner;
         ArgumentNullException.ThrowIfNull(db);
         ArgumentNullException.ThrowIfNull(dbReadOnly);
+        _explicitConnectionString = db.ConnectionString;
         _db = db;
         _dbReadOnly = dbReadOnly;
         _ownsDataSources = false;
-        _engine = new Lazy<LaplaceEngineRuntime>(() => new LaplaceEngineRuntime(),
+        _engine = new Lazy<LaplaceEngineRuntime>(() => new LaplaceEngineRuntime(
+            string.IsNullOrWhiteSpace(_explicitConnectionString) ? null : ToLibpqConnInfo(_explicitConnectionString)),
             LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
     public async ValueTask DisposeAsync()
     {
-        _agents?.Dispose();
+        if (_agents.IsValueCreated)
+            _agents.Value.Dispose();
         if (_engine.IsValueCreated)
             _engine.Value.Dispose();
         if (_ownsDataSources)
@@ -76,11 +81,10 @@ public sealed partial class SubstrateTools : IMcpTools
             "Search public.laplace_* / blake3* and ops.* routines by substring.",
             () => Schema(("query", "string", "substring to match, '' lists everything", true)),
             (s, a) => s.Api(a)),
-        new("recall", "Ask the substrate about a topic (default read, session-carried).",
-            "Couples the topic across attested claims inside the canonical database.",
+        new("recall", "Ask the substrate about a topic (stateless read).",
+            "Couples the topic across attested claims inside the canonical database (stateless read; use chat for session-carried turns).",
             () => Schema(
-                ("prompt", "string", "the topic (a word or phrase)", true),
-                ("session", "string", "optional session key", false)),
+                ("prompt", "string", "the topic (a word or phrase)", true)),
             (s, a) => s.Recall(a)),
         new("query", "A structural read naming an explicit shape (define, is_a, walk, ...).",
             "Executes a structural pull over rated claims matching a named query shape.",
@@ -92,7 +96,7 @@ public sealed partial class SubstrateTools : IMcpTools
                 ("lang", "string", "optional language code", false)),
             (s, a) => s.Query(a)),
         new("taxonomy", "The IS_A tree around a topic (up to root, or child kinds).",
-            "Climbs hypernym chains from a resolved synset/entity up to root via public.laplace_pull.",
+            "Climbs hypernym or child chains from a resolved synset/entity.",
             () => Schema(
                 ("term", "string", "the topic (omit if entity given)", false),
                 ("entity", "string", "hex entity id", false),
@@ -133,7 +137,7 @@ public sealed partial class SubstrateTools : IMcpTools
                 ("object", "string", "optional claim object", false)),
             (s, a) => s.Feedback(a)),
         new("walk", "Beam-walk the consensus graph from a prompt or entity.",
-            "Best-first walk over rated claims via public.laplace_pull.",
+            "Best-first walk over rated claims in the consensus graph.",
             () => Schema(
                 ("prompt", "string", "starting content (omit if entity given)", false),
                 ("entity", "string", "hex entity id to start from", false),
@@ -142,7 +146,7 @@ public sealed partial class SubstrateTools : IMcpTools
                 ("breadth", "integer", "beam breadth (default 8)", false)),
             (s, a) => s.Walk(a)),
         new("infer", "One forward pass: the topic's distribution reweighted by the prompt's bias tokens.",
-            "Computes forward continuation candidates via public.laplace_forward.",
+            "Computes forward continuation candidates for a prompt.",
             () => Schema(
                 ("prompt", "string", "the prompt to complete", true),
                 ("limit", "integer", "max completions (default 12)", false)),
@@ -153,7 +157,9 @@ public sealed partial class SubstrateTools : IMcpTools
             (s, a) => s.SenseAudit(a)),
         new("prompt_language", "Which language a prompt is written in, as a ranked tally.",
             "Counts prompt occurrences supported by language claims or lexical senses. No evidence returns an empty list.",
-            () => Schema(("prompt", "string", "the prompt", true)),
+            () => Schema(
+                ("prompt", "string", "the prompt", true),
+                ("limit", "integer", "max languages (default 16)", false)),
             (s, a) => s.PromptLanguage(a)),
         new("bubble", "Bubble a surface term to its sense/synset frontier.",
             "Resolves sense and neighbor links for a term so downstream queries can target exact IDs.",
@@ -162,7 +168,7 @@ public sealed partial class SubstrateTools : IMcpTools
                 ("k", "integer", "max rows (default 12)", false)),
             (s, a) => s.Bubble(a)),
         new("facts", "Salient rated facts about a word or entity.",
-            "Reads salient consensus facts via public.laplace_claims_each.",
+            "Reads salient consensus facts about a word or entity.",
             () => Schema(
                 ("term", "string", "the word (omit if entity given)", false),
                 ("entity", "string", "hex entity id", false),
@@ -186,7 +192,7 @@ public sealed partial class SubstrateTools : IMcpTools
                 ("source", "string", "registered ingest source name", true),
                 ("path", "string", "optional file or directory path", false),
                 ("timeout_seconds", "integer", "timeout in seconds (default 600)", false)),
-            (_, a) => Ingest(a)),
+            (s, a) => s.Ingest(a)),
         new("op", "Call an installed SQL operation by name, with bound arguments.",
             "Invokes whitelisted read-only SQL operations in public.* / ops.*.",
             () => Schema(
@@ -240,7 +246,7 @@ public sealed partial class SubstrateTools : IMcpTools
         new("reindex", "Refresh the workspace declaration index for code_search.",
             "Rebuilds the in-memory workspace source file index.",
             () => Schema(("force", "boolean", "force full reindex regardless of cache", false)),
-            (_, a) => Reindex(a)),
+            (s, a) => s.Reindex(a)),
         new("help", "List every tool (one-line each), or full detail for one name.",
             "Prints catalog summaries or schema details for one tool.",
             () => Schema(("name", "string", "tool name for full detail", false)),
@@ -377,19 +383,15 @@ public sealed partial class SubstrateTools : IMcpTools
     private (string, bool) PromptLanguage(JsonObject? args)
     {
         var prompt = Req(args, "prompt");
-        using var conn = _dbReadOnly.OpenConnection();
-        using var cmd = new NpgsqlCommand("SELECT language, score FROM public.laplace_prompt_languages($1::text)", conn);
-        cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, prompt);
-        var rows = new List<JsonObject>();
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
-            rows.Add(new JsonObject
-            {
-                ["language"] = reader.GetString(0),
-                ["score"] = reader.GetInt32(1),
-                ["source"] = "substrate"
-            });
-        return JsonRows(rows);
+        int limit = Math.Clamp(Int(args, "limit", 16), 1, 100);
+        var rows = NpgsqlSubstrateReads.PromptLanguagesAsync(_dbReadOnly, prompt, limit, default)
+            .GetAwaiter().GetResult();
+        return JsonRows(rows.Select(r => new JsonObject
+        {
+            ["language"] = r.Language,
+            ["score"] = r.Score,
+            ["source"] = "substrate",
+        }), Math.Max(limit, DefaultRowCap));
     }
 
     private (string, bool) Query(JsonObject? args)
@@ -425,8 +427,12 @@ public sealed partial class SubstrateTools : IMcpTools
     private (string, bool) Taxonomy(JsonObject? args)
     {
         byte[]? id = null;
-        if (Opt(args, "entity") is { } entityHex && Hash128.TryParseHex(entityHex, out var parsed))
+        if (Opt(args, "entity") is { } entityHex && !string.IsNullOrWhiteSpace(entityHex))
+        {
+            if (!Hash128.TryParseHex(entityHex, out var parsed))
+                return ($"invalid hex entity id: {entityHex}", true);
             id = parsed.ToBytes();
+        }
         else if (Opt(args, "term") is { } term && !string.IsNullOrWhiteSpace(term))
             id = NpgsqlSubstrateReads.ResolveRefAsync(_dbReadOnly, term, default).GetAwaiter().GetResult();
 
@@ -460,12 +466,17 @@ public sealed partial class SubstrateTools : IMcpTools
     private (string, bool) Leaders(JsonObject? args)
     {
         var bandsStr = Opt(args, "bands") ?? "1,2,4,5";
-        var bands = bandsStr.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(s => int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) ? v : -1)
-            .Where(v => v >= 0)
-            .Distinct()
-            .ToArray();
-        if (bands.Length == 0) bands = [1, 2, 4, 5];
+        var bandList = new List<int>();
+        foreach (var part in bandsStr.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) || v < 0)
+                return ($"invalid band number: '{part}'", true);
+            if (!bandList.Contains(v))
+                bandList.Add(v);
+        }
+        if (bandList.Count == 0)
+            return ("bands must contain at least one non-negative integer", true);
+        int[] bands = bandList.ToArray();
         int per = Math.Clamp(Int(args, "limit", 10), 1, 50);
 
         var rows = NpgsqlSubstrateReads.ClaimLeadersNamedAsync(_dbReadOnly, bands, per, default)
@@ -479,14 +490,18 @@ public sealed partial class SubstrateTools : IMcpTools
             ["confidence"] = r.Confidence,
             ["witnesses"] = r.Witnesses,
             ["trajectory"] = r.Trajectory,
-        }));
+        }), Math.Max(per * bands.Length, DefaultRowCap));
     }
 
     private (string, bool) Facts(JsonObject? args)
     {
         byte[]? id = null;
-        if (Opt(args, "entity") is { } entityHex && Hash128.TryParseHex(entityHex, out var parsed))
+        if (Opt(args, "entity") is { } entityHex && !string.IsNullOrWhiteSpace(entityHex))
+        {
+            if (!Hash128.TryParseHex(entityHex, out var parsed))
+                return ($"invalid hex entity id: {entityHex}", true);
             id = parsed.ToBytes();
+        }
         else if (Opt(args, "term") is { } term && !string.IsNullOrWhiteSpace(term))
             id = NpgsqlSubstrateReads.ResolveRefAsync(_dbReadOnly, term, default).GetAwaiter().GetResult()
                 ?? Hash128.Text(term).ToBytes();
@@ -503,6 +518,6 @@ public sealed partial class SubstrateTools : IMcpTools
             ["fact"] = r.Fact,
             ["eff_mu"] = r.EffMu,
             ["witnesses"] = r.Witnesses,
-        }));
+        }), Math.Max(limit, DefaultRowCap));
     }
 }
