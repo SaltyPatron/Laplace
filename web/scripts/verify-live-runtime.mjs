@@ -37,6 +37,8 @@ try {
       requests: ['/v1/capabilities', '/v1/explore/entities/a929c9834b79516e7c85fa83e7dac137'], heading: 'Argentina' },
     { name: 'matchup', path: '/explore/matchup/pancake/quark',
       requests: ['/v1/explore/matchup', '/v1/explore/lexicon'] },
+    { name: 'writer', path: '/writer',
+      requests: ['/v1/capabilities'] },
   ]) {
     const page = await context.newPage();
     page.setDefaultTimeout(30_000);

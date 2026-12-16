@@ -31,9 +31,19 @@ internal static class WriterWorkspace
                 return null;
             }
             var data = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_DATA");
+            string? isoNames = data is null ? null : Path.Combine(data, "ISO639", "iso-639-3_Name_Index.tab");
+            if (isoNames is null || !File.Exists(isoNames))
+            {
+                var bundledIso = Asset("LAPLACE_ISO639", "ISO639");
+                if (bundledIso is not null)
+                {
+                    var candidate = Path.Combine(bundledIso, "iso-639-3_Name_Index.tab");
+                    if (File.Exists(candidate)) isoNames = candidate;
+                }
+            }
             var db = sp.GetRequiredService<SubstrateClient>().DataSource;
             return new WriterRuntime(db.OpenConnectionAsync, engine, Asset("LAPLACE_RECIPES", "recipes"),
-                Asset("LAPLACE_MANIFEST", "manifest"), data is null ? null : Path.Combine(data, "ISO639", "iso-639-3_Name_Index.tab"),
+                Asset("LAPLACE_MANIFEST", "manifest"), isoNames,
                 LaplaceEngineRuntime.ResolveLibpqConnInfo());
         });
     }

@@ -129,6 +129,9 @@ runtime_inventory() {
   for component in . cli mcp-runtime uci lichess-runtime; do
     files+=("$component/liblaplace.so" "$component/liblaplace_engine_abi.so")
   done
+  if [[ -f "$LAPLACE_DATA/ISO639/iso-639-3_Name_Index.tab" ]]; then
+    install -D -m 0644 "$LAPLACE_DATA/ISO639/iso-639-3_Name_Index.tab" "$stage/app/share/laplace/ISO639/iso-639-3_Name_Index.tab"
+  fi
   for component in . cli mcp-runtime; do
     files+=("$component/share/laplace/firmware/program.firmware" "$component/share/laplace/manifest/banks.tsv")
   done
@@ -716,6 +719,9 @@ phase_app() {
   if [[ -e "$LAPLACE_INSTALL_PREFIX/lib/grammars/pdfium.so" ]]; then
     install -m 0644 "$LAPLACE_INSTALL_PREFIX/lib/grammars/pdfium-LICENSES.txt" "$stage/app/cli/grammars/"
   fi
+  if [[ -f "$LAPLACE_DATA/ISO639/iso-639-3_Name_Index.tab" ]]; then
+    install -D -m 0644 "$LAPLACE_DATA/ISO639/iso-639-3_Name_Index.tab" "$stage/app/share/laplace/ISO639/iso-639-3_Name_Index.tab"
+  fi
   for component in . cli mcp-runtime; do
     for cache in recipes firmware manifest; do
       if [[ -d "$LAPLACE_INSTALL_PREFIX/share/laplace/$cache" ]]; then
@@ -1041,7 +1047,7 @@ phase_smoke() {
     echo "|---|---|"
   } >> "$SUMMARY"
   for url in "$LAPLACE_API_URL/health" "$LAPLACE_API_URL/" "$LAPLACE_API_URL/openapi/v1.json" "$LAPLACE_API_URL/v1/models" \
-             "$LAPLACE_SITE_URL/health" "$LAPLACE_SITE_URL/"; do
+             "$LAPLACE_SITE_URL/health" "$LAPLACE_SITE_URL/" "$LAPLACE_SITE_URL/writer"; do
     code="$(curl -s -o /dev/null -w '%{http_code}' -m 20 "$url" || true)"
     printf '  %-44s %s\n' "$url" "$code"; echo "| \`$url\` | $code |" >> "$SUMMARY"
     [[ "$code" == 200 ]] || rc=1
