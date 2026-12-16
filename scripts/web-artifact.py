@@ -126,6 +126,59 @@ def build_inputs(root: Path, tools: dict) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+def complete_running_install(clean: Path, installed: Path) -> None:
+    """Repair an interrupted install without replacing a running Vite binary."""
+    def files(root: Path):
+        if root.is_symlink() or (hasattr(root, 'is_junction') and root.is_junction()):
+            raise ValueError(f'Unexpected link in npm installation: {root}')
+        for entry in root.iterdir():
+            if entry.is_symlink() or (hasattr(entry, 'is_junction') and entry.is_junction()):
+                raise ValueError(f'Unexpected link in npm installation: {entry}')
+            if entry.is_dir():
+                if root != installed or entry.name not in ('.vite', '.vite-temp', '.cache'):
+                    yield from files(entry)
+            elif entry.name != '.package-lock.json' or root not in (clean, installed):
+                yield entry
+
+    # A live tree may only be completed from an identical clean installation.
+    # Refuse version drift before touching any package used by the other server.
+    missing = {p.relative_to(clean) for p in files(clean)}
+    for path in files(installed):
+        relative = path.relative_to(installed)
+        if relative not in missing or sha256_file(path) != sha256_file(clean / relative):
+            raise ValueError(f'Running web tools use different dependencies ({relative}). Close Vite before upgrading.')
+        missing.remove(relative)
+    for relative in sorted(missing):
+        target = installed / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with (clean / relative).open('rb') as source, target.open('xb') as dest:
+            shutil.copyfileobj(source, dest)
+    shutil.copyfile(clean / '.package-lock.json', installed / '.package-lock.json')
+
+
+def install_web(npm: str, web: Path) -> None:
+    command = [npm, 'ci', '--prefer-offline', '--no-audit', '--no-fund']
+    modules = web / 'node_modules'
+    # npm ci removes the tree before discovering that Windows has locked a
+    # native tool. Probe first so a concurrent development session stays usable.
+    if os.name == 'nt':
+        try:
+            for pattern in ('@esbuild/*/esbuild.exe', '@rollup/*/*.node'):
+                for tool in modules.glob(pattern):
+                    with tool.open('r+b'):
+                        pass
+        except PermissionError:
+            with tempfile.TemporaryDirectory(prefix='laplace-web-ci-') as tmp:
+                stage = Path(tmp)
+                for name in ('package.json', 'package-lock.json', '.npmrc'):
+                    if (web / name).is_file():
+                        shutil.copyfile(web / name, stage / name)
+                subprocess.run(command, cwd=stage, check=True)
+                complete_running_install(stage / 'node_modules', modules)
+            return
+    subprocess.run(command, cwd=web, check=True)
+
+
 def build_web(root: Path, state: Path, *, force=False, skip_install=False) -> dict:
     web = root / 'web'
     dist = web / 'dist'
@@ -155,7 +208,7 @@ def build_web(root: Path, state: Path, *, force=False, skip_install=False) -> di
                             and installed.get('lock') == sha256_file(hidden_lock))
     restored = False
     if not skip_install and (force or not current_dependencies):
-        subprocess.run([npm, 'ci', '--prefer-offline', '--no-audit', '--no-fund'], cwd=web, check=True)
+        install_web(npm, web)
         restored = True
     if not hidden_lock.is_file():
         raise ValueError('The installed npm dependency lock is missing; restore dependencies first')

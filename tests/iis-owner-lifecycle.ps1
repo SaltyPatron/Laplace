@@ -19,6 +19,23 @@ $first=Sync-IisPlatformOwnerPolicy $config $identity $declaration {$fixtureBindi
 Assert ($first.changed -and $first.owner_count -eq 2) 'Initial setup did not enroll both declared owners.'
 $path=Get-IisOwnerPolicyPath $config
 $hash=(Get-FileHash $path).Hash;$modified=(Get-Item $path).LastWriteTimeUtc
+$localConfig=Iis-Json $config | ConvertFrom-Json
+$localConfig | Add-Member platform_owner_policy_file $path
+$localConfig | Add-Member platform_owner_declaration_file "$work/state/platform-owners/declaration.json"
+Write-IisAtomic $localConfig.platform_owner_declaration_file (Iis-Json $declaration)
+$localValues=Get-IisEnrolledOwnerEnvironment $localConfig
+Assert ($localValues.LAPLACE_AUTH_GOOGLE_CLIENT_ID -ceq $identity.google_client_id) 'Google client binding was lost.'
+Assert ($localValues.LAPLACE_AUTH_MICROSOFT_CLIENT_ID -ceq $identity.microsoft_client_id) 'Microsoft client binding was lost.'
+Assert ($localValues.Count -eq 4 -and $localValues.LAPLACE_PLATFORM_OWNER_POLICY_FILE -ceq $path) 'Unexpected migration environment.'
+Assert ((Get-FileHash $path).Hash -ceq $hash) 'Local publication changed the installed policy.'
+$changedDeclaration=Iis-Json $declaration | ConvertFrom-Json
+$changedDeclaration.platform_access.administrators[0].subject='new-subject'
+Write-IisAtomic $localConfig.platform_owner_declaration_file (Iis-Json $changedDeclaration)
+$refused=$false
+try{$null=Get-IisEnrolledOwnerEnvironment $localConfig}catch{$refused=$_.Exception.Message -like 'Owner binding changed*'}
+Assert $refused 'A local migration silently accepted a new owner.'
+Assert ((Get-FileHash $path).Hash -ceq $hash) 'Refusing a changed owner modified enrollment.'
+Write-Host 'PASS local migration preserves enrolled clients and refuses an owner change without contacting the issuer'
 $again=Sync-IisPlatformOwnerPolicy $config $identity $declaration {throw 'The application database was dropped.'}
 Assert (-not $again.changed -and $again.owner_count -eq 2) 'Repair depended on the dropped application database.'
 Assert ((Get-FileHash $path).Hash -ceq $hash -and (Get-Item $path).LastWriteTimeUtc -eq $modified) 'Repeat setup rewrote the policy.'

@@ -1,6 +1,7 @@
 # Shared data validation for setup, credential rendering and ordinary publication.
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/database-connection.ps1"
+. "$PSScriptRoot/iis-local-publication.ps1"
 function Invoke-IisNativeCommand([string]$FilePath,[string[]]$Arguments,[int]$MaxSuccessExitCode=0) {
     # These callers pass pool/site names and paths, never credential arguments.
     # Own native exit policy locally so redirected stderr and the actual return
@@ -339,8 +340,16 @@ function Get-IisVerificationBearer($c) {
        $config.application_database -ne $c.database.application_database){throw 'Verifier and application database selections disagree.'}
     Get-DevelopmentWorkloadAssertion $config (Join-Path $c.directory 'state/workloads.json')
 }
-function Test-IisEndpoint($c,[string]$Bearer='',[string]$Base='') {
+function Test-IisEndpoint($c,[string]$Bearer='',[string]$Base='',[switch]$LocalPublication) {
     $base=if($Base){$Base.TrimEnd('/')}else{$c.origin.TrimEnd('/')}
+    if($LocalPublication){
+        if($Bearer -or $base -cne $c.origin.TrimEnd('/')){throw 'Select the installed local origin without a service assertion.'}
+        Test-IisLocalStorage $c
+        if($c.platform_owner_policy_file){
+            . "$PSScriptRoot/iis-owner-lifecycle.ps1"
+            $ownerEnvironment=Get-IisEnrolledOwnerEnvironment $c
+        }
+    }
     $health=Invoke-RestMethod "$base/health" -NoProxy -TimeoutSec 20
     if($health.status -ne 'ok'){throw 'IIS application liveness failed.'}
     $ready=Invoke-WebRequest "$base/health/ready" -NoProxy -TimeoutSec 20 -SkipHttpErrorCheck
@@ -362,23 +371,31 @@ function Test-IisEndpoint($c,[string]$Bearer='',[string]$Base='') {
     }
     $auth=Invoke-RestMethod "$base/v1/auth/config" -NoProxy -TimeoutSec 20
     foreach($name in 'google','microsoft'){if($name -notin @($auth.providers.id)){throw "IIS $name authentication is not configured."}}
-    if(-not $Bearer){$Bearer=Get-IisVerificationBearer $c}
-    if(-not $Bearer){throw 'Missing verification identity.'}
-    if(([uri]$base).Scheme -ne 'https' -and -not ([uri]$base).IsLoopback){throw 'Verification requires HTTPS or loopback.'}
-    $headers=@{Authorization="Bearer $Bearer"}
-    $op=Invoke-RestMethod "$base/v1/op" -Method Post -ContentType application/json -Body '{"name":"ops.substrate_counts","max_rows":20}' -Headers $headers -MaximumRedirection 0 -NoProxy -TimeoutSec 20
-    if($op.object -ne 'op.result' -or $op.name -ne 'ops.substrate_counts'){throw 'Typed substrate operation returned the wrong contract.'}
-    $body='{"text":"Laplace deployment validation."}'
-    $proof=Invoke-RestMethod "$base/v1/explore/storage-proof" -Method Post -ContentType application/json -Body $body -Headers $headers -MaximumRedirection 0 -NoProxy -TimeoutSec 20
-    if($proof.perfcache_aligned -ne $true -or -not $proof.perfcache_receipt_hex -or $proof.perfcache_receipt_hex -ne $proof.database_perfcache_receipt_hex -or $proof.database_perfcache_error){throw 'API and PostgreSQL native artifacts disagree.'}
-    foreach($name in 'tier0_rom','merkle_recomposition','trajectory_roundtrip'){
-        if(-not @($proof.invariants | Where-Object {$_.key -eq $name -and $_.passed -eq $true}).Count){throw "Native storage invariant failed: $name"}
+    if($LocalPublication){
+        Test-IisProtectedRoutes $base
+    }else{
+        if(-not $Bearer){$Bearer=Get-IisVerificationBearer $c}
+        if(-not $Bearer){throw 'Missing verification identity.'}
+        if(([uri]$base).Scheme -ne 'https' -and -not ([uri]$base).IsLoopback){throw 'Verification requires HTTPS or loopback.'}
+        $headers=@{Authorization="Bearer $Bearer"}
+        # The measured testimony count scans every live partition. This is a
+        # verification workload. Leave the interactive operation timeout intact.
+        $op=Invoke-RestMethod "$base/v1/op" -Method Post -ContentType application/json -Body '{"name":"ops.substrate_counts","max_rows":20,"timeout_seconds":120}' -Headers $headers -MaximumRedirection 0 -NoProxy -TimeoutSec 135
+        if($op.object -ne 'op.result' -or $op.name -ne 'ops.substrate_counts'){throw 'Typed substrate operation returned the wrong contract.'}
+        $measured=@($op.rows | Where-Object metric -CEQ 'attestations(MEASURED)')
+        if($measured.Count -ne 1 -or [string]$measured[0].value -notmatch '^\d+$'){throw 'No measured attestation count was returned.'}
+        $body='{"text":"Laplace deployment validation."}'
+        $proof=Invoke-RestMethod "$base/v1/explore/storage-proof" -Method Post -ContentType application/json -Body $body -Headers $headers -MaximumRedirection 0 -NoProxy -TimeoutSec 20
+        if($proof.perfcache_aligned -ne $true -or -not $proof.perfcache_receipt_hex -or $proof.perfcache_receipt_hex -ne $proof.database_perfcache_receipt_hex -or $proof.database_perfcache_error){throw 'API and PostgreSQL native artifacts disagree.'}
+        foreach($name in 'tier0_rom','merkle_recomposition','trajectory_roundtrip'){
+            if(-not @($proof.invariants | Where-Object {$_.key -eq $name -and $_.passed -eq $true}).Count){throw "Native storage invariant failed: $name"}
+        }
+        if(@($proof.invariants | Where-Object {$_.passed -ne $true}).Count){throw 'Native storage proof contains a failed invariant.'}
+        $decomposition=Invoke-RestMethod "$base/v1/explore/decompose" -Method Post -ContentType application/json -Body $body -Headers $headers -MaximumRedirection 0 -NoProxy -TimeoutSec 20
+        if(-not $proof.root_id_hex -or $proof.root_id_hex -ne $decomposition.root_id_hex){throw 'Native operations disagree on canonical identity.'}
+        $chess=Invoke-RestMethod "$base/chess/lichess/control" -Headers $headers -MaximumRedirection 0 -NoProxy -TimeoutSec 20
+        if($chess.available -ne $true){throw 'The declared Lichess controller is unavailable through this application.'}
     }
-    if(@($proof.invariants | Where-Object {$_.passed -ne $true}).Count){throw 'Native storage proof contains a failed invariant.'}
-    $decomposition=Invoke-RestMethod "$base/v1/explore/decompose" -Method Post -ContentType application/json -Body $body -Headers $headers -MaximumRedirection 0 -NoProxy -TimeoutSec 20
-    if(-not $proof.root_id_hex -or $proof.root_id_hex -ne $decomposition.root_id_hex){throw 'Native operations disagree on canonical identity.'}
-    $chess=Invoke-RestMethod "$base/chess/lichess/control" -Headers $headers -MaximumRedirection 0 -NoProxy -TimeoutSec 20
-    if($chess.available -ne $true){throw 'The declared Lichess controller is unavailable through this application.'}
     $redirects=@{}
     if($base -eq $c.origin.TrimEnd('/')){
         $handler=[Net.Http.HttpClientHandler]::new();$handler.AllowAutoRedirect=$false;$handler.UseProxy=$false
@@ -391,10 +408,31 @@ function Test-IisEndpoint($c,[string]$Bearer='',[string]$Base='') {
                     if([int]$response.StatusCode -ne 302 -or $location -notmatch '[?&]redirect_uri=([^&]+)'){throw "$provider did not issue its authorization redirect."}
                     $callback=[Net.WebUtility]::UrlDecode($Matches[1])
                     if($callback -ne "$base/signin-$provider"){throw "$provider callback differs from the declared origin."}
+                    if($LocalPublication -and $c.platform_owner_policy_file){
+                        $clientName="LAPLACE_AUTH_$($provider.ToUpperInvariant())_CLIENT_ID"
+                        if($ownerEnvironment.ContainsKey($clientName)){
+                            $clientIds=[regex]::Matches($location,'[?&]client_id=([^&]+)')
+                            if($clientIds.Count -ne 1 -or [Net.WebUtility]::UrlDecode($clientIds[0].Groups[1].Value) -cne $ownerEnvironment[$clientName]){
+                                throw "$provider client differs from the enrolled owner policy."
+                            }
+                        }
+                    }
                     $redirects[$provider]=$callback
                 }finally{$response.Dispose()}
             }
         }finally{$client.Dispose();$handler.Dispose()}
     }
-    return @{verified_utc=[DateTime]::UtcNow.ToString('o');origin=$base;health='passed';substrate='passed';perfcache='passed';ui='passed';ui_entry_assets=$assets.Count;providers=@($auth.providers.id);callbacks=$redirects;authenticated_sql='passed';native_storage='passed';lichess_controller='passed';product_ready=$state.ready}
+    $result=@{verified_utc=[DateTime]::UtcNow.ToString('o');origin=$base;health='passed';substrate='passed';perfcache='passed';ui='passed';ui_entry_assets=$assets.Count;providers=@($auth.providers.id);callbacks=$redirects;product_ready=$state.ready}
+    if($LocalPublication){
+        $result.scope='local-publication'
+        $result.sspi_tls_databases='passed'
+        $result.postgres_text_roundtrip='passed'
+        $result.protected_routes='anonymous requests rejected'
+        $result.authenticated_sql=$result.native_storage=$result.lichess_controller='not run'
+    }else{
+        $result.scope='workload-verification'
+        $result.measured_attestations=[int64]$measured[0].value
+        $result.authenticated_sql=$result.native_storage=$result.lichess_controller='passed'
+    }
+    return $result
 }

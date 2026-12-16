@@ -10,8 +10,9 @@ if($ComponentSelection){$Components=$ComponentSelection.Split(',');foreach($comp
 if(-not $Installation){$Installation=$env:LAPLACE_IIS_INSTALLATION}
 if($Publish -and -not $Plan){
     if(-not $Installation){throw 'Publication requires an IIS installation. Use -Installation or LAPLACE_IIS_INSTALLATION.'}
-    # Exercise the same workload exchange as publication before any build or installation.
-    $null=Get-IisVerificationBearer (Read-IisInstallation $Installation)
+    # Validate the installation before building. Workload verification belongs
+    # to the installed endpoint, not to the local compiler or package builder.
+    $null=Read-IisInstallation $Installation
 }
 if(-not($env:VSCMD_VER -and $env:SETVARS_COMPLETED)) {
     $developerShell = if($env:LAPLACE_DEVSHELL){$env:LAPLACE_DEVSHELL}else{Join-Path $env:LAPLACE_SRC 'Laplace-Operations/toolchain/windows/devshell.ps1'}

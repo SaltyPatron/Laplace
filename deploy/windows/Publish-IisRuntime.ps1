@@ -64,7 +64,13 @@ function Restart-PublishedIisPool {
         }
     }
 }
-$verificationBearer=Get-IisVerificationBearer $c
+$localPublication=(Get-IisDatabaseAuthentication $c) -eq 'sspi'
+$check=if($localPublication){
+    $null=Assert-IisLocalPublisher $c
+    @{LocalPublication=$true}
+}else{
+    @{Bearer=Get-IisVerificationBearer $c}
+}
 $manifest=Test-IisPackage $Package
 if($manifest.revision -notmatch '^[a-f0-9]{7,64}$'){throw 'Invalid package revision.'}
 foreach($component in @('','cli','uci','migrations')) {
@@ -96,7 +102,7 @@ try {
         if ($changed -or $Force) { Restart-PublishedIisPool }
         else { Write-Host 'IIS package and configuration unchanged: app pool recycling skipped; verifying the running application.' }
         for($i=0;$i -lt 12;$i++){
-            try{$result=Test-IisEndpoint $c -Bearer $verificationBearer;break}catch{if($i -eq 11){throw};Start-Sleep -Seconds 2}
+            try{$result=Test-IisEndpoint $c @check;break}catch{if($i -eq 11){throw};Start-Sleep -Seconds 2}
         }
     } catch {
         if ($changed) {
@@ -110,6 +116,7 @@ try {
     $receipt=Join-Path $c.directory ('receipts/publication-'+[DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')+'.json')
     Write-IisAtomic $receipt (Iis-Json $result)
     Write-IisPublicAtomic (Join-Path $web 'active.json') (Iis-Json @{revision=$manifest.revision}) $readers
-    Write-Host "Published $($manifest.revision) at $($c.origin); authenticated SQL and native storage verified. Receipt: $receipt"
+    Write-Host "Published $($manifest.revision) at $($c.origin) with $($result.scope) checks. Receipt: $receipt"
+    if($localPublication){Write-Host 'Run Verify-IisApplication.ps1 separately for authenticated API storage proofs and the remote chess controller.'}
 } finally {$lock.Dispose()}
 } finally { Exit-DesktopStorageOperation -Operation $storageOperation -Iis $c }

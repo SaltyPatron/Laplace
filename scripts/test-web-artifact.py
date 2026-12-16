@@ -51,6 +51,28 @@ class WebArtifactTests(unittest.TestCase):
             capture_output=True,
         )
 
+    def test_live_install_preserves_running_tools_and_refuses_drift(self):
+        clean, live = self.repo / 'clean', self.repo / 'live'
+        for folder in (live, clean):
+            folder.mkdir()
+            (folder / 'tool.exe').write_bytes(b'same')
+        (clean / '.package-lock.json').write_text('new')
+        (clean / 'needed').write_bytes(b'package')
+        (live / 'old').write_bytes(b'stale')
+        with self.assertRaises(ValueError):
+            ARTIFACT.complete_running_install(clean, live)
+        self.assertFalse((live / 'needed').exists())
+        (live / 'old').unlink()
+        (live / 'tool.exe').write_bytes(b'different')
+        with self.assertRaises(ValueError):
+            ARTIFACT.complete_running_install(clean, live)
+        (live / 'tool.exe').write_bytes(b'same')
+        before = (live / 'tool.exe').stat().st_mtime_ns
+        ARTIFACT.complete_running_install(clean, live)
+        self.assertEqual(before, (live / 'tool.exe').stat().st_mtime_ns)
+        self.assertEqual(b'package', (live / 'needed').read_bytes())
+        self.assertEqual('new', (live / '.package-lock.json').read_text())
+
     def test_seal_then_verify_exact_artifact(self):
         sealed = self.run_artifact("seal")
         self.assertEqual(0, sealed.returncode, sealed.stderr)

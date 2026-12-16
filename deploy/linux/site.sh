@@ -399,6 +399,14 @@ phase_install() {
   compgen -G "$grammar_dir/*.so*" >/dev/null || grammar_dir="$grammars"
   cp -fL "$grammar_dir"/*.so* "$stage$LAPLACE_INSTALL_PREFIX/lib/grammars/"
   cp -fL "$grammar_dir"/*.so* "$stage$LAPLACE_INSTALL_PREFIX/bin/grammars/"
+  if [[ -f "$recipe_engine/recipes/pdf.recipe" ]]; then
+    [[ -s "$grammar_dir/pdfium.so" && -s "$grammar_dir/pdfium-LICENSES.txt" ]] ||
+      fail "PDF recipe runtime or redistribution notices missing from $grammar_dir"
+    local dest
+    for dest in lib bin; do
+      install -m 0644 "$grammar_dir/pdfium-LICENSES.txt" "$stage$LAPLACE_INSTALL_PREFIX/$dest/grammars/"
+    done
+  fi
   chmod 0775 "$stage$LAPLACE_INSTALL_PREFIX/lib/grammars"/*.so* "$stage$LAPLACE_INSTALL_PREFIX/bin/grammars"/*.so*
   for f in tier0.bin tier0.flags tier0.flags.layout highway.bin tier0.chess; do
     [[ ! -s "$SITE_BUILD/share/laplace/$f" ]] || install -D -m 0664 "$SITE_BUILD/share/laplace/$f" "$stage$LAPLACE_INSTALL_PREFIX/share/laplace/$f"
@@ -705,6 +713,9 @@ phase_app() {
   ( cd "$stage/app" && LD_LIBRARY_PATH="$stage/app" ldd bin/lpm | grep -q 'not found' ) && fail "staged lpm has unresolved libraries"
   mkdir -p "$stage/app/cli/grammars"
   cp -fL "$LAPLACE_INSTALL_PREFIX/lib/grammars/"*.so* "$stage/app/cli/grammars/"
+  if [[ -e "$LAPLACE_INSTALL_PREFIX/lib/grammars/pdfium.so" ]]; then
+    install -m 0644 "$LAPLACE_INSTALL_PREFIX/lib/grammars/pdfium-LICENSES.txt" "$stage/app/cli/grammars/"
+  fi
   for component in . cli mcp-runtime; do
     for cache in recipes firmware manifest; do
       if [[ -d "$LAPLACE_INSTALL_PREFIX/share/laplace/$cache" ]]; then

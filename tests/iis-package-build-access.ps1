@@ -62,11 +62,11 @@ try {
     Expect-Failure @{Publish=$true} 'fixture: installation read'
     $env:LAPLACE_API_KEY='fixture-only-not-a-credential'
     Expect-Failure @{Publish=$true} 'fixture: installation read'
-    Write-Host 'PASS publication checks its installation and workload credential before building.'
+    Write-Host 'PASS publication requires a valid installation even when a personal key is present.'
 
     # Controlled build/installer boundaries: assert configuration selection,
     # ordering and restoration without touching an installed database or DLL.
-    $buildResult=0
+    $buildResult=73
     Set-Content -LiteralPath (Join-Path $deploy 'iis-runtime.ps1') -Value @'
 function Read-IisInstallation($Path) { Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json }
 function Get-IisVerificationBearer($Installation) {
@@ -84,12 +84,11 @@ function Get-IisVerificationBearer($Installation) {
     @{database_access_file=$accessPath;database=@{host=$env:COMPUTERNAME;port=5432}} |
         ConvertTo-Json | Set-Content -LiteralPath $env:LAPLACE_IIS_INSTALLATION
     Remove-Item Env:LAPLACE_TEST_CHECK_FILE -ErrorAction SilentlyContinue
-    Expect-Failure @{Publish=$true} 'fixture: workload unavailable'
-    # The PostgreSQL installer has its own connection tests in windows-extension-preflight.ps1.
-    # IIS preflights the selected host and workload before building a release.
-    $env:LAPLACE_TEST_CHECK_FILE=Join-Path $work 'preflight-ran'
-    $buildResult=73
+    # Package construction is independent of the verification credential issuer.
     Expect-Failure @{Publish=$true} $buildBoundary
+    $env:LAPLACE_TEST_CHECK_FILE=Join-Path $work 'preflight-ran'
+    Expect-Failure @{Publish=$true} $buildBoundary
+    Write-Host 'PASS compilation reached the same boundary with the workload issuer offline and online.'
     . "$PSScriptRoot/../deploy/windows/iis-runtime.ps1"
     $state=Join-Path $work 'private & protected'
     [xml]$xml=Get-IisWebConfig ('a'*64) $state

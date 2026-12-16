@@ -38,6 +38,38 @@ function Assert-IisOwnerSelection($Config,$Declaration){
         if(-not $seen.Add((Iis-Json @($person.provider,$person.issuer,$person.subject)))){throw 'Duplicate declared owner binding.'}
     }
 }
+function Get-IisEnrolledOwnerEnvironment($Config) {
+    # Ordinary app migrations consume the installation's verified bindings.
+    # Only enrollment may introduce an owner or change a provider client.
+    $path=Get-IisOwnerPolicyPath $Config
+    if($Config.platform_owner_policy_file -cne $path){throw 'Enrolled policy path differs from the installation.'}
+    $policy=Read-IisOwnerJson $path
+    if($policy.version -ne 1 -or $null -eq $policy.owners){throw 'Invalid installed owner policy.'}
+    if($Config.platform_owner_declaration_file){
+        $declaration=Read-IisOwnerJson $Config.platform_owner_declaration_file
+        Assert-IisOwnerSelection $Config $declaration
+        $declared=@($declaration.platform_access.administrators)
+        if($declared.Count -ne @($policy.owners).Count){throw 'Owner selection changed. Run Set-IisPlatformOwners.ps1 for enrollment.'}
+        foreach($person in $declared){
+            $matches=@($policy.owners | Where-Object {
+                $_.provider -ceq $person.provider -and $_.issuer -ceq $person.issuer -and $_.subject -ceq $person.subject
+            })
+            if($matches.Count -ne 1){throw 'Owner binding changed. Run Set-IisPlatformOwners.ps1 for enrollment.'}
+        }
+    }
+    $values=@{LAPLACE_PLATFORM_OWNER_POLICY_FILE=$path;LAPLACE_PLATFORM_OWNER_POLICY=(Iis-Json $policy)}
+    foreach($owner in $policy.owners){
+        if($owner.provider -cnotin 'google','microsoft' -or $owner.client_id -isnot [string] -or
+           [string]::IsNullOrWhiteSpace($owner.client_id) -or $owner.client_id -match '[\x00-\x1f]'){
+            throw 'Invalid installed provider binding.'
+        }
+        $name="LAPLACE_AUTH_$($owner.provider.ToUpperInvariant())_CLIENT_ID"
+        if($values.ContainsKey($name) -and $values[$name] -cne $owner.client_id){throw 'Conflicting enrolled provider clients.'}
+        $values[$name]=$owner.client_id
+    }
+    return $values
+}
+
 function Read-IisOwnerBindings($Config,$Access){
     if($Access.authentication -cne 'sspi' -or $Access.database_host -ine $Config.database.host -or
         $Access.port -ne $Config.database.port -or $Access.application_database -cne $Config.database.application_database){throw 'Owner enrollment database differs from the installation.'}

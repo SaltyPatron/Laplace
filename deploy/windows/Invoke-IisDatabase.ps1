@@ -182,8 +182,15 @@ try {
     if($Database -eq 'application'){
         $identityRecord=$null
         $receipt.platform_owner_policy='no-owner-config'
+        $enrolled=$false
         if($InstalledCredentials){
             $identityRecord=Read-IisWorkloadIdentity $c (Join-Path $c.directory 'agent') $null
+        }elseif($Operation -in 'status','migrate' -and $c.platform_owner_policy_file){
+            $null=Assert-IisLocalPublisher $c
+            $values=Get-IisEnrolledOwnerEnvironment $c
+            foreach($name in $values.Keys){[Environment]::SetEnvironmentVariable($name,$values[$name])}
+            $receipt.platform_owner_policy='installed'
+            $enrolled=$true
         }elseif($access.PSObject.Properties['identity_reference']){
             if(($access.identity_reference -replace '^kv/','kv/data/') -cne $c.records.identity -or
                 $access.client -ine $c.host -or $access.bao_address.TrimEnd('/') -cne $c.address.TrimEnd('/')){
@@ -211,7 +218,7 @@ try {
             foreach($name in $identityValues.Keys){[Environment]::SetEnvironmentVariable($name,$identityValues[$name])}
             if($identityValues.Contains('LAPLACE_PLATFORM_OWNER_POLICY')){$receipt.platform_owner_policy='configured'}
             $identityRecord=$null;$identityValues=$null
-        }elseif($c.platform_owner_policy_file -or $c.platform_owner_declaration_file){throw 'The declared owner policy requires installation identity configuration before database maintenance.'}
+        }elseif(-not $enrolled -and ($c.platform_owner_policy_file -or $c.platform_owner_declaration_file)){throw 'The declared owner policy requires installation identity configuration before database maintenance.'}
         Write-Host "Platform owner policy: $($receipt.platform_owner_policy)"
     }
     # Only installed-runtime selection depends on the active IIS publication.
