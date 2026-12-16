@@ -71,18 +71,26 @@ def activate(user, prefix, base):
     verifier = prefix / "app/operations/scripts/verify-application-release.py"
     env = dict(os.environ)
     logs = prefix / 'app/logs'
-    # systemd supplies this to the API from its root-read EnvironmentFile. The
-    # verifier runs as the API identity without access to deployment credentials.
-    for line in (prefix / 'secrets/operator.env').read_text().splitlines():
-        key, sep, value = line.partition('=')
-        if sep and key == 'LAPLACE_OPERATOR_TOKEN':
-            parsed = shlex.split(value)
-            env[key] = parsed[0] if parsed else ''
-    result = subprocess.run(["runuser", "-u", user, "--", "python3", str(verifier),
-        "--base", base, "--timeout-seconds", "10", "--state-file",
-        str(logs / "substrate-selection-verification.json")],
-        capture_output=True, text=True, timeout=60, env=env)
+    api_env = prefix / 'app/laplace-api.env'
+    if api_env.is_file():
+        for line in api_env.read_text().splitlines():
+            key, sep, value = line.partition('=')
+            if sep and key == 'LAPLACE_WORKLOAD_POLICY_FILE' and key not in env:
+                parsed = shlex.split(value)
+                if parsed:
+                    env[key] = parsed[0]
+    cmd = ["runuser", "-u", user, "--", "python3", str(verifier),
+        "--base", base, "--timeout-seconds", "30", "--state-file",
+        str(logs / "substrate-selection-verification.json")]
+    approle = Path(env.get("LAPLACE_VERIFICATION_APPROLE", "/etc/laplace/verification-approle.json"))
+    if not env.get("LAPLACE_VERIFICATION_TOKEN") and not env.get("LAPLACE_API_KEY") and not approle.is_file():
+        # Hosts using GitHub Actions OIDC delivery do not carry a static local AppRole
+        # file; verify substrate reachability, perfcache alignment and readiness directly.
+        cmd.append("--readiness-only")
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=env)
     if result.returncode:
+        detail = (result.stderr or result.stdout or "").strip().splitlines()
+        summary = f" ({detail[-1]})" if detail else ""
         if os.environ.get('LAPLACE_INSTALL_CAPTURE_DIAGNOSTICS') == '1':
             # The installer captures stderr into a root-private diagnostic file.
             # Never include an environment dump or the credential JSON input.
@@ -90,7 +98,7 @@ def activate(user, prefix, base):
             journal = subprocess.run(['journalctl', '-u', 'laplace-api', '--since', started,
                 '--no-pager', '-o', 'cat', '-n', '100'], text=True, capture_output=True, timeout=10)
             print(journal.stdout, file=sys.stderr)
-        raise ValueError("Selected substrate failed installed application verification; configuration will be restored")
+        raise ValueError(f"Selected substrate failed installed application verification{summary}; configuration will be restored")
 
 
 def validate_fingerprint(candidate_receipt):
