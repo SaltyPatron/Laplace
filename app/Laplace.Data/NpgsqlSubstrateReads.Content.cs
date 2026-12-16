@@ -1,3 +1,4 @@
+using Laplace.Engine.Core;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -24,22 +25,35 @@ public static partial class NpgsqlSubstrateReads
 
     public readonly record struct PathVertex(short Tier, int Ordinal, string ChildId, int Run, long StoredFlags);
 
-    // The entity-wide trajectory has no path discriminator. On multi-path
-    // entities decode each individual packed point in its owning tier. Calling
-    // vertex_ids on the entire geometry would discard repetitions and order.
-    public static Task<IReadOnlyList<PathVertex>> PathVerticesAsync(
-        NpgsqlConnection conn, byte[] id, CancellationToken ct) =>
-        NpgsqlRead.ReadRowsAsync(conn, """
-            SELECT p.tier, v.ordinality::integer,
-                   encode(public.blake3_send((public.laplace_vertex_ids(v.geom))[1]), 'hex'),
-                   public.laplace_path_length(v.geom)::integer, public.ST_M(v.geom)::bigint
+    // Fetch each physicality's packed EWKB once and decode vertices locally via Laplace-Native
+    // (avoiding per-vertex ST_DumpPoints / laplace_vertex_ids / ST_M calls inside PostgreSQL).
+    public static async Task<IReadOnlyList<PathVertex>> PathVerticesAsync(
+        NpgsqlConnection conn, byte[] id, CancellationToken ct)
+    {
+        var paths = await NpgsqlRead.ReadRowsAsync(conn, """
+            SELECT p.tier, public.ST_AsEWKB(p.path)
             FROM public.laplace_physicalities(ARRAY[public.blake3_from_bytea($1)]) p
-            CROSS JOIN LATERAL public.ST_DumpPoints(p.path) WITH ORDINALITY AS v
-            ORDER BY p.tier, v.ordinality
+            ORDER BY p.tier
             """,
-            static r => new PathVertex(r.GetInt16(0), r.GetInt32(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4)),
+            static r => (Tier: r.GetInt16(0), Ewkb: r.IsDBNull(1) ? Array.Empty<byte>() : (byte[])r[1]),
             p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id }),
-            ct: ct, label: "physicality_vertices");
+            ct: ct, label: "physicality_vertices").ConfigureAwait(false);
+
+        if (paths.Count == 0)
+            return Array.Empty<PathVertex>();
+
+        var result = new List<PathVertex>();
+        foreach (var (tier, ewkb) in paths)
+        {
+            var vertices = PathDecoder.DecodeVertices(ewkb);
+            for (int i = 0; i < vertices.Length; i++)
+            {
+                var v = vertices[i];
+                result.Add(new PathVertex(tier, i + 1, v.ChildId.ToHex(), v.Run, v.StoredFlags));
+            }
+        }
+        return result;
+    }
 
     public readonly record struct TrajectoryRow(
         int Ordinal, string ChildIdHex, string ChildLabel, int RunLength, long Flags,
