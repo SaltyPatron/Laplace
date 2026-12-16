@@ -129,9 +129,6 @@ runtime_inventory() {
   for component in . cli mcp-runtime uci lichess-runtime; do
     files+=("$component/liblaplace.so" "$component/liblaplace_engine_abi.so")
   done
-  if [[ -f "$LAPLACE_DATA/ISO639/iso-639-3_Name_Index.tab" ]]; then
-    install -D -m 0644 "$LAPLACE_DATA/ISO639/iso-639-3_Name_Index.tab" "$stage/app/share/laplace/ISO639/iso-639-3_Name_Index.tab"
-  fi
   for component in . cli mcp-runtime; do
     files+=("$component/share/laplace/firmware/program.firmware" "$component/share/laplace/manifest/banks.tsv")
   done
