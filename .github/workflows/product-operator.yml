@@ -299,6 +299,8 @@ jobs:
     if: inputs.operation == 'verify' || inputs.operation == 'status'
     runs-on: [self-hosted, laplace, '${{ inputs.target }}']
     timeout-minutes: 10
+    env:
+      LAPLACE_HOST_LOCK_WAIT_SECONDS: wait
     concurrency:
       group: laplace-maintenance-${{ inputs.target }}
       cancel-in-progress: false
