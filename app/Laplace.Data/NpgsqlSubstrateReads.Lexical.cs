@@ -134,11 +134,12 @@ public static partial class NpgsqlSubstrateReads
             return Task.FromResult<IReadOnlyList<WordPeerIdRow>>(Array.Empty<WordPeerIdRow>());
 
         const string sql = """
-            SELECT u.raw_id,
+            SELECT ($1::bytea[])[c.occ],
                    public.blake3_send(c.entity),
                    public.laplace_confidence(c.rating, c.deviation, 2)
-            FROM unnest($1::bytea[]) AS u(raw_id)
-            CROSS JOIN LATERAL public.laplace_couple(ARRAY[public.blake3_from_bytea(u.raw_id)], greatest(1, $2)::bigint, '{}'::public.blake3[], 0::smallint, 0.0, greatest(1, $2)) c
+            FROM public.laplace_couple(
+                ARRAY(SELECT public.blake3_from_bytea(u) FROM unnest($1::bytea[]) AS u),
+                greatest(1, $2)::bigint, '{}'::public.blake3[], -1::smallint, 0.0, 0) c
             WHERE c.route = 0
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
