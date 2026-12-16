@@ -170,34 +170,43 @@ public static partial class NpgsqlSubstrateReads
         string SubjectIdHex, string Subject, string TypeIdHex, string Type,
         string ObjectIdHex, string Object, decimal EffMu, long Witnesses);
 
-    public static Task<IReadOnlyList<TopRelationEdgeRow>> TopRelationsAsync(
+    public static async Task<IReadOnlyList<TopRelationEdgeRow>> TopRelationsAsync(
         NpgsqlConnection conn, int limit, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
+        if (limit <= 0)
+            return Array.Empty<TopRelationEdgeRow>();
+
         const string sql = """
-            SELECT (lb.p->0->>'id'),
-                   coalesce(lb.p->0->>'label', lb.p->0->>'id'),
-                   (lb.p->1->>'id'),
-                   coalesce(lb.p->1->>'label', lb.p->1->>'id'),
-                   (lb.p->(jsonb_array_length(lb.p) - 1)->>'id'),
-                   coalesce(lb.p->(jsonb_array_length(lb.p) - 1)->>'label', lb.p->(jsonb_array_length(lb.p) - 1)->>'id'),
-                   lb.confidence::numeric,
-                   lb.witnesses
-            FROM (
-                SELECT l.confidence, l.witnesses, coalesce(l.parts_json, '[]')::jsonb AS p
-                FROM public.laplace_leaderboard(ARRAY[1, 2, 3, 4], greatest(1, $1), 0, 1::bigint, 160, NULL, NULL::smallint, false) l
-            ) lb
-            WHERE jsonb_typeof(lb.p) = 'array'
-              AND jsonb_array_length(lb.p) >= 3
-            ORDER BY lb.confidence DESC, lb.witnesses DESC
-            LIMIT greatest(0, $1)
+            SELECT l.parts_json, l.confidence::numeric, l.witnesses
+            FROM public.laplace_leaderboard(ARRAY[1, 2, 3, 4], greatest(1, $1), 0, 1::bigint, 160, NULL, NULL::smallint, false) l
+            ORDER BY l.confidence DESC, l.witnesses DESC
             """;
-        return NpgsqlRead.ReadRowsAsync(conn, sql,
-            static r => new TopRelationEdgeRow(
-                r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3),
-                r.GetString(4), r.GetString(5), r.GetDecimal(6), r.GetInt64(7)),
+        var raw = await NpgsqlRead.ReadRowsAsync(conn, sql,
+            static r => (PartsJson: r.IsDBNull(0) ? null : r.GetString(0), Confidence: r.GetDecimal(1), Witnesses: r.GetInt64(2)),
             p => p.AddWithValue(limit),
-            ct: ct, label: "top_relations", onError: onError);
+            ct: ct, label: "top_relations", onError: onError).ConfigureAwait(false);
+
+        var rows = new List<TopRelationEdgeRow>(Math.Min(raw.Count, limit));
+        foreach (var (partsJson, confidence, witnesses) in raw)
+        {
+            if (rows.Count >= limit || string.IsNullOrEmpty(partsJson)) continue;
+            using var doc = System.Text.Json.JsonDocument.Parse(partsJson);
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array) continue;
+            int len = doc.RootElement.GetArrayLength();
+            if (len < 3) continue;
+            var p0 = doc.RootElement[0];
+            var p1 = doc.RootElement[1];
+            var pLast = doc.RootElement[len - 1];
+            string sId = p0.TryGetProperty("id", out var v0) ? (v0.GetString() ?? "") : "";
+            string sLbl = p0.TryGetProperty("label", out var l0) && l0.ValueKind == System.Text.Json.JsonValueKind.String ? (l0.GetString() ?? sId) : sId;
+            string tId = p1.TryGetProperty("id", out var v1) ? (v1.GetString() ?? "") : "";
+            string tLbl = p1.TryGetProperty("label", out var l1) && l1.ValueKind == System.Text.Json.JsonValueKind.String ? (l1.GetString() ?? tId) : tId;
+            string oId = pLast.TryGetProperty("id", out var v2) ? (v2.GetString() ?? "") : "";
+            string oLbl = pLast.TryGetProperty("label", out var l2) && l2.ValueKind == System.Text.Json.JsonValueKind.String ? (l2.GetString() ?? oId) : oId;
+            rows.Add(new TopRelationEdgeRow(sId, sLbl, tId, tLbl, oId, oLbl, confidence, witnesses));
+        }
+        return rows;
     }
 
     public readonly record struct SourceAttributionRow(
