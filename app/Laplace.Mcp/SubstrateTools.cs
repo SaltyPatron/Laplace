@@ -279,19 +279,15 @@ public sealed partial class SubstrateTools : IMcpTools
     {
         if (result.IsError || string.IsNullOrWhiteSpace(result.Text))
             return result;
-        try
-        {
-            var node = JsonNode.Parse(result.Text);
-            if (node is JsonObject obj && !obj.ContainsKey("elapsed_ms"))
-            {
-                obj["elapsed_ms"] = Math.Round(elapsedMs, 2);
-                return (obj.ToJsonString(JsonSerializerOptions.Default), false);
-            }
-        }
-        catch (JsonException)
-        {
-        }
-        return result;
+        var span = result.Text.AsSpan().Trim();
+        if (span.Length < 2 || span[0] != '{' || span[^1] != '}')
+            return result;
+        if (span.Contains("\"elapsed_ms\"", StringComparison.Ordinal))
+            return result;
+        string ms = Math.Round(elapsedMs, 2).ToString(CultureInfo.InvariantCulture);
+        bool emptyObj = span.Slice(1, span.Length - 2).Trim().IsEmpty;
+        string prefix = emptyObj ? "{\"elapsed_ms\":" : string.Concat(span.Slice(0, span.Length - 1), ",\"elapsed_ms\":");
+        return (string.Concat(prefix, ms, "}"), false);
     }
 
     private byte[]? SessionBytes(string? sessionKey)
