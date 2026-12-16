@@ -134,7 +134,6 @@ public static class InstalledOpInvoker
             await using var cmd = NpgsqlCatalog.InstalledOperationCommand(
                 connection, null, isProcedure, QualifiedCatalogName(name), bound, rowsToFetch);
             cmd.CommandTimeout = RequestedCommandTimeout(commandTimeoutSeconds);
-            await cmd.PrepareAsync(ct).ConfigureAwait(false);
             if (isProcedure)
             {
                 await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);

@@ -317,9 +317,12 @@ public static partial class NpgsqlSubstrateReads
         const string sql = """
             SELECT 'fingerprint', public.laplace_fingerprint()
             UNION ALL
-            SELECT 'has_entities', has_entities::text FROM public.laplace_nonempty()
-            UNION ALL
-            SELECT 'has_standings', has_standings::text FROM public.laplace_nonempty()
+            SELECT v.metric, v.val
+            FROM public.laplace_nonempty() n
+            CROSS JOIN LATERAL (VALUES
+                ('has_entities', n.has_entities::text),
+                ('has_standings', n.has_standings::text)
+            ) AS v(metric, val)
             """;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new HealthMetricRow(r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1)),

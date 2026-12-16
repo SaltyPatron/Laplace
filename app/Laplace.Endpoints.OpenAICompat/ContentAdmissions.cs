@@ -91,23 +91,16 @@ internal sealed class ContentAdmissions(HttpContext http, TenantContext tenant, 
     {
         // A single-file witness publishes [participant, file] and file
         // [metadata, content]. Resolve both paths in one native batch.
-        await using var command = data.CreateCommand("""
-            SELECT encode(public.blake3_send(entity),'hex'), ordinal,
-                   encode(public.blake3_send(child),'hex'), run_length, flags
-            FROM public.laplace_constituents(ARRAY[public.blake3_from_bytea($1),public.blake3_from_bytea($2)])
-            ORDER BY entity, ordinal LIMIT 5
-            """);
-        command.Parameters.AddWithValue(Convert.FromHexString(source));
-        command.Parameters.AddWithValue(Convert.FromHexString(file));
-        await using var rows = await command.ExecuteReaderAsync(ct);
+        var rows = await NpgsqlSubstrateReads.ConstituentsPairAsync(
+            data, Convert.FromHexString(source), Convert.FromHexString(file), ct).ConfigureAwait(false);
         var files = new List<string>();
         var sources = new List<string>();
-        while (await rows.ReadAsync(ct))
+        foreach (var row in rows)
         {
-            var target = rows.GetString(0) == file ? files : sources;
-            if (rows.GetInt32(1) != target.Count + 1 || rows.GetInt32(3) != 1 ||
-                (target.Count == 0 && ((rows.GetInt64(4) >> 30) & 7) != 4)) return null;
-            target.Add(rows.GetString(2));
+            var target = row.EntityHex == file ? files : sources;
+            if (row.Ordinal != target.Count + 1 || row.RunLength != 1 ||
+                (target.Count == 0 && ((row.Flags >> 30) & 7) != 4)) return null;
+            target.Add(row.ChildHex);
         }
         if (sources.Count != 2 || sources[1] != file || files.Count != 2) return null;
         return (files[0], files[1]);

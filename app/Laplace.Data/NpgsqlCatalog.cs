@@ -11,9 +11,11 @@ namespace Laplace.Data;
 /// </summary>
 public static class NpgsqlCatalog
 {
+    private const string InstalledOperationLimitParam = "lp_limit";
+
     private static string InstalledOperationSql(
         bool procedure, string qualifiedName,
-        IReadOnlyList<(string Name, string Type, NpgsqlParameter Parameter)> arguments, long rowsToFetch)
+        IReadOnlyList<(string Name, string Type, NpgsqlParameter Parameter)> arguments)
     {
         var slots = new string[arguments.Count];
         using var identifiers = new NpgsqlCommandBuilder();
@@ -27,14 +29,23 @@ public static class NpgsqlCatalog
         string joined = string.Join(", ", slots);
         return procedure
             ? $"CALL {qualifiedName}({joined})"
-            : $"SELECT * FROM {qualifiedName}({joined}) LIMIT {rowsToFetch.ToString(CultureInfo.InvariantCulture)}";
+            : $"SELECT * FROM {qualifiedName}({joined}) LIMIT @{InstalledOperationLimitParam}";
     }
 
     private static NpgsqlCommand BindInstalledOperationParameters(
         NpgsqlCommand command,
-        IReadOnlyList<(string Name, string Type, NpgsqlParameter Parameter)> arguments)
+        bool procedure,
+        IReadOnlyList<(string Name, string Type, NpgsqlParameter Parameter)> arguments,
+        long rowsToFetch)
     {
         foreach (var argument in arguments) command.Parameters.Add(argument.Parameter);
+        if (!procedure)
+        {
+            command.Parameters.Add(new NpgsqlParameter(InstalledOperationLimitParam, NpgsqlDbType.Bigint)
+            {
+                Value = rowsToFetch,
+            });
+        }
         return command;
     }
 
@@ -42,15 +53,15 @@ public static class NpgsqlCatalog
         NpgsqlDataSource source, bool procedure, string qualifiedName,
         IReadOnlyList<(string Name, string Type, NpgsqlParameter Parameter)> arguments, long rowsToFetch)
         => BindInstalledOperationParameters(
-            source.CreateCommand(InstalledOperationSql(procedure, qualifiedName, arguments, rowsToFetch)),
-            arguments);
+            source.CreateCommand(InstalledOperationSql(procedure, qualifiedName, arguments)),
+            procedure, arguments, rowsToFetch);
 
     internal static NpgsqlCommand InstalledOperationCommand(
         NpgsqlConnection connection, NpgsqlTransaction? transaction, bool procedure, string qualifiedName,
         IReadOnlyList<(string Name, string Type, NpgsqlParameter Parameter)> arguments, long rowsToFetch)
         => BindInstalledOperationParameters(
-            new NpgsqlCommand(InstalledOperationSql(procedure, qualifiedName, arguments, rowsToFetch), connection, transaction),
-            arguments);
+            new NpgsqlCommand(InstalledOperationSql(procedure, qualifiedName, arguments), connection, transaction),
+            procedure, arguments, rowsToFetch);
 
     private static readonly Regex QualifiedRelation = new(
         "^(?:\"(?:\"\"|[^\"])+\"|[a-z_][a-z0-9_$]*)(?:\\.(?:\"(?:\"\"|[^\"])+\"|[a-z_][a-z0-9_$]*))?\\z",

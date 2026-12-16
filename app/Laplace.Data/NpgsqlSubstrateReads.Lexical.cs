@@ -112,7 +112,7 @@ public static partial class NpgsqlSubstrateReads
                    coalesce(public.laplace_label_text(public.blake3_send(c.rel), false), 'peer'),
                    public.laplace_confidence(c.rating, c.deviation, 2::double precision)
             FROM public.laplace_couple(ARRAY[public.blake3_from_bytea($1)], greatest(1, $2)::bigint, '{}'::public.blake3[], 0::smallint, 0.0, greatest(1, $2)) c
-            ORDER BY public.laplace_confidence(c.rating, c.deviation, 2::double precision) DESC NULLS LAST
+            ORDER BY 3 DESC NULLS LAST
             LIMIT greatest(0, $2)
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,

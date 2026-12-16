@@ -82,71 +82,19 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
         try
         {
             await using var conn = await _dataSourceReadOnly.OpenConnectionAsync(ct).ConfigureAwait(false);
-            if (claimBytes.Length > 0)
+            var rows = claimBytes.Length > 0
+                ? await NpgsqlSubstrateReads.SourceAttributionAsync(conn, claimBytes, scopeBytes, ct).ConfigureAwait(false)
+                : await NpgsqlSubstrateReads.SourceAttributionByScopeAsync(conn, scopeBytes, ct).ConfigureAwait(false);
+            var shares = new List<RoyaltyAttributionShare>(rows.Count);
+            foreach (var row in rows)
             {
-                const string sql = """
-                    SELECT encode(public.blake3_send(a.source_id), 'hex'),
-                           a.share_bp,
-                           a.games,
-                           a.fisher_weight
-                    FROM public.laplace_source_attribution(
-                        ARRAY(SELECT public.blake3_from_bytea(x) FROM unnest($1::bytea[]) AS x),
-                        ARRAY(SELECT public.blake3_from_bytea(y) FROM unnest($2::bytea[]) AS y)) a
-                    WHERE a.share_bp > 0
-                    ORDER BY a.share_bp DESC, a.source_id ASC
-                    """;
-                await using var cmd = new NpgsqlCommand(sql, conn);
-                cmd.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Bytea, Value = claimBytes });
-                cmd.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Bytea, Value = scopeBytes });
-                var shares = new List<RoyaltyAttributionShare>();
-                await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-                while (await r.ReadAsync(ct).ConfigureAwait(false))
-                {
-                    shares.Add(new RoyaltyAttributionShare(
-                        SourceIdHex: r.GetString(0),
-                        ShareBp: r.GetInt32(1),
-                        HitCount: r.GetInt64(2),
-                        TotalWeight: r.GetDouble(3)));
-                }
-                return shares;
+                shares.Add(new RoyaltyAttributionShare(
+                    SourceIdHex: row.SourceIdHex,
+                    ShareBp: row.ShareBp,
+                    HitCount: row.Games,
+                    TotalWeight: row.FisherWeight));
             }
-            else
-            {
-                // Scoped export without explicit claim IDs: walk each witness trunk's physicality
-                // containment index via laplace_contained_series instead of seq-scanning attestation.
-                const string sql = """
-                    SELECT encode(public.blake3_send(s.source_id), 'hex'),
-                           s.share_bp,
-                           s.games,
-                           s.fisher_weight
-                    FROM (
-                        SELECT ARRAY(SELECT public.blake3_from_bytea(y) FROM unnest($1::bytea[]) AS y) AS ids
-                    ) sc,
-                    public.laplace_source_attribution(
-                        ARRAY(
-                            SELECT DISTINCT cs.claim
-                            FROM public.laplace_contained_series(sc.ids) cs
-                            WHERE cs.claim IS NOT NULL AND cs.games > 0
-                            LIMIT 4096
-                        ),
-                        sc.ids) s
-                    WHERE s.share_bp > 0
-                    ORDER BY s.share_bp DESC, s.source_id ASC
-                    """;
-                await using var cmd = new NpgsqlCommand(sql, conn);
-                cmd.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Bytea, Value = scopeBytes });
-                var shares = new List<RoyaltyAttributionShare>();
-                await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-                while (await r.ReadAsync(ct).ConfigureAwait(false))
-                {
-                    shares.Add(new RoyaltyAttributionShare(
-                        SourceIdHex: r.GetString(0),
-                        ShareBp: r.GetInt32(1),
-                        HitCount: r.GetInt64(2),
-                        TotalWeight: r.GetDouble(3)));
-                }
-                return shares;
-            }
+            return shares;
         }
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException or PostgresException)
         {

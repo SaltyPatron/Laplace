@@ -199,4 +199,132 @@ public static partial class NpgsqlSubstrateReads
             p => p.AddWithValue(limit),
             ct: ct, label: "top_relations", onError: onError);
     }
+
+    public readonly record struct SourceAttributionRow(
+        string SourceIdHex, int ShareBp, long Games, double FisherWeight);
+
+    public static Task<IReadOnlyList<SourceAttributionRow>> SourceAttributionAsync(
+        NpgsqlConnection conn, byte[][] claimIds, byte[][] scopeIds, CancellationToken ct,
+        NpgsqlRead.ErrorTranslator? onError = null)
+    {
+        const string sql = """
+            SELECT encode(public.blake3_send(a.source_id), 'hex'),
+                   a.share_bp,
+                   a.games,
+                   a.fisher_weight
+            FROM public.laplace_source_attribution(
+                ARRAY(SELECT public.blake3_from_bytea(x) FROM unnest($1::bytea[]) AS x),
+                ARRAY(SELECT public.blake3_from_bytea(y) FROM unnest($2::bytea[]) AS y)) a
+            WHERE a.share_bp > 0
+            ORDER BY a.share_bp DESC, a.source_id ASC
+            """;
+        return NpgsqlRead.ReadRowsAsync(conn, sql,
+            static r => new SourceAttributionRow(r.GetString(0), r.GetInt32(1), r.GetInt64(2), r.GetDouble(3)),
+            p =>
+            {
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = claimIds });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = scopeIds });
+            }, ct: ct, label: "source_attribution", onError: onError);
+    }
+
+    public static Task<IReadOnlyList<SourceAttributionRow>> SourceAttributionByScopeAsync(
+        NpgsqlConnection conn, byte[][] scopeIds, CancellationToken ct,
+        NpgsqlRead.ErrorTranslator? onError = null)
+    {
+        const string sql = """
+            SELECT encode(public.blake3_send(s.source_id), 'hex'),
+                   s.share_bp,
+                   s.games,
+                   s.fisher_weight
+            FROM (
+                SELECT ARRAY(SELECT public.blake3_from_bytea(y) FROM unnest($1::bytea[]) AS y) AS ids
+            ) sc,
+            public.laplace_source_attribution(
+                ARRAY(
+                    SELECT DISTINCT cs.claim
+                    FROM public.laplace_contained_series(sc.ids) cs
+                    WHERE cs.claim IS NOT NULL AND cs.games > 0
+                    LIMIT 4096
+                ),
+                sc.ids) s
+            WHERE s.share_bp > 0
+            ORDER BY s.share_bp DESC, s.source_id ASC
+            """;
+        return NpgsqlRead.ReadRowsAsync(conn, sql,
+            static r => new SourceAttributionRow(r.GetString(0), r.GetInt32(1), r.GetInt64(2), r.GetDouble(3)),
+            p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = scopeIds }),
+            ct: ct, label: "source_attribution_scope", onError: onError);
+    }
+
+    public readonly record struct ConstituentPartRow(
+        string EntityHex, int Ordinal, string ChildHex, int RunLength, long Flags);
+
+    public static Task<IReadOnlyList<ConstituentPartRow>> ConstituentsPairAsync(
+        NpgsqlDataSource dataSource, byte[] firstId, byte[] secondId, CancellationToken ct,
+        NpgsqlRead.ErrorTranslator? onError = null)
+    {
+        const string sql = """
+            SELECT encode(public.blake3_send(entity), 'hex'), ordinal,
+                   encode(public.blake3_send(child), 'hex'), run_length, flags
+            FROM public.laplace_constituents(ARRAY[public.blake3_from_bytea($1), public.blake3_from_bytea($2)])
+            ORDER BY entity, ordinal LIMIT 5
+            """;
+        return NpgsqlRead.ReadRowsAsync(dataSource, sql,
+            static r => new ConstituentPartRow(r.GetString(0), r.GetInt32(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4)),
+            p =>
+            {
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = firstId });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = secondId });
+            }, ct: ct, label: "constituents_pair", onError: onError);
+    }
+
+    public readonly record struct ClaimStandingSummaryRow(
+        double Rating, double Deviation, long Matches, double Confidence);
+
+    public static async Task<ClaimStandingSummaryRow?> ClaimStandingSummaryAsync(
+        NpgsqlDataSource dataSource, byte[] claimId, CancellationToken ct,
+        NpgsqlRead.ErrorTranslator? onError = null)
+    {
+        const string sql = """
+            SELECT s.rating, s.deviation, s.matches,
+                   public.laplace_confidence(s.rating, s.deviation, 2::double precision)
+            FROM public.laplace_standings(ARRAY[public.blake3_from_bytea($1)]) s
+            LIMIT 1
+            """;
+        var rows = await NpgsqlRead.ReadRowsAsync(dataSource, sql,
+            static r => new ClaimStandingSummaryRow(r.GetDouble(0), r.GetDouble(1), r.GetInt64(2), r.GetDouble(3)),
+            p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = claimId }),
+            ct: ct, label: "claim_standing_summary", onError: onError).ConfigureAwait(false);
+        return rows.Count > 0 ? rows[0] : null;
+    }
+
+    public static async Task<byte[]?> RealizeUtf8BytesAsync(
+        NpgsqlDataSource dataSource, byte[] contentId, CancellationToken ct,
+        NpgsqlRead.ErrorTranslator? onError = null)
+    {
+        const string sql = "SELECT pg_catalog.textsend(public.laplace_text(public.blake3_from_bytea($1)))";
+        var rows = await NpgsqlRead.ReadRowsAsync(dataSource, sql,
+            static r => r.IsDBNull(0) ? null : (byte[])r[0],
+            p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = contentId }),
+            ct: ct, label: "realize_utf8_bytes", onError: onError).ConfigureAwait(false);
+        return rows.Count > 0 ? rows[0] : null;
+    }
+
+    public readonly record struct NamedWitnessIdRow(string WitnessHex, string Name);
+
+    public static Task<IReadOnlyList<NamedWitnessIdRow>> NamedWitnessIdsAsync(
+        NpgsqlDataSource dataSource, int limit, CancellationToken ct,
+        NpgsqlRead.ErrorTranslator? onError = null)
+    {
+        const string sql = """
+            SELECT witness::text, coalesce(name, '')
+            FROM public.laplace_witnesses_named()
+            ORDER BY readings DESC NULLS LAST, witness
+            LIMIT greatest(0, $1)
+            """;
+        return NpgsqlRead.ReadRowsAsync(dataSource, sql,
+            static r => new NamedWitnessIdRow(r.GetString(0), r.GetString(1)),
+            p => p.AddWithValue(limit),
+            ct: ct, label: "named_witness_ids", onError: onError);
+    }
 }

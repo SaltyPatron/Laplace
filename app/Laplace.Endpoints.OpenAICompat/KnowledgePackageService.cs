@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Laplace.Data;
 using Laplace.Engine.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -89,14 +90,12 @@ internal sealed partial class KnowledgePackageService : IKnowledgePackageStore
         if (_dataSource is null) return [];
         try
         {
-            using var conn = _dataSource.OpenConnection();
-            using var cmd = new NpgsqlCommand("SELECT witness::text, COALESCE(name, '') FROM public.laplace_witnesses_named() ORDER BY readings DESC NULLS LAST, witness LIMIT 256", conn);
-            using var reader = cmd.ExecuteReader();
+            var rows = NpgsqlSubstrateReads.NamedWitnessIdsAsync(_dataSource, 256, CancellationToken.None).GetAwaiter().GetResult();
             var matched = new List<string>();
-            while (reader.Read())
+            foreach (var row in rows)
             {
-                string wid = reader.GetString(0).Trim();
-                string name = reader.GetString(1);
+                string wid = row.WitnessHex.Trim();
+                string name = row.Name;
                 if (!Hash128.TryParseHex(wid, out var parsed)) continue;
                 bool hit = keywords.Length == 0 || keywords.Any(k => name.Contains(k, StringComparison.OrdinalIgnoreCase));
                 if (hit) matched.Add(parsed.ToHex());

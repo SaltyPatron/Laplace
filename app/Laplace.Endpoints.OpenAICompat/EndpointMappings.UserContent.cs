@@ -1,4 +1,5 @@
 using System.Text;
+using Laplace.Data;
 using Laplace.Endpoints.OpenAICompat.Auth;
 using Laplace.Engine.Core;
 using Npgsql;
@@ -199,10 +200,9 @@ internal static class UserContentEndpointMappings
 
         // Exact Native realization. Return no payload unless the complete byte
         // sequence matches the independent digest recorded at admission.
-        await using var render = substrate.DataSource.CreateCommand(
-            "SELECT pg_catalog.textsend(public.laplace_text(public.blake3_from_bytea($1)))");
-        render.Parameters.AddWithValue(Convert.FromHexString(receipt.ContentId));
-        if (await render.ExecuteScalarAsync(ct) is not byte[] bytes || bytes.LongLength != receipt.Bytes ||
+        var bytes = await NpgsqlSubstrateReads.RealizeUtf8BytesAsync(
+            substrate.DataSource, Convert.FromHexString(receipt.ContentId), ct).ConfigureAwait(false);
+        if (bytes is null || bytes.LongLength != receipt.Bytes ||
             Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)) != receipt.Sha256)
             return null;
         return new UploadedFile(receipt, bytes);

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Laplace.Api.Contracts;
+using Laplace.Data;
 using Laplace.Endpoints.OpenAICompat.Auth;
 using Laplace.Engine.Core;
 using Microsoft.Extensions.Options;
@@ -153,20 +154,7 @@ internal static class FeedbackEndpoints
     private static async Task<FeedbackStanding?> ReadStandingAsync(
         NpgsqlDataSource dataSource, Hash128 claimId, CancellationToken ct)
     {
-        await using var conn = await dataSource.OpenConnectionAsync(ct);
-        await using var cmd = new NpgsqlCommand(
-            "SELECT s.rating, s.deviation, s.matches, public.laplace_confidence(s.rating, s.deviation, 2::double precision) " +
-            "FROM public.laplace_standings(ARRAY[public.blake3_from_bytea($1)]) s LIMIT 1",
-            conn);
-        cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Bytea, claimId.ToBytes());
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        if (!await reader.ReadAsync(ct))
-            return null;
-
-        double rating = reader.GetDouble(0);
-        double rd = reader.GetDouble(1);
-        long matches = reader.GetInt64(2);
-        double confidence = reader.GetDouble(3);
-        return new FeedbackStanding(rating, rd, matches, confidence);
+        var row = await NpgsqlSubstrateReads.ClaimStandingSummaryAsync(dataSource, claimId.ToBytes(), ct).ConfigureAwait(false);
+        return row is { } s ? new FeedbackStanding(s.Rating, s.Deviation, s.Matches, s.Confidence) : null;
     }
 }
