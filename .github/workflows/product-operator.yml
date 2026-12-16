@@ -315,6 +315,7 @@ jobs:
         if: inputs.operation == 'verify'
         env:
           LAPLACE_DELIVERY_ENVIRONMENT: ${{ inputs.target != 'cloud' && inputs.target || '' }}
+          LAPLACE_VERIFY_INSTALLED: "1"
           LAPLACE_WORKLOAD_POLICY_FILE: ${{ inputs.target == 'staging' && '/repos/installation/laplace/workloads.json' || '/etc/laplace/workloads.json' }}
           LAPLACE_VERIFICATION_STATE: ${{ github.workspace }}/artifacts/application-verification.json
         run: env -u GITHUB_SHA bash deploy/linux/site.sh smoke

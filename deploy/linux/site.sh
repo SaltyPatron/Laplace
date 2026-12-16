@@ -152,7 +152,7 @@ record_runtime() (
 verify_runtime() {
   local app=$1 expected=${2:-$1}
   [[ -s "$app/.laplace-runtime.sha256" ]] || fail "missing runtime inventory at $app"
-  [[ -z "${LAPLACE_DELIVERY_ENVIRONMENT:-}" || -n "${LAPLACE_OPERATIONS_REVISION:-}" ]] || fail "delivery requires an Operations revision"
+  [[ "${LAPLACE_VERIFY_INSTALLED:-}" == 1 || -z "${LAPLACE_DELIVERY_ENVIRONMENT:-}" || -n "${LAPLACE_OPERATIONS_REVISION:-}" ]] || fail "delivery requires an Operations revision"
   if [[ -n "${LAPLACE_OPERATIONS_REVISION:-}" ]]; then
     [[ "$(<"$app/.laplace-operations-revision")" == "$LAPLACE_OPERATIONS_REVISION" ]] || fail "different Operations revision in $app"
     cmp -s "$ROOT/.ci-dependencies/Laplace-Operations/components.lock.tsv" "$app/.laplace-components.tsv" || fail "different component lock in $app"
@@ -1010,7 +1010,7 @@ phase_receive() {
 phase_smoke() {
   say smoke
   local rc=0 url code installed_revision client_origin
-  if [[ -n "${LAPLACE_DELIVERY_ENVIRONMENT:-}" ]]; then
+  if [[ -n "${LAPLACE_DELIVERY_ENVIRONMENT:-}" && "${LAPLACE_VERIFY_INSTALLED:-}" != 1 ]]; then
     verify_runtime "$LAPLACE_APP_DIR" "$SITE_WORK/stage/app"
   else
     verify_runtime "$LAPLACE_APP_DIR"
