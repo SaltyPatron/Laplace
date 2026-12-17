@@ -140,7 +140,7 @@ public static class IngestProcessRunner
         return Start(start, source, path, args);
     }
 
-    internal static StartReceipt Start(ProcessStartInfo start, string source, string? path = null,
+    public static StartReceipt Start(ProcessStartInfo start, string source, string? path = null,
         IReadOnlyList<string>? arguments = null)
     {
         var runId = Guid.NewGuid();

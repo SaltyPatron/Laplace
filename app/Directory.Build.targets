@@ -132,6 +132,7 @@
            Text="The Engine at $(_ResolvedEngineBinDir) resolved without its tree-sitter grammar bundle (looked in $(_ResolvedEngineBinDir)\grammars, $(_ResolvedEnginePackageDir)\share\grammars and LAPLACE_GRAMMARS='$(LAPLACE_GRAMMARS)'). A runtime without grammars cannot ingest pgn, code or table files." />
     <ItemGroup Condition="'$(OS)' == 'Windows_NT' And '$(_WindowsGrammarDir)' != ''">
       <_WindowsGrammarFile Include="$(_WindowsGrammarDir)\*.dll" />
+      <_WindowsGrammarFile Include="$(_WindowsGrammarDir)\pdfium-LICENSES.txt" Condition="Exists('$(_WindowsGrammarDir)\pdfium-LICENSES.txt')" />
     </ItemGroup>
 
     <ItemGroup Condition="'$(OS)' == 'Windows_NT'">

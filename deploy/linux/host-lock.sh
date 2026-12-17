@@ -12,16 +12,28 @@
 #     FD the descriptor that holds the lock after (opened on PATH unless it is already); WAIT seconds, 0 for an
 #     immediate refusal, wait (or none) to wait as long as it takes. 0 held; 3 the deadline expired, nothing held; 2 misused.
 #
-# A runner has one job at a time and private work, package and grammar directories
-# (Operations agents.sh). Preparation reads installed libraries but writes only
-# to that workspace. A local operator or a shared path retains exclusive access.
+# Lock scopes:
+#   none      - foreground serve (no host mutation)
+#   shared    - read-only host checks (smoke, readback, status, bundle) and isolated runner preparation
+#               (app never writes LAPLACE_GRAMMARS; externals/build need isolated LAPLACE_GRAMMARS)
+#   app       - application-layer publish/restart/receive/migrate_app/configure: mutates only LAPLACE_APP_DIR
+#               and the application DB/service triggers, never PostgreSQL extensions or substrate ingest;
+#               serialized on app-publish.lock so UI/API deploys never block behind a multi-hour ingest
+#   exclusive - substrate/native mutations (install, database, extensions, migrate, reset, checks) on
+#               host-resource.lock so native/extension replacements never race an active ingest
 site_lock_mode() {
-  local phase mode=none
+  local phase mode=none needs_app=0
   for phase in "$@"; do
     case "$phase" in
       serve) continue ;;
       smoke|readback|status|bundle) ;;
-      externals|build|app)
+      app)
+        if [[ ${GITHUB_ACTIONS:-} != true || ${LAPLACE_WORK:-} != */agents/Laplace ||
+              ${LAPLACE_BUILD:-} != */agents/Laplace ||
+              $SITE_WORK != "$LAPLACE_WORK/mono-site" || $SITE_BUILD != "$LAPLACE_BUILD/Laplace/release" ]]; then
+          needs_app=1
+        fi ;;
+      externals|build)
         if [[ ${GITHUB_ACTIONS:-} != true || ${LAPLACE_WORK:-} != */agents/Laplace ||
               ${LAPLACE_BUILD:-} != */agents/Laplace ||
               $SITE_WORK != "$LAPLACE_WORK/mono-site" || $SITE_BUILD != "$LAPLACE_BUILD/Laplace/release" ||
@@ -29,11 +41,17 @@ site_lock_mode() {
           echo exclusive
           return
         fi ;;
+      receive|migrate_app|publish|configure|restart)
+        needs_app=1 ;;
       *) echo exclusive; return ;;
     esac
     mode=shared
   done
-  echo "$mode"
+  if (( needs_app )); then
+    echo app
+  else
+    echo "$mode"
+  fi
 }
 
 if [[ -z "${_laplace_mono_hl_loaded:-}" ]]; then

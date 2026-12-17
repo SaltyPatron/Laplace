@@ -4,12 +4,14 @@ import { Badge, Button, ErrorText, Input, Modal, Muted, Panel, ReadStatus, Selec
 import { useAppStore } from '../store';
 import {
   extractWikidataCartridge,
+  fetchIngestSource,
   listIngestProcesses,
   listIngestSources,
   listWikidataCartridges,
   planIngestSource,
   startIngest,
   stopIngest,
+  type IngestFetchReceipt,
   type IngestPlanResult,
   type IngestProcessReceipt,
   type IngestSourceEntry,
@@ -28,6 +30,8 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
   const [path, setPath] = useState('');
   const [argumentsText, setArgumentsText] = useState('');
   const [starting, setStarting] = useState(false);
+  const [fetching, setFetching] = useState(false);
+  const [fetchReceipt, setFetchReceipt] = useState<IngestFetchReceipt | null>(null);
   const [planning, setPlanning] = useState(false);
   const [planResult, setPlanResult] = useState<IngestPlanResult | null>(null);
   const [stoppingPid, setStoppingPid] = useState<number | null>(null);
@@ -59,6 +63,25 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
   const directLanes = entries.filter((e) => e.kind === 'direct_lane');
   const unstagedSources = entries.filter((e) => e.kind === 'recipe_source' && !e.staged_on_disk);
   const selectedEntry = entries.find((e) => e.name.toLowerCase() === source.trim().toLowerCase()) ?? null;
+
+  async function runFetch(startIngestAfter: boolean) {
+    const sourceName = source.trim();
+    if (!sourceName) return;
+    setFetching(true);
+    setError(null);
+    setFetchReceipt(null);
+    setReceipt(null);
+    try {
+      const result = await fetchIngestSource({ source: sourceName, start_ingest: startIngestAfter }, { tenant });
+      setFetchReceipt(result);
+      await processesRead.refresh();
+      onStarted?.();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setFetching(false);
+    }
+  }
 
   async function runPreviewPlan() {
     const sourceName = source.trim();
@@ -154,7 +177,7 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
   }
 
   return <Panel title="New ingestion run">
-    <p>Import a source already available on the server. For files on your computer, <Link to="/data">open the upload workspace</Link>.</p>
+    <p>Download declared datasets straight into the server data directory or ingest sources already staged on disk. For files on your computer, <Link to="/data">open the upload workspace</Link>.</p>
     <ReadStatus label="Available sources" resource={sourcesRead} />
     {sourcesRead.data?.cliAvailable === false && <ErrorText>The ingestion runner is not installed on this host. A platform administrator needs to repair the installation before a run can start.</ErrorText>}
     <div className={styles.ingestFormGrid}>
@@ -210,6 +233,7 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
     {selectedEntry && (
       <div className={styles.processReceipt}>
         <Badge>{selectedEntry.stage_status}</Badge>
+        {selectedEntry.fetchable && <Badge>{`fetchable (${selectedEntry.data_set ?? selectedEntry.fetch_kind})`}</Badge>}
         {selectedEntry.trust_class && <Badge>{selectedEntry.trust_class}</Badge>}
         {selectedEntry.registration_count != null && <Badge>{selectedEntry.registration_count.toLocaleString()} registrations</Badge>}
         {selectedEntry.matched_path && <code>{selectedEntry.matched_path}</code>}
@@ -220,17 +244,30 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
       <span>Additional arguments <em>one argument per line</em></span><textarea value={argumentsText} onChange={(event) => setArgumentsText(event.target.value)} rows={3} placeholder={'--recursive\n--lang\nen'} disabled={starting} />
     </label><Muted>Source names and options use the installed ingestion runner. Arguments are passed directly without a shell.</Muted></details>
     <div className={styles.toolbar}>
+      {selectedEntry?.kind === 'recipe_source' && selectedEntry.fetchable && (
+        <>
+          <Button variant="ghost" loading={fetching} disabled={starting || fetching || planning} onClick={() => void runFetch(false)}>
+            {selectedEntry.staged_on_disk ? 'Verify / update on host' : 'Fetch to host'}
+          </Button>
+          <Button variant="ghost" loading={fetching} disabled={starting || fetching || planning || !sourcesRead.data?.cliAvailable} onClick={() => void runFetch(true)}>
+            Fetch &amp; ingest
+          </Button>
+        </>
+      )}
       {selectedEntry?.kind === 'recipe_source' && (
-        <Button variant="ghost" loading={planning} disabled={starting || planning || !source.trim() || !sourcesRead.data?.cliAvailable} onClick={() => void runPreviewPlan()}>
+        <Button variant="ghost" loading={planning} disabled={starting || fetching || planning || !source.trim() || !sourcesRead.data?.cliAvailable} onClick={() => void runPreviewPlan()}>
           Preview (--plan)
         </Button>
       )}
-      <Button disabled={starting || !source.trim() || !sourcesRead.data?.cliAvailable || !!sourcesRead.error} onClick={() => { setError(null); setReview(true); }}>
+      <Button disabled={starting || fetching || !source.trim() || !sourcesRead.data?.cliAvailable || !!sourcesRead.error} onClick={() => { setError(null); setReview(true); }}>
         Review run
       </Button>
-      <Muted>Preview resolved files (--plan) or review destination before starting.</Muted>
+      <Muted>Fetch missing datasets to host, preview resolved files (--plan), or start ingestion.</Muted>
     </div>
     {error && <ErrorText role="alert">{error}</ErrorText>}
+    {fetchReceipt && <p className={styles.processEvent} role="status">
+      {fetchReceipt.note} <strong>{`${fetchReceipt.dataset} → ${fetchReceipt.data_dir}`}</strong> (PID {fetchReceipt.pid}).
+    </p>}
     {planResult && (
       <div className={styles.processReceipt}>
         <strong>{`Dry-run plan — ${sourceName(planResult.source)} (${planResult.ok ? 'ok' : `exit ${planResult.exit_code}`}, ${planResult.elapsed_ms}ms)`}</strong>
@@ -402,5 +439,6 @@ const SOURCE_NAMES: Record<string, string> = { document: 'Documents', repo: 'Cod
   unicode: 'Unicode', conceptnet: 'ConceptNet', chess: 'Chess games', model: 'Model snapshot', 'rgba-image': 'Images', 'track-audio': 'Audio', 'frame-video': 'Video',
   openmath: 'OpenMath CDs', 'unicode-math': 'Unicode Math (TR #25)', 'latex-math': 'LaTeX Math Crosswalk',
   'wikidata-catalog': 'Wikidata Property & Class Catalog', 'wikidata-math': 'Wikidata Mathematics & Formulas',
-  metamath: 'Metamath (set.mm)', oeis: 'OEIS Integer Sequences', mathlib4: 'Lean 4 Mathlib4', 'the-algorithms': 'The Algorithms (Polyglot)' };
+  metamath: 'Metamath (set.mm)', oeis: 'OEIS Integer Sequences', mathlib4: 'Lean 4 Mathlib4', 'the-algorithms': 'The Algorithms (Polyglot)',
+  'alpoge-rh-2026': 'Alpoge RH 2026 (Nov, Lean 4 + PDF)', 'openai-erh-2026': 'OpenAI ERH 2026 (Dec, Lean 4 + LaTeX + PDF)' };
 function sourceName(source: string) { return SOURCE_NAMES[source] ?? source; }

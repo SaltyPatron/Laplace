@@ -47,6 +47,11 @@ LAPLACE_DEPSRC="${LAPLACE_DEPSRC:-/repos/src}"
 export LAPLACE_DATA="${LAPLACE_DATA:-/vault/Data}"
 SITE_WORK="${LAPLACE_SITE_WORK:-${LAPLACE_WORK:-/repos/work}/mono-site}"
 SITE_BUILD="${LAPLACE_SITE_BUILD:-${LAPLACE_BUILD:-/repos/build}/Laplace/release}"
+# Older runner .env files pointed LAPLACE_GRAMMARS at the shared /repos/build/grammars.
+# Keep the Laplace runner's grammar build isolated under its own LAPLACE_BUILD.
+if [[ ${GITHUB_ACTIONS:-} == true && ${LAPLACE_BUILD:-} == */agents/Laplace && ${LAPLACE_GRAMMARS:-} != "$LAPLACE_BUILD/grammars" ]]; then
+  export LAPLACE_GRAMMARS="$LAPLACE_BUILD/grammars"
+fi
 # the PostGIS the cluster runs is already installed; laplace_geom has been removed from this substrate
 LAPLACE_LOCKS="${LAPLACE_LOCKS:-/run/lock/laplace}"
 LAPLACE_API_URL="${LAPLACE_API_URL:-http://127.0.0.1:5187}"
@@ -91,14 +96,20 @@ SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
 say()  { echo; echo "=== $*   $(date -u +%H:%M:%S)"; }
 fail() { echo "::error::$*" >&2; exit 1; }
 host_lock() {
-  local path="${LAPLACE_HOST_LOCK:-$LAPLACE_LOCKS/host-resource.lock}" mode="${1:-exclusive}"
-  local wait="${LAPLACE_HOST_LOCK_WAIT_SECONDS:-0}" rc=0
+  local mode="${1:-exclusive}" path="${LAPLACE_HOST_LOCK:-$LAPLACE_LOCKS/host-resource.lock}"
+  local wait="${LAPLACE_HOST_LOCK_WAIT_SECONDS:-0}" rc=0 hold_mode="$mode"
   [[ "$wait" == wait || "$wait" =~ ^[0-9]+$ ]] || fail "LAPLACE_HOST_LOCK_WAIT_SECONDS must be a nonnegative integer or wait"
-  case "$mode" in shared|exclusive) ;; *) fail "invalid host lock mode: $mode" ;; esac
+  case "$mode" in
+    shared|exclusive) ;;
+    app)
+      path="${LAPLACE_APP_LOCK:-$LAPLACE_LOCKS/app-publish.lock}"
+      hold_mode=exclusive ;;
+    *) fail "invalid host lock mode: $mode" ;;
+  esac
   [[ -d "$(dirname "$path")" ]] || fail "missing shared host lock directory: $path"
   local started=$SECONDS
-  host_lock_hold "$mode" 8 "$path" "$wait" || rc=$?
-  printf 'Host lock %s for [%s]: wait=%ss status=%s\n' "$mode" "${phases[*]:-}" "$((SECONDS-started))" "$rc" >&2
+  host_lock_hold "$hold_mode" 8 "$path" "$wait" || rc=$?
+  printf 'Host lock %s (%s) for [%s]: wait=%ss status=%s\n' "$mode" "$path" "${phases[*]:-}" "$((SECONDS-started))" "$rc" >&2
   case $rc in
     0) ;;
     3) fail "host lock deadline expired: $path; no deployment phase ran" ;;
@@ -1218,7 +1229,49 @@ phase_migrate_app() {
 }
 
 source "$ROOT/deploy/linux/qualification.sh"
+
+substrate_install_matches() {
+  [[ -z "${LAPLACE_FORCE_SUBSTRATE_INSTALL:-}" && -n "$PG_MAJOR" ]] || return 1
+  [[ -r "$SITE_BUILD/.native-package" && -r "$SITE_BUILD/.engine-package" ]] || return 1
+  local native_pkg engine_pkg recipes_src avail installed
+  native_pkg=$(<"$SITE_BUILD/.native-package")
+  engine_pkg=$(<"$SITE_BUILD/.engine-package")
+  cmp -s "$native_pkg/lib/liblaplace.so" "$LAPLACE_INSTALL_PREFIX/lib/liblaplace.so" || return 1
+  cmp -s "$engine_pkg/lib/liblaplace_engine_abi.so" "$LAPLACE_INSTALL_PREFIX/lib/liblaplace_engine_abi.so" || return 1
+  cmp -s "$engine_pkg/bin/laplace" "$LAPLACE_INSTALL_PREFIX/bin/laplace" || return 1
+  [[ -s "$LAPLACE_INSTALL_PREFIX/lib/grammars/pdfium.so" && -s "$LAPLACE_INSTALL_PREFIX/lib/grammars/pdfium-LICENSES.txt" ]] || return 1
+  recipes_src="$engine_pkg/share/laplace/recipes"
+  [[ -f "$recipes_src/order" ]] || recipes_src="${LAPLACE_RECIPE_ENGINE_SOURCE:-$LAPLACE_DEPSRC/Laplace-Engine}/recipes"
+  cmp -s "$recipes_src/order" "$LAPLACE_INSTALL_PREFIX/share/laplace/recipes/order" || return 1
+  local ext_so
+  ext_so=$(find "$SITE_BUILD" -maxdepth 4 -name 'laplace.so' -type f 2>/dev/null | head -1 || true)
+  if [[ -n "$ext_so" && -f "$EXT_LIBDIR/laplace.so" ]]; then
+    cmp -s "$ext_so" "$EXT_LIBDIR/laplace.so" || return 1
+  fi
+  local schema_ref="$LAPLACE_APP_DIR/migrations/db/schema"
+  cmp -s "$ROOT/db/schema/10_substrate.sql" "$schema_ref/10_substrate.sql" || return 1
+  cmp -s "$ROOT/db/schema/20_substrate_grants.sql" "$schema_ref/20_substrate_grants.sql" || return 1
+  avail="$(sql -c "SELECT default_version FROM pg_available_extensions WHERE name = 'laplace'" 2>/dev/null || true)"
+  installed="$(sql -c "SELECT extversion FROM pg_extension WHERE extname = 'laplace'" 2>/dev/null || true)"
+  [[ -n "$avail" && "$avail" == "$installed" ]] || return 1
+  [[ "$(sql -c "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'p' AND ((n.nspname = 'public' AND c.relname = 'entity') OR (n.nspname = 'laplace' AND c.relname = 'entities'))" 2>/dev/null || echo 0)" -ge 1 ]] || return 1
+  return 0
+}
+
 phases=("$@"); [[ ${#phases[@]} -gt 0 ]] || phases=(externals build install database extensions migrate app publish restart smoke)
+if [[ "${phases[*]}" == "install database extensions migrate" ]]; then
+  if host_lock shared && substrate_install_matches; then
+    exec 8>&-
+    say "substrate installation, extensions, and schema already match built closure; skipping exclusive host lock"
+    if [[ -n "${LAPLACE_APP_DB:-}" ]]; then
+      host_lock app
+      say "migrate application database only (app-up)"
+      migrations app-up
+    fi
+    exit 0
+  fi
+  exec 8>&- 2>/dev/null || true
+fi
 lock_mode=$(site_lock_mode "${phases[@]}")
 [[ "$lock_mode" == none ]] || host_lock "$lock_mode"
 for p in "${phases[@]}"; do

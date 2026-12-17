@@ -29,6 +29,10 @@ internal static class IngestAdminEndpoints
 
     internal sealed record SourceActionRequest(string Source);
 
+    internal sealed record SourceFetchRequest(
+        string Source,
+        [property: JsonPropertyName("start_ingest")] bool StartIngest = false);
+
     internal sealed record CloseRunRequest(string? Status = null);
 
     internal sealed record RecipeLintRequest(
@@ -149,6 +153,9 @@ internal static class IngestAdminEndpoints
                     ["trust_class"] = entry.TrustClass,
                     ["after"] = new JsonArray(entry.After.Select(static a => (JsonNode)JsonValue.Create(a)!).ToArray()),
                     ["recipes_count"] = entry.Recipes.Count,
+                    ["data_set"] = entry.DataSet,
+                    ["fetchable"] = entry.Fetchable,
+                    ["fetch_kind"] = entry.FetchKind,
                     ["admitted_attestations"] = null,
                     ["registration_count"] = admitted,
                 });
@@ -461,7 +468,7 @@ internal static class IngestAdminEndpoints
             string outDir = cartridge is not null ? ResolveCartridgeStageDir(dataDir, cartridge) : Path.Combine(dataDir, "Wikidata", "cartridges", targetName);
             Directory.CreateDirectory(outDir);
 
-            var psi = new ProcessStartInfo(OperatingSystem.IsWindows() ? "python" : "python3")
+            var psi = new ProcessStartInfo(ResolvePythonExecutable())
             {
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
@@ -543,6 +550,95 @@ internal static class IngestAdminEndpoints
                 return Forbidden("Reading the corpus estate requires platform.read permission.");
             return Results.Ok(studio.GetEstate());
         }).WithTags("admin");
+
+        app.MapPost("/v1/admin/ingest/fetch", async (HttpContext http, PlatformAuthorization authorization, CancellationToken ct) =>
+        {
+            if (!await authorization.AllowsAsync(http, PlatformPolicy.Ingest, ct))
+                return Forbidden("Fetching a declared dataset requires ingestion.manage permission.");
+
+            var request = await EndpointJson.ReadJsonAsync<SourceFetchRequest>(http.Request, ct);
+            if (request is null || string.IsNullOrWhiteSpace(request.Source))
+                return EndpointJson.BadRequest("invalid_json", "Request body must be valid JSON with a 'source' field.");
+
+            var opsDir = RecipeStudioService.ResolveOperationsDir();
+            if (string.IsNullOrWhiteSpace(opsDir))
+                return EndpointJson.ServiceUnavailable("operations_unavailable", "Laplace-Operations (data.tsv) is not available on this host.");
+
+            var estate = studio.GetEstate();
+            var dataDir = estate.DataDir;
+            if (string.IsNullOrWhiteSpace(dataDir))
+                return EndpointJson.ServiceUnavailable("data_dir_unavailable", "LAPLACE_DATA is not configured on this host.");
+
+            string selector = request.Source.Trim();
+            var manifestRows = RecipeStudioService.LoadDataManifest();
+            var matchedEntry = estate.Sources.FirstOrDefault(s =>
+                string.Equals(s.Name, selector, StringComparison.OrdinalIgnoreCase)
+                || s.Aliases.Any(a => string.Equals(a, selector, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrWhiteSpace(s.DataSet) && string.Equals(s.DataSet, selector, StringComparison.OrdinalIgnoreCase)));
+
+            string? targetSet = matchedEntry?.DataSet;
+            if (string.IsNullOrWhiteSpace(targetSet))
+            {
+                var directRow = manifestRows.FirstOrDefault(r =>
+                    string.Equals(r.Set, selector, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(r.Set.Replace("-{edition}", "", StringComparison.Ordinal), selector, StringComparison.OrdinalIgnoreCase));
+                if (directRow is not null)
+                    targetSet = directRow.Set.Replace("-{edition}", "", StringComparison.Ordinal);
+            }
+
+            if (string.IsNullOrWhiteSpace(targetSet))
+                return EndpointJson.BadRequest("unknown_dataset", $"Source '{selector}' has no declared dataset entry in data.tsv.");
+
+            var setRows = manifestRows.Where(r =>
+                string.Equals(r.Set, targetSet, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(r.Set.Replace("-{edition}", "", StringComparison.Ordinal), targetSet, StringComparison.OrdinalIgnoreCase)).ToArray();
+            var fetchRow = setRows.FirstOrDefault(r => !string.Equals(r.Kind, "held", StringComparison.Ordinal));
+            if (fetchRow is null)
+                return EndpointJson.BadRequest("held_dataset", $"Dataset '{targetSet}' is declared 'held' in data.tsv and cannot be fetched automatically.");
+
+            Directory.CreateDirectory(dataDir);
+            string canonicalSet = fetchRow.Set.Replace("-{edition}", "", StringComparison.Ordinal);
+            string ingestSourceName = matchedEntry?.Name ?? selector;
+
+            if (!TryBuildDatasetFetchProcess(opsDir, dataDir, canonicalSet, fetchRow, out var psi, out var prepError))
+                return EndpointJson.ServiceUnavailable("fetch_runner_unavailable", prepError ?? "Dataset fetch runner is unavailable on this host.");
+
+            var receipt = IngestProcessRunner.Start(psi!, $"fetch:{canonicalSet}", dataDir);
+            if (request.StartIngest && matchedEntry is not null)
+            {
+                var logger = app.Logger;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var done = await IngestProcessRunner.WaitForCompletionAsync(receipt.ProcessRunId).ConfigureAwait(false);
+                        if (done.ExitCode == 0)
+                            IngestProcessRunner.Start(ingestSourceName);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(ex, "Chained ingest after dataset fetch failed for source={Source} dataset={DataSet}", ingestSourceName, canonicalSet);
+                    }
+                });
+            }
+
+            return Results.Json(new JsonObject
+            {
+                ["object"] = "ingest.fetch",
+                ["pid"] = receipt.ProcessId,
+                ["process_run_id"] = receipt.ProcessRunId,
+                ["source"] = ingestSourceName,
+                ["dataset"] = canonicalSet,
+                ["kind"] = fetchRow.Kind,
+                ["data_dir"] = dataDir,
+                ["start_ingest"] = request.StartIngest && matchedEntry is not null,
+                ["started_at"] = receipt.StartedAt,
+                ["status"] = "started",
+                ["note"] = request.StartIngest && matchedEntry is not null
+                    ? "Dataset fetch started; ingestion will start automatically once fetch succeeds."
+                    : "Dataset fetch started. Follow live job output below and refresh sources when complete.",
+            });
+        }).WithTags("admin").Accepts<SourceFetchRequest>("application/json");
 
         app.MapPost("/v1/admin/ingest/plan", async (HttpContext http, PlatformAuthorization authorization, CancellationToken ct) =>
         {
@@ -744,6 +840,177 @@ internal static class IngestAdminEndpoints
                 return EndpointJson.ServiceUnavailable("native_cli_unavailable", ex.Message);
             }
         }).WithTags("recipe-studio").Accepts<RecipeAdmitRequest>("application/json");
+    }
+
+    private static bool TryBuildDatasetFetchProcess(
+        string opsDir,
+        string dataDir,
+        string canonicalSet,
+        RecipeStudioService.DataManifestRow row,
+        out ProcessStartInfo? psi,
+        out string? error)
+    {
+        psi = null;
+        error = null;
+        var pyExe = ResolvePythonExecutable();
+        if (OperatingSystem.IsWindows() && !Path.IsPathRooted(pyExe) && string.Equals(pyExe, "python", StringComparison.OrdinalIgnoreCase))
+        {
+            error = "No usable Python 3 runtime found on this host (set LAPLACE_PYTHON or install Python).";
+            return false;
+        }
+        string pythonExe = pyExe;
+        string corporaDir = Path.Combine(opsDir, "corpora");
+
+        ProcessStartInfo MakePython(params string[] args)
+        {
+            var p = new ProcessStartInfo(pythonExe)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = opsDir,
+            };
+            p.Environment["LAPLACE_DATA"] = dataDir;
+            p.Environment["PYTHONUNBUFFERED"] = "1";
+            foreach (var a in args) p.ArgumentList.Add(a);
+            return p;
+        }
+
+        switch (row.Kind)
+        {
+            case "alpoge":
+                psi = MakePython(Path.Combine(corporaDir, "alpoge.py"), "--root", dataDir);
+                return true;
+            case "erh":
+                psi = MakePython(Path.Combine(corporaDir, "riemann.py"), "--root", dataDir);
+                return true;
+            case "openmath":
+                psi = MakePython(Path.Combine(corporaDir, "openmath.py"), Path.Combine(dataDir, canonicalSet), "--fetch", "--dictionaries-only");
+                return true;
+            case "unicode-math":
+                psi = MakePython(Path.Combine(corporaDir, "unicode_math.py"), Path.Combine(dataDir, canonicalSet), "--fetch");
+                return true;
+            case "wikidata-cartridge":
+                psi = MakePython(Path.Combine(corporaDir, "wikidata_cartridge.py"), Path.Combine(dataDir, "Wikidata", row.Into), "--cartridge", row.Origin, "--fetch");
+                return true;
+            case "metamath":
+                psi = MakePython(Path.Combine(corporaDir, "metamath.py"), Path.Combine(dataDir, canonicalSet), "--fetch");
+                return true;
+            case "oeis":
+                psi = MakePython(Path.Combine(corporaDir, "oeis.py"), Path.Combine(dataDir, canonicalSet), "--fetch");
+                return true;
+            case "mathlib4":
+                psi = MakePython(Path.Combine(corporaDir, "mathlib4.py"), Path.Combine(dataDir, canonicalSet), "--fetch");
+                return true;
+            case "the-algorithms":
+                psi = MakePython(Path.Combine(corporaDir, "the_algorithms.py"), Path.Combine(dataDir, canonicalSet), "--fetch");
+                return true;
+            case "notation":
+                psi = MakePython("-c",
+                    "import pathlib,shutil,sys; src=pathlib.Path(sys.argv[1]); dst=pathlib.Path(sys.argv[2]); dst.parent.mkdir(parents=True,exist_ok=True); "
+                    + "tmp=dst.with_suffix(dst.suffix+'.partial'); shutil.copyfile(src,tmp); tmp.replace(dst); print('Staged', dst)",
+                    Path.Combine(opsDir, row.Origin), Path.Combine(dataDir, canonicalSet, row.Into));
+                return true;
+            default:
+            {
+                string dataSh = Path.Combine(opsDir, "data.sh");
+                if (!File.Exists(dataSh))
+                {
+                    error = $"Dataset fetcher script missing: {dataSh}";
+                    return false;
+                }
+                string? bashExe = OperatingSystem.IsWindows() ? ResolveWindowsBash() : "/bin/bash";
+                if (string.IsNullOrWhiteSpace(bashExe) || !File.Exists(bashExe))
+                {
+                    error = "Bash runtime required by data.sh is not installed on this host.";
+                    return false;
+                }
+                var p = new ProcessStartInfo(bashExe)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WorkingDirectory = opsDir,
+                };
+                p.Environment["LAPLACE_DATA"] = dataDir.Replace('\\', '/');
+                if (OperatingSystem.IsWindows())
+                {
+                    var pyDir = Path.GetDirectoryName(pythonExe);
+                    if (!string.IsNullOrWhiteSpace(pyDir))
+                        p.Environment["PATH"] = pyDir + ";" + (Environment.GetEnvironmentVariable("PATH") ?? "");
+                }
+                p.ArgumentList.Add(dataSh.Replace('\\', '/'));
+                p.ArgumentList.Add("fetch");
+                p.ArgumentList.Add(canonicalSet);
+                psi = p;
+                return true;
+            }
+        }
+    }
+
+    private static string ResolvePythonExecutable()
+    {
+        var configured = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_PYTHON");
+        if (!string.IsNullOrWhiteSpace(configured) && File.Exists(configured.Trim()))
+            return configured.Trim();
+        if (!OperatingSystem.IsWindows()) return "python3";
+        var candidates = new List<string>();
+        var depsRoot = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_DEPS");
+        if (!string.IsNullOrWhiteSpace(depsRoot))
+        {
+            var pyRoot = Path.Combine(depsRoot.Trim(), "python");
+            if (Directory.Exists(pyRoot))
+            {
+                foreach (var d in Directory.EnumerateDirectories(pyRoot).OrderByDescending(static s => s, StringComparer.OrdinalIgnoreCase))
+                    candidates.Add(Path.Combine(d, "python.exe"));
+            }
+        }
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!string.IsNullOrWhiteSpace(localAppData))
+        {
+            var pyInstallMgr = Path.Combine(localAppData, "Python");
+            if (Directory.Exists(pyInstallMgr))
+            {
+                foreach (var d in Directory.EnumerateDirectories(pyInstallMgr, "pythoncore-*").OrderByDescending(static s => s, StringComparer.OrdinalIgnoreCase))
+                    candidates.Add(Path.Combine(d, "python.exe"));
+                candidates.Add(Path.Combine(pyInstallMgr, "bin", "python.exe"));
+            }
+            var pyPrograms = Path.Combine(localAppData, "Programs", "Python");
+            if (Directory.Exists(pyPrograms))
+            {
+                foreach (var d in Directory.EnumerateDirectories(pyPrograms, "Python*").OrderByDescending(static s => s, StringComparer.OrdinalIgnoreCase))
+                    candidates.Add(Path.Combine(d, "python.exe"));
+            }
+        }
+        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        if (!string.IsNullOrWhiteSpace(programFiles))
+        {
+            foreach (var d in Directory.EnumerateDirectories(programFiles, "Python*").OrderByDescending(static s => s, StringComparer.OrdinalIgnoreCase))
+                candidates.Add(Path.Combine(d, "python.exe"));
+        }
+        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+        foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var trimmed = dir.Trim();
+            if (trimmed.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase)) continue;
+            candidates.Add(Path.Combine(trimmed, "python.exe"));
+            candidates.Add(Path.Combine(trimmed, "python3.exe"));
+        }
+        if (!string.IsNullOrWhiteSpace(programFiles))
+            candidates.Add(Path.Combine(programFiles, "pgAdmin 4", "python", "python.exe"));
+        return candidates.FirstOrDefault(File.Exists) ?? "python";
+    }
+
+    private static string? ResolveWindowsBash()
+    {
+        var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        foreach (var cand in new[]
+        {
+            Path.Combine(pf, "Git", "bin", "bash.exe"),
+            Path.Combine(pf, "Git", "usr", "bin", "bash.exe"),
+        })
+        {
+            if (File.Exists(cand)) return cand;
+        }
+        return null;
     }
 
     private static IResult Forbidden(string message) => Results.Json(

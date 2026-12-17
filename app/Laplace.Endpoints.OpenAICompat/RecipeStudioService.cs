@@ -54,6 +54,7 @@ internal sealed partial class RecipeStudioService
         string? cliPath = ResolveNativeCliPath();
         var compiledGrammars = EnumerateCompiledGrammars(grammarsDir);
         var entries = new List<EstateSourceEntry>();
+        var dataManifest = LoadDataManifest();
 
         if (recipesDir is not null)
         {
@@ -81,6 +82,7 @@ internal sealed partial class RecipeStudioService
                 string witnessLabel = ResolveWitnessLabel(parsed);
                 string? witnessId = TryComputeWitnessId(witnessLabel);
                 var (staged, status, matchedPath) = EvaluateStaging(parsed, dataDir);
+                var (dataSet, fetchable, fetchKind) = MatchDataManifest(parsed, dataManifest);
 
                 entries.Add(new EstateSourceEntry(
                     Order: ordinal,
@@ -100,7 +102,10 @@ internal sealed partial class RecipeStudioService
                     StagedOnDisk: staged,
                     StageStatus: status,
                     MatchedPath: matchedPath,
-                    Recipes: recipes));
+                    Recipes: recipes,
+                    DataSet: dataSet,
+                    Fetchable: fetchable,
+                    FetchKind: fetchKind));
             }
         }
 
@@ -316,6 +321,105 @@ internal sealed partial class RecipeStudioService
     {
         var configured = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_DATA");
         return string.IsNullOrWhiteSpace(configured) ? null : Path.GetFullPath(configured.Trim());
+    }
+
+    public static string? ResolveOperationsDir()
+    {
+        var candidates = new List<string>();
+        var ops = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_OPERATIONS");
+        if (!string.IsNullOrWhiteSpace(ops)) candidates.Add(ops.Trim());
+        var src = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_SRC");
+        if (!string.IsNullOrWhiteSpace(src)) candidates.Add(Path.Combine(src.Trim(), "Laplace-Operations"));
+        if (LaplaceInstall.TryRepoRoot(out var repoRoot))
+        {
+            var parent = Path.GetDirectoryName(repoRoot);
+            if (!string.IsNullOrWhiteSpace(parent))
+                candidates.Add(Path.Combine(parent, "Laplace-Operations"));
+        }
+        for (var dir = new DirectoryInfo(Directory.GetCurrentDirectory()); dir is not null; dir = dir.Parent)
+            candidates.Add(Path.Combine(dir.FullName, "Laplace-Operations"));
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+            candidates.Add(Path.Combine(dir.FullName, "Laplace-Operations"));
+        return candidates
+            .Select(Path.GetFullPath)
+            .FirstOrDefault(d => File.Exists(Path.Combine(d, "data.tsv")));
+    }
+
+    internal sealed record DataManifestRow(string Set, string Kind, string Origin, string Into);
+
+    internal static IReadOnlyList<DataManifestRow> LoadDataManifest()
+    {
+        var opsDir = ResolveOperationsDir();
+        if (opsDir is null) return [];
+        var path = Path.Combine(opsDir, "data.tsv");
+        if (!File.Exists(path)) return [];
+        var rows = new List<DataManifestRow>();
+        foreach (var raw in File.ReadLines(path))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line.StartsWith('#')) continue;
+            var cols = line.Split('\t');
+            if (cols.Length < 4) continue;
+            rows.Add(new DataManifestRow(cols[0].Trim(), cols[1].Trim(), cols[2].Trim(), cols[3].Trim()));
+        }
+        return rows;
+    }
+
+    private static (string? DataSet, bool Fetchable, string? FetchKind) MatchDataManifest(
+        ParsedSource src,
+        IReadOnlyList<DataManifestRow> rows)
+    {
+        if (rows.Count == 0) return (null, false, null);
+        const string prefix = "$LAPLACE_DATA/";
+        var relPaths = src.Roots.Concat(src.Files)
+            .Where(p => p.StartsWith(prefix, StringComparison.Ordinal))
+            .Select(p => p[prefix.Length..].Trim('/'))
+            .Where(p => p.Length > 0)
+            .ToArray();
+        if (relPaths.Length == 0) return (null, false, null);
+
+        var matched = new List<DataManifestRow>();
+        foreach (var row in rows)
+        {
+            string baseSet = row.Set.EndsWith("-{edition}", StringComparison.Ordinal)
+                ? row.Set[..^"-{edition}".Length]
+                : row.Set;
+            if (string.Equals(row.Kind, "wikidata-cartridge", StringComparison.Ordinal))
+            {
+                string expectedRel = ("Wikidata/" + row.Into.Trim('/')).TrimEnd('/');
+                if (relPaths.Any(r => r.Equals(expectedRel, StringComparison.OrdinalIgnoreCase)
+                                   || r.StartsWith(expectedRel + "/", StringComparison.OrdinalIgnoreCase)))
+                {
+                    matched.Add(row);
+                }
+                continue;
+            }
+            string setPattern = row.Set.Replace("{edition}", "*", StringComparison.Ordinal);
+            var setRegex = GlobSegmentToRegex(setPattern);
+            foreach (var rel in relPaths)
+            {
+                string firstSeg = rel.Split('/', 2)[0];
+                if (rel.Equals(row.Set, StringComparison.OrdinalIgnoreCase)
+                    || rel.StartsWith(row.Set + "/", StringComparison.OrdinalIgnoreCase)
+                    || firstSeg.Equals(baseSet, StringComparison.OrdinalIgnoreCase)
+                    || setRegex.IsMatch(firstSeg)
+                    || (firstSeg.Contains('*', StringComparison.Ordinal) && GlobSegmentToRegex(firstSeg).IsMatch(baseSet + "-1")))
+                {
+                    matched.Add(row);
+                    break;
+                }
+            }
+        }
+        if (matched.Count == 0) return (null, false, null);
+        var distinctSets = matched.Select(r => r.Set).Distinct(StringComparer.Ordinal).ToArray();
+        string chosenSet = distinctSets[0];
+        var setRows = rows.Where(r => string.Equals(r.Set, chosenSet, StringComparison.Ordinal)).ToArray();
+        var fetchRow = setRows.FirstOrDefault(r => !string.Equals(r.Kind, "held", StringComparison.Ordinal));
+        bool fetchable = fetchRow is not null;
+        string canonicalSet = chosenSet.EndsWith("-{edition}", StringComparison.Ordinal)
+            ? chosenSet[..^"-{edition}".Length]
+            : chosenSet;
+        return (canonicalSet, fetchable, fetchRow?.Kind ?? setRows[0].Kind);
     }
 
     private static string? ResolveAuxiliaryShareFile(string envKey, string fileName)

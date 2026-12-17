@@ -188,9 +188,9 @@ function Test-IisNativeClosure([string]$Path) {
     }
 }
 function Test-IisGrammarClosure([string]$Path) {
-    # Recipes read pgn, code and tables through run-time tree-sitter grammars; an Engine shipped without them
-    # fails every such ingest (chess import, uploads), so each Engine-carrying component must hold the same bundle.
-    foreach($name in 'libtree-sitter-pgn.dll','libtree-sitter-xml.dll','libtree-sitter-lp_words.dll','libtree-sitter-lp_tsv.dll') {
+    # Recipes read pgn, code, tables and PDFs through run-time grammars + PDFium; an Engine shipped without them
+    # fails every such ingest (chess import, uploads, Riemann/PDF corpora), so each Engine-carrying component must hold the same bundle.
+    foreach($name in 'libtree-sitter-pgn.dll','libtree-sitter-xml.dll','libtree-sitter-lp_words.dll','libtree-sitter-lp_tsv.dll','pdfium.dll','pdfium-LICENSES.txt') {
         $expected=$null
         foreach($component in @('','cli','uci')) {
             $file=Join-Path (Join-Path $Path $component) ('grammars/'+$name)

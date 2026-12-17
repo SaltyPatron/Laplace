@@ -29,7 +29,10 @@ internal sealed record EstateSourceEntry(
     bool StagedOnDisk,
     string StageStatus,
     string? MatchedPath,
-    IReadOnlyList<EstateRecipeSummary> Recipes);
+    IReadOnlyList<EstateRecipeSummary> Recipes,
+    string? DataSet = null,
+    bool Fetchable = false,
+    string? FetchKind = null);
 
 internal sealed record EstateReport(
     [property: JsonPropertyName("object")] string Object,

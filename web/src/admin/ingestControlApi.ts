@@ -45,6 +45,9 @@ export interface IngestSourceEntry {
   trust_class: string | null;
   after: string[];
   recipes_count: number;
+  data_set?: string | null;
+  fetchable?: boolean;
+  fetch_kind?: string | null;
   registration_count?: number | null;
 }
 
@@ -153,6 +156,24 @@ export interface WikidataExtractResult {
   stdout: string;
   stderr: string;
   ingest?: { pid: number; process_run_id: string; source: string; path: string | null } | null;
+}
+
+export interface IngestFetchReceipt {
+  object: 'ingest.fetch';
+  pid: number;
+  process_run_id: string;
+  source: string;
+  dataset: string;
+  kind: string;
+  data_dir: string;
+  start_ingest: boolean;
+  started_at: string;
+  status: string;
+  note: string;
+}
+
+export function fetchIngestSource(request: { source: string; start_ingest?: boolean }, opts: ApiOptions = {}) {
+  return apiPost<IngestFetchReceipt>('/v1/admin/ingest/fetch', request, opts);
 }
 
 export function stopIngest(pid: number, opts: ApiOptions = {}) {

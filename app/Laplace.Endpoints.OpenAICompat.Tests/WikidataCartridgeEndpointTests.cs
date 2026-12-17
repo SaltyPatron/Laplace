@@ -141,4 +141,59 @@ public sealed class WikidataCartridgeEndpointTests
             || directives.TryGetProperty("lateral_relation", out _) || directives.TryGetProperty("lateral", out _),
             $"Expected full firmware directives, got: {directives.GetRawText()}");
     }
+
+    [Fact]
+    public async Task IngestSources_ExposesFetchableMetadataForMathAndRiemannSources()
+    {
+        using var factory = new Factory("operator");
+        using var client = factory.Client(signedIn: true);
+
+        using var response = await client.GetAsync("/v1/admin/ingest/sources");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var entries = json.RootElement.GetProperty("entries").EnumerateArray()
+            .Where(static e => e.GetProperty("kind").GetString() == "recipe_source")
+            .ToDictionary(static e => e.GetProperty("name").GetString()!, StringComparer.Ordinal);
+
+        Assert.True(entries.TryGetValue("alpoge-rh-2026", out var alpoge), "Expected alpoge-rh-2026 in /v1/admin/ingest/sources");
+        Assert.True(alpoge.GetProperty("fetchable").GetBoolean());
+        Assert.Equal("Alpoge", alpoge.GetProperty("data_set").GetString());
+        Assert.Equal("alpoge", alpoge.GetProperty("fetch_kind").GetString());
+
+        Assert.True(entries.TryGetValue("openai-erh-2026", out var erh), "Expected openai-erh-2026 in /v1/admin/ingest/sources");
+        Assert.True(erh.GetProperty("fetchable").GetBoolean());
+        Assert.Equal("OpenAI-Math", erh.GetProperty("data_set").GetString());
+        Assert.Equal("erh", erh.GetProperty("fetch_kind").GetString());
+
+        Assert.True(entries.TryGetValue("wikidata-math", out var wdMath), "Expected wikidata-math in /v1/admin/ingest/sources");
+        Assert.True(wdMath.GetProperty("fetchable").GetBoolean());
+        Assert.Equal("Wikidata-Math", wdMath.GetProperty("data_set").GetString());
+        Assert.Equal("wikidata-cartridge", wdMath.GetProperty("fetch_kind").GetString());
+
+        Assert.True(entries.TryGetValue("chess-com", out var chess), "Expected chess-com in /v1/admin/ingest/sources");
+        Assert.False(chess.GetProperty("fetchable").GetBoolean());
+    }
+
+    [Fact]
+    public async Task IngestFetch_EnforcesAuthAndRejectsUnknownOrHeldDatasets()
+    {
+        using var factory = new Factory("operator");
+        using var anon = factory.Client(signedIn: false);
+        using var denied = await anon.PostAsJsonAsync("/v1/admin/ingest/fetch", new { source = "alpoge-rh-2026" });
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+
+        using var client = factory.Client(signedIn: true);
+
+        using var empty = await client.PostAsJsonAsync("/v1/admin/ingest/fetch", new { source = "" });
+        Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
+
+        using var unknown = await client.PostAsJsonAsync("/v1/admin/ingest/fetch", new { source = "nonexistent-corpus-xyz" });
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+        Assert.Contains("unknown_dataset", await unknown.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        using var held = await client.PostAsJsonAsync("/v1/admin/ingest/fetch", new { source = "chess-com" });
+        Assert.Equal(HttpStatusCode.BadRequest, held.StatusCode);
+        Assert.Contains("held_dataset", await held.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
 }
