@@ -147,14 +147,20 @@ export interface WikidataExtractRequest {
 export interface WikidataExtractResult {
   object: string;
   ok: boolean;
-  exit_code: number;
-  elapsed_ms: number;
+  status?: string;
+  pid?: number;
+  process_run_id?: string;
+  started_at?: string;
+  exit_code?: number;
+  elapsed_ms?: number;
   cartridge: string | null;
   qids: string[];
   output_dir: string;
   mode: string;
-  stdout: string;
-  stderr: string;
+  start_ingest?: boolean;
+  note?: string;
+  stdout?: string;
+  stderr?: string;
   ingest?: { pid: number; process_run_id: string; source: string; path: string | null } | null;
 }
 

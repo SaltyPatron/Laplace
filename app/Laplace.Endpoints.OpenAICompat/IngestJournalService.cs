@@ -27,6 +27,8 @@ internal sealed class IngestJournalService
     private readonly ConcurrentDictionary<string, JournalFileState> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _scanGate = new();
     private bool _appTablesWarned;
+    private uint? _observedAppDbOid;
+    private DateTime? _recreateCutoffUtc;
 
     private sealed class JournalFileState
     {
@@ -78,6 +80,7 @@ internal sealed class IngestJournalService
         public long Physicalities { get; set; }
         public long Attestations { get; set; }
         public string? Error { get; set; }
+        public bool Dirty { get; set; } = true;
     }
 
     public IngestJournalService(IServiceProvider services, ILogger<IngestJournalService> logger)
@@ -115,6 +118,21 @@ internal sealed class IngestJournalService
                 {
                 }
             }
+
+            var agentsRoot = Path.Combine(trimmed, "agents");
+            if (Directory.Exists(agentsRoot))
+            {
+                try
+                {
+                    foreach (var agentDir in Directory.GetDirectories(agentsRoot))
+                    {
+                        dirs.Add(Path.Combine(agentDir, "logs", "ingest", "runs"));
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
         }
         var opsLogs = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_OPS_LOG_DIR");
         if (!string.IsNullOrWhiteSpace(opsLogs))
@@ -128,6 +146,29 @@ internal sealed class IngestJournalService
         return dirs.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
+    private async Task CheckDatabaseRecreationAsync(NpgsqlConnection conn, CancellationToken ct)
+    {
+        try
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT oid FROM pg_database WHERE datname = current_database();";
+            var raw = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+            if (raw is uint oid)
+            {
+                lock (_scanGate)
+                {
+                    if (_observedAppDbOid is { } prev && prev != oid)
+                    {
+                        _cache.Clear();
+                        _recreateCutoffUtc = DateTime.UtcNow.AddSeconds(-2);
+                    }
+                    _observedAppDbOid = oid;
+                }
+            }
+        }
+        catch (NpgsqlException) { }
+    }
+
     public void ScanDiskJournals()
     {
         var runsDirs = ResolveRunsDirectories();
@@ -135,17 +176,38 @@ internal sealed class IngestJournalService
 
         lock (_scanGate)
         {
+            var cutoffUtc = _recreateCutoffUtc;
             var files = new List<string>();
+            var activePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var runsDir in runsDirs)
             {
                 if (!Directory.Exists(runsDir)) continue;
                 try
                 {
-                    files.AddRange(Directory.GetFiles(runsDir, "*.jsonl", SearchOption.TopDirectoryOnly));
+                    foreach (var path in Directory.GetFiles(runsDir, "*.jsonl", SearchOption.TopDirectoryOnly))
+                    {
+                        if (cutoffUtc is { } ep)
+                        {
+                            try
+                            {
+                                if (File.GetLastWriteTimeUtc(path) < ep) continue;
+                            }
+                            catch (IOException) { continue; }
+                        }
+                        files.Add(path);
+                        activePaths.Add(path);
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                 }
+            }
+
+            // Evict cached runs whose backing journal file was cleared (e.g. after DB recreate).
+            foreach (var cachedKey in _cache.Keys)
+            {
+                if (!activePaths.Contains(cachedKey))
+                    _cache.TryRemove(cachedKey, out _);
             }
 
             var hostName = Environment.MachineName;
@@ -200,41 +262,53 @@ internal sealed class IngestJournalService
         using var stream = new FileStream(fi.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         stream.Seek(state.Offset, SeekOrigin.Begin);
 
-        // Read raw bytes and split on '\n' so state.Offset tracks exact byte positions.
-        // StreamReader buffers ahead (16 KB), so stream.Position would jump past unread or
-        // trailing partial lines and could skip subsequent frames (including "complete").
-        using var buffer = new MemoryStream();
-        stream.CopyTo(buffer);
-        var bytes = buffer.GetBuffer();
-        var total = (int)buffer.Length;
-        int lineStart = 0;
+        // Stream in 64 KiB chunks so large journals (e.g. 175k-file corpora ~190 MB) never allocate
+        // a giant contiguous MemoryStream, while still tracking exact byte offsets at '\n' boundaries.
+        byte[] chunk = new byte[65536];
+        using var lineBuf = new MemoryStream(4096);
         long lastGoodOffset = state.Offset;
+        long consumedBeforeLine = state.Offset;
+        int read;
 
-        for (int i = 0; i < total; i++)
+        while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
         {
-            if (bytes[i] != (byte)'\n') continue;
-            int lineLen = i - lineStart;
-            if (lineLen > 0 && bytes[lineStart + lineLen - 1] == (byte)'\r')
-                lineLen--;
-            if (lineLen > 0)
+            int segStart = 0;
+            for (int i = 0; i < read; i++)
             {
-                var line = Encoding.UTF8.GetString(bytes, lineStart, lineLen);
-                if (!string.IsNullOrWhiteSpace(line))
+                if (chunk[i] != (byte)'\n') continue;
+                int segLen = i - segStart;
+                if (segLen > 0)
+                    lineBuf.Write(chunk, segStart, segLen);
+                long lineByteEnd = consumedBeforeLine + lineBuf.Length + 1;
+                var raw = lineBuf.GetBuffer();
+                int lineLen = (int)lineBuf.Length;
+                if (lineLen > 0 && raw[lineLen - 1] == (byte)'\r')
+                    lineLen--;
+                if (lineLen > 0)
                 {
-                    try
+                    var line = Encoding.UTF8.GetString(raw, 0, lineLen);
+                    if (!string.IsNullOrWhiteSpace(line))
                     {
-                        using var doc = JsonDocument.Parse(line);
-                        ApplyFrame(state, doc.RootElement, fi.FullName, fi.CreationTimeUtc);
-                    }
-                    catch (JsonException)
-                    {
-                        // Malformed or torn line; stop here and retry on the next poll.
-                        break;
+                        try
+                        {
+                            using var doc = JsonDocument.Parse(line);
+                            ApplyFrame(state, doc.RootElement, fi.FullName, fi.CreationTimeUtc);
+                        }
+                        catch (JsonException)
+                        {
+                            // Malformed or torn line; stop here and retry on the next poll.
+                            state.Offset = lastGoodOffset;
+                            return;
+                        }
                     }
                 }
+                lineBuf.SetLength(0);
+                lastGoodOffset = lineByteEnd;
+                consumedBeforeLine = lineByteEnd;
+                segStart = i + 1;
             }
-            lineStart = i + 1;
-            lastGoodOffset = state.Offset + lineStart;
+            if (segStart < read)
+                lineBuf.Write(chunk, segStart, read - segStart);
         }
         state.Offset = lastGoodOffset;
     }
@@ -353,6 +427,7 @@ internal sealed class IngestJournalService
         if (TryGetLong(root, "file_bytes", out var fb)) fs.Bytes = fb;
         if (TryGetLong(root, "records", out var rec)) fs.Records = rec;
         if (TryGetString(root, "error", out var err) && !string.IsNullOrWhiteSpace(err)) fs.Error = err;
+        fs.Dirty = true;
     }
 
     public async Task SyncDirtyToAppDbAsync(CancellationToken ct)
@@ -371,6 +446,7 @@ internal sealed class IngestJournalService
         try
         {
             await using var conn = await appDs.OpenConnectionAsync(ct).ConfigureAwait(false);
+            await CheckDatabaseRecreationAsync(conn, ct).ConfigureAwait(false);
             foreach (var state in dirty)
             {
                 RunState run;
@@ -378,7 +454,16 @@ internal sealed class IngestJournalService
                 lock (_scanGate)
                 {
                     run = CloneRun(state.Run);
-                    files = state.Files.Values.Select(CloneFile).ToList();
+                    var dirtyFiles = state.Files.Values.Where(static f => f.Dirty);
+                    // Cap per-run file receipt persistence so 175k-file corpora never stall the app DB pool;
+                    // preserve all failed/running files first, then the most recently updated files.
+                    files = dirtyFiles
+                        .OrderBy(static f => string.Equals(f.Status, "failed", StringComparison.OrdinalIgnoreCase) ? 0
+                            : string.Equals(f.Status, "running", StringComparison.OrdinalIgnoreCase) ? 1 : 2)
+                        .ThenByDescending(static f => f.EndedAt ?? f.StartedAt)
+                        .Take(1000)
+                        .Select(CloneFile)
+                        .ToList();
                 }
 
                 await using (var cmd = conn.CreateCommand())
@@ -445,39 +530,51 @@ internal sealed class IngestJournalService
                     await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 }
 
-                foreach (var file in files)
+                const int batchSize = 200;
+                for (int offset = 0; offset < files.Count; offset += batchSize)
                 {
-                    await using var fcmd = conn.CreateCommand();
-                    fcmd.CommandText = """
-                        INSERT INTO app.ingest_run_files (
-                            run_id, file_label, source_name, file_id, status,
-                            started_at, ended_at, bytes, records, entities, physicalities, attestations, error
-                        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-                        ON CONFLICT (run_id, file_label) DO UPDATE SET
-                            file_id = COALESCE(EXCLUDED.file_id, app.ingest_run_files.file_id),
-                            status = EXCLUDED.status,
-                            ended_at = COALESCE(EXCLUDED.ended_at, app.ingest_run_files.ended_at),
-                            bytes = GREATEST(app.ingest_run_files.bytes, EXCLUDED.bytes),
-                            records = GREATEST(app.ingest_run_files.records, EXCLUDED.records),
-                            error = COALESCE(EXCLUDED.error, app.ingest_run_files.error);
-                        """;
-                    fcmd.Parameters.AddWithValue(file.RunId);
-                    fcmd.Parameters.AddWithValue(file.FileLabel);
-                    fcmd.Parameters.AddWithValue(string.IsNullOrWhiteSpace(file.SourceName) ? run.SourceName : file.SourceName);
-                    fcmd.Parameters.AddWithValue((object?)file.FileId ?? DBNull.Value);
-                    fcmd.Parameters.AddWithValue(file.Status);
-                    fcmd.Parameters.AddWithValue(file.StartedAt);
-                    fcmd.Parameters.AddWithValue((object?)file.EndedAt ?? DBNull.Value);
-                    fcmd.Parameters.AddWithValue(file.Bytes);
-                    fcmd.Parameters.AddWithValue(file.Records);
-                    fcmd.Parameters.AddWithValue(file.Entities);
-                    fcmd.Parameters.AddWithValue(file.Physicalities);
-                    fcmd.Parameters.AddWithValue(file.Attestations);
-                    fcmd.Parameters.AddWithValue((object?)file.Error ?? DBNull.Value);
-                    await fcmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                    await using var batch = conn.CreateBatch();
+                    int end = Math.Min(offset + batchSize, files.Count);
+                    for (int i = offset; i < end; i++)
+                    {
+                        var file = files[i];
+                        var fcmd = new NpgsqlBatchCommand("""
+                            INSERT INTO app.ingest_run_files (
+                                run_id, file_label, source_name, file_id, status,
+                                started_at, ended_at, bytes, records, entities, physicalities, attestations, error
+                            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                            ON CONFLICT (run_id, file_label) DO UPDATE SET
+                                file_id = COALESCE(EXCLUDED.file_id, app.ingest_run_files.file_id),
+                                status = EXCLUDED.status,
+                                ended_at = COALESCE(EXCLUDED.ended_at, app.ingest_run_files.ended_at),
+                                bytes = GREATEST(app.ingest_run_files.bytes, EXCLUDED.bytes),
+                                records = GREATEST(app.ingest_run_files.records, EXCLUDED.records),
+                                error = COALESCE(EXCLUDED.error, app.ingest_run_files.error);
+                            """);
+                        fcmd.Parameters.AddWithValue(file.RunId);
+                        fcmd.Parameters.AddWithValue(file.FileLabel);
+                        fcmd.Parameters.AddWithValue(string.IsNullOrWhiteSpace(file.SourceName) ? run.SourceName : file.SourceName);
+                        fcmd.Parameters.AddWithValue((object?)file.FileId ?? DBNull.Value);
+                        fcmd.Parameters.AddWithValue(file.Status);
+                        fcmd.Parameters.AddWithValue(file.StartedAt);
+                        fcmd.Parameters.AddWithValue((object?)file.EndedAt ?? DBNull.Value);
+                        fcmd.Parameters.AddWithValue(file.Bytes);
+                        fcmd.Parameters.AddWithValue(file.Records);
+                        fcmd.Parameters.AddWithValue(file.Entities);
+                        fcmd.Parameters.AddWithValue(file.Physicalities);
+                        fcmd.Parameters.AddWithValue(file.Attestations);
+                        fcmd.Parameters.AddWithValue((object?)file.Error ?? DBNull.Value);
+                        batch.BatchCommands.Add(fcmd);
+                    }
+                    await batch.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 }
 
-                lock (_scanGate) { state.Dirty = false; }
+                lock (_scanGate)
+                {
+                    foreach (var fs in state.Files.Values)
+                        fs.Dirty = false;
+                    state.Dirty = false;
+                }
             }
         }
         catch (PostgresException ex) when (ex.SqlState == "42P01")
@@ -497,17 +594,16 @@ internal sealed class IngestJournalService
     public async Task<JsonArray> ListRunsAsync(int limit, ISubstrateClient? substrate, CancellationToken ct)
     {
         limit = Math.Clamp(limit, 1, 500);
-        ScanDiskJournals();
-
         var byRunId = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
 
-        // 1. Read persisted runs from app.ingest_runs when available.
+        // 1. Check for database recreation (new pg_database.oid) and read persisted runs from app.ingest_runs.
         var appDs = _services.GetKeyedService<NpgsqlDataSource>(AppComposition.ApplicationDatabaseKey);
         if (appDs is not null)
         {
             try
             {
                 await using var conn = await appDs.OpenConnectionAsync(ct).ConfigureAwait(false);
+                await CheckDatabaseRecreationAsync(conn, ct).ConfigureAwait(false);
                 await using var cmd = conn.CreateCommand();
                 cmd.CommandText = """
                     SELECT run_id::text, source_name, source_id, status, phase,
@@ -550,7 +646,8 @@ internal sealed class IngestJournalService
             }
         }
 
-        // 2. Overlay fresh in-memory JSONL runs so live progress is always sub-second fresh.
+        // 2. Scan disk journals after DB-recreation check and overlay live in-memory runs.
+        ScanDiskJournals();
         lock (_scanGate)
         {
             foreach (var state in _cache.Values)

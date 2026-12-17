@@ -16,7 +16,7 @@
   "pg_os_user": "postgres",
   "runtime_user": "laplace-api",
   "data_access": {
-    "write": ["/vault/Data/Games/Chess"]
+    "write": ["/vault/Data"]
   },
   "state": "/hosting/laplace/runtime/api",
   "prefix": "/opt/laplace",

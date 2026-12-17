@@ -244,25 +244,34 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
       <span>Additional arguments <em>one argument per line</em></span><textarea value={argumentsText} onChange={(event) => setArgumentsText(event.target.value)} rows={3} placeholder={'--recursive\n--lang\nen'} disabled={starting} />
     </label><Muted>Source names and options use the installed ingestion runner. Arguments are passed directly without a shell.</Muted></details>
     <div className={styles.toolbar}>
-      {selectedEntry?.kind === 'recipe_source' && selectedEntry.fetchable && (
-        <>
-          <Button variant="ghost" loading={fetching} disabled={starting || fetching || planning} onClick={() => void runFetch(false)}>
-            {selectedEntry.staged_on_disk ? 'Verify / update on host' : 'Fetch to host'}
-          </Button>
-          <Button variant="ghost" loading={fetching} disabled={starting || fetching || planning || !sourcesRead.data?.cliAvailable} onClick={() => void runFetch(true)}>
-            Fetch &amp; ingest
-          </Button>
-        </>
-      )}
-      {selectedEntry?.kind === 'recipe_source' && (
-        <Button variant="ghost" loading={planning} disabled={starting || fetching || planning || !source.trim() || !sourcesRead.data?.cliAvailable} onClick={() => void runPreviewPlan()}>
-          Preview (--plan)
-        </Button>
-      )}
+      <Button
+        variant="ghost"
+        loading={fetching}
+        disabled={starting || fetching || planning || !(selectedEntry?.kind === 'recipe_source' && selectedEntry.fetchable)}
+        onClick={() => void runFetch(false)}
+      >
+        {selectedEntry?.staged_on_disk ? 'Verify / update on host' : 'Fetch to host'}
+      </Button>
+      <Button
+        variant="ghost"
+        loading={fetching}
+        disabled={starting || fetching || planning || !sourcesRead.data?.cliAvailable || !(selectedEntry?.kind === 'recipe_source' && selectedEntry.fetchable)}
+        onClick={() => void runFetch(true)}
+      >
+        Fetch &amp; ingest
+      </Button>
+      <Button
+        variant="ghost"
+        loading={planning}
+        disabled={starting || fetching || planning || selectedEntry?.kind !== 'recipe_source' || !source.trim() || !sourcesRead.data?.cliAvailable}
+        onClick={() => void runPreviewPlan()}
+      >
+        Preview (--plan)
+      </Button>
       <Button disabled={starting || fetching || !source.trim() || !sourcesRead.data?.cliAvailable || !!sourcesRead.error} onClick={() => { setError(null); setReview(true); }}>
         Review run
       </Button>
-      <Muted>Fetch missing datasets to host, preview resolved files (--plan), or start ingestion.</Muted>
+      <Muted>Select any declared source to download/update it in the server data directory, preview resolved files (--plan), or start ingestion.</Muted>
     </div>
     {error && <ErrorText role="alert">{error}</ErrorText>}
     {fetchReceipt && <p className={styles.processEvent} role="status">
@@ -365,7 +374,12 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
         </section>
         {extractResult && (
           <div className={styles.processReceipt} role="status">
-            <strong>{`Wikidata extract (${extractResult.mode}) — ${extractResult.ok ? 'ok' : `exit ${extractResult.exit_code}`} in ${extractResult.elapsed_ms}ms`}</strong>
+            <strong>
+              {extractResult.status === 'started'
+                ? `Wikidata extract started (${extractResult.mode}${extractResult.pid != null ? `, PID ${extractResult.pid}` : ''})`
+                : `Wikidata extract (${extractResult.mode}) — ${extractResult.ok ? 'ok' : `exit ${extractResult.exit_code ?? 'error'}`}${extractResult.elapsed_ms != null ? ` in ${extractResult.elapsed_ms}ms` : ''}`}
+            </strong>
+            {extractResult.note && <p>{extractResult.note}</p>}
             <code>{extractResult.output_dir}</code>
             {extractResult.stdout && <pre className={styles.processCommand}>{extractResult.stdout}</pre>}
             {extractResult.stderr && <pre className={styles.processCommand}>{extractResult.stderr}</pre>}

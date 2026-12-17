@@ -466,7 +466,21 @@ internal static class IngestAdminEndpoints
 
             string targetName = cartridge ?? (string.IsNullOrWhiteSpace(request.SourceName) ? "custom-" + qids[0].ToLowerInvariant() : Regex.Replace(request.SourceName.Trim().ToLowerInvariant(), @"[^a-z0-9_-]", "-"));
             string outDir = cartridge is not null ? ResolveCartridgeStageDir(dataDir, cartridge) : Path.Combine(dataDir, "Wikidata", "cartridges", targetName);
-            Directory.CreateDirectory(outDir);
+            try
+            {
+                Directory.CreateDirectory(outDir);
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            {
+                return Results.Json(new JsonObject
+                {
+                    ["error"] = new JsonObject
+                    {
+                        ["code"] = "data_dir_not_writable",
+                        ["message"] = $"Cannot write Wikidata cartridge directory '{outDir}': {ex.Message}",
+                    }
+                }, statusCode: 500);
+            }
 
             var psi = new ProcessStartInfo(ResolvePythonExecutable())
             {
@@ -477,6 +491,7 @@ internal static class IngestAdminEndpoints
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
             };
+            psi.ArgumentList.Add("-u");
             psi.ArgumentList.Add(scriptPath);
             if (cartridge is not null)
             {
@@ -501,45 +516,44 @@ internal static class IngestAdminEndpoints
                 psi.ArgumentList.Add("--online");
             }
 
-            var sw = Stopwatch.StartNew();
-            using var proc = Process.Start(psi);
-            if (proc is null)
-                return EndpointJson.ServiceUnavailable("python_unavailable", "Could not start Python for wikidata_cartridge.py.");
-            var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
-            var stderrTask = proc.StandardError.ReadToEndAsync(ct);
-            await proc.WaitForExitAsync(ct);
-            sw.Stop();
-            string stdout = await stdoutTask;
-            string stderr = await stderrTask;
-
-            JsonObject? ingestReceipt = null;
-            if (proc.ExitCode == 0 && request.StartIngest)
+            string jobLabel = cartridge is not null ? $"wikidata-extract:{cartridge}" : $"wikidata-extract:{targetName}";
+            var startedJob = IngestProcessRunner.Start(psi, jobLabel, outDir);
+            if (request.StartIngest)
             {
                 var ingestSource = cartridge is not null ? ResolveCartridgeIngestSource(cartridge) : "wikidata-math";
-                var started = IngestProcessRunner.Start(ingestSource, outDir);
-                ingestReceipt = new JsonObject
+                var logger = app.Logger;
+                _ = Task.Run(async () =>
                 {
-                    ["pid"] = started.ProcessId,
-                    ["process_run_id"] = started.ProcessRunId,
-                    ["source"] = started.Source,
-                    ["path"] = started.Path,
-                };
+                    try
+                    {
+                        var done = await IngestProcessRunner.WaitForCompletionAsync(startedJob.ProcessRunId).ConfigureAwait(false);
+                        if (done.ExitCode == 0)
+                            IngestProcessRunner.Start(ingestSource, outDir);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(ex, "Chained ingest after Wikidata cartridge extract failed for cartridge={Cartridge} outDir={OutDir}", cartridge ?? targetName, outDir);
+                    }
+                });
             }
 
             return Results.Json(new JsonObject
             {
                 ["object"] = "wikidata.extract",
-                ["ok"] = proc.ExitCode == 0,
-                ["exit_code"] = proc.ExitCode,
-                ["elapsed_ms"] = sw.ElapsedMilliseconds,
+                ["ok"] = true,
+                ["status"] = "started",
+                ["pid"] = startedJob.ProcessId,
+                ["process_run_id"] = startedJob.ProcessRunId,
+                ["started_at"] = startedJob.StartedAt,
                 ["cartridge"] = cartridge,
                 ["qids"] = new JsonArray(qids.Select(static q => (JsonNode)JsonValue.Create(q)!).ToArray()),
                 ["output_dir"] = outDir,
                 ["mode"] = !string.IsNullOrWhiteSpace(dumpPath) ? "local_dump" : "online_api",
-                ["stdout"] = stdout,
-                ["stderr"] = stderr,
-                ["ingest"] = ingestReceipt,
-            }, statusCode: proc.ExitCode == 0 ? 200 : 502);
+                ["start_ingest"] = request.StartIngest,
+                ["note"] = request.StartIngest
+                    ? "Wikidata cartridge extraction started; ingestion will start automatically once extraction succeeds."
+                    : "Wikidata cartridge extraction started. Follow live job output below and refresh cartridges when complete.",
+            });
         }).WithTags("admin").Accepts<WikidataExtractRequest>("application/json");
 
         // ---- Corpus Estate Manager ----------------------------------------

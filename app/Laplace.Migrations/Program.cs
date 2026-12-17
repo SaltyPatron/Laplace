@@ -360,7 +360,73 @@ internal static class Program
             }));
         }
         Console.WriteLine("[migrate nuke] Re-created from the declared schema, database settings and existing access grants.");
+        ClearIngestJournals(includesApp, applicationOnly);
         return 0;
+    }
+
+    private static void ClearIngestJournals(bool includesApp, bool applicationOnly)
+    {
+        var dirs = new List<string>();
+        var explicitDir = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_INGEST_RUNS")
+            ?? LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_INGEST_RUNS_DIR");
+        if (!string.IsNullOrWhiteSpace(explicitDir))
+            dirs.Add(explicitDir.Trim());
+
+        var work = LaplaceInstall.TryResolveWorkDir();
+        if (!string.IsNullOrWhiteSpace(work))
+        {
+            var trimmed = work.Trim();
+            dirs.Add(Path.Combine(trimmed, "logs", "ingest", "runs"));
+            foreach (var sub in new[] { "clients", "agents" })
+            {
+                var root = Path.Combine(trimmed, sub);
+                if (!Directory.Exists(root)) continue;
+                try
+                {
+                    foreach (var child in Directory.GetDirectories(root))
+                    {
+                        if (sub == "clients")
+                            dirs.Add(Path.Combine(child, "laplace", "logs", "ingest", "runs"));
+                        dirs.Add(Path.Combine(child, "logs", "ingest", "runs"));
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
+
+        int removed = 0;
+        foreach (var dir in dirs.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!Directory.Exists(dir)) continue;
+            try
+            {
+                foreach (var file in Directory.GetFiles(dir, "*.jsonl", SearchOption.TopDirectoryOnly))
+                {
+                    try { File.Delete(file); removed++; }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+
+        // When recreating a substrate whose application database is separate, also clear stale
+        // app.ingest_runs / app.ingest_run_files rows so the journal reflects the fresh substrate.
+        if (!applicationOnly && !includesApp && LaplaceInstall.HasSeparateAppDatabase)
+        {
+            try
+            {
+                using var appConn = new NpgsqlConnection(LaplaceInstall.AppConnectionString());
+                appConn.Open();
+                using var cmd = appConn.CreateCommand();
+                cmd.CommandText = "TRUNCATE TABLE app.ingest_run_files, app.ingest_runs;";
+                cmd.ExecuteNonQuery();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[migrate nuke] Note: could not clear separate app.ingest_runs ({ex.Message}).");
+            }
+        }
+        Console.WriteLine($"[migrate nuke] Cleared {removed} stale ingest journal file(s).");
     }
 
     // A script of the app schema: accounts, sessions, keys, and billing.

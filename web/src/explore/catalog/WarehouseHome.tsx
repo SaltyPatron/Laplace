@@ -70,7 +70,11 @@ export function WarehouseHome({ embedded = false }: { embedded?: boolean } = {})
           <tbody>{sources.map(group => {
             const current = selectedSource && group.includes(selectedSource);
             const source = group.find(matches) ?? group[0];
-            return <tr key={source.record_id_hex ?? sourceIdentity(source)} className={current ? styles.selected : undefined}>
+            return <tr key={source.record_id_hex ?? sourceIdentity(source)} className={current ? styles.selected : undefined} style={{ cursor: 'pointer' }}
+              onClick={(event) => {
+                if ((event.target as HTMLElement).closest('a,button,input,select')) return;
+                apply({ source: sourceIdentity(source), entity: null, q: null });
+              }}>
               <Td><Link data-return-key={'registration-' + sourceIdentity(source)} to={`?${address({ source: sourceIdentity(source), entity: null, q: null })}`} aria-current={current ? 'true' : undefined} preventScrollReset>{source.key}</Link>
                 {(nameCounts.get(source.key) ?? 0) > 1 && <small className={styles.sourceId}>{source.record_id_hex ?? source.id_hex}</small>}
               </Td>

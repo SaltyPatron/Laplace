@@ -529,7 +529,8 @@ def install_refresh(config, lock):
     SYNC.atomic(Path('/etc/systemd/system/laplace-database-refresh.service'),
                 '[Unit]\nDescription=Verify Laplace monorepo host-local database credentials and native alignment\n'
                 'After=network-online.target\nWants=network-online.target\n[Service]\nType=oneshot\n'
-                f'ExecStart="{executable}"\nTimeoutStartSec=infinity\nNoNewPrivileges=true\nUMask=0077\n', 0o644, 0, 0)
+                'Environment=LAPLACE_HOST_LOCK_WAIT_SECONDS=0\nSuccessExitStatus=3\n'
+                f'ExecStart="{executable}"\nTimeoutStartSec=180\nNoNewPrivileges=true\nUMask=0077\n', 0o644, 0, 0)
     SYNC.atomic(Path('/etc/systemd/system/laplace-database-refresh.timer'),
                 '[Unit]\nDescription=Verify Laplace monorepo database credentials\n[Timer]\n'
                 'OnBootSec=2min\nOnUnitActiveSec=15min\nPersistent=true\n[Install]\n'
