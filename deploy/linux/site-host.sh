@@ -164,7 +164,60 @@ if "$check"; then
   application_runtime
   exit
 fi
-if "$runtime_only" || "$refresh_only"; then application_runtime; exit; fi
+retire_legacy_credential_agents() {
+  python3 - <<'PY'
+import json, pathlib
+
+def rewrite(path, old, new):
+    p = pathlib.Path(path)
+    if p.is_file() and not p.is_symlink():
+        txt = p.read_text(encoding='utf-8')
+        nxt = txt.replace(old, new)
+        if nxt != txt:
+            p.write_text(nxt, encoding='utf-8')
+
+rewrite('/etc/systemd/system/laplace-mono-lichess.service',
+        'Requires=laplace-mono-lichess-credentials.service\nAfter=laplace-mono-lichess-credentials.service\n',
+        'After=network-online.target\n')
+rewrite('/etc/systemd/system/laplace-mono-uci.service',
+        'Requires=laplace-mono-uci-credentials.service\nAfter=laplace-mono-uci-credentials.service\n',
+        'After=network-online.target\n')
+rewrite('/etc/systemd/system/laplace-api.service.d/90-managed-identity.conf',
+        'Wants=laplace-mono-identity.service\n',
+        '')
+
+enroll = pathlib.Path('/etc/laplace-mono/identity/enrollment.json')
+cfg = pathlib.Path('/etc/laplace-mono/identity/config.json')
+if enroll.is_file() and not enroll.is_symlink() and not cfg.exists():
+    src = json.loads(enroll.read_text(encoding='utf-8'))
+    keep = {k: src[k] for k in ('host', 'environment', 'api_url', 'origin', 'api_service', 'lock') if k in src}
+    cfg.write_text(json.dumps(keep, indent=2) + '\n', encoding='utf-8')
+    cfg.chmod(0o644)
+
+machine = pathlib.Path('/etc/laplace/machine.env')
+if machine.is_file() and not machine.is_symlink():
+    lines = machine.read_text(encoding='utf-8').splitlines()
+    filtered = [l for l in lines if not l.startswith('LAPLACE_BAO_')]
+    if filtered != lines:
+        machine.write_text('\n'.join(filtered) + '\n', encoding='utf-8')
+PY
+  systemctl daemon-reload
+  local u
+  for u in laplace-mono-identity.service laplace-mono-lichess-credentials.service laplace-mono-uci-credentials.service laplace-mono-chess-client-credentials.service laplace-mono-chess-client-certificate.timer laplace-mono-chess-client-certificate.service laplace-knowledge-refresh.timer laplace-knowledge-refresh.service; do
+    if [[ -e "/etc/systemd/system/$u" || -e "/etc/systemd/system/$u.d" ]]; then
+      systemctl disable --now -q "$u" 2>/dev/null || true
+      rm -rf "/etc/systemd/system/$u" "/etc/systemd/system/$u.d"
+    fi
+  done
+  rm -f \
+    /etc/laplace/approle.json /etc/laplace/runtime-approle.json \
+    /etc/laplace-mono/identity/{enrollment.json,agent.hcl,role-id,secret-id,role_id,secret_id,candidate.json} \
+    /etc/laplace-mono/chess/{agent.hcl,role-id,secret-id,role_id,secret_id,enrollment.json} \
+    /etc/laplace-mono/uci/{agent.hcl,role-id,secret-id,role_id,secret_id,enrollment.json}
+  systemctl daemon-reload
+  systemctl reset-failed 2>/dev/null || true
+}
+if "$runtime_only" || "$refresh_only"; then retire_legacy_credential_agents; application_runtime; exit; fi
 if "$chess_setup"; then chess_runtime; exit; fi
 if "$browser_setup"; then private_browser_route; browser_identity; chess_runtime; exit; fi
 if "$routing_only"; then private_browser_route; exit; fi
@@ -279,6 +332,7 @@ else say "ufw" "not active: nothing to do"; fi
 # Identity refresh owns the same deployment lock. Release the setup lock before
 # running its activation; the root-owned enrollment survives source updates.
 flock -u 8
+retire_legacy_credential_agents
 application_runtime
 browser_identity
 chess_runtime

@@ -209,7 +209,7 @@ def install(c, source, secrets_path=None):
     identity.write(private / 'installation.json', json.dumps(c, indent=2))
     for name in ['chess-host.py', 'identity-runtime.py']:
         identity.write(private / name, Path(__file__).with_name(name).read_text(), 0o700)
-    for filename, content in c['public_files'].items():
+    for filename, content in c.get('public_files', {}).items():
         if Path(filename).name != filename:
             raise ValueError('Public configuration must remain inside the installation directory.')
         identity.write(directory / filename, content if isinstance(content, str) else json.dumps(content, indent=2), 0o644)
@@ -223,7 +223,7 @@ def install(c, source, secrets_path=None):
     for argument in c.get('command', []):
         if not re.fullmatch(r'/[a-zA-Z0-9_./-]+', argument):
             raise ValueError('Runtime command must contain absolute executable/file paths.')
-    effective_env = dict(c['environment'])
+    effective_env = dict(c.get('environment', {}))
     effective_env.setdefault('LAPLACE_CHESS_GAMES', str(state / 'games'))
     effective_env.setdefault('LAPLACE_WORK', str(state / 'work'))
     effective_env.setdefault('LAPLACE_INSTALL_PREFIX', '/opt/laplace')
@@ -254,18 +254,20 @@ def install(c, source, secrets_path=None):
     if c.get('command'):
         identity.run(['systemctl', 'enable', c['service'] + '.service'])
         identity.run(['systemctl', 'restart', c['service'] + '.service'])
-    for _ in range(20):
-        try:
-            token = Path(c['health_token_file']).read_text().strip()
-            request = urllib.request.Request(c['health_url'], headers={'Authorization': 'Bearer ' + token})
-            with urllib.request.urlopen(request, timeout=2) as response:
-                status = json.load(response)
-                if response.status == 200:
-                    break
-        except OSError:
-            time.sleep(.5)
-    else:
-        raise RuntimeError('Installed controller did not answer its authenticated status request.')
+    status = {}
+    if c.get('health_url') and c.get('health_token_file'):
+        for _ in range(20):
+            try:
+                token = Path(c['health_token_file']).read_text().strip()
+                request = urllib.request.Request(c['health_url'], headers={'Authorization': 'Bearer ' + token})
+                with urllib.request.urlopen(request, timeout=2) as response:
+                    status = json.load(response)
+                    if response.status == 200:
+                        break
+            except OSError:
+                time.sleep(.5)
+        else:
+            raise RuntimeError('Installed controller did not answer its authenticated status request.')
     if c.get('api_service'):
         if not re.fullmatch(r'[a-zA-Z0-9_-]+\.service', c['api_service']):
             raise ValueError('Invalid API service identity.')
@@ -302,7 +304,7 @@ def install(c, source, secrets_path=None):
             else:
                 identity.write(snippet, old_snippet, 0o644)
             raise
-    print(json.dumps({'host': c['host'], 'controller': status['controller'], 'phase': status['phase'], 'selection': status['selection'], 'credentials': 'host-local'}))
+    print(json.dumps({'host': c['host'], 'controller': status.get('controller'), 'phase': status.get('phase'), 'selection': status.get('selection'), 'credentials': 'host-local'}))
 
 
 def configure_routing(c, source, routing_path):

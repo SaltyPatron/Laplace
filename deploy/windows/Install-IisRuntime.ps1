@@ -45,6 +45,17 @@ if($setup){
     }
 }
 if(-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'IIS, machine certificates and service installation require Administrator PowerShell.'}
+foreach($legacyService in 'laplace-mono-credentials'){
+    $svc=Get-Service -Name $legacyService -ErrorAction SilentlyContinue
+    if($svc){
+        if($svc.Status -ne 'Stopped'){Stop-Service -Name $legacyService -Force -ErrorAction SilentlyContinue}
+        & sc.exe delete $legacyService 2>&1 | Out-Null
+    }
+}
+foreach($legacyFile in 'agent.hcl','role-id','secret-id','role_id','secret_id','enrollment.json'){
+    $candidate=Join-Path $private $legacyFile
+    if(Test-Path -LiteralPath $candidate -PathType Leaf){Remove-Item -LiteralPath $candidate -Force}
+}
 Add-Type -Path "$env:windir/System32/inetsrv/Microsoft.Web.Administration.dll"
 function Protect-IisDirectory([string]$Path,[string]$PoolRights='',[string]$DeployerRights='FullControl') {
     $null=New-Item -ItemType Directory -Path $Path -Force
