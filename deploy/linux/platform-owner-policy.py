@@ -165,7 +165,7 @@ def apply_api_environment(path, values, runtime=()):
         if not line.strip():
             continue
         key, separator, value = line.rstrip('\n').partition('=')
-        if (not separator or not re.fullmatch('[A-Z][A-Z0-9_]*', key) or key in updates
+        if (not separator or not re.fullmatch('[A-Za-z][A-Za-z0-9_]*', key) or key in updates
                 or key == POLICY_ENV or has_control(value)):
             raise ValueError('Invalid runtime assignment')
         updates[key] = value
