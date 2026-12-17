@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+import datetime as dt
 import importlib.util
 import json
 import os
@@ -189,6 +190,48 @@ def delivery_login(environment: str, audience: str) -> dict[str, str]:
     return {"role": environment, "jwt": json_object(data, "GitHub OIDC")["value"]}
 
 
+def github_delivery(policy: dict, binding: dict, assertion: str) -> str:
+    """Verify the job before changing the site. The installed API verifies it independently."""
+    import jwt
+    issuer = "https://token.actions.githubusercontent.com"
+    site = policy["environment"]
+    grant = [g for g in policy["grants"] if g["principalId"] == binding["principalId"]]
+    if (binding["environment"] != site or len(grant) != 1 or grant[0]["enabled"] is not True or
+            grant[0]["workspace"] != "deployment-verification" or grant[0]["scopes"] != ["runtime.read"] or
+            grant[0]["owner"] != "Laplace-Operations" or grant[0]["purpose"] != "deployment verification" or
+            dt.datetime.fromisoformat(grant[0]["expiresAt"]) <= dt.datetime.now(dt.timezone.utc)):
+        raise ValueError("Inactive or mismatched GitHub delivery grant")
+    status, _, data = request("GET", issuer + "/.well-known/jwks")
+    if status != 200:
+        raise ValueError(f"GitHub signing keys returned HTTP {status}")
+    try:
+        kid = jwt.get_unverified_header(assertion)["kid"]
+        keys = [k for k in json_object(data, "GitHub signing keys")["keys"]
+                if k["kid"] == kid and k["kty"] == "RSA" and k.get("use", "sig") == "sig"]
+        if len(keys) != 1:
+            raise ValueError("Unknown GitHub signing key")
+        key = jwt.algorithms.RSAAlgorithm.from_jwk(json.dumps(keys[0]))
+        claims = jwt.decode(assertion, key, algorithms=["RS256"], issuer=issuer, audience=policy["audience"],
+                            options={"require": ["iat", "nbf", "exp", "sub"]})
+    except jwt.PyJWTError as exc:
+        raise ValueError("Invalid GitHub delivery signature, audience or lifetime") from exc
+    repo = binding["repository"]
+    owner, name = repo.split("/")
+    immutable = f"{owner}@{binding['repositoryOwnerId']}/{name}@{binding['repositoryId']}"
+    expected = dict(iss=issuer, aud=policy["audience"], repository=repo, repository_id=binding["repositoryId"],
+                    repository_owner_id=binding["repositoryOwnerId"], environment=site,
+                    runner_environment="self-hosted", ref="refs/heads/main")
+    if (any(claims.get(k) != v for k, v in expected.items()) or
+            claims["sub"] not in (f"repo:{repo}:environment:{site}", f"repo:{immutable}:environment:{site}") or
+            claims.get("event_name") not in ("push", "workflow_dispatch") or
+            claims.get("workflow_ref") not in [f"{repo}/.github/workflows/{w}.yml@refs/heads/main"
+                                                for w in ("laplace", "product-operator")] or
+            claims["iat"] > time.time() or not 0 < claims["exp"] - claims["iat"] <= 600):
+        raise ValueError("GitHub job does not match the enrolled delivery workflow")
+    print(f"Verified GitHub Actions {site} delivery identity for {repo} on main (runtime.read)", file=sys.stderr)
+    return assertion
+
+
 def workload_assertion() -> str:
     policy_path = Path(os.environ.get("LAPLACE_WORKLOAD_POLICY_FILE", "/etc/laplace/workloads.json"))
     if not policy_path.is_file():
@@ -197,6 +240,15 @@ def workload_assertion() -> str:
     role = policy["role"]
     if not re.fullmatch(r"laplace-[a-zA-Z0-9._-]+-verify", role):
         raise ValueError("invalid workload role")
+    environment = os.environ.get("LAPLACE_DELIVERY_ENVIRONMENT")
+    if environment:
+        if policy["environment"] != environment or role != f"laplace-{environment}-verify":
+            raise ValueError("Delivery identity does not match the installation")
+        binding = policy_path.with_suffix(".github.json")
+        if binding.exists():
+            job = delivery_login(environment, policy["audience"])
+            return github_delivery(policy, json.loads(binding.read_text(encoding="utf-8")), job["jwt"])
+
     address = os.environ.get("BAO_ADDR", "https://openbao.hartonomous.com").rstrip("/")
     origin = urllib.parse.urlsplit(address)
     if (origin.scheme != "https" or origin.username is not None or origin.path or origin.query or origin.fragment or
@@ -212,10 +264,8 @@ def workload_assertion() -> str:
             raise ValueError(f"OpenBao {suffix} returned HTTP {status}")
         return json_object(data, "OpenBao response") if data else {}
 
-    environment = os.environ.get("LAPLACE_DELIVERY_ENVIRONMENT")
     if environment:
-        if (policy["environment"] != environment or role != f"laplace-{environment}-verify" or
-                address != "https://openbao.hartonomous.com"):
+        if address != "https://openbao.hartonomous.com":
             raise ValueError("Delivery identity does not match the installation")
         login = bao("POST", "auth/laplace-delivery/login", delivery_login(environment, policy["audience"]))
     else:

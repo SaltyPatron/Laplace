@@ -28,6 +28,7 @@ public sealed class WorkloadIdentityTests : IDisposable
     public void Dispose()
     {
         File.Delete(_file);
+        File.Delete(Path.ChangeExtension(_file, "github.json"));
         _rsa.Dispose();
     }
 
@@ -59,6 +60,65 @@ public sealed class WorkloadIdentityTests : IDisposable
                 ["tenant"] = "untrusted", ["role"] = "administrator"
             }
         });
+    }
+
+    [Fact]
+    public async Task GitHubDeliveryRequiresTheEnrolledMainWorkflowAndLiveReadOnlyGrant()
+    {
+        const string repo = "org/product", site = "staging", audience = "urn:laplace:staging:verification";
+        var grant = _grant with { Workspace = "deployment-verification", Owner = "Laplace-Operations",
+            Purpose = "deployment verification", Scopes = ["runtime.read"] };
+        void Write(WorkloadGrant g) => File.WriteAllText(_file, JsonSerializer.Serialize(
+            new WorkloadPolicy(Issuer, audience, site, "laplace-staging-verify", [g]), WorkloadPolicy.Json));
+        Write(grant);
+        var service = new WorkloadIdentity(_file, issuer =>
+        {
+            Assert.Equal(GitHubDelivery.Issuer, issuer);
+            var metadata = new OpenIdConnectConfiguration { Issuer = issuer };
+            metadata.SigningKeys.Add(Key);
+            return new StaticConfigurationManager<OpenIdConnectConfiguration>(metadata);
+        });
+        string Job(string claim = "event_name", string value = "push", SecurityKey? key = null)
+        {
+            var now = DateTime.UtcNow;
+            var claims = new Dictionary<string, object> {
+                ["sub"] = $"repo:{repo}:environment:{site}", ["environment"] = site,
+                ["repository"] = repo, ["repository_id"] = "123", ["repository_owner_id"] = "42",
+                ["runner_environment"] = "self-hosted", ["event_name"] = "workflow_dispatch",
+                ["ref"] = "refs/heads/main", ["workflow_ref"] = $"{repo}/.github/workflows/laplace.yml@refs/heads/main"
+            };
+            claims[claim] = value;
+            return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor {
+                Issuer = GitHubDelivery.Issuer, Audience = audience, IssuedAt = now, NotBefore = now,
+                Expires = now.AddMinutes(5), Claims = claims,
+                SigningCredentials = new SigningCredentials(key ?? Key, SecurityAlgorithms.RsaSha256)
+            });
+        }
+        var token = Job();
+        Assert.Null(await service.AuthenticateAsync(token, default));
+        var path = Path.ChangeExtension(_file, "github.json");
+        File.WriteAllText(path, JsonSerializer.Serialize(new GitHubDelivery(site, grant.PrincipalId, repo, "123", "42"),
+            WorkloadPolicy.Json));
+        await AssertHttp(service, token, grant);
+        Assert.NotNull(await service.AuthenticateAsync(Job("sub", "repo:org@42/product@123:environment:staging"), default));
+        using var wrong = RSA.Create(2048);
+        foreach (var invalid in new[] { Job("sub", "repo:org/product:environment:production"),
+            Job("environment", "production"), Job("repository", "org/fork"), Job("repository_id", "124"),
+            Job("repository_owner_id", "43"), Job("runner_environment", "github-hosted"),
+            Job("event_name", "pull_request"), Job("ref", "refs/heads/dev"),
+            Job("workflow_ref", $"{repo}/.github/workflows/other.yml@refs/heads/main"),
+            Job(key: new RsaSecurityKey(wrong) { KeyId = "current" }) })
+            Assert.Null(await service.AuthenticateAsync(invalid, default));
+        foreach (var invalid in new[] { grant with { Enabled = false }, grant with { PrincipalId = Guid.NewGuid() },
+            grant with { ExpiresAt = DateTimeOffset.UtcNow.AddHours(-1) }, grant with { Workspace = "other" },
+            grant with { Scopes = ["runtime.read", "substrate.read"] } })
+        {
+            Write(invalid);
+            Assert.Null(await service.AuthenticateAsync(token, default));
+        }
+        Write(grant);
+        File.Delete(path);
+        Assert.Null(await service.AuthenticateAsync(token, default));
     }
 
     [Fact]

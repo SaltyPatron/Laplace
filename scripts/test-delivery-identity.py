@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -46,6 +47,45 @@ class Identity(unittest.TestCase):
         self.assertTrue(close.args[1].endswith("/auth/token/revoke-self"))
         with self.assertRaises(ValueError):
             release.verification_bearer()
+
+    @patch.object(release, "request")
+    @unittest.skipUnless(importlib.util.find_spec("jwt"), "Requires the delivery runner's python3-jwt")
+    def test_bound_github_job(self, request):
+        import jwt
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        path = Path(os.environ["LAPLACE_WORKLOAD_POLICY_FILE"])
+        policy = json.loads(path.read_text())
+        grant = dict(principalId="principal", workspace="deployment-verification", scopes=["runtime.read"],
+                     owner="Laplace-Operations", purpose="deployment verification", enabled=True,
+                     expiresAt="2099-01-01T00:00:00+00:00")
+        path.write_text(json.dumps(dict(policy, grants=[grant])))
+        path.with_suffix(".github.json").write_text(json.dumps(dict(environment="staging", principalId="principal",
+            repository="org/product", repositoryId="123", repositoryOwnerId="42")))
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
+        now = int(time.time())
+        claims = dict(iss="https://token.actions.githubusercontent.com", aud=policy["audience"],
+            sub="repo:org/product:environment:staging", iat=now, nbf=now, exp=now + 300,
+            repository="org/product", repository_id="123", repository_owner_id="42", environment="staging",
+            runner_environment="self-hosted", ref="refs/heads/main", event_name="push",
+            workflow_ref="org/product/.github/workflows/laplace.yml@refs/heads/main")
+        def respond(**kwargs):
+            token = jwt.encode(dict(claims, **kwargs), key, algorithm="RS256", headers={"kid": "current"})
+            request.side_effect = [(200, "", json.dumps(dict(value=token)).encode()),
+                                   (200, "", json.dumps(dict(keys=[dict(jwk, kid="current")])).encode())]
+            return token
+        for changes in [dict(repository_id="0"), dict(environment="production"), dict(exp=now-1),
+                        dict(aud="other"), dict(event_name="pull_request"), dict(workflow_ref="other")]:
+            respond(**changes)
+            with self.assertRaises(ValueError):
+                release.workload_assertion()
+        valid = respond()
+        self.assertEqual(valid, release.workload_assertion())
+        self.assertFalse(any("openbao" in call.args[1] for call in request.call_args_list))
+        path.write_text(json.dumps(dict(policy, grants=[dict(grant, enabled=False)])))
+        respond()
+        with self.assertRaisesRegex(ValueError, "Inactive"):
+            release.workload_assertion()
 
     @patch.object(release, "request")
     def test_reject_before_network(self, request):

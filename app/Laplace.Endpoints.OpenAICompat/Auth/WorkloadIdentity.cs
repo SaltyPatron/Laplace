@@ -47,6 +47,7 @@ internal sealed class WorkloadIdentity
     private readonly Lock _gate = new();
     private string? _issuer;
     private IConfigurationManager<OpenIdConnectConfiguration>? _manager;
+    private IConfigurationManager<OpenIdConnectConfiguration>? _github;
     private static readonly JsonWebTokenHandler Handler = new() { MapInboundClaims = false };
 
     public WorkloadIdentity() : this(LaplaceInstall.TryReadConfig("LAPLACE_WORKLOAD_POLICY_FILE")
@@ -62,6 +63,7 @@ internal sealed class WorkloadIdentity
     {
         lock (_gate)
         {
+            if (issuer == GitHubDelivery.Issuer) return _github ??= _discovery(issuer);
             if (_manager is null || _issuer != issuer)
             {
                 _manager = _discovery(issuer);
@@ -80,12 +82,27 @@ internal sealed class WorkloadIdentity
         var policy = JsonSerializer.Deserialize<WorkloadPolicy>(await File.ReadAllBytesAsync(_path, ct), WorkloadPolicy.Json)
             ?? throw new InvalidDataException();
         policy.Validate();
-        var manager = Discovery(policy.Issuer);
+        // Use the unverified issuer only to select a configured trust root.
+        // No URL or signing key is ever taken from the incoming assertion.
+        string issuer;
+        try { issuer = Handler.ReadJsonWebToken(assertion).Issuer; }
+        catch (Exception e) when (e is ArgumentException or SecurityTokenException or JsonException or FormatException)
+        {
+            return null;
+        }
+        GitHubDelivery? delivery = null;
+        if (issuer == GitHubDelivery.Issuer)
+        {
+            delivery = await GitHubDelivery.ReadAsync(_path, policy, ct);
+            if (delivery is null) return null;
+        }
+        else if (issuer != policy.Issuer) return null;
+        var manager = Discovery(issuer);
         var metadata = await manager.GetConfigurationAsync(ct);
-        if (metadata.Issuer != policy.Issuer) throw new InvalidDataException();
+        if (metadata.Issuer != issuer) throw new InvalidDataException();
         var result = await Handler.ValidateTokenAsync(assertion, new TokenValidationParameters
         {
-            ValidIssuer = policy.Issuer, ValidateIssuer = true,
+            ValidIssuer = issuer, ValidateIssuer = true,
             ValidAudience = policy.Audience, ValidateAudience = true, IgnoreTrailingSlashWhenValidatingAudience = false,
             RequireSignedTokens = true, ValidateIssuerSigningKey = true, IssuerSigningKeys = metadata.SigningKeys,
             ValidAlgorithms = [SecurityAlgorithms.RsaSha256], TryAllIssuerSigningKeys = false,
@@ -99,13 +116,18 @@ internal sealed class WorkloadIdentity
         }
         if (result.SecurityToken is not JsonWebToken token || token.Audiences.Count() != 1 ||
             token.IssuedAt > DateTime.UtcNow || token.ValidTo <= token.IssuedAt ||
-            token.ValidTo - token.IssuedAt > TimeSpan.FromMinutes(10) ||
-            !Guid.TryParseExact(token.Subject, "D", out var source) ||
-            !token.TryGetPayloadValue<string>("laplace_environment", out var environment) ||
-            environment != policy.Environment ||
-            !token.TryGetPayloadValue<string>("laplace_role", out var role) || role != policy.Role) return null;
-
-        var grant = policy.Grants.SingleOrDefault(g => g.Subject == source);
+            token.ValidTo - token.IssuedAt > TimeSpan.FromMinutes(10)) return null;
+        WorkloadGrant? grant;
+        if (delivery is not null)
+            grant = delivery.Match(token, policy);
+        else
+        {
+            if (!Guid.TryParseExact(token.Subject, "D", out var source) ||
+                !token.TryGetPayloadValue<string>("laplace_environment", out var environment) ||
+                environment != policy.Environment ||
+                !token.TryGetPayloadValue<string>("laplace_role", out var role) || role != policy.Role) return null;
+            grant = policy.Grants.SingleOrDefault(g => g.Subject == source);
+        }
         if (grant is not { Enabled: true } || grant.ExpiresAt <= DateTimeOffset.UtcNow) return null;
         return new(grant.Workspace, "workload", new Dictionary<string, string>
         {
