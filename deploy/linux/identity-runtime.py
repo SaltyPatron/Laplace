@@ -77,24 +77,31 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def verify_application(config, record):
     opener = urllib.request.build_opener(NoRedirect)
+    origin_url = os.environ.get('LAPLACE_PUBLIC_BASE_URL') or config['origin']
     for attempt in range(30):
         try:
             with urllib.request.urlopen(config['api_url'] + '/health', timeout=3) as response:
                 if response.status != 200:
                     raise RuntimeError('Application health failed')
             for provider in ('google', 'microsoft'):
-                origin = urllib.parse.urlsplit(config['origin'])
-                req = urllib.request.Request(config['api_url'] + '/v1/auth/login/' + provider,
-                    headers={'Host': origin.netloc, 'X-Forwarded-Host': origin.netloc, 'X-Forwarded-Proto': origin.scheme})
-                try:
-                    opener.open(req, timeout=3)
-                except urllib.error.HTTPError as redirect:
-                    target = urllib.parse.urlsplit(redirect.headers.get('Location', ''))
-                    query = urllib.parse.parse_qs(target.query)
-                    if redirect.code not in (302, 303) or query.get('client_id') != [record[provider + '_client_id']]:
+                origin = urllib.parse.urlsplit(origin_url)
+                login_path = '/v1/auth/login/' + provider
+                for hop in range(2):
+                    req = urllib.request.Request(config['api_url'] + login_path,
+                        headers={'Host': origin.netloc, 'X-Forwarded-Host': origin.netloc, 'X-Forwarded-Proto': origin.scheme})
+                    try:
+                        opener.open(req, timeout=3)
+                    except urllib.error.HTTPError as redirect:
+                        target = urllib.parse.urlsplit(redirect.headers.get('Location', ''))
+                        query = urllib.parse.parse_qs(target.query)
+                        if redirect.code in (302, 303) and query.get('client_id') == [record[provider + '_client_id']]:
+                            break
+                        if hop == 0 and redirect.code in (301, 302, 303, 307, 308) and target.path == login_path and target.netloc:
+                            origin = target
+                            continue
                         raise RuntimeError('Application has not loaded the selected ' + provider + ' client')
-                else:
-                    raise RuntimeError('Application did not start provider authentication')
+                    else:
+                        raise RuntimeError('Application did not start provider authentication')
             return
         except (OSError, RuntimeError):
             if attempt == 29:
