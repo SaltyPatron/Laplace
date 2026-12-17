@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Button, ErrorText, Field, Input, LoadingText, Muted, Panel } from '@ui';
 import { PaymentRequiredError } from '../../../api/client';
 import { exploreConsensusGraph } from '../../api';
 import { GatePrompt } from '../../components/GatePrompt';
 import { ConsensusGraph, type WebGraph } from '../../graph/ConsensusGraph';
+import { graphReading, inReading, readings } from '../../graph/reading';
+import { changeWorld } from '../../../world/context';
 import { useAppStore } from '../../../store';
 import { useEntityLabels } from '../../../shell/inspector';
 import { useExploreStore } from '../../store';
@@ -20,6 +22,11 @@ const NODES_MAX = 2048;
 
 function clamp(n: number, lo: number, hi: number) {
   return Math.min(hi, Math.max(lo, Math.trunc(n)));
+}
+
+function bound(value: string | null, initial: number, lo: number, hi: number) {
+  const n = Number(value);
+  return value && Number.isInteger(n) && n >= lo && n <= hi ? n : initial;
 }
 
 export function GraphTab({
@@ -38,11 +45,21 @@ export function GraphTab({
   onNodeClick: (id: string) => void;
 }) {
   const { tenant, quoteId } = useAppStore();
+  const [params, setParams] = useSearchParams();
+  const reading = graphReading(params.get('reading'));
   const request = useRef<AbortController | null>(null);
   const [edges, setEdges] = useState<RowSnapshot<Edge> | null>(null);
-  const [hops, setHops] = useState(4);
-  const [fanout, setFanout] = useState(24);
-  const [nodeCapacity, setNodeCapacity] = useState(256);
+  const [hops, setHops] = useState(() => bound(params.get('hops'), 4, 1, HOPS_MAX));
+  const [fanout, setFanout] = useState(() => bound(params.get('fanout'), 24, 2, FANOUT_MAX));
+  const [nodeCapacity, setNodeCapacity] = useState(() => bound(params.get('max_nodes'), 256, 32, NODES_MAX));
+  const graphParams = (value: string) => ({
+    reading: value === 'all' ? null : value,
+    hops: String(edges?.context?.hops ?? hops),
+    fanout: String(edges?.context?.fanout ?? fanout),
+    max_nodes: String(edges?.context?.max_nodes ?? nodeCapacity),
+  });
+  const graphLink = (id: string) => `/explore/entity/${id}?${changeWorld(new URLSearchParams(),
+    { lens: 'graph', ...graphParams(reading) })}`;
   const [dim, setDim] = useState<'belief' | '2d' | '3d'>('2d');
   const [web, setWeb] = useState<WebGraph | null>(null);
   const [busy, setBusy] = useState(false);
@@ -56,8 +73,21 @@ export function GraphTab({
     [edgesOut, edgesIn],
   );
   const names = useMemo(() => new Map(web?.nodes.map(n => [n.id, n.label])), [web]);
-  const direct = useMemo(() => edges?.rows.filter(e =>
-    e.source_id_hex === centerId || e.target_id_hex === centerId) ?? [], [centerId, edges]);
+  const visible = useMemo(() => {
+    if (!edges || reading === 'all') return edges;
+    const rows = edges.rows.filter(e => inReading(e, reading));
+    return { ...edges, id: `${edges.id}-${reading}`, rows, context: { ...edges.context, reading },
+      boundary: `${readings[reading]} · ${rows.length} of ${edges.rows.length} returned links shown · ${edges.boundary}` };
+  }, [edges, reading]);
+  const view = useMemo(() => {
+    if (!web || reading === 'all') return web;
+    const links = web.edges.filter(edge => inReading(edge, reading));
+    const keep = new Set([centerId]);
+    for (const link of links) { keep.add(link.source); keep.add(link.target); }
+    return { nodes: web.nodes.filter(node => keep.has(node.id)), edges: links };
+  }, [web, reading, centerId]);
+  const direct = useMemo(() => visible?.rows.filter(e =>
+    e.source_id_hex === centerId || e.target_id_hex === centerId) ?? [], [centerId, visible]);
 
   async function expand() {
     request.current?.abort();
@@ -149,7 +179,7 @@ export function GraphTab({
             const incoming = edge.target_id_hex === centerId;
             const other = incoming ? edge.source_id_hex : edge.target_id_hex;
             const role = edge.kind === 'path' ? (incoming ? 'Parent' : edge.type) : edge.type;
-            return <Link key={index} to={`/explore/entity/${other}?lens=graph`}
+            return <Link key={index} to={graphLink(other)}
               title={other} data-handle={other} data-kind={edge.kind} data-position={edge.ordinal}>
               <span>{incoming ? '←' : '→'} {role}{edge.ordinal ? ` · ${edge.ordinal}` : ''}</span>
               {names.get(other) || other}{edge.run_length && edge.run_length > 1 ? ` ×${edge.run_length}` : ''}
@@ -157,17 +187,23 @@ export function GraphTab({
           })}
         </nav>}
         <ConsensusGraph
+          key={reading}
           centerId={centerId}
           centerLabel={centerLabel}
-          edges={starEdges}
-          web={web}
-          walkPath={walkPath}
+          edges={reading === 'all' ? starEdges : []}
+          web={view}
+          walkPath={reading === 'all' ? walkPath : []}
           onNodeClick={onNodeClick}
           fill
           dim={dim}
           onDimChange={setDim}
           toolbar={
             <div className={styles.actions}>
+              <select className={styles.reading} aria-label="Filter returned graph links" value={reading}
+                onChange={e => setParams(changeWorld(params, graphParams(e.target.value)),
+                  { preventScrollReset: true })}>
+                {Object.entries(readings).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+              </select>
               <details className={styles.settings}>
                 <summary className={styles.settingsSummary}>
                   Graph settings · {hops} {hops === 1 ? 'hop' : 'hops'} · {fanout} per subject · up to {nodeCapacity} subjects
@@ -209,10 +245,14 @@ export function GraphTab({
                   </Field>
                 </div>
               </details>
-              <Button type="button" size="sm" onClick={() => void expand()} disabled={busy}>
+              <Button type="button" size="sm" onClick={() => {
+                setParams(changeWorld(params, { hops: String(hops), fanout: String(fanout), max_nodes: String(nodeCapacity) }),
+                  { replace: true, preventScrollReset: true });
+                void expand();
+              }} disabled={busy}>
                 {busy ? 'Walking…' : web ? 'Walk again' : 'Walk the web'}
               </Button>
-              {web && starEdges.length > 0 ? (
+              {web && reading === 'all' && starEdges.length > 0 ? (
                 <Button type="button" size="sm" variant="ghost" onClick={() => { setWeb(null); setEdges(null); }} disabled={busy}>
                   Back to direct strands
                 </Button>
@@ -220,11 +260,13 @@ export function GraphTab({
             </div>
           }
         />
-        {web && edges ? <>
-          <Muted className={styles.note}>{edges.boundary}</Muted>
+        {web && visible ? <>
+          <Muted className={styles.note}>{visible.boundary}</Muted>
+          {reading !== 'all' && visible.rows.length === 0 &&
+            <Muted>No matching relations in this walk. Show all links or widen the walk in Graph settings.</Muted>}
           <details>
             <summary>Inspect and export returned links</summary>
-            <ResultWorkspace compact scopeKey={edges.id} label="Graph links" snapshot={edges}
+            <ResultWorkspace compact scopeKey={visible.id} label="Graph links" snapshot={visible}
               columns={[
                 {key:'source_id_hex',label:'From',render:row => <Button variant="ghost" title={row.source_id_hex} onClick={() => onNodeClick(row.source_id_hex)}>{names.get(row.source_id_hex) || row.source_id_hex}</Button>},
                 {key:'kind',label:'Link'},
@@ -233,10 +275,10 @@ export function GraphTab({
                 {key:'hop',label:'Hop'}, {key:'ordinal',label:'Position'}, {key:'run_length',label:'Run'},
                 {key:'witnesses',label:'Witnesses',render:row => row.kind === 'path' ? '—' : row.witnesses},
                 {key:'matches',label:'Matches'},
-                {key:'claim_id_hex',label:'Claim',render:row => row.claim_id_hex ? <Link to={`/explore/entity/${row.claim_id_hex}?lens=graph`}>{row.claim_id_hex}</Link> : '—'},
+                {key:'claim_id_hex',label:'Claim',render:row => row.claim_id_hex ? <Link to={graphLink(row.claim_id_hex)}>{row.claim_id_hex}</Link> : '—'},
               ]} />
           </details>
-        </> : <Muted className={styles.note}>{starEdges.length} direct links returned</Muted>}
+        </> : reading === 'all' && <Muted className={styles.note}>{starEdges.length} direct links returned</Muted>}
         {busy && !web ? <LoadingText>Walking the web…</LoadingText> : null}
         {err ? <ErrorText>{err}</ErrorText> : null}
       </div>

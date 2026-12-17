@@ -39,6 +39,17 @@
   .neighbors span { color: var(--color-text-muted); font-size: var(--text-xs); }
   .neighbors a:hover, .neighbors a:focus-visible { border-color: var(--color-accent); }
 
+  .reading {
+    min-height: 2rem;
+    max-width: 100%;
+    padding-inline: var(--space-2);
+    border: 1px solid var(--color-border-default);
+    border-radius: var(--radius-sm);
+    background: var(--color-bg-panel-2);
+    color: var(--color-text);
+    font-size: var(--text-sm);
+  }
+
   .settings {
     position: relative;
   }

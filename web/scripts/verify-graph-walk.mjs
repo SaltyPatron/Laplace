@@ -155,6 +155,30 @@ try {
     e.predicate_id_hex && e.witnesses>0 && e.matches>0).map(e=>e.type));
   for (const relation of ['declaration signature','implemented by','imported module'])
     assert.ok(predicates(deep).has(relation),'Missing witnessed '+relation);
+  const selectReading=page.getByLabel('Filter returned graph links',{exact:true});
+  async function checkReading(graph,reading,expected,omitted) {
+    const requests=[];
+    const count=req=>{if(new URL(req.url()).pathname.endsWith('/graph')) requests.push(req.url());};
+    page.on('request',count);
+    try {
+      await selectReading.selectOption(reading);
+      const query=new URL(page.url()).searchParams;
+      assert.equal(query.get('reading'),reading);
+      assert.equal(query.get('hops'),String(graph.hops));
+      assert.equal(query.get('max_nodes'),String(graph.max_nodes));
+      const details=page.getByText('Inspect and export returned links',{exact:true});
+      await details.click();
+      const table=details.locator('..');
+      await table.getByText(expected,{exact:true}).first().waitFor();
+      assert.equal(await table.getByText(omitted,{exact:true}).count(),0);
+      assert.equal(await nav.locator('a[data-kind="path"]').count(),0);
+      await details.click();
+      await selectReading.selectOption('all');
+      assert.equal(new URL(page.url()).searchParams.has('reading'),false);
+      assert.deepEqual(requests,[]);
+    } finally { page.off('request',count); }
+  }
+  await checkReading(deep,'signatures','declaration signature','implemented by');
   assert.deepEqual(deep.edges.filter(e=>e.source_id_hex===title && e.target_id_hex===space)
     .map(e=>e.ordinal),positions);
   await settings.click();
@@ -165,7 +189,7 @@ try {
   assert.equal(small.nodes.length,3);
   assert.equal(small.truncated,true);
   assert.ok(small.nodes.every(n=>n.hop<=1));
-  await page.reload({waitUntil:'domcontentloaded'});
+  await pageGraph(title,()=>page.goto(path(title),{waitUntil:'domcontentloaded'}));
   await follow(witness).waitFor();
   const root = await pageGraph(witness,()=>follow(witness).click());
   assert.ok(root.edges.some(e=>e.source_id_hex===witness && e.target_id_hex===title));
@@ -181,6 +205,7 @@ try {
   const paper=await deepWalk(manuscript);
   for(const relation of ['cites','defines label','formula'])
     assert.ok(predicates(paper).has(relation),'Missing witnessed '+relation);
+  await checkReading(paper,'manuscript','formula','implemented by');
   assert.deepEqual(faults,[]);
   }
 } catch(error) {
