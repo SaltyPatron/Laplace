@@ -226,14 +226,12 @@ phase_build() {
   export LAPLACE_OPERATIONS="$operations_contract"
   local grammar_source="${LAPLACE_GRAMMAR_SRC:-$LAPLACE_EXTERNAL/tree-sitter-grammars}"
   grammar_source=$(cd "$grammar_source" && pwd -P)
-  if [[ ! -f "$grammars/libtree-sitter-json.so" ]]; then
-    LAPLACE_GRAMMAR_SRC="$grammar_source" \
-    LAPLACE_TREESITTER="${LAPLACE_TREESITTER:-$LAPLACE_DEPSRC/tree-sitter}" \
-      bash "$operations_contract/grammars.sh" "$grammars"
-  fi
   LAPLACE_GRAMMAR_SRC="$grammar_source" \
   LAPLACE_TREESITTER="${LAPLACE_TREESITTER:-$LAPLACE_DEPSRC/tree-sitter}" \
     bash "$recipe_engine/tools/build_grammars.sh" "$recipe_engine/recipes/formats/grammars" "$grammars"
+  LAPLACE_GRAMMAR_SRC="$grammar_source" \
+  LAPLACE_TREESITTER="${LAPLACE_TREESITTER:-$LAPLACE_DEPSRC/tree-sitter}" \
+    bash "$recipe_engine/tools/build_grammars.sh" "$grammar_source" "$grammars"
 
   local native_pkg
   native_pkg=$(LAPLACE_SRC="$LAPLACE_DEPSRC" \
