@@ -162,19 +162,19 @@ try {
     page.on('request',count);
     try {
       await selectReading.selectOption(reading);
+      await page.waitForURL(url => url.searchParams.get('reading')===reading);
       const query=new URL(page.url()).searchParams;
       assert.equal(query.get('reading'),reading);
       assert.equal(query.get('hops'),String(graph.hops));
       assert.equal(query.get('max_nodes'),String(graph.max_nodes));
-      const details=page.getByText('Inspect and export returned links',{exact:true});
-      await details.click();
-      const table=details.locator('..');
-      await table.getByText(expected,{exact:true}).first().waitFor();
-      assert.equal(await table.getByText(omitted,{exact:true}).count(),0);
+      // Inspect the full relation counts. The export grid pages its rows.
+      const n=graph.edges.filter(e=>e.kind==='consensus' && e.type===expected).length;
+      assert.ok(n>0);
+      await page.getByRole('button',{name:expected+' '+n,exact:true}).waitFor();
+      assert.equal(await page.getByRole('button',{name:new RegExp('^'+omitted+' [0-9]+$')}).count(),0);
       assert.equal(await nav.locator('a[data-kind="path"]').count(),0);
-      await details.click();
       await selectReading.selectOption('all');
-      assert.equal(new URL(page.url()).searchParams.has('reading'),false);
+      await page.waitForURL(url => !url.searchParams.has('reading'));
       assert.deepEqual(requests,[]);
     } finally { page.off('request',count); }
   }
