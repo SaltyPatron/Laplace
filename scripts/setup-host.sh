@@ -70,8 +70,8 @@ managed-services optionally accepts --address, --network and --hostname. Setting
 are persisted; omitted values preserve the installed configuration on later runs.
 Boot maintenance, an hourly timer and CI deploy reapply the installed host policy.
 
-The default setup reuses the installed PostgreSQL cluster and scoped OpenBao
-enrollment. Shared host provisioning belongs to Laplace-Operations. Build and
+The default setup reuses the installed PostgreSQL cluster and host-local
+credentials. Shared host provisioning belongs to Laplace-Operations. Build and
 publication run through deploy/linux/site.sh without sudo.
 EOF
 }

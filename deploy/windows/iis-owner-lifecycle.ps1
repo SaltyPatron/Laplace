@@ -1,24 +1,9 @@
 # Owner authority belongs to the installation, outside the application database.
-function Read-IisWorkloadIdentity($Config,[string]$Private,$Enrollment){
-    $token=$null
-    try{
-        if($Enrollment){$roleId=$Enrollment.role_id;$secretId=$Enrollment.secret_id}
-        else{
-            $roleId=(Get-Content -LiteralPath (Join-Path $Private 'role-id') -Raw).Trim()
-            $secretId=(Get-Content -LiteralPath (Join-Path $Private 'secret-id') -Raw).Trim()
-        }
-        $login=Invoke-RestMethod ($Config.address.TrimEnd('/')+'/v1/auth/approle/login') -Method Post -ContentType application/json -Body (Iis-Json @{role_id=$roleId;secret_id=$secretId}) -TimeoutSec 20
-        $token=$login.auth.client_token
-        if(-not $token){throw 'No workload token.'}
-        $response=Invoke-RestMethod ($Config.address.TrimEnd('/')+'/v1/'+$Config.records.identity) -Headers @{'X-Vault-Token'=$token} -TimeoutSec 20
-        $null=Get-IisIdentityEnvironment $response.data.data
-        return $response.data.data
-    }catch{throw 'The installed workload enrollment could not read its identity configuration.'}
-    finally{
-        try{if($token){$null=Invoke-RestMethod ($Config.address.TrimEnd('/')+'/v1/auth/token/revoke-self') -Method Post -Headers @{'X-Vault-Token'=$token} -TimeoutSec 20}}
-        catch{throw 'The temporary installation workload token could not be revoked.'}
-        finally{$token=$null;$roleId=$null;$secretId=$null;$login=$null}
-    }
+function Read-IisLocalIdentity($Config,[string]$Private,[string]$IdentityFile='') {
+    $path = if ($IdentityFile) { $IdentityFile } else { Join-Path $Private 'identity.json' }
+    $record = Read-IisOwnerJson $path
+    $null = Get-IisIdentityEnvironment $record
+    return $record
 }
 function Read-IisOwnerJson([string]$Path){
     $file=Get-Item -LiteralPath $Path -ErrorAction Stop

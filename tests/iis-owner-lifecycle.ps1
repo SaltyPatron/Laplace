@@ -6,7 +6,7 @@ $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 function Assert([bool]$Value,[string]$Message){if(-not $Value){throw $Message}}
 $work=Join-Path ([IO.Path]::GetTempPath()) ('iis-owner-lifecycle-'+[Guid]::NewGuid().ToString('N'))
 $null=New-Item -ItemType Directory -Path "$work/state/platform-owners"
-$config=[pscustomobject]@{directory=$work;origin='https://fixture.invalid';address='https://bao.invalid';records=[pscustomobject]@{identity='kv/data/identity'}}
+$config=[pscustomobject]@{directory=$work;origin='https://fixture.invalid'}
 $identity=[pscustomobject]@{google_client_id='google-fixture';microsoft_client_id='microsoft-fixture'}
 $declaration=[pscustomobject]@{platform_access=[pscustomobject]@{browser_origin=$config.origin;administrators=@(
     [pscustomobject]@{provider='microsoft';issuer='https://issuer.invalid';subject='microsoft-owner'},
@@ -74,24 +74,11 @@ $restored=Sync-IisPlatformOwnerPolicy $config $identity $declaration {throw 'No 
 Assert ($restored.changed -and $restored.owner_count -eq 2) 'Verified workload policy did not bootstrap a fresh installation.'
 Write-Host 'PASS workload policy restores a fresh installation without an application database'
 
-$script:requests=[Collections.Generic.List[string]]::new()
-function Invoke-RestMethod {
-    param($Uri,$Method,$ContentType,$Body,$TimeoutSec,$Headers)
-    $script:requests.Add($Uri)
-    if($Uri.EndsWith('/auth/approle/login')){
-        $login=$Body | ConvertFrom-Json
-        Assert ($login.role_id -ceq 'role-fixture' -and $login.secret_id -ceq 'secret-fixture') 'Wrong workload enrollment.'
-        return @{auth=@{client_token='token-fixture'}}
-    }
-    Assert ($Headers['X-Vault-Token'] -ceq 'token-fixture') 'Wrong workload token.'
-    if($Uri.EndsWith('/auth/token/revoke-self')){return}
-    if($script:readFailure){throw 'Private transport failure.'}
-    return @{data=@{data=$identity}}
-}
-$enrollment=[pscustomobject]@{role_id='role-fixture';secret_id='secret-fixture'}
-$record=Read-IisWorkloadIdentity $config "$work/no-personal-enrollment" $enrollment
-Assert ($record.google_client_id -ceq 'google-fixture' -and $requests.Count -eq 3 -and $requests[2].EndsWith('/revoke-self')) 'Workload identity was not read and its temporary token revoked.'
-$requests.Clear();$script:readFailure=$true;$failed=$false
-try{$null=Read-IisWorkloadIdentity $config "$work/no-personal-enrollment" $enrollment}catch{$failed=$true}
-Assert ($failed -and $requests.Count -eq 3 -and $requests[2].EndsWith('/revoke-self')) 'Read failure did not revoke the workload token.'
-Write-Host 'PASS setup uses workload AppRole without personal DPAPI and revokes temporary tokens on success/failure'
+$null=New-Item -ItemType Directory -Path "$work/private" -Force
+Write-IisAtomic "$work/private/identity.json" (Iis-Json $identity)
+$record=Read-IisLocalIdentity $config "$work/private"
+Assert ($record.google_client_id -ceq 'google-fixture' -and $record.microsoft_client_id -ceq 'microsoft-fixture') 'Local identity was not read.'
+$failed=$false
+try{$null=Read-IisLocalIdentity $config "$work/missing-private"}catch{$failed=$true}
+Assert $failed 'Missing local identity did not fail closed.'
+Write-Host 'PASS setup reads host-local identity configuration without external secret stores'

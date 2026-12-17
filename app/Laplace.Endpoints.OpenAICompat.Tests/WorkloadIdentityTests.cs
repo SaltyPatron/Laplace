@@ -21,9 +21,17 @@ public sealed class WorkloadIdentityTests : IDisposable
     private readonly RSA _rsa = RSA.Create(2048);
     private readonly WorkloadGrant _grant = new(Guid.NewGuid(), Guid.NewGuid(), "fixture", "tests",
         "verification", ["runtime.read", "mcp.read"], DateTimeOffset.UtcNow.AddHours(1), true);
-    private const string Issuer = "https://issuer.invalid/v1/identity/oidc";
+    private const string LocalIssuer = "urn:laplace:local:test";
     private const string Audience = "urn:laplace:test:verification";
     private RsaSecurityKey Key => new(_rsa) { KeyId = "current" };
+    private WorkloadSigningKey PublicKey
+    {
+        get
+        {
+            var p = _rsa.ExportParameters(false);
+            return new("RSA", "sig", "RS256", "current", Base64UrlEncoder.Encode(p.Modulus!), Base64UrlEncoder.Encode(p.Exponent!));
+        }
+    }
 
     public void Dispose()
     {
@@ -34,17 +42,12 @@ public sealed class WorkloadIdentityTests : IDisposable
 
     private WorkloadIdentity Service(WorkloadGrant grant)
     {
-        File.WriteAllText(_file, JsonSerializer.Serialize(new WorkloadPolicy(Issuer, Audience, "test",
-            "laplace-test-verify", [grant]), WorkloadPolicy.Json));
-        return new WorkloadIdentity(_file, issuer =>
-        {
-            var metadata = new OpenIdConnectConfiguration { Issuer = issuer };
-            metadata.SigningKeys.Add(Key);
-            return new StaticConfigurationManager<OpenIdConnectConfiguration>(metadata);
-        });
+        File.WriteAllText(_file, JsonSerializer.Serialize(new WorkloadPolicy(LocalIssuer, Audience, "test",
+            "laplace-test-verify", [grant], PublicKey), WorkloadPolicy.Json));
+        return new WorkloadIdentity(_file, _ => throw new InvalidOperationException("Local key policy must not invoke remote OIDC discovery."));
     }
 
-    private string Token(string issuer = Issuer, string audience = Audience, Guid? subject = null,
+    private string Token(string issuer = LocalIssuer, string audience = Audience, Guid? subject = null,
         int minutes = 5, string environment = "test", SecurityKey? key = null)
     {
         var now = DateTime.UtcNow;
@@ -69,7 +72,7 @@ public sealed class WorkloadIdentityTests : IDisposable
         var grant = _grant with { Workspace = "deployment-verification", Owner = "Laplace-Operations",
             Purpose = "deployment verification", Scopes = ["runtime.read"] };
         void Write(WorkloadGrant g) => File.WriteAllText(_file, JsonSerializer.Serialize(
-            new WorkloadPolicy(Issuer, audience, site, "laplace-staging-verify", [g]), WorkloadPolicy.Json));
+            new WorkloadPolicy(GitHubDelivery.Issuer, audience, site, "laplace-staging-verify", [g]), WorkloadPolicy.Json));
         Write(grant);
         var service = new WorkloadIdentity(_file, issuer =>
         {
@@ -141,17 +144,11 @@ public sealed class WorkloadIdentityTests : IDisposable
     }
 
     [SkippableFact]
-    public async Task OpenBaoAssertionThroughHttp()
+    public async Task SignedLocalAssertionThroughHttp()
     {
         var file = Environment.GetEnvironmentVariable("LAPLACE_TEST_POLICY");
         Skip.If(string.IsNullOrEmpty(file), "Run Laplace-Operations/tests/workload-identity.py --api");
-        var keys = Environment.GetEnvironmentVariable("LAPLACE_TEST_JWKS")!;
-        var service = new WorkloadIdentity(file, issuer =>
-        {
-            var metadata = new OpenIdConnectConfiguration { Issuer = issuer };
-            foreach (var key in new JsonWebKeySet(keys).GetSigningKeys()) metadata.SigningKeys.Add(key);
-            return new StaticConfigurationManager<OpenIdConnectConfiguration>(metadata);
-        });
+        var service = new WorkloadIdentity(file, _ => throw new InvalidOperationException("Local key policy must not invoke remote OIDC discovery."));
         var token = Environment.GetEnvironmentVariable("LAPLACE_TEST_ASSERTION")!;
         var grant = JsonSerializer.Deserialize<WorkloadPolicy>(File.ReadAllText(file!), WorkloadPolicy.Json)!.Grants.Single();
         await AssertHttp(service, token, grant);

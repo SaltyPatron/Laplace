@@ -11,54 +11,10 @@ import re
 import shutil
 import subprocess
 import sys
-import urllib.error
-import urllib.request
 
 
 def literal(value):
     return "'" + value.replace("'", "''") + "'"
-
-
-def verify_workload(config):
-    token = None
-    def request(path, payload=None):
-        headers = {'Content-Type': 'application/json'}
-        if token:
-            headers['X-Vault-Token'] = token
-        data = json.dumps(payload).encode() if payload is not None else None
-        with urllib.request.urlopen(urllib.request.Request(config['bao_address'].rstrip('/') + '/v1/' + path,
-                headers=headers, data=data), timeout=20) as response:
-            body = response.read(1024 * 1024)
-            return json.loads(body) if body else None
-    def denied(path):
-        try:
-            request(path)
-        except urllib.error.HTTPError as error:
-            if error.code == 403:
-                return
-            raise ValueError('Unexpected OpenBao refusal status') from None
-        raise ValueError('Workload identity can read a prohibited credential')
-    credential = Path(config['credentials'])
-    if credential.stat().st_mode & 0o077 or credential.stat().st_uid != 0:
-        raise ValueError('Workload enrollment must be root-owned and private')
-    try:
-        token = request('auth/approle/login', json.loads(credential.read_text()))['auth']['client_token']
-        allowed = [f"kv/data/hosts/{config['host']}/{record}" for record in ('substrate', config['record'])]
-        for path in allowed:
-            request(path)
-            capabilities = request('sys/capabilities-self', {'paths': [path]})['capabilities']
-            if set(capabilities) != {'read'}:
-                raise ValueError('Workload credential access must be read-only')
-        for path in (f"kv/data/hosts/{config['host']}/appdb", 'kv/data/shared/laplace-auth'):
-            denied(path)
-        request('auth/token/revoke-self', {})
-        denied(allowed[0])
-        token = None
-    finally:
-        if token:
-            request('auth/token/revoke-self', {})
-    return {'runtime_records': 'read-only', 'migration_credential': 'denied',
-            'shared_identity_secrets': 'denied', 'revoked_token': 'denied'}
 
 
 def verify(config, *, stdout_only=False):
@@ -75,7 +31,6 @@ def verify(config, *, stdout_only=False):
     runner_name = next((line.partition('=')[2].strip() for line in machine.splitlines() if line.startswith('LAPLACE_AGENT_USER=')), 'laplace-runner')
     runner = pwd.getpwnam(runner_name)
     boundaries = ((Path(runner.pw_dir) / '.pgpass', '-r', 'deployment_credentials'),
-                  (Path(config['credentials']), '-r', 'host_approle'),
                   (prefix / 'app/Laplace.Endpoints.OpenAICompat.dll', '-w', 'deployed_binary'))
     checks = {}
     for path, access, name in boundaries:
@@ -113,7 +68,6 @@ def verify(config, *, stdout_only=False):
     if not result.returncode or 'no pg_hba.conf entry' not in result.stderr:
         raise ValueError('Unrelated database connection was not refused by the declared HBA rule')
     checks.update(application_data='readable', database_owner_impersonation='denied', runtime_ddl='denied', unrelated_database='denied')
-    checks['openbao'] = verify_workload(config)
     receipt = {'passed': True, 'runtime_user': account.pw_name, 'runtime_uid': account.pw_uid,
                'database_role': config['role'], 'credential_roles': sorted(roles), 'checks': checks}
     if not stdout_only:
@@ -164,7 +118,7 @@ def main(argv=None, *, resource_tuner=None):
     config = json.load(sys.stdin)
     if os.geteuid() != 0:
         raise ValueError('The authorized host administrator must install the runtime identity')
-    for field in ('database', 'role', 'database_owner', 'runtime_user', 'pg_os_user', 'record'):
+    for field in ('database', 'role', 'database_owner', 'runtime_user', 'pg_os_user'):
         if not re.fullmatch(r'[a-z][a-z0-9_-]*', config[field]):
             raise ValueError('Invalid identity declaration: ' + field)
     if config['role'] == config['database_owner'] or config['runtime_user'] in ('root', config['pg_os_user']):
@@ -319,7 +273,6 @@ def main(argv=None, *, resource_tuner=None):
                 lambda: (subprocess.run(['systemctl', 'daemon-reload'], check=True), sync.activate(prior_user, prefix, config['public_base']))):
             sync.assignments(machine, {'LAPLACE_API_USER': config['runtime_user'], 'LAPLACE_API_STATE_DIR': state,
                 'LAPLACE_API_LOG_DIR': state / 'logs', 'LAPLACE_DATA_PROTECTION_KEYS': state / 'keys',
-                'LAPLACE_BAO_APP_RUNTIME_RECORD': config['record'], 'LAPLACE_BAO_RUNTIME_CREDENTIALS': config['credentials'],
                 'LAPLACE_APP_RUNTIME_DB': runtime_db})
             sync.assignments(api, {'LAPLACE_APP_DB': runtime_db,
                 'LAPLACE_DATA_PROTECTION_KEYS': state / 'keys', 'LAPLACE_AGENTS_CONFIG': state / 'agents.json',

@@ -10,10 +10,9 @@ try {
     '# isolated configuration fixture' | Set-Content $env:LAPLACE_MACHINE_ENV
     $env:TEST_RESTART_WEB="$work/site/web"
     $declaration=@{
-        version=1;host=$env:COMPUTERNAME.ToLowerInvariant();site='fixture';pool='fixture';role='fixture';revision='abc1234'
-        directory="$work/site";publish="$work/publish";bao="$work/bao";machine_env=$env:LAPLACE_MACHINE_ENV
-        origin='https://fixture.invalid';address='https://fixture.invalid'
-        records=@{api='kv/data/api';identity='kv/data/identity';certificate='kv/data/certificate';chess='kv/data/chess'}
+        version=1;host=$env:COMPUTERNAME.ToLowerInvariant();site='fixture';pool='fixture';revision='abc1234'
+        directory="$work/site";publish="$work/publish";machine_env=$env:LAPLACE_MACHINE_ENV
+        origin='https://fixture.invalid'
         database=@{host=$env:COMPUTERNAME;port=5432;pool_max=4;authentication='sspi';substrate_database='content';application_database='accounts';substrate_role='content_runtime';application_role='accounts_runtime'}
     }
     $declaration | ConvertTo-Json -Depth 6 | Set-Content "$work/installation.json"

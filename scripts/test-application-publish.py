@@ -489,23 +489,24 @@ class DeploymentReadinessTests(unittest.TestCase):
             self.assertEqual("owned-key", os.environ["LAPLACE_API_KEY"])
         request.assert_not_called()
 
-    def test_assertion_request_closes_issuer_session_even_when_denied(self):
+    def test_local_assertion_requires_private_key_and_active_grant(self):
         with tempfile.TemporaryDirectory() as temp:
             policy = Path(temp) / "workloads.json"
-            enrollment = Path(temp) / "verification-approle.json"
-            enrollment.write_text('{"role_id":"fixture","secret_id":"fixture"}', encoding="utf-8")
-            policy.write_text('{"issuer":"https://issuer.test/v1/identity/oidc","role":"laplace-test-verify"}',
-                              encoding="utf-8")
-            with patch.dict(os.environ, {"BAO_ADDR":"https://issuer.test",
-                     "LAPLACE_VERIFICATION_APPROLE":str(enrollment), "LAPLACE_WORKLOAD_POLICY_FILE":str(policy)}, clear=True), \
-                    patch.object(self.verify, "request", side_effect=[
-                        (200, "application/json", b'{"auth":{"client_token":"fixture-session"}}'),
-                        (403, "text/plain", b"private error"), (204, "", b"")]) as request, \
-                    patch.object(self.verify, "private_enrollment", return_value=True):
-                with self.assertRaisesRegex(ValueError, "HTTP 403"):
+            key_file = Path(temp) / "verification-key.pem"
+            key_file.write_text("not-a-key", encoding="utf-8")
+            policy.write_text(json.dumps({
+                "issuer": "urn:laplace:local:test",
+                "audience": "urn:laplace:test:verification",
+                "environment": "test",
+                "role": "laplace-test-verify",
+                "grants": [],
+            }), encoding="utf-8")
+            with patch.dict(os.environ, {
+                     "LAPLACE_VERIFICATION_KEY_FILE": str(key_file),
+                     "LAPLACE_WORKLOAD_POLICY_FILE": str(policy)}, clear=True), \
+                    patch.object(self.verify, "private_enrollment", return_value=False):
+                with self.assertRaisesRegex(ValueError, "private local signing key"):
                     self.verify.workload_assertion()
-                self.assertEqual([c.args[1].split("/v1/")[1] for c in request.call_args_list],
-                    ["auth/approle/login", "identity/oidc/token/laplace-test-verify", "auth/token/revoke-self"])
 
     def test_operator_is_never_an_automatic_workspace_credential(self):
         with patch.dict(os.environ, {"LAPLACE_OPERATOR_TOKEN": "operator"}, clear=True), \

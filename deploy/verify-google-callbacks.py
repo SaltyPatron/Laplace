@@ -12,7 +12,7 @@ import uuid
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('enrollment_receipt', help='Public metadata produced by import-google-clients.py')
+    parser.add_argument('enrollment_receipt', help='Public OAuth callback enrollment metadata JSON')
     args = parser.parse_args()
     receipt = json.loads(Path(args.enrollment_receipt).read_text(encoding='utf-8-sig'))
     checks = []

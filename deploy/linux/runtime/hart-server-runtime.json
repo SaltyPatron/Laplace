@@ -2,7 +2,6 @@
   "host": "hart-server",
   "required_directories": ["/hosting", "/data/pgdata"],
   "operator": "ahart",
-  "record": "application-runtime",
   "database_host": "127.0.0.1",
   "database": "laplace-app",
   "role": "laplace_staging_app",
@@ -23,9 +22,6 @@
   "prefix": "/opt/laplace",
   "machine_file": "/etc/laplace/machine.env",
   "host_lock": "/run/lock/laplace/host-resource.lock",
-  "credentials": "/etc/laplace/runtime-approle.json",
-  "bao_role": "laplace-hart-server-runtime",
-  "bao_address": "https://openbao.hartonomous.com",
   "public_base": "http://127.0.0.1:5187",
   "work": "/var/lib/laplace/installation/receipts",
   "tls": {

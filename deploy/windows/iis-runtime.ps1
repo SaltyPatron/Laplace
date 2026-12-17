@@ -18,28 +18,16 @@ function Get-IisDatabaseAuthentication($c) {
     $authentication=if($c.database.PSObject.Properties['authentication']){$c.database.authentication}else{'scram'}
     Get-LaplaceWindowsDatabaseAuthentication @{host=$c.database.host;authentication=$authentication}
 }
-function Get-IisCredentialReferences($c) {
-    $authentication=Get-IisDatabaseAuthentication $c
-    foreach($name in 'api','identity','certificate','chess','substrate','appdb'){
-        if($authentication -eq 'sspi' -and $name -in @('substrate','appdb')){continue}
-        $reference=$c.records.$name
-        if($reference -notmatch '^kv/data/[a-zA-Z0-9_/-]+$' -or $reference -match '/\.?\./'){throw "Invalid $name credential reference."}
-        [pscustomobject]@{Name=$name;Value=$reference}
-    }
-}
 function Read-IisInstallation([string]$Path) {
     $c=Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
     if($c.version -ne 1 -or $c.host -ne $env:COMPUTERNAME.ToLowerInvariant()){throw 'IIS declaration version or host does not match.'}
-    foreach($key in 'directory','publish','bao','machine_env') {
+    foreach($key in 'directory','publish','machine_env') {
         if(-not [IO.Path]::IsPathFullyQualified($c.$key)){throw "Declare an absolute $key path."}
     }
     if([IO.Path]::GetFullPath($c.directory).TrimEnd('\') -eq [IO.Path]::GetPathRoot($c.directory).TrimEnd('\')){throw 'The installation cannot be a volume root.'}
-    foreach($key in 'site','pool','role'){if($c.$key -notmatch '^[a-zA-Z0-9-]+$'){throw "Invalid $key."}}
-    foreach($key in 'origin','address') {
-        $uri=[Uri]$c.$key
-        if(-not $uri.IsAbsoluteUri -or $uri.Scheme -ne 'https' -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or $uri.AbsolutePath -ne '/'){throw "Declare an HTTPS origin for $key."}
-    }
-    $null=@(Get-IisCredentialReferences $c)
+    foreach($key in 'site','pool'){if($c.$key -notmatch '^[a-zA-Z0-9-]+$'){throw "Invalid $key."}}
+    $uri=[Uri]$c.origin
+    if(-not $uri.IsAbsoluteUri -or $uri.Scheme -ne 'https' -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or $uri.AbsolutePath -ne '/'){throw 'Declare an HTTPS origin for origin.'}
     if($c.revision -notmatch '^[a-f0-9]{7,64}$'){throw 'Declare the package revision.'}
     if($c.database.pool_max -lt 1 -or $c.database.port -lt 1 -or $c.database.port -gt 65535){throw 'Invalid database budget or port.'}
     $poolMinProp=$c.database.PSObject.Properties['pool_min']

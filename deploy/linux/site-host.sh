@@ -28,7 +28,7 @@ fi
 host_args=("$@")
 as_is=false; routing_only=false; browser_setup=false; identity_enrollment=''
 chess_setup=false; chess_configuration=''; chess_enrollment=''; chess_routing=''
-runtime_only=false; runtime_manifest=''; check=false; migrate_topology=false
+runtime_only=false; refresh_only=false; runtime_manifest=''; check=false; migrate_topology=false
 while (( $# )); do
   case "$1" in
     --as-is) as_is=true ;;
@@ -39,6 +39,7 @@ while (( $# )); do
       (( $# >= 2 )) || { echo '--chess-routing requires a declaration path' >&2; exit 2; }
       chess_setup=true; chess_routing=$2; shift ;;
     --runtime-only) runtime_only=true ;;
+    --refresh-only) refresh_only=true ;;
     --migrate-topology) migrate_topology=true ;;
     --check) check=true ;;
     --runtime-manifest)
@@ -117,7 +118,7 @@ browser_identity() {
   local directory=${LAPLACE_IDENTITY_DIRECTORY:-/etc/laplace-mono/identity}
   local args=(install --directory "$directory")
   if [[ -n "$identity_enrollment" ]]; then args+=(--enrollment "$identity_enrollment")
-  elif [[ ! -f "$directory/enrollment.json" ]]; then
+  elif [[ ! -f "$directory/config.json" ]]; then
     if "$browser_setup"; then echo 'Browser setup requires --identity-enrollment on first installation' >&2; return 1; fi
     return 0
   fi
@@ -132,7 +133,7 @@ chess_runtime() {
   local args=(install --configuration "$declaration")
   if [[ -n "$chess_routing" ]]; then
     args=(configure-routing --configuration "$declaration" --routing "$chess_routing")
-  elif [[ -n "$chess_enrollment" ]]; then args+=(--enrollment "$chess_enrollment"); fi
+  elif [[ -n "$chess_enrollment" ]]; then args+=(--secrets "$chess_enrollment"); fi
   python3 "$HERE/chess-host.py" "${args[@]}"
 }
 application_runtime() {
@@ -141,10 +142,10 @@ application_runtime() {
   local selected
   selected=$(python3 "$HERE/runtime/install.py" --select "${args[@]}")
   if [[ -z "$selected" ]]; then
-    if "$runtime_only"; then echo 'No monorepo runtime installation declared for this host' >&2; return 1; fi
+    if "$runtime_only" || "$refresh_only"; then echo 'No monorepo runtime installation declared for this host' >&2; return 1; fi
     return 0
   fi
-  if "$check"; then args=(--check); else args=(); fi
+  if "$check"; then args=(--check); elif "$refresh_only"; then args=(--refresh-only); else args=(); fi
   if "$migrate_topology"; then args+=(--migrate-topology); fi
   python3 "$HERE/runtime/install.py" --manifest "$selected" "${args[@]}"
 }
@@ -163,7 +164,7 @@ if "$check"; then
   application_runtime
   exit
 fi
-if "$runtime_only"; then application_runtime; exit; fi
+if "$runtime_only" || "$refresh_only"; then application_runtime; exit; fi
 if "$chess_setup"; then chess_runtime; exit; fi
 if "$browser_setup"; then private_browser_route; browser_identity; chess_runtime; exit; fi
 if "$routing_only"; then private_browser_route; exit; fi

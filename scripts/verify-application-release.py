@@ -232,10 +232,37 @@ def github_delivery(policy: dict, binding: dict, assertion: str) -> str:
     return assertion
 
 
+def local_assertion(policy: dict, key_path: Path) -> str:
+    """Sign a short-lived local RS256 workload assertion matching the installed policy."""
+    import jwt
+    if not private_enrollment(key_path):
+        raise ValueError("verification requires a private local signing key file")
+    signing_key = policy.get("signingKey")
+    if not isinstance(signing_key, dict) or not signing_key.get("kid"):
+        raise ValueError("local workload policy does not declare a signingKey")
+    grants = [g for g in policy.get("grants", []) if g.get("enabled") is True and
+              dt.datetime.fromisoformat(g["expiresAt"]) > dt.datetime.now(dt.timezone.utc)]
+    if len(grants) != 1:
+        raise ValueError("local workload policy requires one active verification grant")
+    now = int(time.time())
+    claims = {
+        "iss": policy["issuer"],
+        "aud": policy["audience"],
+        "sub": grants[0]["subject"],
+        "iat": now,
+        "nbf": now,
+        "exp": now + 300,
+        "laplace_environment": policy["environment"],
+        "laplace_role": policy["role"],
+    }
+    raw_key = key_path.read_text(encoding="utf-8")
+    return jwt.encode(claims, raw_key, algorithm="RS256", headers={"kid": signing_key["kid"]})
+
+
 def workload_assertion() -> str:
     policy_path = Path(os.environ.get("LAPLACE_WORKLOAD_POLICY_FILE", "/etc/laplace/workloads.json"))
     if not policy_path.is_file():
-        raise ValueError("missing workload policy, enroll the verifier with secrets/workload-identity.py")
+        raise ValueError("missing workload policy, enroll the verifier with secrets/enroll-delivery.py")
     policy = json.loads(policy_path.read_text(encoding="utf-8"))
     role = policy["role"]
     if not re.fullmatch(r"laplace-[a-zA-Z0-9._-]+-verify", role):
@@ -245,43 +272,13 @@ def workload_assertion() -> str:
         if policy["environment"] != environment or role != f"laplace-{environment}-verify":
             raise ValueError("Delivery identity does not match the installation")
         binding = policy_path.with_suffix(".github.json")
-        if binding.exists():
-            job = delivery_login(environment, policy["audience"])
-            return github_delivery(policy, json.loads(binding.read_text(encoding="utf-8")), job["jwt"])
+        if not binding.is_file():
+            raise ValueError("Missing GitHub delivery binding; run secrets/enroll-delivery.py --bind-github")
+        job = delivery_login(environment, policy["audience"])
+        return github_delivery(policy, json.loads(binding.read_text(encoding="utf-8")), job["jwt"])
 
-    address = os.environ.get("BAO_ADDR", "https://openbao.hartonomous.com").rstrip("/")
-    origin = urllib.parse.urlsplit(address)
-    if (origin.scheme != "https" or origin.username is not None or origin.path or origin.query or origin.fragment or
-            policy["issuer"] != address + "/v1/identity/oidc"):
-        raise ValueError("enrolled workload issuer mismatch")
-    def bao(method, suffix, body=None, session=None):
-        headers = {"Content-Type": "application/json"}
-        if session:
-            headers["X-Vault-Token"] = session
-        status, _, data = request(method, address + "/v1/" + suffix,
-                                  json.dumps(body).encode() if body is not None else None, headers)
-        if status not in (200, 204):
-            raise ValueError(f"OpenBao {suffix} returned HTTP {status}")
-        return json_object(data, "OpenBao response") if data else {}
-
-    if environment:
-        if address != "https://openbao.hartonomous.com":
-            raise ValueError("Delivery identity does not match the installation")
-        login = bao("POST", "auth/laplace-delivery/login", delivery_login(environment, policy["audience"]))
-    else:
-        path = Path(os.environ.get("LAPLACE_VERIFICATION_APPROLE", "/etc/laplace/verification-approle.json"))
-        if not private_enrollment(path):
-            raise ValueError("verification requires a private AppRole enrollment file")
-        credentials = json.loads(path.read_text(encoding="utf-8"))
-        login = bao("POST", "auth/approle/login", {k: credentials[k] for k in ("role_id", "secret_id")})
-    session = login["auth"]["client_token"]
-    try:
-        token = bao("GET", "identity/oidc/token/" + role, session=session)["data"]["token"]
-        if not re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", token):
-            raise ValueError("missing signed workload assertion")
-        return token
-    finally:
-        bao("POST", "auth/token/revoke-self", {}, session)
+    key_path = Path(os.environ.get("LAPLACE_VERIFICATION_KEY_FILE", "/etc/laplace/verification-key.pem"))
+    return local_assertion(policy, key_path)
 
 
 @contextmanager

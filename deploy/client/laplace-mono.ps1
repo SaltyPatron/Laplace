@@ -28,39 +28,6 @@ function Read-ProfileRuntime($Profile) {
     if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { throw "Installed monorepo CLI is missing: $executable" }
     $executable
 }
-function Read-DatabaseCredential($Credential) {
-    $address = [Uri]$Credential.address
-    if (-not $address.IsAbsoluteUri -or $address.Scheme -ne 'https' -or $address.UserInfo -or $address.Query -or $address.Fragment -or $address.AbsolutePath -ne '/') {
-        throw 'OpenBao address must be an HTTPS origin.'
-    }
-    if ($Credential.record -notmatch '^kv/data/[a-zA-Z0-9_/-]+$' -or $Credential.record -match '//|/\.\.?(/|$)') { throw 'Invalid database credential reference.' }
-    if ($Credential.kind -ne 'openbao-dpapi-user') { throw 'Windows client requires its enrolled OpenBao identity.' }
-    $secure = $null; $token = $null
-    try {
-        $ciphertext = Get-Content -LiteralPath (Absolute-Path $Credential.enrollment 'enrollment') -Raw
-        $secure = ConvertTo-SecureString $ciphertext.Trim()
-        $enrollment = ([Net.NetworkCredential]::new('', $secure)).Password | ConvertFrom-Json
-        if ($enrollment.version -ne 1 -or $enrollment.client -ne $Credential.client -or $enrollment.role -ne $Credential.role -or $enrollment.address.TrimEnd('/') -ne $address.AbsoluteUri.TrimEnd('/')) {
-            throw 'Client enrollment does not match this profile.'
-        }
-        $origin = $address.AbsoluteUri.TrimEnd('/') + '/v1/'
-        $login = Invoke-RestMethod -MaximumRedirection 0 -TimeoutSec 30 -Uri ($origin+'auth/approle/login') -Method Post -ContentType application/json -Body (@{role_id=$enrollment.role_id;secret_id=$enrollment.secret_id} | ConvertTo-Json -Compress)
-        $token = $login.auth.client_token
-        if (-not $token) { throw 'OpenBao did not issue a workload token.' }
-        $response = Invoke-RestMethod -MaximumRedirection 0 -TimeoutSec 30 -Uri ($origin+$Credential.record) -Headers @{'X-Vault-Token'=$token}
-        return $response.data.data
-    } catch {
-        # Do not expose request bodies, tokens or decrypted enrollment in errors.
-        throw 'Cannot read the selected database credential using this Windows user enrollment. Check OpenBao reachability and the declared role/record.'
-    } finally {
-        if ($secure) { $secure.Dispose() }
-        if ($token) {
-            try { $null = Invoke-RestMethod -MaximumRedirection 0 -TimeoutSec 30 -Uri ($origin+'auth/token/revoke-self') -Method Post -Headers @{'X-Vault-Token'=$token} -ContentType application/json -Body '{}' }
-            catch { throw 'OpenBao could not revoke the temporary credential-read token; CLI was not started.' }
-        }
-        $enrollment = $null; $token = $null
-    }
-}
 
 try {
     $config = Get-Content -LiteralPath (Absolute-Path $configPath 'client configuration') -Raw | ConvertFrom-Json -AsHashtable
@@ -120,9 +87,8 @@ try {
     if (-not $remote -and -not $offline) {
         $database=$profile.database
         $authentication=Get-LaplaceWindowsDatabaseAuthentication $database
-        $record=if($authentication -eq 'sspi'){$null}else{Read-DatabaseCredential $profile.credential}
-        $start.Environment['LAPLACE_DB']=New-LaplaceWindowsDatabaseConnection $database $record
-        $record=$null
+        if($authentication -ne 'sspi'){ throw 'Direct Windows database profiles require SSPI authentication.' }
+        $start.Environment['LAPLACE_DB']=New-LaplaceWindowsDatabaseConnection $database $null
     }
     $process=[Diagnostics.Process]::Start($start)
     try { $process.WaitForExit(); $result=$process.ExitCode } finally { $process.Dispose() }

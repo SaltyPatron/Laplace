@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Laplace.Engine.Core;
@@ -13,8 +14,26 @@ namespace Laplace.Endpoints.OpenAICompat.Auth;
 internal sealed record WorkloadGrant(Guid Subject, Guid PrincipalId, string Workspace,
     string Owner, string Purpose, string[] Scopes, DateTimeOffset ExpiresAt, bool Enabled);
 
+internal sealed record WorkloadSigningKey(string Kty, string Use, string Alg, string Kid, string N, string E)
+{
+    internal SecurityKey ToSecurityKey()
+    {
+        if (Kty != "RSA" || Use != "sig" || Alg != "RS256" ||
+            string.IsNullOrWhiteSpace(Kid) || string.IsNullOrWhiteSpace(N) || string.IsNullOrWhiteSpace(E))
+            throw new InvalidDataException("Invalid local workload signing key.");
+        var rsa = new RSAParameters
+        {
+            Modulus = Base64UrlEncoder.DecodeBytes(N),
+            Exponent = Base64UrlEncoder.DecodeBytes(E)
+        };
+        if (rsa.Modulus.Length < 256 || rsa.Exponent.Length == 0)
+            throw new InvalidDataException("Local workload signing key must be at least 2048-bit RSA.");
+        return new RsaSecurityKey(rsa) { KeyId = Kid };
+    }
+}
+
 internal sealed record WorkloadPolicy(string Issuer, string Audience, string Environment,
-    string Role, WorkloadGrant[] Grants)
+    string Role, WorkloadGrant[] Grants, WorkloadSigningKey? SigningKey = null)
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -24,9 +43,19 @@ internal sealed record WorkloadPolicy(string Issuer, string Audience, string Env
 
     internal void Validate()
     {
-        if (!Uri.TryCreate(Issuer, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
-            uri.UserInfo != "" || uri.Query != "" || uri.Fragment != "" ||
-            !Issuer.EndsWith("/v1/identity/oidc", StringComparison.Ordinal) ||
+        bool validIssuer;
+        if (SigningKey is not null)
+        {
+            _ = SigningKey.ToSecurityKey();
+            validIssuer = Issuer == $"urn:laplace:local:{Environment}" ||
+                (Uri.TryCreate(Issuer, UriKind.Absolute, out var uri) && uri.Scheme == "https" &&
+                 uri.UserInfo == "" && uri.Query == "" && uri.Fragment == "");
+        }
+        else
+        {
+            validIssuer = Issuer == GitHubDelivery.Issuer;
+        }
+        if (!validIssuer ||
             !ConversationContent.IsValidIdentifier(Environment) || !ConversationContent.IsValidIdentifier(Role) ||
             Audience != $"urn:laplace:{Environment}:verification" || Role != $"laplace-{Environment}-verify" ||
             Grants is null ||
@@ -45,8 +74,6 @@ internal sealed class WorkloadIdentity
     private readonly string? _path;
     private readonly Func<string, IConfigurationManager<OpenIdConnectConfiguration>> _discovery;
     private readonly Lock _gate = new();
-    private string? _issuer;
-    private IConfigurationManager<OpenIdConnectConfiguration>? _manager;
     private IConfigurationManager<OpenIdConnectConfiguration>? _github;
     private static readonly JsonWebTokenHandler Handler = new() { MapInboundClaims = false };
 
@@ -59,18 +86,9 @@ internal sealed class WorkloadIdentity
     internal WorkloadIdentity(string? path, Func<string, IConfigurationManager<OpenIdConnectConfiguration>> discovery)
         => (_path, _discovery) = (path, discovery);
 
-    private IConfigurationManager<OpenIdConnectConfiguration> Discovery(string issuer)
+    private IConfigurationManager<OpenIdConnectConfiguration> GitHubDiscovery()
     {
-        lock (_gate)
-        {
-            if (issuer == GitHubDelivery.Issuer) return _github ??= _discovery(issuer);
-            if (_manager is null || _issuer != issuer)
-            {
-                _manager = _discovery(issuer);
-                _issuer = issuer;
-            }
-            return _manager;
-        }
+        lock (_gate) return _github ??= _discovery(GitHubDelivery.Issuer);
     }
 
     public async Task<TenantContext?> AuthenticateAsync(string assertion, CancellationToken ct)
@@ -91,27 +109,37 @@ internal sealed class WorkloadIdentity
             return null;
         }
         GitHubDelivery? delivery = null;
+        IEnumerable<SecurityKey> signingKeys;
+        IConfigurationManager<OpenIdConnectConfiguration>? manager = null;
         if (issuer == GitHubDelivery.Issuer)
         {
             delivery = await GitHubDelivery.ReadAsync(_path, policy, ct);
             if (delivery is null) return null;
+            manager = GitHubDiscovery();
+            var metadata = await manager.GetConfigurationAsync(ct);
+            if (metadata.Issuer != issuer) throw new InvalidDataException();
+            signingKeys = metadata.SigningKeys;
         }
-        else if (issuer != policy.Issuer) return null;
-        var manager = Discovery(issuer);
-        var metadata = await manager.GetConfigurationAsync(ct);
-        if (metadata.Issuer != issuer) throw new InvalidDataException();
+        else if (policy.SigningKey is not null && issuer == policy.Issuer)
+        {
+            signingKeys = [policy.SigningKey.ToSecurityKey()];
+        }
+        else
+        {
+            return null;
+        }
         var result = await Handler.ValidateTokenAsync(assertion, new TokenValidationParameters
         {
             ValidIssuer = issuer, ValidateIssuer = true,
             ValidAudience = policy.Audience, ValidateAudience = true, IgnoreTrailingSlashWhenValidatingAudience = false,
-            RequireSignedTokens = true, ValidateIssuerSigningKey = true, IssuerSigningKeys = metadata.SigningKeys,
+            RequireSignedTokens = true, ValidateIssuerSigningKey = true, IssuerSigningKeys = signingKeys,
             ValidAlgorithms = [SecurityAlgorithms.RsaSha256], TryAllIssuerSigningKeys = false,
             RequireExpirationTime = true, ValidateLifetime = true, ClockSkew = TimeSpan.Zero,
             IncludeTokenOnFailedValidation = false
         });
         if (!result.IsValid)
         {
-            if (result.Exception is SecurityTokenSignatureKeyNotFoundException) manager.RequestRefresh();
+            if (result.Exception is SecurityTokenSignatureKeyNotFoundException) manager?.RequestRefresh();
             return null;
         }
         if (result.SecurityToken is not JsonWebToken token || token.Audiences.Count() != 1 ||

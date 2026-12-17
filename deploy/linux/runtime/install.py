@@ -55,7 +55,7 @@ def declarations(path):
 
 def validate(config):
     TLS.validate(config['tls'])
-    for key in ('host', 'operator', 'record', 'database', 'role', 'database_owner', 'runtime_user', 'pg_os_user', 'bao_role'):
+    for key in ('host', 'operator', 'database', 'role', 'database_owner', 'runtime_user', 'pg_os_user'):
         if not re.fullmatch(r'[a-z][a-z0-9_-]*', config[key]):
             raise ValueError('Invalid installation identity: ' + key)
     if not re.fullmatch(r'[a-z][a-z0-9_-]*', config['mcp']['user']):
@@ -72,7 +72,7 @@ def validate(config):
             raise ValueError('Invalid runtime database role')
         if not 1 <= int(item['pool_max']) <= int(item['connection_limit']):
             raise ValueError('Runtime pool exceeds its role connection allowance')
-    for key in ('pgbin', 'pgsocket', 'database_data', 'prefix', 'machine_file', 'host_lock', 'credentials', 'work'):
+    for key in ('pgbin', 'pgsocket', 'database_data', 'prefix', 'machine_file', 'host_lock', 'work'):
         path = Path(config[key])
         if not path.is_absolute() or path == Path('/') or '..' in path.parts or path.is_symlink():
             raise ValueError('Invalid installation path: ' + key)
@@ -85,8 +85,6 @@ def validate(config):
             raise ValueError('Runtime state and deployed binaries must be independent')
     if states[0] == states[1] or states[0] in states[1].parents or states[1] in states[0].parents:
         raise ValueError('API and MCP state must be independent')
-    if not config['bao_address'].startswith('https://'):
-        raise ValueError('OpenBao requires HTTPS')
     for base in (config['public_base'], config['mcp']['base']):
         if not base.startswith(('http://127.0.0.1:', 'https://')):
             raise ValueError('Verification requires local HTTP or HTTPS')
@@ -151,7 +149,7 @@ def storage_preflight(config):
     payloads = list(HERE.glob('*.py'))
     required_bytes = 2 * (sum(path.stat().st_size for path in payloads) + len(json.dumps(config).encode()))
     paths = [Path(config[key]) for key in ('work', 'prefix', 'state')]
-    paths += [Path(config['mcp']['state']), Path(config['credentials']).parent,
+    paths += [Path(config['mcp']['state']),
               Path(config['tls']['root_certificate']).parent, Path('/etc/systemd/system')]
     result = []
     for path in paths:
@@ -209,124 +207,19 @@ def preflight(config):
             'database_tls': {'status': tls_status, 'root_certificate': str(trust)}, 'storage': storage}
 
 
-class Bao:
-    def __init__(self, config):
-        self.env = {k: v for k, v in os.environ.items() if k not in ('BAO_TOKEN', 'VAULT_TOKEN', 'BAO_NAMESPACE', 'VAULT_NAMESPACE')}
-        self.env['BAO_ADDR'] = config['bao_address']
-        self.command = ['bao']
-        if os.geteuid() == 0:
-            self.command = ['runuser', '-u', config['operator'], '--', 'bao']
-        elif pwd.getpwuid(os.geteuid()).pw_name != config['operator']:
-            raise ValueError('Use the declared installation operator')
-
-    def call(self, args, payload=None, missing=False):
-        result = subprocess.run(self.command + args, env=self.env, input=payload,
-                                capture_output=True, text=True, timeout=30)
-        if result.returncode:
-            if missing and 'No value found at ' in result.stderr:
-                return None
-            raise ValueError('OpenBao initial enrollment failed during ' + ' '.join(args[:2]) +
-                             '; check the declared operator login and enrollment policy')
-        return result.stdout
-
-    def record(self, path, selectors):
-        prior = self.call(['kv', 'get', '-format=json', '-mount=kv', path], missing=True)
-        if prior is not None:
-            record = json.loads(prior)['data']['data']
-            return validate_record(record, selectors, path)
-        record = dict(selectors, password=secrets.token_hex(32))
-        self.call(['kv', 'put', '-mount=kv', path, '-'], json.dumps(record))
-        return record
-
-    def enroll(self, config):
-        name = config['bao_role']
-        paths = [f'kv/data/hosts/{config["host"]}/{record}' for record in ('substrate', config['record'])]
-        policy = ''.join(f'path "{path}" {{ capabilities = ["read"] }}\n' for path in paths)
-        policy += ('path "sys/capabilities-self" { capabilities = ["update"] }\n'
-                   'path "auth/token/lookup-self" { capabilities = ["read"] }\n'
-                   'path "auth/token/revoke-self" { capabilities = ["update"] }\n')
-        self.call(['policy', 'write', name, '-'], policy)
-        self.call(['write', '-format=json', 'auth/approle/role/' + name, '-'], json.dumps({
-            'token_policies': [name], 'token_no_default_policy': True, 'token_ttl': '5m',
-            'token_max_ttl': '10m', 'secret_id_ttl': 0, 'secret_id_num_uses': 0, 'bind_secret_id': True}))
-        role_id = json.loads(self.call(['read', '-format=json', f'auth/approle/role/{name}/role-id']))['data']['role_id']
-        credential = Path(config['credentials'])
-        if credential.exists():
-            if credential.is_symlink() or credential.stat().st_uid != 0 or credential.stat().st_mode & 0o077:
-                raise ValueError('Existing workload enrollment must be root-owned and private')
-            if json.loads(credential.read_text())['role_id'] != role_id:
-                raise ValueError('Existing workload enrollment belongs to another role')
-            return
-        secret_id = json.loads(self.call(['write', '-format=json', '-f', f'auth/approle/role/{name}/secret-id']))['data']['secret_id']
-        SYNC.atomic(credential, json.dumps({'role_id': role_id, 'secret_id': secret_id}) + '\n', 0o600, 0, 0)
-
-
-def validate_record(record, selectors, path):
-    if any(str(record.get(k)) != str(v) for k, v in selectors.items()):
-        raise ValueError('Existing OpenBao record selects a different installation: ' + path)
-    if not re.fullmatch(r'[0-9a-f]{64}', record.get('password', '')):
-        raise ValueError('Existing runtime password is not a generated credential')
-    return record
-
-
-def enrollment(path):
-    path = Path(path)
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
-        raise ValueError('Workload enrollment must be a root-owned private regular file')
-    value = json.loads(path.read_text())
-    if set(value) != {'role_id', 'secret_id'} or not all(isinstance(v, str) and v for v in value.values()):
-        raise ValueError('Invalid installed AppRole enrollment')
-    return value
-
-
 def runtime_records(config):
-    """Bootstrap once; subsequent repairs read through the installed workload identity."""
-    selections = [(name, {key: item[key] for key in ('database_host', 'database', 'role', 'port')})
-                  for name, item in ((config['record'], config), ('substrate', config['substrate']))]
-    if not os.path.lexists(config['credentials']):
-        operator = Bao(config)
-        operator.call(['token', 'lookup', '-field=ttl'])
-        for name, selectors in selections:
-            operator.record(f'hosts/{config["host"]}/{name}', selectors)
-        operator.enroll(config)
-    # Existing invalid enrollment fails here. It never falls back to an operator
-    # token, rewrites policy, rotates credentials, or retrieves another password.
-    credentials = enrollment(config['credentials'])
-    token = None
-
-    def request(path, payload=None):
-        headers = {'Content-Type': 'application/json'}
-        if token:
-            headers['X-Vault-Token'] = token
-        data = json.dumps(payload).encode() if payload is not None else None
-        try:
-            with urllib.request.urlopen(urllib.request.Request(config['bao_address'].rstrip('/') + '/v1/' + path,
-                    data=data, headers=headers), timeout=20) as response:
-                body = response.read(1024 * 1024)
-                return json.loads(body) if body else None
-        except urllib.error.HTTPError as error:
-            raise ValueError(f'OpenBao workload operation {path} failed (HTTP {error.code}); '
-                             'installed AppRole authentication and record access are required') from None
-        except urllib.error.URLError:
-            raise ValueError('OpenBao workload endpoint could not be reached or its TLS identity verified') from None
-
-    try:
-        auth = request('auth/approle/login', credentials)['auth']
-        token = auth['client_token']
-        if auth.get('metadata', {}).get('role_name') != config['bao_role']:
-            raise ValueError('Installed AppRole belongs to another runtime identity')
-        records = {}
-        for name, selectors in selections:
-            path = f'kv/data/hosts/{config["host"]}/{name}'
-            record = request(path)['data']['data']
-            records[name] = validate_record(record, selectors, path)
-            if set(request('sys/capabilities-self', {'paths': [path]})['capabilities']) != {'read'}:
-                raise ValueError('Workload credential access must remain read-only')
-        return records
-    finally:
-        if token:
-            request('auth/token/revoke-self', {})
+    """Reuse existing host-local runtime .pgpass credentials, or generate them once."""
+    pgpass = Path(config['state']) / '.pgpass'
+    existing = SYNC.parse_pgpass_entries(pgpass) if pgpass.exists() else {}
+    records = {}
+    for name, item in (('application', config), ('substrate', config['substrate'])):
+        selectors = {key: item[key] for key in ('database_host', 'database', 'role', 'port')}
+        key = (selectors['database_host'], str(selectors['port']), selectors['database'], selectors['role'])
+        password = existing.get(key)
+        if not password or not re.fullmatch(r'[0-9a-f]{64}', password):
+            password = secrets.token_hex(32)
+        records[name] = dict(selectors, password=password)
+    return records
 
 
 def connection(item, peer=False, socket_path=None):
@@ -376,9 +269,9 @@ def mcp_verify(config):
 
 
 def install(config, lock):
-    print('Authenticating the installed runtime AppRole (operator login is used only for initial enrollment)...', flush=True)
+    print('Resolving host-local runtime database credentials...', flush=True)
     records = runtime_records(config)
-    for name, item in ((config['record'], config), ('substrate', config['substrate'])):
+    for name, item in (('application', config), ('substrate', config['substrate'])):
         item['password'] = records[name]['password']
 
     def sql(statement):
@@ -441,7 +334,7 @@ def machine_settings(config):
         'LAPLACE_MCP_USER': mcp['user'], 'LAPLACE_MCP_STATE_DIR': state, 'LAPLACE_MCP_LOG_DIR': state / 'logs',
         'LAPLACE_APP_DBNAME': config['database'], 'LAPLACE_APP_PGHOST': config['pgsocket'],
         'LAPLACE_APP_PGPORT': config['port'], 'LAPLACE_APP_ROLE': config['database_owner'],
-        'LAPLACE_BAO_DATABASE_HOST': config['host'], 'LAPLACE_API_VERIFICATION_URL': config['public_base'],
+        'LAPLACE_API_VERIFICATION_URL': config['public_base'],
         'LAPLACE_RUNTIME_DB_ROOT_CERTIFICATE': config['tls']['root_certificate']}
 
 
@@ -472,7 +365,7 @@ def sql_literal(value):
 def install_identities(config, lock):
     env = dict(os.environ, LAPLACE_HOST_LOCK_FD=str(lock.fileno()),
                LAPLACE_INSTALL_CAPTURE_DIAGNOSTICS='1',
-               PATH=config['pgbin'] + os.pathsep + os.environ.get('PATH', ''), BAO_ADDR=config['bao_address'])
+               PATH=config['pgbin'] + os.pathsep + os.environ.get('PATH', ''))
 
     def helper(name, args=(), payload=None):
         try:
@@ -529,10 +422,14 @@ def install_identities(config, lock):
         os.chown(directory, account.pw_uid, account.pw_gid)
     helper('database-role.py', payload=dict(substrate_config, role=mcp['role'], peer_user=mcp['user'],
                                             connection_limit=mcp['connection_limit']))
-    fresh = helper('database-sync.py', ['--host', config['host'], '--credentials', config['credentials'],
+    credential_bundle = {
+        'substrate': {key: config['substrate'][key] for key in ('database_host', 'database', 'role', 'port', 'password')},
+        'application': {key: config[key] for key in ('database_host', 'database', 'role', 'port', 'password')},
+    }
+    fresh = helper('database-sync.py', ['--host', config['host'],
         '--user', config['runtime_user'], '--prefix', config['prefix'], '--machine-file', config['machine_file'],
-        '--lock', config['host_lock'], '--bao-address', config['bao_address'], '--application-record', config['record'],
-        '--root-certificate', config['root_certificate']])
+        '--lock', config['host_lock'], '--verify-application', '--credential-stdin',
+        '--root-certificate', config['root_certificate']], credential_bundle)
     machine, api, mcp_env = Path(config['machine_file']), prefix / 'app/laplace-api.env', prefix / 'app/laplace-mcp.env'
     dropins = [Path(f'/etc/systemd/system/laplace-{service}.service.d/runtime-identity.conf') for service in ('api', 'mcp')]
     for path in dropins:
@@ -583,7 +480,7 @@ def install_identities(config, lock):
         if not application_refused(peer_args, config['database']):
             raise ValueError('MCP can cross the application data boundary')
         runner = pwd.getpwnam(declarations(machine)['LAPLACE_AGENT_USER'])
-        for path, access in ((Path(runner.pw_dir) / '.pgpass', '-r'), (Path(config['credentials']), '-r'),
+        for path, access in ((Path(runner.pw_dir) / '.pgpass', '-r'),
                              (prefix / 'app/mcp-runtime/Laplace.Endpoints.Mcp.dll', '-w')):
             if not path.exists() or subprocess.run(['runuser', '-u', mcp['user'], '--', 'test', access, str(path)]).returncode != 1:
                 raise ValueError('MCP deployment/runtime access boundary failed')
@@ -611,12 +508,11 @@ def install_refresh(config, lock):
     SYNC.atomic(directory / 'host-lock.sh', (HERE.parent / 'host-lock.sh').read_text(), 0o755, 0, 0)
     refresh = directory / 'database-refresh'
     SYNC.atomic(refresh, (HERE / 'database-refresh.sh').read_text(), 0o755, 0, 0)
-    arguments = ['--host', config['host'], '--credentials', config['credentials'],
+    arguments = ['--host', config['host'],
                  '--user', config['runtime_user'], '--prefix', config['prefix'],
-                 '--machine-file', config['machine_file'], '--bao-address', config['bao_address'],
+                 '--machine-file', config['machine_file'],
                  '--lock', config['host_lock'], '--root-certificate', config['tls']['root_certificate'],
-                 '--application-record', config['record'], '--restart-on-change',
-                 '--verification-base', config['public_base']]
+                 '--verify-application']
     command = ['/usr/bin/python3', str(script), *arguments]
     checked(command, env=dict(os.environ, LAPLACE_HOST_LOCK_FD=str(lock.fileno())),
             pass_fds=(lock.fileno(),), timeout=120)
@@ -631,11 +527,11 @@ def install_refresh(config, lock):
         checked(['systemctl', 'stop', 'laplace-knowledge-refresh.service'], timeout=30)
     executable = str(launcher).replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%').replace('$', '$$')
     SYNC.atomic(Path('/etc/systemd/system/laplace-database-refresh.service'),
-                '[Unit]\nDescription=Refresh Laplace monorepo workload credentials through OpenBao\n'
+                '[Unit]\nDescription=Verify Laplace monorepo host-local database credentials and native alignment\n'
                 'After=network-online.target\nWants=network-online.target\n[Service]\nType=oneshot\n'
                 f'ExecStart="{executable}"\nTimeoutStartSec=infinity\nNoNewPrivileges=true\nUMask=0077\n', 0o644, 0, 0)
     SYNC.atomic(Path('/etc/systemd/system/laplace-database-refresh.timer'),
-                '[Unit]\nDescription=Refresh Laplace monorepo workload credentials\n[Timer]\n'
+                '[Unit]\nDescription=Verify Laplace monorepo database credentials\n[Timer]\n'
                 'OnBootSec=2min\nOnUnitActiveSec=15min\nPersistent=true\n[Install]\n'
                 'WantedBy=timers.target\n', 0o644, 0, 0)
     checked(['systemctl', 'daemon-reload'], timeout=20)
@@ -649,6 +545,7 @@ def main():
     parser.add_argument('--check', action='store_true', help='Check installed prerequisites; root also verifies the private workload enrollment')
     parser.add_argument('--storage-check', action='store_true', help='Check the filesystems the declared installation will write before changing services')
     parser.add_argument('--data-access', action='store_true', help='Apply and verify only the declared shared-data ACLs for the API identity (root)')
+    parser.add_argument('--refresh-only', action='store_true', help='Install and verify the host-local database credential refresh helper and timer (root)')
     parser.add_argument('--migrate-topology', action='store_true', help='Allow converging LAPLACE_APP_DBNAME to the declared runtime manifest database')
     args = parser.parse_args()
     manifest = selected_manifest(args.manifest)
@@ -673,15 +570,11 @@ def main():
         return
     if args.check:
         receipt = preflight(config)
-        if os.path.lexists(config['credentials']):
-            if os.geteuid() == 0:
-                runtime_records(config)
-                receipt['workload_authentication'] = 'verified'
-            else:
-                receipt['workload_authentication'] = 'requires_privileged_check'
+        pgpass = Path(config['state']) / '.pgpass'
+        if os.geteuid() == 0:
+            receipt['credential_store'] = 'present' if pgpass.is_file() else 'initial_provisioning_required'
         else:
-            Bao(config).call(['token', 'lookup', '-field=ttl'])
-            receipt['workload_authentication'] = 'initial_enrollment_required'
+            receipt['credential_store'] = 'requires_privileged_check'
         print(json.dumps(dict(receipt, preflight='passed', activated=False)))
         return
     if os.geteuid() != 0:
@@ -692,17 +585,23 @@ def main():
         work = Path(config['work'])
         work.mkdir(parents=True, exist_ok=True)
         started = datetime.now(timezone.utc)
-        output = work / (started.strftime('%Y%m%dT%H%M%SZ') + '-runtime-' + uuid.uuid4().hex[:8] + '.json')
-        receipt = dict(operation='runtime', host=config['host'], started_utc=started.isoformat(),
+        tag = 'refresh' if args.refresh_only else 'runtime'
+        output = work / (started.strftime('%Y%m%dT%H%M%SZ') + f'-{tag}-' + uuid.uuid4().hex[:8] + '.json')
+        receipt = dict(operation=tag, host=config['host'], started_utc=started.isoformat(),
                        manifest_sha256=hashlib.sha256(manifest.read_bytes()).hexdigest(),
                        source=checked(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], timeout=10))
         try:
             receipt.update(preflight(config))
-            receipt['verification'] = install(config, lock)
+            if args.refresh_only:
+                install_refresh(config, lock)
+                receipt['verification'] = {'credential_refresh_timer': 'active'}
+            else:
+                receipt['verification'] = install(config, lock)
             # The newly enabled timer may fire immediately. Release the installation
             # lock before waiting for its independent credential-refresh operation.
             fcntl.flock(lock, fcntl.LOCK_UN)
             checked(['systemctl', 'start', 'laplace-database-refresh.service'], timeout=90)
+            checked(['systemctl', 'is-active', '--quiet', 'laplace-database-refresh.timer'], timeout=10)
             receipt['status'] = 'passed'
         except Exception as error:
             receipt.update(status='failed', error=str(error))

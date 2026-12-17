@@ -16,8 +16,8 @@ try {
     $env:LAPLACE_PG_SERVICE_ACCOUNT=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $env:TEST_EVENTS="$work/events.txt";$env:TEST_DATA=$env:LAPLACE_PGDATA
     $null=New-Item -ItemType Directory -Path "$work/deploy/share/extension" -Force
-    '-- reconcile fixture' | Set-Content "$work/deploy/share/extension/laplace_substrate.reconcile.sql"
-    "SELECT 'fixture_verify_storage';" | Set-Content "$work/deploy/share/extension/laplace_substrate.verify-storage.sql"
+    '-- reconcile fixture' | Set-Content "$work/deploy/share/extension/laplace.reconcile.sql"
+    "SELECT 'fixture_verify_storage';" | Set-Content "$work/deploy/share/extension/laplace.verify-storage.sql"
     'runtime fixture' | Set-Content "$work/site/web/releases/abc1234/migrations/Laplace.Migrations.dll"
     $null=New-Item -ItemType Directory -Path "$work/site/web/releases/abc1234/migrations/db/schema"
     $grantsFile="$work/site/web/releases/abc1234/migrations/db/schema/20_substrate_grants.sql"
@@ -25,10 +25,9 @@ try {
     'certificate fixture' | Set-Content "$work/root.crt"
     '<configuration><system.webServer><aspNetCore processPath=".\releases\abc1234\Laplace.Endpoints.OpenAICompat.exe"/></system.webServer></configuration>' | Set-Content "$work/site/web/web.config"
     $declaration=@{
-        version=1;host=$env:COMPUTERNAME.ToLowerInvariant();site='fixture';pool='fixture';role='fixture';revision='abc1234'
-        directory="$work/site";publish="$work/publish";bao="$work/bao";machine_env=$env:LAPLACE_MACHINE_ENV
-        origin='https://fixture.invalid';address='https://fixture.invalid'
-        records=@{api='kv/data/api';identity='kv/data/identity';certificate='kv/data/certificate';chess='kv/data/chess'}
+        version=1;host=$env:COMPUTERNAME.ToLowerInvariant();site='fixture';pool='fixture';revision='abc1234'
+        directory="$work/site";publish="$work/publish";machine_env=$env:LAPLACE_MACHINE_ENV
+        origin='https://fixture.invalid'
         database=@{host=$env:COMPUTERNAME;port=5432;pool_max=4;authentication='sspi';substrate_database='content';application_database='accounts';substrate_role='content_runtime';application_role='accounts_runtime'}
     }
     $access=@{authentication='sspi';database_host=$env:COMPUTERNAME;port=5432;admin_role='operator';application_owner='accounts_owner';psql="$work/psql.ps1";root_certificate="$work/root.crt";substrate_database='content';application_database='accounts';substrate_role='content_runtime';application_role='accounts_runtime'}
@@ -46,10 +45,10 @@ elseif($sql -like 'SELECT count(*) FROM pg_available_extensions*'){if($env:TEST_
 elseif($sql -like 'SELECT nspname*'){'public';'laplace'}
 elseif($sql -like 'SELECT count(*) FROM pg_database*'){if($env:TEST_STALE_EXTENSION){'1'}else{'0'}}
 elseif($sql -like '*fixture_verify_storage*'){if($env:TEST_COMPATIBLE_EXTENSION -eq '1'){'ok'}else{'incompatible'}}
-elseif($sql -match "pg_extension_update_paths\('([^']+)'\)"){if($Matches[1] -eq 'laplace_substrate' -and $env:TEST_COMPATIBLE_EXTENSION -eq '1' -and (Test-Path -LiteralPath "$env:LAPLACE_DEPLOY/share/extension/laplace_substrate--old--new.sql")){'1'}else{'0'}}
-elseif($sql -like "SELECT extversion FROM pg_extension WHERE extname='laplace_substrate'*" -and $env:TEST_STALE_EXTENSION -and
+elseif($sql -match "pg_extension_update_paths\('([^']+)'\)"){if($Matches[1] -eq 'laplace' -and $env:TEST_COMPATIBLE_EXTENSION -eq '1' -and (Test-Path -LiteralPath "$env:LAPLACE_DEPLOY/share/extension/laplace--old--new.sql")){'1'}else{'0'}}
+elseif($sql -like "SELECT extversion FROM pg_extension WHERE extname='laplace'*" -and $env:TEST_STALE_EXTENSION -and
     -not (Select-String -LiteralPath $env:TEST_EVENTS -SimpleMatch 'migration:nuke' -Quiet) -and
-    -not (Select-String -LiteralPath $env:TEST_EVENTS -SimpleMatch 'ALTER EXTENSION laplace_substrate UPDATE' -Quiet)){'old'}
+    -not (Select-String -LiteralPath $env:TEST_EVENTS -SimpleMatch 'ALTER EXTENSION laplace UPDATE' -Quiet)){'old'}
 elseif($sql -like 'SELECT extversion FROM pg_extension*' -or $sql -like 'SELECT default_version FROM pg_available_extensions*'){if($env:TEST_STALE_EXTENSION){'new'}}
 '@ | Set-Content "$work/psql.ps1"
     function global:dotnet {
@@ -107,8 +106,8 @@ elseif($sql -like 'SELECT extversion FROM pg_extension*' -or $sql -like 'SELECT 
     try{& $command @invoke -Database substrate -Operation migrate}finally{Remove-Item Env:TEST_STALE_EXTENSION,Env:TEST_COMPATIBLE_EXTENSION -ErrorAction SilentlyContinue}
     $events=Get-Content $env:TEST_EVENTS
     Assert ((($events | Where-Object {$_ -like 'migration:*'}) -join ',') -ceq 'migration:substrate-up,migration:substrate-status') 'A compatible substrate update recreated the database instead of updating in place.'
-    Assert (@($events | Where-Object {$_ -like "*ALTER EXTENSION laplace_substrate UPDATE TO 'new'*"}).Count -eq 1) 'A compatible substrate update did not run ALTER EXTENSION UPDATE.'
-    Assert (-not (Test-Path -LiteralPath "$work/deploy/share/extension/laplace_substrate--old--new.sql")) 'Temporary extension transition script was left on disk.'
+    Assert (@($events | Where-Object {$_ -like "*ALTER EXTENSION laplace UPDATE TO 'new'*"}).Count -eq 1) 'A compatible substrate update did not run ALTER EXTENSION UPDATE.'
+    Assert (-not (Test-Path -LiteralPath "$work/deploy/share/extension/laplace--old--new.sql")) 'Temporary extension transition script was left on disk.'
     Write-Host 'PASS substrate migrate updates compatible extension changes in place without nuke'
     '' | Set-Content $env:TEST_EVENTS
     $env:TEST_STALE_EXTENSION='1';$failed=$false;$err=''
@@ -154,23 +153,21 @@ elseif($sql -like 'SELECT extversion FROM pg_extension*' -or $sql -like 'SELECT 
     $events=Get-Content $env:TEST_EVENTS
     Assert (@($events | Where-Object {$_ -match '^sql:(GRANT|REVOKE|ALTER)' }).Count -eq 0) 'Status modified access.'
     Write-Host 'PASS status leaves database access unchanged'
-    $access.identity_reference='kv/identity';$access.client=$env:COMPUTERNAME.ToLowerInvariant();$access.bao_address='https://fixture.invalid'
+    $access.client=$env:COMPUTERNAME.ToLowerInvariant()
     $access | ConvertTo-Json | Set-Content "$work/access.json"
     @'
-function New-DevelopmentBaoSession($Config){
-    if($env:TEST_IDENTITY_FAIL -eq '1'){throw 'Fixture enrollment unavailable.'}
-    'private-token-fixture'
-}
-function Invoke-DevelopmentBao($Config,$Method,$Path,$Token,$Body){
-    if($Method -eq 'POST'){Add-Content $env:TEST_EVENTS 'identity:revoked';return}
-    if($Path -cne 'kv/data/identity'){throw 'Wrong identity record selected.'}
-    [pscustomobject]@{data=[pscustomobject]@{data=[pscustomobject]@{
-        google_client_id='client-fixture';microsoft_client_id='microsoft-fixture'
-        platform_owner_policy=[pscustomobject]@{version=1;owners=@([pscustomobject]@{
-            provider='google';issuer='https://accounts.google.com';subject='private-owner-fixture'
-            client_id='client-fixture';verified_at='2025-01-01T00:00:00Z'
-        })}
-    }}}
+function Get-DevelopmentSecrets($Config){
+    if($env:TEST_IDENTITY_FAIL -eq '1'){throw 'Fixture local secrets unavailable.'}
+    Add-Content $env:TEST_EVENTS 'identity:loaded'
+    return @{
+        identity=[pscustomobject]@{
+            google_client_id='client-fixture';microsoft_client_id='microsoft-fixture'
+            platform_owner_policy=[pscustomobject]@{version=1;owners=@([pscustomobject]@{
+                provider='google';issuer='https://accounts.google.com';subject='private-owner-fixture'
+                client_id='client-fixture';verified_at='2025-01-01T00:00:00Z'
+            })}
+        }
+    }
 }
 '@ | Set-Content "$work/credentials.ps1"
     $env:TEST_EXPECT_POLICY='1'
@@ -179,24 +176,17 @@ function Invoke-DevelopmentBao($Config,$Method,$Path,$Token,$Body){
     & $command @invoke -Database application -Operation recreate
     Assert ($env:LAPLACE_PLATFORM_OWNER_POLICY -ceq 'ambient-owner-policy' -and $env:LAPLACE_AUTH_GOOGLE_CLIENT_ID -ceq 'ambient-client') 'Private process environment was not restored.'
     $events=Get-Content $env:TEST_EVENTS
-    Assert ($events.IndexOf('identity:revoked') -lt $events.IndexOf('migration:app-nuke')) 'Credential read/revocation did not finish before destructive maintenance.'
+    Assert ($events.IndexOf('identity:loaded') -lt $events.IndexOf('migration:app-nuke')) 'Local identity load did not finish before destructive maintenance.'
     Write-Host 'PASS authoritative owner policy reaches recreation before writes and ambient environment is restored'
     $null=New-Item -ItemType Directory -Path "$work/site/agent","$work/site/state/platform-owners" -Force
-    'role-fixture' | Set-Content "$work/site/agent/role-id"
-    'secret-fixture' | Set-Content "$work/site/agent/secret-id"
-    $workloadIdentity=& { . "$work/credentials.ps1"; (Invoke-DevelopmentBao $access GET 'kv/data/identity' 'fixture').data.data }
+    $workloadIdentity=& { . "$work/credentials.ps1"; (Get-DevelopmentSecrets $access).identity }
+    $workloadIdentity | ConvertTo-Json -Depth 8 | Set-Content "$work/site/agent/identity.json"
     $workloadIdentity.platform_owner_policy | ConvertTo-Json -Depth 8 | Set-Content "$work/site/state/platform-owners/policy.json"
     $ownerDeclaration=@{platform_access=@{browser_origin=$declaration.origin;administrators=@(@{provider='google';issuer='https://accounts.google.com';subject='private-owner-fixture'})}}
     $ownerDeclaration | ConvertTo-Json -Depth 8 | Set-Content "$work/site/state/platform-owners/declaration.json"
     $declaration.platform_owner_declaration_file="$work/site/state/platform-owners/declaration.json"
     $declaration.platform_owner_policy_file=Join-Path $declaration.directory 'state/platform-owners/policy.json'
     $declaration | ConvertTo-Json -Depth 8 | Set-Content "$work/installation.json"
-    function Invoke-RestMethod {
-        param($Uri,$Method,$ContentType,$Body,$TimeoutSec,$Headers)
-        if($Uri.EndsWith('/auth/approle/login')){return @{auth=@{client_token='workload-fixture'}}}
-        if($Uri.EndsWith('/auth/token/revoke-self')){Add-Content $env:TEST_EVENTS 'workload:revoked';return}
-        return @{data=@{data=$workloadIdentity}}
-    }
     $env:TEST_IDENTITY_FAIL='1'
     $policyHash=(Get-FileHash $declaration.platform_owner_policy_file).Hash
     foreach($operation in 'repair','recreate','repair'){
@@ -204,20 +194,19 @@ function Invoke-DevelopmentBao($Config,$Method,$Path,$Token,$Body){
         & $command @invoke -Database application -Operation $operation -InstalledCredentials
         $events=Get-Content $env:TEST_EVENTS
         $verb=if($operation -eq 'recreate'){'app-nuke'}else{'app-up'}
-        Assert ($events.IndexOf('workload:revoked') -lt $events.IndexOf('migration:'+$verb)) 'Workload identity was not loaded before migration.'
+        Assert ($events.IndexOf('migration:'+$verb) -ge 0) 'Migration did not execute with installed local identity.'
         Assert ((Get-FileHash $declaration.platform_owner_policy_file).Hash -ceq $policyHash) 'Maintenance rewrote the persistent policy.'
     }
-    Write-Host 'PASS installed workload repair/recreate/repair preserves owner policy without personal enrollment'
-    Remove-Item Function:Invoke-RestMethod
+    Write-Host 'PASS installed local identity repair/recreate/repair preserves owner policy'
     $declaration.Remove('platform_owner_policy_file');$declaration.Remove('platform_owner_declaration_file')
     $declaration | ConvertTo-Json -Depth 8 | Set-Content "$work/installation.json"
     '' | Set-Content $env:TEST_EVENTS
     $env:TEST_IDENTITY_FAIL='1';$failed=$false
     try { & $command @invoke -Database application -Operation recreate }catch{$failed=$true}
-    Assert $failed 'Unavailable private enrollment was ignored.'
-    Assert ([string]::IsNullOrWhiteSpace((Get-Content $env:TEST_EVENTS -Raw))) 'Unavailable enrollment reached a database command.'
+    Assert $failed 'Unavailable local identity was ignored.'
+    Assert ([string]::IsNullOrWhiteSpace((Get-Content $env:TEST_EVENTS -Raw))) 'Unavailable identity reached a database command.'
     Remove-Item Env:TEST_IDENTITY_FAIL,Env:TEST_EXPECT_POLICY
-    $access.Remove('identity_reference');$access.Remove('client');$access.Remove('bao_address')
+    $access.Remove('client')
     $access | ConvertTo-Json | Set-Content "$work/access.json"
     Write-Host 'PASS unavailable private policy stops before destructive database work'
     '' | Set-Content $env:TEST_EVENTS

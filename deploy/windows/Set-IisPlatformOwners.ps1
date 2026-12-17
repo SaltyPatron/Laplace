@@ -13,8 +13,8 @@ $declared=Get-Content -LiteralPath $OwnerDeclaration -Raw | ConvertFrom-Json
 $access=Get-Content -LiteralPath $AccessConfiguration -Raw | ConvertFrom-Json
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 if($identity.User.Value -cne $declared.windows_sid -or $identity.Name -cne $declared.windows_identity){throw 'Run owner policy enrollment as the declared Windows operator.'}
-if(($access.identity_reference -replace '^kv/','kv/data/') -cne $c.records.identity -or $access.client -ine $c.host -or
-    $access.bao_address.TrimEnd('/') -cne $c.address.TrimEnd('/') -or $access.authentication -cne 'sspi' -or
+if($access.client -ine $c.host -or
+    $access.authentication -cne 'sspi' -or
     $access.database_host -ine $c.database.host -or $access.application_database -cne $c.database.application_database -or
     $access.port -ne $c.database.port){throw 'Owner enrollment declarations select different installations.'}
 $expected=@($declared.platform_access.administrators)
@@ -30,14 +30,7 @@ foreach($rule in $acl.Access){
     if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin $allowed){throw 'Owner policy directory grants access outside the declared installation.'}
 }
 . (Join-Path (Split-Path -Parent $AccessConfiguration) 'credentials.ps1')
-$token=$null
-try{
-    $token=New-DevelopmentBaoSession $access
-    $record=(Invoke-DevelopmentBao $access GET $c.records.identity $token).data.data
-}finally{
-    try{if($token){$null=Invoke-DevelopmentBao $access POST 'auth/token/revoke-self' $token @{}}}
-    finally{$token=$null}
-}
+$record=(Get-DevelopmentSecrets $access).identity
 . "$PSScriptRoot/iis-owner-lifecycle.ps1"
 if($PolicyFile){
     $policy=Read-IisOwnerJson $PolicyFile

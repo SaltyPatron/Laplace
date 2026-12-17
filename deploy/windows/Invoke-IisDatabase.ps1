@@ -183,30 +183,22 @@ try {
         $identityRecord=$null
         $receipt.platform_owner_policy='no-owner-config'
         $enrolled=$false
-        if($InstalledCredentials){
-            $identityRecord=Read-IisWorkloadIdentity $c (Join-Path $c.directory 'agent') $null
-        }elseif($Operation -in 'status','migrate' -and $c.platform_owner_policy_file){
-            $null=Assert-IisLocalPublisher $c
+        if($InstalledCredentials -and (Test-Path -LiteralPath (Join-Path $c.directory 'agent/identity.json') -PathType Leaf)){
+            $identityRecord=Read-IisLocalIdentity $c (Join-Path $c.directory 'agent')
+        }elseif($c.platform_owner_policy_file -and (Test-Path -LiteralPath $c.platform_owner_policy_file -PathType Leaf)){
+            if($Operation -in 'status','migrate'){ $null=Assert-IisLocalPublisher $c }
             $values=Get-IisEnrolledOwnerEnvironment $c
             foreach($name in $values.Keys){[Environment]::SetEnvironmentVariable($name,$values[$name])}
             $receipt.platform_owner_policy='installed'
             $enrolled=$true
-        }elseif($access.PSObject.Properties['identity_reference']){
-            if(($access.identity_reference -replace '^kv/','kv/data/') -cne $c.records.identity -or
-                $access.client -ine $c.host -or $access.bao_address.TrimEnd('/') -cne $c.address.TrimEnd('/')){
+        }elseif($access.PSObject.Properties['client']){
+            if($access.client -ine $c.host){
                 throw 'The development identity record differs from the IIS installation.'
             }
             $credentialHelper=Join-Path (Split-Path -Parent $AccessConfiguration) 'credentials.ps1'
             if(-not(Test-Path -LiteralPath $credentialHelper -PathType Leaf)){throw 'The declared development credential helper is missing.'}
             . $credentialHelper
-            $token=$null
-            try {
-                $token=New-DevelopmentBaoSession $access
-                $identityRecord=(Invoke-DevelopmentBao $access GET $c.records.identity $token).data.data
-            }finally{
-                try{if($token){$null=Invoke-DevelopmentBao $access POST 'auth/token/revoke-self' $token @{}}}
-                finally{$token=$null}
-            }
+            $identityRecord=(Get-DevelopmentSecrets $access).identity
         }
         if($identityRecord){
             if($c.platform_owner_declaration_file -and $Operation -ne 'status'){

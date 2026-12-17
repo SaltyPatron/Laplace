@@ -21,9 +21,9 @@ def main():
     spec.loader.exec_module(module)
     with module.verification_credential(args.base.rstrip('/')):
         child = {key: value for key, value in os.environ.items()
-                 if not key.startswith(("ACTIONS_ID_TOKEN_", "BAO_", "VAULT_")) and
+                 if not key.startswith("ACTIONS_ID_TOKEN_") and
                  key not in ("LAPLACE_OPERATOR_TOKEN", "LAPLACE_VERIFICATION_TOKEN",
-                             "GH_TOKEN", "GITHUB_TOKEN", "LAPLACE_VERIFICATION_APPROLE")}
+                             "GH_TOKEN", "GITHUB_TOKEN", "LAPLACE_VERIFICATION_KEY_FILE")}
         child["LAPLACE_API_KEY"] = module.verification_bearer()
         return subprocess.run(command, env=child, check=False).returncode
 
