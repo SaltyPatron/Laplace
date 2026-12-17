@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Library,
-    [string]$Catalog
+    [string]$Catalog,
+    [string]$CatalogRevision
 )
 $ErrorActionPreference = 'Stop'
 if (-not ('LaplacePackageNativeAbi' -as [type])) {
@@ -51,18 +52,30 @@ function Resolve-CatalogPath([string]$ExplicitCatalog) {
     return $null
 }
 
+function Read-CatalogSource([string]$File) {
+    if (-not $CatalogRevision) { return [IO.File]::ReadAllText($File) }
+    if ($CatalogRevision -cnotmatch '^[0-9a-f]{40}$' -or $Catalog) { throw 'Invalid or conflicting engine catalog selection.' }
+    $engine = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $catalogPath) '../..'))
+    $relative = [IO.Path]::GetRelativePath($engine,$File).Replace('\','/')
+    if (-not $relative.StartsWith('src/db/',[StringComparison]::Ordinal)) { throw 'Unexpected catalog include.' }
+    $lines = & git -C $engine cat-file blob "${CatalogRevision}:$relative"
+    if ($LASTEXITCODE -or -not $lines) { throw "Cannot read $relative at $CatalogRevision" }
+    return ($lines -join "`n")
+}
+
 function Read-ExpandedCatalog([string]$CatalogPath) {
     $catalogDir = Split-Path -Parent $CatalogPath
-    $source = [IO.File]::ReadAllText($CatalogPath)
+    $source = Read-CatalogSource $CatalogPath
     return [regex]::Replace($source, '(?m)^\s*#include\s+"(?<inc>[^"]+)"\s*$', {
         param($m)
-        [IO.File]::ReadAllText((Join-Path $catalogDir $m.Groups['inc'].Value))
+        Read-CatalogSource (Join-Path $catalogDir $m.Groups['inc'].Value)
     })
 }
 
 $libraryPath = (Resolve-Path -LiteralPath $Library).Path
 $libraryDir = Split-Path -Parent $libraryPath
 $catalogPath = Resolve-CatalogPath $Catalog
+if ($CatalogRevision -and -not $catalogPath) { throw 'Cannot locate the engine checkout for the preserved catalog.' }
 $handle = [LaplacePackageNativeAbi]::Load($libraryPath)
 $nativeHandle = [IntPtr]::Zero
 try {

@@ -34,14 +34,30 @@ function Test-IisLocalStorage($Config) {
         foreach($database in $access.substrate_database,$access.application_database){
             $query="SELECT current_user, current_database(), ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid();"
             if($database -ceq $access.substrate_database){
-                $query+=" SELECT public.laplace_text(public.laplace_text_id('Laplace deployment validation.'));"
+                # Computing an ID does not admit its composition. Use a stored
+                # witness name for both directions of the round trip. A new,
+                # unseeded deployment can only exercise the leaf ROM.
+                $query+=@'
+ SELECT CASE WHEN w.record_id IS NOT NULL THEN
+      CASE WHEN public.laplace_text(w.record_id)=w.name AND public.laplace_text_id(w.name)=w.record_id
+           THEN 'composition' ELSE 'mismatch' END
+    WHEN EXISTS (SELECT 1 FROM public.attestation LIMIT 1) THEN 'missing witness name'
+    WHEN public.laplace_text(public.laplace_text_id('L'))='L' THEN 'unseeded'
+    ELSE 'mismatch' END
+ FROM (VALUES (1)) AS probe(n)
+ LEFT JOIN (SELECT record_id,name FROM public.laplace_witnesses_named()
+            WHERE length(name)>1 ORDER BY record_id LIMIT 1) AS w ON true;
+'@
             }
             $rows=@($query | & $access.psql -X -w -h $access.database_host -p $access.port -U $access.admin_role -d $database -Atq -v ON_ERROR_STOP=1 -f - 2>&1)
-            if($LASTEXITCODE -or $rows[0] -cne "$($access.admin_role)|$database|t"){
+            if($LASTEXITCODE -or -not $rows.Count -or $rows[0] -cne "$($access.admin_role)|$database|t"){
                 throw "Local publication failed authenticated TLS readback of $database."
             }
-            if($database -ceq $access.substrate_database -and $rows[1] -cne 'Laplace deployment validation.'){
-                throw 'The local PostgreSQL extension failed text recomposition.'
+            if($database -ceq $access.substrate_database){
+                if($rows.Count -ne 2 -or $rows[1] -cnotin 'composition','unseeded'){
+                    throw 'The local PostgreSQL extension failed text recomposition.'
+                }
+                if($rows[1] -ceq 'unseeded'){Write-Warning 'No admitted witnesses. Only leaf realization was exercised.'}
             }
         }
     }finally{

@@ -73,8 +73,9 @@ $check=if($localPublication){
 }
 $manifest=Test-IisPackage $Package
 if($manifest.revision -notmatch '^[a-f0-9]{7,64}$'){throw 'Invalid package revision.'}
+$catalogRevision=if($manifest.PSObject.Properties['engine_catalog_revision']){$manifest.engine_catalog_revision}
 foreach($component in @('','cli','uci','migrations')) {
-    & "$PSScriptRoot/Test-NativeSqlCatalog.ps1" -Library (Join-Path (Join-Path $Package $component) 'laplace_engine_abi.dll')
+    & "$PSScriptRoot/Test-NativeSqlCatalog.ps1" -Library (Join-Path (Join-Path $Package $component) 'laplace_engine_abi.dll') -CatalogRevision $catalogRevision
 }
 $web=Join-Path $c.directory 'web';$target=Join-Path $web ('releases/'+$manifest.revision)
 $lock=[IO.File]::Open((Join-Path $web '.publication.lock'),'OpenOrCreate','ReadWrite','None')

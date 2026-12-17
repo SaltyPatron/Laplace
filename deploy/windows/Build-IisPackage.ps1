@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param([string]$Installation,[string]$EngineBuild,[string]$ManagedBuild,[switch]$Publish,[switch]$ForceWeb,
     [ValidateSet('all','native','postgres','api','cli','uci','migrations','web')][string[]]$Components=@('all'),
-    [switch]$Plan,[switch]$Force,[string]$Receipt,[string]$ComponentSelection)
+    [switch]$Plan,[switch]$Force,[string]$Receipt,[string]$ComponentSelection,
+    [ValidatePattern('^[0-9a-f]{40}$')][string]$PreservedEngineRevision)
 $ErrorActionPreference='Stop'
 if($ComponentSelection){$Components=$ComponentSelection.Split(',');foreach($component in $Components){if($component -notin @('all','native','postgres','api','cli','uci','migrations','web')){throw "Unknown component: $component"}}}
 . "$PSScriptRoot/../../scripts/win/machine-env.ps1"
@@ -81,7 +82,20 @@ if($base -and -not $complete){
         -not $selected.Contains($owner)
     } | Sort-Object path)
 }
+# A web-only publication inherits its DLLs from the verified base. Bind their
+# SQL contract to that release even when the working engine has moved on.
+$catalogOptions=@{}
+$webOnly=$base -and $selected.Count -eq 1 -and $selected.Contains('web')
+if($PreservedEngineRevision -and -not $webOnly){throw 'A preserved engine revision requires a web-only update of an installed package.'}
+if($webOnly -and -not $PreservedEngineRevision -and $baseManifest.PSObject.Properties['engine_catalog_revision'] -and $baseManifest.engine_catalog_revision){
+    $PreservedEngineRevision=$baseManifest.engine_catalog_revision
+}
+if($PreservedEngineRevision){
+    if($PreservedEngineRevision -notmatch '^[0-9a-f]{40}$'){throw 'Invalid engine catalog revision.'}
+    $catalogOptions=@{CatalogRevision=$PreservedEngineRevision}
+}
 $composition=[ordered]@{
+    engine_catalog_revision=$PreservedEngineRevision
     components=@($buildResult.components | Where-Object component -NE 'native' | ForEach-Object {
         [ordered]@{component=$_.component;identity=if($_.identity){$_.identity}else{$_.dist_sha256}}
     })
@@ -122,7 +136,7 @@ $files=@(Get-ChildItem -LiteralPath $published -File -Recurse | ForEach-Object {
 $packageKey=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($files -join "`n")))).ToLowerInvariant()
 $package=Join-Path $env:LAPLACE_WORK ('artifacts/iis-packages/'+$packageKey)
 if(Test-Path -LiteralPath $package){$null=Test-IisPackage $package;Write-Host "Reused IIS package: $packageKey"}
-else{& "$PSScriptRoot/New-IisPackage.ps1" -Published $published -Destination $package -Revision $revision}
+else{& "$PSScriptRoot/New-IisPackage.ps1" -Published $published -Destination $package -Revision $revision @catalogOptions}
 # The assembled links are disposable; the content-addressed package owns its links.
 if([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($published)) -ne [IO.Path]::GetFullPath($run)){throw 'Invalid assembly cleanup path.'}
 Remove-Item -LiteralPath $published -Recurse -Force
