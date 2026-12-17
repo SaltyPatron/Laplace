@@ -134,9 +134,29 @@ try {
     for(let i=1;i<pixels.length;i+=4) if(pixels[i]!==pixels[0]) ink++;
     return ink>500;
   });
-  await page.waitForTimeout(2200);
   if(out) await page.screenshot({path:out+'.png'});
   const settings=page.locator('summary').filter({hasText:'Graph settings'});
+  const deepWalk=async id=>{
+    await settings.click();
+    await page.getByLabel('Hop depth',{exact:true}).fill('8');
+    await page.getByLabel('Maximum graph nodes',{exact:true}).fill('1024');
+    await settings.click();
+    const graph=await pageGraph(id,()=>page.getByRole('button',{name:'Walk again'}).click(),8,24);
+    assert.equal(graph.max_nodes,1024);
+    assert.ok(graph.truncated);
+    if(out) await writeFile(out+'-'+id+'.json',JSON.stringify(graph,null,2));
+    return graph;
+  };
+  const deep=await deepWalk(title);
+  const manuscript=admissions[0].file_id;
+  assert.ok(deep.edges.some(e=>e.source_id_hex===collection && e.target_id_hex===manuscript &&
+      e.ordinal===admissions[0].ordinal && e.kind==='path'));
+  const predicates=g=>new Set(g.edges.filter(e=>e.kind==='consensus' && e.claim_id_hex &&
+    e.predicate_id_hex && e.witnesses>0 && e.matches>0).map(e=>e.type));
+  for (const relation of ['declaration signature','implemented by','imported module'])
+    assert.ok(predicates(deep).has(relation),'Missing witnessed '+relation);
+  assert.deepEqual(deep.edges.filter(e=>e.source_id_hex===title && e.target_id_hex===space)
+    .map(e=>e.ordinal),positions);
   await settings.click();
   await page.getByLabel('Hop depth',{exact:true}).fill('1');
   await page.getByLabel('Fanout per parent',{exact:true}).fill('2');
@@ -157,6 +177,10 @@ try {
       e.kind==='attestation' && e.witnesses>=2 && e.matches>1));
     await follow(id).waitFor();
   }
+  await pageGraph(manuscript,()=>page.goto(path(manuscript),{waitUntil:'domcontentloaded'}));
+  const paper=await deepWalk(manuscript);
+  for(const relation of ['cites','defines label','formula'])
+    assert.ok(predicates(paper).has(relation),'Missing witnessed '+relation);
   assert.deepEqual(faults,[]);
   }
 } catch(error) {

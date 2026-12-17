@@ -72,6 +72,38 @@ public sealed class ExploreBranchLiveTests
     }
 
     [SkippableFact]
+    public async Task DeepWalkReachesTheManuscriptAndWitnessedRelationsBeyondTheCollectionPrefix()
+    {
+        var connection = Environment.GetEnvironmentVariable("LAPLACE_TEST_CONNINFO");
+        Skip.If(string.IsNullOrWhiteSpace(connection), "Requires the published development corpora.");
+        var edition = Reading("LAPLACE_DECEMBER_READING", "openai-erh-2026", 1089);
+        var collection = edition.GetProperty("collection").GetString()!;
+        var manuscript = edition.GetProperty("file_id").GetString()!;
+        var ordinal = edition.GetProperty("ordinal").GetInt64();
+        Assert.Equal("main.tex", edition.GetProperty("file").GetString());
+        Assert.True(ordinal > 24);
+        const string title = "ff647641f96b33b84ff03f637a133060";
+        await using var client = new SubstrateClient(connection);
+        foreach (var seed in new[] { title, manuscript })
+        {
+            var graph = await client.ExploreConsensusGraphAsync(seed, 8, 24, 1024, CancellationToken.None);
+            Assert.NotNull(graph);
+            Assert.True(graph.Truncated);
+            Assert.InRange(graph.Nodes.Count, 2, 1024);
+            Assert.All(graph.Nodes, n => Assert.InRange(n.Hop, 0, 8));
+            if (seed == title)
+                Assert.Contains(graph.Edges, e => e.Kind == "path" && e.SourceIdHex == collection &&
+                    e.TargetIdHex == manuscript && e.Ordinal == ordinal && e.Witnesses == 0 && e.Matches is null);
+            var expected = seed == title
+                ? new[] { "declaration signature", "implemented by", "imported module" }
+                : new[] { "cites", "defines label", "formula" };
+            foreach (var predicate in expected)
+                Assert.Contains(graph.Edges, e => e.Kind == "consensus" && e.Type == predicate &&
+                    e.ClaimIdHex != null && e.PredicateIdHex != null && e.Witnesses > 0 && e.Matches > 0);
+        }
+    }
+
+    [SkippableFact]
     public async Task NavigateBeforeRealizingAndPreserveRepeatedChildren()
     {
         var connection = Environment.GetEnvironmentVariable("LAPLACE_TEST_CONNINFO");
