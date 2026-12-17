@@ -12,7 +12,7 @@ namespace Laplace.Modality.Chess.Tests;
 public sealed class ChessEngineIdentityTests
 {
     // A game of no moves and no tags holds its start position (a one-child composition is its child).
-    private const string EngineStart = "6546b7964667fe459eead69e9ef46c87";
+    private const string EngineStart = "ba7daa3d44d91cbb3405ebf4efe40294";
 
     private static string Hex(Hash128 id) => Convert.ToHexString(id.ToBytes()).ToLowerInvariant();
 
@@ -53,14 +53,14 @@ public sealed class ChessEngineIdentityTests
     }
 
     [Theory]
-    [InlineData("e4", "aa9a24415d37db0497aa2bf1f8e99f8e")]
-    [InlineData("e4 e5 Nf3 Nc6", "193e5b5676f2c6fbec93eb4070dafba3")]
-    [InlineData("Nf3 Nc6 e4 e5", "6271dcd6936759e26540d38a5cb99e7d")]
+    [InlineData("e4", "5c7bcfe71968340e44b623e4001be5e0")]
+    [InlineData("e4 e5 Nf3 Nc6", "2aa3978ecc1fe633d3c093dc23dbf743")]
+    [InlineData("Nf3 Nc6 e4 e5", "724aa046612cfe95c116146b5eb2d91c")]
     // e5 beside d5: the en passant square d6 is capturable, so it is in the position.
-    [InlineData("e4 a6 e5 d5", "5fce7d0b28094d3c4c9e41d2c6cdbd90")]
+    [InlineData("e4 a6 e5 d5", "600cc8b41f0c6cdea1cd19d02e5cfa72")]
     // White has castled, Black has not: the masks are 0 and 137.
-    [InlineData("e4 e5 Nf3 Nc6 Bc4 Bc5 O-O Nf6", "a94bc1ab79b97c852a250fa0166b0cec")]
-    [InlineData("e4 e5 Nf3 Nc6 Bc4 Bc5 O-O Nf6 Re1 O-O", "cdbe2059c4113476f296a37298bc1d2a")]
+    [InlineData("e4 e5 Nf3 Nc6 Bc4 Bc5 O-O Nf6", "59bec5dca242a98b6f1d7e1574b6e033")]
+    [InlineData("e4 e5 Nf3 Nc6 Bc4 Bc5 O-O Nf6 Re1 O-O", "ffbdeca9858d08fb9f7f9d3b47b0f006")]
     public void Lines_AreTheEnginesRecords(string movetext, string engineLineId)
         => Assert.Equal(engineLineId, EngineHeldHex(Line(movetext)));
 

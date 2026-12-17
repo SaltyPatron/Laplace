@@ -14,7 +14,7 @@ namespace Laplace.Modality.Chess;
 ///   castling   [White's mask, Black's mask]         each mask a decimal number's digits; bit 7 - f for file f,
 ///                                                   the king's file (its centre bit) and the file of each rook
 ///                                                   it may castle with; a side that cannot castle is 0
-///   position   [board, side, castling, ep (, hand)? (, promoted)? (, checks)?]
+///   position   [[piece, square]... in a1..h8 order, side, castling, ep (, hand)? (, promoted)? (, checks)?]
 ///   transition [position before, position after]    the claim a played game attests, scored by the result
 ///   line       [P0, P1, ..., Pn]                    pure board-state trajectory; a line of no moves is P0
 /// </summary>
@@ -100,8 +100,8 @@ public static class ChessEngineIdentity
         if (!Covers(board))
             throw new NotSupportedException($"rules '{board.Rules}' have no Engine position identity");
 
-        Span<Hash128> pieces = stackalloc Hash128[64];
-        int n = 0;
+        Span<Hash128> part = stackalloc Hash128[70];
+        int parts = 0;
         Span<Hash128> two = stackalloc Hash128[2];
         for (int rank = 0; rank < 8; rank++)
         {
@@ -111,19 +111,16 @@ public static class ChessEngineIdentity
                 if (p == Piece.Empty) continue;
                 two[0] = Codepoint(Board.PieceToChar(p));
                 two[1] = Square(file, rank);
-                pieces[n++] = Compose(two);
+                part[parts++] = Compose(two);
             }
         }
 
-        Span<Hash128> part = stackalloc Hash128[7];
-        int parts = 4;
-        part[0] = Compose(pieces[..n]);
-        part[1] = Codepoint(board.WhiteToMove ? 'w' : 'b');
+        part[parts++] = Codepoint(board.WhiteToMove ? 'w' : 'b');
         two[0] = Number(CastleMask(board, white: true));
         two[1] = Number(CastleMask(board, white: false));
-        part[2] = Compose(two);
+        part[parts++] = Compose(two);
         int ep = ChessModality.CapturableEpSquare(board);
-        part[3] = ep < 0 ? Codepoint('-') : Square(Board.FileOf(ep), Board.RankOf(ep));
+        part[parts++] = ep < 0 ? Codepoint('-') : Square(Board.FileOf(ep), Board.RankOf(ep));
 
         // Extra variant state matching lp_chess_extra in chess_rules.c: pockets (QRBNP / qrbnp),
         // promoted squares (a1..h8), and Three-check counters (+W+B).
