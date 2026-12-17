@@ -368,7 +368,7 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
               <span className={styles.progressLabel}>{active.summary.done} / {active.summary.total} ({progressPct}%)</span>
             </div>
           )}
-          {active.summary.message && <Muted>{active.summary.message}</Muted>}
+          {active.summary.message && <Muted className={styles.jobMessage}>{active.summary.message}</Muted>}
           {active.artifacts?.['games.pgn'] && (
             <div className={styles.artifactRow}>
               <a href={`/chess/lab/jobs/${active.id}/artifact/games.pgn`} download>Download games.pgn</a>

@@ -231,17 +231,34 @@
     gap: var(--space-2);
     text-align: left;
     justify-content: flex-start;
+    min-width: 0;
   }
 
   .jobKind {
     font-weight: 600;
+    flex-shrink: 0;
+    white-space: nowrap;
   }
 
   .jobSummary {
     margin-left: auto;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: right;
+  }
+
+  .jobMessage {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .state {
+    flex-shrink: 0;
+    white-space: nowrap;
     font-size: var(--text-2xs);
     padding: var(--space-hair) var(--space-2);
     border-radius: 99px;
