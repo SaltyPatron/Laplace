@@ -95,15 +95,15 @@ public static partial class NpgsqlSubstrateReads
             p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = ids }),
             ct: ct, label: "branch_labels");
 
-    // Opaque file vertices carry their names in metadata. Use the same native
-    // metadata resolver as code search and do not request the file text.
+    // A graph preview needs the file's metadata. Enumerating every declaration
+    // below each file can dominate a bounded walk even when text is disabled.
     public static Task<IReadOnlyList<(string Id, string Path)>> BranchFileNamesAsync(
         NpgsqlConnection conn, byte[][] ids, CancellationToken ct) =>
         NpgsqlRead.ReadRowsAsync(conn, """
-            SELECT DISTINCT encode(public.blake3_send(file),'hex'), file_path
-            FROM public.laplace_code_symbols(
-                ARRAY(SELECT public.blake3_from_bytea(id) FROM unnest($1::bytea[]) AS id), false)
-            WHERE file_path <> ''
+            SELECT encode(public.blake3_send(entity),'hex'), pathname
+            FROM public.laplace_file_metadata(
+                ARRAY(SELECT public.blake3_from_bytea(id) FROM unnest($1::bytea[]) AS id))
+            WHERE is_file AND pathname <> ''
             """,
             static r => (r.GetString(0), r.GetString(1)),
             p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = ids }),

@@ -91,6 +91,8 @@ public sealed class ExploreBranchLiveTests
             Assert.True(graph.Truncated);
             Assert.InRange(graph.Nodes.Count, 2, 1024);
             Assert.All(graph.Nodes, n => Assert.InRange(n.Hop, 0, 8));
+            var paper = Assert.Single(graph.Nodes, n => n.IdHex == manuscript);
+            Assert.StartsWith("preprints/", paper.Label.TrimStart('/'));
             if (seed == title)
                 Assert.Contains(graph.Edges, e => e.Kind == "path" && e.SourceIdHex == collection &&
                     e.TargetIdHex == manuscript && e.Ordinal == ordinal && e.Witnesses == 0 && e.Matches is null);
