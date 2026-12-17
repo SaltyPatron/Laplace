@@ -5,8 +5,8 @@ import { relationWords } from '../../domain/Strand/StrandList';
 import type { GraphData, WebEdge, WebNode } from './graphData';
 
 export function hopColor(hop: number, walk: boolean | undefined, palette: VisualizationPalette): string {
-  const colors = [palette.signal, palette.steel, palette.primary, palette.muted, palette.error];
-  const candidate = walk ? palette.signal : colors[Math.min(Math.max(hop, 0), colors.length - 1)];
+  const colors = [palette.amber, palette.signal, palette.steel, palette.violet, palette.muted];
+  const candidate = walk ? palette.amber : colors[Math.min(Math.max(hop, 0), colors.length - 1)];
   return ensureVisualizationContrast(candidate, palette.background, palette.primary);
 }
 
@@ -71,15 +71,11 @@ export function buildNodeVisuals(
     const standing = value.support + value.opposition;
     const balance = standing > 0 ? (value.support - value.opposition) / standing : 0;
     const intensity = Math.min(1, standing / 3);
-    let color = node.hop === 1 ? palette.primary : palette.muted;
+    let color = hopColor(node.hop, node.id === centerId || node.walk, palette);
     if (node.id === centerId || node.walk) {
-      color = palette.signal;
+      color = palette.amber;
     } else if (standing > 0 && balance < -0.08) {
       color = lerpColor(palette.steel, palette.error, Math.min(1, Math.abs(balance) * 0.55 + intensity * 0.45));
-    } else if (standing > 0 && balance > 0.08) {
-      color = lerpColor(palette.steel, palette.signal, Math.min(1, balance * 0.55 + intensity * 0.45));
-    } else if (standing > 0) {
-      color = palette.steel;
     }
     color = ensureVisualizationContrast(color, palette.background, palette.primary);
 

@@ -6,6 +6,8 @@ export interface VisualizationPalette {
   muted: string;
   signal: string;
   steel: string;
+  amber: string;
+  violet: string;
   error: string;
 }
 
@@ -15,6 +17,8 @@ const FALLBACK: VisualizationPalette = {
   muted: '#b9cad4',
   signal: '#69d9d1',
   steel: '#8fc4e2',
+  amber: '#f5c26b',
+  violet: '#c4a5ff',
   error: '#ff8f9b',
 };
 
@@ -36,6 +40,8 @@ export function visualizationPalette(): VisualizationPalette {
     muted: token('--viz-muted', FALLBACK.muted),
     signal: token('--viz-signal', FALLBACK.signal),
     steel: token('--viz-steel', FALLBACK.steel),
+    amber: token('--viz-amber', FALLBACK.amber),
+    violet: token('--viz-violet', FALLBACK.violet),
     error: token('--viz-error', FALLBACK.error),
   };
 }
@@ -74,6 +80,8 @@ function paletteEqual(a: VisualizationPalette, b: VisualizationPalette): boolean
     && a.muted === b.muted
     && a.signal === b.signal
     && a.steel === b.steel
+    && a.amber === b.amber
+    && a.violet === b.violet
     && a.error === b.error;
 }
 

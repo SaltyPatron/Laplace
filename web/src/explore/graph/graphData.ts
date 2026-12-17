@@ -52,6 +52,7 @@ export const NODE_REL_SIZE = 0.9;
 export const SHELL_RADIUS = 78;
 export const LINK_BASE = 52;
 export const CHARGE = -420;
+export const MIN_BELIEF_SEPARATION = 18;
 
 export function clamp(n: number, lo: number, hi: number) {
   return Math.min(hi, Math.max(lo, n));
@@ -66,23 +67,96 @@ function hash32(text: string): number {
   return h >>> 0;
 }
 
+function unitDirection(id: string): [number, number, number] {
+  const u = (hash32(`${id}\0u`) + 0.5) / 0x100000000;
+  const v = (hash32(`${id}\0v`) + 0.5) / 0x100000000;
+  const z = 1 - 2 * u;
+  const phi = 2 * Math.PI * v;
+  const xy = Math.sqrt(Math.max(0, 1 - z * z));
+  return [Math.cos(phi) * xy, Math.sin(phi) * xy, z];
+}
+
 /**
  * Deterministic point on a 3-D shell, hashed from the entity id with radius scaled by hop.
  * Regenerated whenever the 3-D renderer gets its own copy, so a 2-D simulation's z=0
  * coordinates never seed the 3-D force system into a planar symmetry.
  */
 function volumetricSeed(id: string, hop: number): [number, number, number] {
-  const u = (hash32(`${id}\0u`) + 0.5) / 0x100000000;
-  const v = (hash32(`${id}\0v`) + 0.5) / 0x100000000;
-  const z = 1 - 2 * u;
-  const phi = 2 * Math.PI * v;
-  const xy = Math.sqrt(Math.max(0, 1 - z * z));
+  const [ux, uy, uz] = unitDirection(id);
   const radius = Math.max(1, hop) * SHELL_RADIUS;
-  return [
-    Math.cos(phi) * xy * radius,
-    Math.sin(phi) * xy * radius,
-    z * radius,
-  ];
+  return [ux * radius, uy * radius, uz * radius];
+}
+
+/**
+ * Enforce a deterministic minimum center-to-center separation in belief space so
+ * spectrally twin or tightly clustered entities remain individually legible instead
+ * of collapsing onto one point. Preserves spectral direction and center anchoring.
+ */
+function resolveBeliefOverlap(nodes: WebNode[], centerId: string, minDist: number): void {
+  const n = nodes.length;
+  if (n < 2) return;
+  const ax = new Float64Array(n);
+  const ay = new Float64Array(n);
+  const az = new Float64Array(n);
+  const px = new Float64Array(n);
+  const py = new Float64Array(n);
+  const pz = new Float64Array(n);
+  const fixed = new Uint8Array(n);
+
+  for (let i = 0; i < n; i++) {
+    ax[i] = px[i] = nodes[i].x ?? 0;
+    ay[i] = py[i] = nodes[i].y ?? 0;
+    az[i] = pz[i] = nodes[i].z ?? 0;
+    if (nodes[i].id === centerId) fixed[i] = 1;
+  }
+
+  const minSq = minDist * minDist;
+  const iterations = n > 320 ? 16 : 28;
+  for (let iter = 0; iter < iterations; iter++) {
+    let moved = false;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        let dx = px[j] - px[i];
+        let dy = py[j] - py[i];
+        let dz = pz[j] - pz[i];
+        let dSq = dx * dx + dy * dy + dz * dz;
+        if (dSq >= minSq) continue;
+        moved = true;
+        let dist = Math.sqrt(dSq);
+        if (dist < 1e-6) {
+          const [ux, uy, uz] = unitDirection(`${nodes[i].id}\0${nodes[j].id}`);
+          dx = ux; dy = uy; dz = uz; dist = 1;
+        } else {
+          dx /= dist; dy /= dist; dz /= dist;
+        }
+        const push = (minDist - dist) * 0.55;
+        if (fixed[i] && !fixed[j]) {
+          px[j] += dx * push * 2; py[j] += dy * push * 2; pz[j] += dz * push * 2;
+        } else if (fixed[j] && !fixed[i]) {
+          px[i] -= dx * push * 2; py[i] -= dy * push * 2; pz[i] -= dz * push * 2;
+        } else if (!fixed[i] && !fixed[j]) {
+          px[i] -= dx * push; py[i] -= dy * push; pz[i] -= dz * push;
+          px[j] += dx * push; py[j] += dy * push; pz[j] += dz * push;
+        }
+      }
+    }
+    if (!moved) break;
+    // Gently pull back toward spectral anchors during early passes only, then let final
+    // passes finish strictly above minDist without re-colliding.
+    if (iter < iterations - 6) {
+      for (let i = 0; i < n; i++) {
+        if (fixed[i]) continue;
+        px[i] += (ax[i] - px[i]) * 0.06;
+        py[i] += (ay[i] - py[i]) * 0.06;
+        pz[i] += (az[i] - pz[i]) * 0.06;
+      }
+    }
+  }
+
+  for (let i = 0; i < n; i++) {
+    nodes[i].x = px[i]; nodes[i].y = py[i]; nodes[i].z = pz[i];
+    nodes[i].fx = px[i]; nodes[i].fy = py[i]; nodes[i].fz = pz[i];
+  }
 }
 
 /**
@@ -95,18 +169,25 @@ export function graphForDimension(base: GraphData, dim: Dim, centerId: string): 
   const beliefReady = dim === 'belief' && spectral.length > 0;
   const center = spectral.find((n) => n.id === centerId) ?? spectral[0];
   const cx = center?.beliefX ?? 0, cy = center?.beliefY ?? 0, cz = center?.beliefZ ?? 0;
-  let spectralRadius = 0;
-  if (beliefReady)
-    for (const n of spectral)
-      spectralRadius = Math.max(spectralRadius, Math.hypot(
-        (n.beliefX ?? 0) - cx, (n.beliefY ?? 0) - cy, (n.beliefZ ?? 0) - cz));
+  let spectralScale = 1;
   const targetRadius = Math.max(
-    SHELL_RADIUS * 1.5,
-    Math.min(SHELL_RADIUS * 5, SHELL_RADIUS * Math.sqrt(Math.max(2, spectral.length)) / 2),
+    SHELL_RADIUS * 1.8,
+    Math.min(SHELL_RADIUS * 5.5, SHELL_RADIUS * Math.sqrt(Math.max(2, spectral.length)) * 0.62),
   );
-  // Translation and one uniform display scale preserve the native spectral geometry.
-  const spectralScale = spectralRadius > 0 ? targetRadius / spectralRadius : 1;
+  if (beliefReady) {
+    const radii = spectral
+      .map((n) => Math.hypot((n.beliefX ?? 0) - cx, (n.beliefY ?? 0) - cy, (n.beliefZ ?? 0) - cz))
+      .filter((r) => r > 1e-9)
+      .sort((a, b) => a - b);
+    // Scale by the 85th-percentile spectral radius rather than a single far outlier
+    // so the core cluster fills the viewport instead of collapsing into a pinpoint.
+    const refRadius = radii.length > 0
+      ? radii[Math.min(radii.length - 1, Math.floor(radii.length * 0.85))]
+      : 0;
+    spectralScale = refRadius > 0 ? targetRadius / refRadius : 1;
+  }
 
+  const softOuterLimit = targetRadius * 1.6;
   const nodes = base.nodes.map((node) => {
     const clean: WebNode = {
       id: node.id, label: node.label, hop: node.hop, walk: node.walk,
@@ -114,21 +195,25 @@ export function graphForDimension(base: GraphData, dim: Dim, centerId: string): 
     };
     if (beliefReady) {
       if (Number.isFinite(node.beliefX) && Number.isFinite(node.beliefY) && Number.isFinite(node.beliefZ)) {
-        const x = ((node.beliefX ?? 0) - cx) * spectralScale;
-        const y = ((node.beliefY ?? 0) - cy) * spectralScale;
-        const z = ((node.beliefZ ?? 0) - cz) * spectralScale;
+        let x = ((node.beliefX ?? 0) - cx) * spectralScale;
+        let y = ((node.beliefY ?? 0) - cy) * spectralScale;
+        let z = ((node.beliefZ ?? 0) - cz) * spectralScale;
+        const r = Math.hypot(x, y, z);
+        if (r > softOuterLimit) {
+          const compressed = softOuterLimit + targetRadius * 0.45 * Math.log1p((r - softOuterLimit) / targetRadius);
+          const s = compressed / r;
+          x *= s; y *= s; z *= s;
+        }
         return { ...clean, x, y, z, fx: x, fy: y, fz: z };
       }
       // A vertex with no positive conductance is outside the positive belief
       // manifold. Keep it visible, but scatter it deterministically beyond the
       // coherent spectral basin rather than pinning every dead end at (0,0,0).
-      const [sx, sy, sz] = volumetricSeed(node.id, node.hop);
-      const sr = Math.max(1e-9, Math.hypot(sx, sy, sz));
-      const outerRadius = targetRadius * (1.18 + Math.min(3, Math.max(0, node.hop)) * 0.12);
-      const outerScale = outerRadius / sr;
-      const x = sx * outerScale;
-      const y = sy * outerScale;
-      const z = sz * outerScale;
+      const [ux, uy, uz] = unitDirection(node.id);
+      const outerRadius = targetRadius * (1.28 + Math.min(3, Math.max(0, node.hop)) * 0.16);
+      const x = ux * outerRadius;
+      const y = uy * outerRadius;
+      const z = uz * outerRadius;
       return { ...clean, x, y, z, fx: x, fy: y, fz: z };
     }
     if (node.id === centerId) {
@@ -142,6 +227,9 @@ export function graphForDimension(base: GraphData, dim: Dim, centerId: string): 
     }
     return clean;
   });
+  if (beliefReady) {
+    resolveBeliefOverlap(nodes, centerId, MIN_BELIEF_SEPARATION);
+  }
   return { nodes, links: base.links.map((link) => ({ ...link })) };
 }
 

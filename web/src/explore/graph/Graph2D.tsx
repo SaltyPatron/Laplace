@@ -47,11 +47,11 @@ export function Graph2D({
       linkDirectionalArrowLength={(l: WebEdge) => l.hop <= 1 ? 5 : 0}
       linkDirectionalArrowRelPos={0.75}
       linkColor={(l: WebEdge) => {
-        if (l.walk) return palette.signal;
-        if (l.kind === 'path') return rgba(l.hop === 1 ? palette.primary : palette.steel, l.hop === 1 ? 0.94 : 0.36);
-        if (l.kind === 'attestation') return palette.signal;
+        if (l.walk) return palette.primary;
+        if (l.kind === 'path') return rgba(palette.amber, l.hop === 1 ? 0.92 : 0.42);
+        if (l.kind === 'attestation') return rgba(palette.violet, 0.85);
         if (l.refuted || l.weight < 0) return palette.error;
-        return rgba(palette.steel, 0.22 + 0.72 * binding(l.weight));
+        return rgba(palette.signal, 0.30 + 0.65 * binding(l.weight));
       }}
       onNodeClick={(n: WebNode) => onNodeClick(n)}
       nodeCanvasObject={(node: WebNode, ctx: CanvasRenderingContext2D, globalScale: number) => {

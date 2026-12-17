@@ -138,10 +138,10 @@ export function GraphLegend({
       <details className={styles.key}>
         <summary>How to read this</summary>
         <ul>
-          <li>Each dot is an entity. Path links run from a parent to its ordered parts. Repeated positions can lead to the same dot.</li>
-          <li>Highlighted attestation links run from a witness to a claim. Only consensus relations contribute to the belief projection. Red marks opposition or refutation.</li>
+          <li>Each dot is one distinct content-addressed entity, colored by hop distance (amber = center, teal = 1 hop, sky blue = 2 hops, violet = 3 hops, slate = 4+, red = opposed/refuted).</li>
+          <li>Link color distinguishes planes: teal = consensus relation, amber = containment/path, violet = witness attestation, red = opposed or refuted.</li>
           <li>{beliefMode
-            ? 'Belief places connected subjects by their positive standing. Other entities appear around the outside.'
+            ? 'Belief places connected subjects along their spectral standing direction with a minimum separation floor so tightly clustered subjects stay readable. Unconnected entities sit around the outside.'
             : 'The force layout keeps related entities near each other. Distance does not establish a claim.'}</li>
           <li>{dim !== '2d'
             ? 'Move with WASD or the arrow keys, Q/E to turn, PgUp/PgDn for up and down. Drag to orbit, right-drag to pan. Click a subject to fly to it; double-click to open it.'

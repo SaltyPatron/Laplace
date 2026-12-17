@@ -73,11 +73,11 @@ export function Graph3D({
       }}
       linkWidth={(l: WebEdge) => l.kind === 'path' ? (l.hop === 1 ? 0.6 : 0.18) : l.kind === 'attestation' ? 0.6 : 0.05 + binding(l.weight) * 0.48 + witnessMass(l.witnesses) * 0.22}
       linkColor={(l: WebEdge) => {
-        if (l.walk) return palette.signal;
-          if (l.kind === 'path') return l.hop === 1 ? palette.primary : palette.steel;
-          if (l.kind === 'attestation') return palette.signal;
-        if (l.refuted || l.weight < 0) return rgba(palette.error, 0.42 + 0.42 * Math.abs(l.weight));
-        return rgba(palette.steel, 0.14 + 0.8 * binding(l.weight));
+        if (l.walk) return palette.primary;
+        if (l.kind === 'path') return rgba(palette.amber, l.hop === 1 ? 0.88 : 0.36);
+        if (l.kind === 'attestation') return rgba(palette.violet, 0.85);
+        if (l.refuted || l.weight < 0) return rgba(palette.error, 0.45 + 0.45 * Math.abs(l.weight));
+        return rgba(palette.signal, 0.22 + 0.72 * binding(l.weight));
       }}
       nodeLabel={(n: WebNode) => nodeTooltip(n, nodeVisuals)}
       linkLabel={(l: WebEdge) => strandTooltip(l)}
