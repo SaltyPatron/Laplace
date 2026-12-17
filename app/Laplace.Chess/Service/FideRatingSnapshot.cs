@@ -40,22 +40,9 @@ internal static class FideRatingSnapshot
             if (!string.IsNullOrWhiteSpace(configured))
                 return Path.GetFullPath(configured.Trim());
 
-            try
-            {
-                return Path.Combine(
-                    LaplaceInstall.ResolveChessGamesDir(),
-                    "fide",
-                    SnapshotFileName);
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or DirectoryNotFoundException)
-            {
-                // Developer/test and hosting-only machines are not required to mount /vault/Data. Keep the
-                // derived cache outside the checkout rather than turning a missing corpus
-                // mount into an unrelated FIDE read failure.
-                string state = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                if (string.IsNullOrWhiteSpace(state)) state = Path.GetTempPath();
-                return Path.Combine(state, "laplace", "chess", "fide", SnapshotFileName);
-            }
+            return Path.Combine(
+                ChessLabPaths.ResolveWritableChessStateDir(null, "fide"),
+                SnapshotFileName);
         }
     }
 
@@ -106,7 +93,8 @@ internal static class FideRatingSnapshot
             return null;
         }
 
-        return new Loaded(envelope.Players, envelope.FetchedAt, envelope.ArchiveSha256);
+        var interned = FideRatingList.InternSharedFields(envelope.Players);
+        return new Loaded(interned, envelope.FetchedAt, envelope.ArchiveSha256);
     }
 
     internal static async Task SaveAsync(
@@ -164,8 +152,34 @@ internal static class FideRatingSnapshot
         }
     }
 
+    // Stream JSON serialization directly into IncrementalHash so hashing ~1.5M+ FIDE players
+    // never allocates a 300+ MB contiguous LOH buffer on small hosting VMs.
     private static string PlayerPayloadSha256(FideRatingList.Player[] players)
-        => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(players)));
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using var sink = new HashingWriteStream(hash);
+        JsonSerializer.Serialize(sink, players);
+        return Convert.ToHexString(hash.GetCurrentHash());
+    }
+
+    private sealed class HashingWriteStream(IncrementalHash hash) : Stream
+    {
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => hash.AppendData(buffer, offset, count);
+        public override void Write(ReadOnlySpan<byte> buffer) => hash.AppendData(buffer);
+    }
 
     private static bool ValidSha256(string? value)
         => value is { Length: 64 } && value.All(Uri.IsHexDigit);

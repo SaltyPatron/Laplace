@@ -340,4 +340,40 @@ public sealed class ChessLabPathsTests
         string configured = Path.Combine(Path.GetTempPath(), "selected-chess-work");
         Assert.Equal(configured, ChessLabPaths.ResolveLabDirCore($"  {configured}  "));
     }
+
+    [Fact]
+    public void WritableChessStateDir_FallsBackToServiceStateWhenCorpusMountIsAbsent()
+    {
+        string root = Directory.CreateTempSubdirectory("chess-state-").FullName;
+        try
+        {
+            string mountedData = Path.Combine(root, "mounted-data");
+            Directory.CreateDirectory(mountedData);
+            string absentData = Path.Combine(root, "no-vault-here");
+            string outDir = Path.Combine(root, "service-out");
+            string workDir = Path.Combine(root, "service-work");
+            string labDir = Path.Combine(root, "chess-lab");
+            string explicitDir = Path.Combine(root, "explicit-links");
+
+            // Explicit override is always authoritative, even when a corpus root is mounted.
+            Assert.Equal(explicitDir,
+                ChessLabPaths.ResolveWritableChessStateDirCore(explicitDir, mountedData, outDir, workDir, labDir, "fide", "links"));
+
+            // Mounted corpus host uses <LAPLACE_DATA>/Games/Chess/<relative>.
+            Assert.Equal(Path.Combine(mountedData, "Games", "Chess", "fide", "links"),
+                ChessLabPaths.ResolveWritableChessStateDirCore(null, mountedData, outDir, workDir, labDir, "fide", "links"));
+
+            // Hosting-only host (LAPLACE_DATA points at unmounted /vault/Data) falls back to LAPLACE_OUT -> LAPLACE_WORK -> LabDir.
+            Assert.Equal(Path.Combine(outDir, "chess", "fide", "links"),
+                ChessLabPaths.ResolveWritableChessStateDirCore(null, absentData, outDir, workDir, labDir, "fide", "links"));
+            Assert.Equal(Path.Combine(workDir, "chess", "laplace"),
+                ChessLabPaths.ResolveWritableChessStateDirCore(null, absentData, null, workDir, labDir, "laplace"));
+            Assert.Equal(Path.Combine(labDir, "state", "fide"),
+                ChessLabPaths.ResolveWritableChessStateDirCore(null, absentData, null, null, labDir, "fide"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
 }

@@ -81,10 +81,21 @@ def render(config):
         for secret in secrets:
             unit += 'EnvironmentFile=' + ('-' if surface == 'api' else '') + scalar_path(f'{prefix}/secrets/{secret}.env') + '\n'
         # ExecStart expands dollars separately from unit quoting.
+        # Keep the API inside a bounded cgroup memory envelope so a spike can
+        # never starve tailscaled, cloudflared, networkd, or sshd on small hosts.
+        memory_guard = ''
+        if surface == 'api':
+            mem_high = config.get('LAPLACE_API_MEMORY_HIGH') or '75%'
+            mem_max = config.get('LAPLACE_API_MEMORY_MAX') or '85%'
+            for limit_name, limit_val in (('LAPLACE_API_MEMORY_HIGH', mem_high), ('LAPLACE_API_MEMORY_MAX', mem_max)):
+                if not re.fullmatch(r'[0-9]+(?:%|K|M|G|T)?', str(limit_val)):
+                    raise ValueError('Invalid systemd memory limit: ' + limit_name)
+            memory_guard = f'MemoryHigh={mem_high}\nMemoryMax={mem_max}\n'
         unit += ('ExecStart=' + quote(dotnet).replace('$', '$$') + ' ' + quote(executable).replace('$', '$$')
                  + (' --http' if surface == 'mcp' else '') + '\n'
-                 'Restart=on-failure\nRestartSec=5\nKillSignal=SIGINT\nTimeoutStopSec=30\n'
-                 f'SyslogIdentifier=laplace-{surface}\n\n[Install]\nWantedBy=multi-user.target\n')
+                 + memory_guard
+                 + 'Restart=on-failure\nRestartSec=5\nKillSignal=SIGINT\nTimeoutStopSec=30\n'
+                 + f'SyslogIdentifier=laplace-{surface}\n\n[Install]\nWantedBy=multi-user.target\n')
         units[f'laplace-{surface}.service'] = unit
         units[f'laplace-{surface}-restart.path'] = (
             f'[Unit]\nDescription=Laplace monorepo {key} deployment restart request\n[Path]\n'

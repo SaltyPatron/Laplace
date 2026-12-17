@@ -56,12 +56,10 @@ public static class ChessFideLinkStore
 
     public static string ResolveLinksDirectory(string? dataRootOverride = null)
     {
-        var dataRoot = !string.IsNullOrWhiteSpace(dataRootOverride)
-            ? dataRootOverride.Trim()
-            : ChessRuntimeConfiguration.Read("LAPLACE_DATA") is { Length: > 0 } configured
-                ? configured.Trim()
-                : LaplaceInstall.DeclaredIngestRoot();
-        return Path.GetFullPath(Path.Combine(dataRoot, "Games", "Chess", "fide", "links"));
+        if (!string.IsNullOrWhiteSpace(dataRootOverride))
+            return Path.GetFullPath(Path.Combine(dataRootOverride.Trim(), "Games", "Chess", "fide", "links"));
+
+        return ChessLabPaths.ResolveWritableChessStateDir("LAPLACE_FIDE_LINKS_DIR", "fide", "links");
     }
 
     public static string ValidateFideId(string? fideId)

@@ -144,6 +144,34 @@ public sealed class FideRatingListTests
             FideRatingList.ProjectXml(xml, parseWorkers: 4, cts.Token));
     }
 
+    [Fact]
+    public void Search_MatchesCompactTokenAndSubstringWithoutMaterializedNameTable()
+    {
+        using var compactXml = Stream();
+        Assert.Equal("1503014", Assert.Single(FideRatingList.SearchXml(compactXml, "MagnusCarlsen", 10)).FideId);
+
+        using var tokenXml = Stream();
+        Assert.Equal("1503014", Assert.Single(FideRatingList.SearchXml(tokenXml, "Carlsen Magnus", 10)).FideId);
+
+        using var substringXml = Stream();
+        Assert.Equal("1503014", Assert.Single(FideRatingList.SearchXml(substringXml, "arlse", 10)).FideId);
+    }
+
+    [Fact]
+    public void InternSharedFields_DeduplicatesLowCardinalityStrings()
+    {
+        var players = new[]
+        {
+            new FideRatingList.Player("1000001", "Alpha", new string("USA".ToCharArray()), new string("M".ToCharArray()), new string("GM".ToCharArray()), 2700, 2650, 2600, 1990, new string("i".ToCharArray())),
+            new FideRatingList.Player("1000002", "Beta", new string("USA".ToCharArray()), new string("M".ToCharArray()), new string("GM".ToCharArray()), 2600, 2550, 2500, 1995, new string("i".ToCharArray())),
+        };
+        var interned = FideRatingList.InternSharedFields(players);
+        Assert.Same(interned[0].Federation, interned[1].Federation);
+        Assert.Same(interned[0].Sex, interned[1].Sex);
+        Assert.Same(interned[0].Title, interned[1].Title);
+        Assert.Same(interned[0].Flag, interned[1].Flag);
+    }
+
     private static byte[] BuildEstate(int count, int needleAt)
     {
         var source = new StringBuilder("<?xml version=\"1.0\"?><playerslist>");

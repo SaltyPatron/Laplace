@@ -28,6 +28,7 @@ class ServiceUnits(unittest.TestCase):
             self.assertIn('User=fixture-api\nGroup=fixture-api', api)
             self.assertIn('Environment="TMPDIR=' + temporary + '/api state/tmp"', api)
             self.assertIn('After=network.target fixture-pg.service', api)
+            self.assertIn('MemoryHigh=75%\nMemoryMax=85%\n', api)
             self.assertIn('%%x $$DATA/app/Laplace.Endpoints.OpenAICompat.dll"', api)
             self.assertIn('PathChanged=' + str(locks) + '/restart-api\n', rendered['laplace-api-restart.path'])
             self.assertIn('User=fixture-mcp', rendered['laplace-mcp.service'])
@@ -59,6 +60,7 @@ class ServiceUnits(unittest.TestCase):
         for name, value in [('LAPLACE_INSTALL_PREFIX', 'relative'), ('LAPLACE_LOCKS', '/'),
                             ('LAPLACE_API_USER', 'root\nExecStart=/bin/false'),
                             ('LAPLACE_PGSERVICE', 'postgres\nWants=anything'),
+                            ('LAPLACE_API_MEMORY_MAX', '85%\nExecStart=/bin/false'),
                             ('LAPLACE_DOTNET', 'dotnet')]:
             with self.subTest(name=name), self.assertRaises(ValueError):
                 units.render({name: value})

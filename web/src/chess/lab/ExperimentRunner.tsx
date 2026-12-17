@@ -48,6 +48,8 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
   const [preferredProvider, setPreferredProvider] = useState<'chesscom' | 'lichess'>('chesscom');
   const [params, setParams] = useState<Record<string, string>>(() => paramsFor(initialKind, undefined));
   const [starting, setStarting] = useState(false);
+  const [ingestingId, setIngestingId] = useState<string | null>(null);
+  const [ingestNote, setIngestNote] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const esRef = useRef<AbortController | null>(null);
 
@@ -190,6 +192,27 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
   const stopJob = async () => {
     if (!active) return;
     try { await apiPost(`/chess/lab/stop/${active.id}`, {}); void refresh(); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+  };
+
+  const ingestArtifact = async (jobId: string) => {
+    if (ingestingId) return;
+    setIngestingId(jobId);
+    setErr(null);
+    setIngestNote(null);
+    try {
+      const res = await apiPost<{ parsed?: number; ingested?: number; disposition?: string }>(
+        `/chess/lab/jobs/${jobId}/ingest`,
+        {},
+      );
+      const count = res?.ingested ?? res?.parsed;
+      const disposition = res?.disposition ?? 'recorded';
+      setIngestNote(count !== undefined ? `${count} games ${disposition} to substrate.` : `Artifact ${disposition} to substrate.`);
+      void refresh();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setIngestingId(null);
+    }
   };
 
   return (
@@ -351,11 +374,20 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
               <a href={`/chess/lab/jobs/${active.id}/artifact/games.pgn`} download>Download games.pgn</a>
               {experimentFor(active.kind)?.recordsLive ? (
                 <Muted>Games were recorded to substrate during the run. PGN is for archival.</Muted>
-              ) : normalizeKind(active.kind) === 'player-games-fetch' && active.summary.message?.includes('new games') ? (
+              ) : normalizeKind(active.kind) === 'player-games-fetch'
+                  && active.state === 'Completed'
+                  && (active.summary.message?.includes('games witnessed') || active.summary.message?.includes('new games')) ? (
                 <Muted>Games were ingested during this run. PGN is retained as the source artifact.</Muted>
               ) : (
-                <Button onClick={() => apiPost(`/chess/lab/jobs/${active.id}/ingest`, {})}>Ingest PGN to substrate</Button>
+                <Button
+                  onClick={() => void ingestArtifact(active.id)}
+                  disabled={ingestingId !== null}
+                  loading={ingestingId === active.id}
+                >
+                  {ingestingId === active.id ? 'Ingesting…' : 'Ingest PGN to substrate'}
+                </Button>
               )}
+              {ingestNote && <Muted>{ingestNote}</Muted>}
             </div>
           )}
         </Panel>

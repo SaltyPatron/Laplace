@@ -75,30 +75,113 @@ function unnamedRelationTitle(strand: Strand | undefined) {
   return relation && isUnnamedRelation(relation) ? `Relation type ${relation} has no recorded name` : undefined;
 }
 
+const HIGH_REPEAT_THRESHOLD = 6;
+const HIGH_REPEAT_PREVIEW = 3;
+
 /** Strands grouped by kind and direction ("dog is a …" vs "… is a dog"), strongest first. One component for every facet. */
 export function StrandList({ subjectId, subjectLabel, strands, groupByKind = true, empty }: {
   subjectId: string; subjectLabel?: string; strands: Strand[]; groupByKind?: boolean; empty: string;
 }) {
   const subject = subjectId.toLowerCase();
+  const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
+  const [minSources, setMinSources] = useState(1);
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+
+  const hasMultiSource = useMemo(
+    () => strands.some((s) => s.spiders.length >= 2),
+    [strands],
+  );
+
+  const filtered = useMemo(
+    () => (minSources <= 1 ? strands : strands.filter((s) => s.spiders.length >= minSources)),
+    [strands, minSources],
+  );
+
   const groups = useMemo(() => {
-    const map = new Map<string, { title: string; items: Strand[] }>();
-    for (const strand of strands) {
+    const map = new Map<string, { title: string; label: string; items: Strand[] }>();
+    for (const strand of filtered) {
       const outgoing = strand.from.id === subject;
       const key = groupByKind ? `${strand.kind}|${outgoing ? 'out' : 'in'}` : 'all';
       const words = kindLabel(strand.kind);
       const name = subjectLabel || 'this';
       const title = !groupByKind ? '' : strand.kind.startsWith('attested:') ? (outgoing ? `${name} ${words} …` : `… ${words} ${name}`) : words;
-      const group = map.get(key) ?? { title, items: [] };
+      const label = !groupByKind ? 'all' : `${outgoing ? '→' : '←'} ${words}`;
+      const group = map.get(key) ?? { title, label, items: [] };
       group.items.push(strand);
       map.set(key, group);
     }
     return [...map.entries()];
-  }, [strands, groupByKind, subject, subjectLabel]);
+  }, [filtered, groupByKind, subject, subjectLabel]);
+
   if (!strands.length) return <p className={styles.empty}>{empty}</p>;
-  return <div className={styles.groups}>{groups.map(([key, { title, items }]) => <section key={key} className={styles.group} data-relation-group={key}>
-    {groupByKind && <h4 className={styles.groupTitle} title={unnamedRelationTitle(items[0])}>{title} <span className={styles.muted}>{items.length}</span></h4>}
-    <ul className={styles.list}>{items.map((strand, index) => <StrandRow key={`${strand.from.id}-${strand.to.id}-${strand.kind}-${index}`} strand={strand}
-      side={strand.from.id === subjectId.toLowerCase() ? 'to' : 'from'}
-      highlight={strand.kind === 'contained-in' ? subjectLabel : undefined} />)}</ul>
-  </section>)}</div>;
+
+  const activeGroup = selectedGroup && groups.some(([k]) => k === selectedGroup) ? selectedGroup : null;
+  const visibleGroups = activeGroup ? groups.filter(([k]) => k === activeGroup) : groups;
+  const showFilterBar = groupByKind && (groups.length > 1 || hasMultiSource);
+
+  const toggleExpand = (key: string) =>
+    setExpandedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+
+  return <div className={styles.groups}>
+    {showFilterBar && (
+      <div className={styles.filterBar} role="region" aria-label="Filter recorded relations">
+        {groups.length > 1 && (
+          <>
+            <UnstyledButton
+              type="button"
+              className={styles.filterPill}
+              data-active={activeGroup === null ? 'true' : undefined}
+              onClick={() => setSelectedGroup(null)}
+            >
+              All ({filtered.length})
+            </UnstyledButton>
+            {groups.map(([key, { label, items }]) => (
+              <UnstyledButton
+                key={key}
+                type="button"
+                className={styles.filterPill}
+                data-active={activeGroup === key ? 'true' : undefined}
+                onClick={() => setSelectedGroup((cur) => (cur === key ? null : key))}
+              >
+                {label} ({items.length})
+              </UnstyledButton>
+            ))}
+          </>
+        )}
+        {hasMultiSource && (
+          <UnstyledButton
+            type="button"
+            className={styles.filterPill}
+            data-active={minSources >= 2 ? 'true' : undefined}
+            onClick={() => setMinSources((v) => (v >= 2 ? 1 : 2))}
+            title="Show only claims corroborated by two or more distinct sources"
+          >
+            2+ sources
+          </UnstyledButton>
+        )}
+      </div>
+    )}
+    {visibleGroups.length === 0 && (
+      <p className={styles.empty}>No relations match the active filter.</p>
+    )}
+    {visibleGroups.map(([key, { title, items }]) => {
+      const collapsible = groupByKind && activeGroup === null && items.length >= HIGH_REPEAT_THRESHOLD;
+      const expanded = Boolean(expandedGroups[key]);
+      const shown = collapsible && !expanded ? items.slice(0, HIGH_REPEAT_PREVIEW) : items;
+      const hiddenCount = items.length - shown.length;
+      return <section key={key} className={styles.group} data-relation-group={key}>
+        {groupByKind && <h4 className={styles.groupTitle} title={unnamedRelationTitle(items[0])}>{title} <span className={styles.muted}>{items.length}</span></h4>}
+        <ul className={styles.list}>{shown.map((strand, index) => <StrandRow key={`${strand.from.id}-${strand.to.id}-${strand.kind}-${index}`} strand={strand}
+          side={strand.from.id === subjectId.toLowerCase() ? 'to' : 'from'}
+          highlight={strand.kind === 'contained-in' ? subjectLabel : undefined} />)}</ul>
+        {collapsible && (
+          <div>
+            <UnstyledButton type="button" className={styles.witnessButton} onClick={() => toggleExpand(key)}>
+              {expanded ? `Show fewer (${HIGH_REPEAT_PREVIEW} of ${items.length})` : `Show ${hiddenCount} more (${items.length} total)`}
+            </UnstyledButton>
+          </div>
+        )}
+      </section>;
+    })}
+  </div>;
 }

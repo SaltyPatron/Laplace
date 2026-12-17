@@ -765,6 +765,13 @@ ${state:+LAPLACE_AGENTS_CONFIG=$state/agents.json}
 ${state:+LAPLACE_OUT=$state/out}
 ${state:+LAPLACE_WORK=$state/work}
 EOF
+  if [[ -n "$state" && ! -d "$LAPLACE_DATA" ]]; then
+    cat <<EOF
+LAPLACE_CHESS_GAMES=$state/out/chess/laplace
+LAPLACE_FIDE_LINKS_DIR=$state/out/chess/fide/links
+LAPLACE_FIDE_SNAPSHOT=$state/out/chess/fide/rating-list.snapshot.json.gz
+EOF
+  fi
 }
 
 api_env() {
@@ -772,8 +779,12 @@ api_env() {
   # Only the serving process uses the restricted login. Migrations retain the owner.
   [[ -z "${LAPLACE_APP_RUNTIME_DB:-}" || -n "${LAPLACE_APP_DB:-}" ]] || fail "application runtime selection requires the migration database declaration"
   [[ -f "$env_file" ]] || install -m 0664 "$ROOT/deploy/linux/laplace-api.env.example" "$env_file"
-  local shared
+  local shared gc_conserve='' mem_kb
   shared=$(runtime_env "${LAPLACE_API_STATE_DIR:-}") || fail "API runtime selection failed"
+  mem_kb=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)
+  if [[ "$mem_kb" =~ ^[0-9]+$ ]] && (( mem_kb > 0 && mem_kb < 8388608 )); then
+    gc_conserve=5
+  fi
   python3 "$ROOT/deploy/linux/platform-owner-policy.py" --apply-api-env "$env_file" --runtime-stdin <<EOF
 $shared
 LAPLACE_DB=${LAPLACE_DATABASE_RUNTIME_DB:-$LAPLACE_DB}
@@ -782,6 +793,8 @@ LD_LIBRARY_PATH=$LAPLACE_APP_DIR:$LAPLACE_INSTALL_PREFIX/lib
 ASPNETCORE_URLS=$LAPLACE_API_URL
 LAPLACE_UCI=$LAPLACE_APP_DIR/uci/laplace-uci
 LAPLACE_DATA_PROTECTION_KEYS=${LAPLACE_DATA_PROTECTION_KEYS:-$LAPLACE_INSTALL_PREFIX/secrets/data-protection}
+DOTNET_GCHeapHardLimitPercent=${LAPLACE_API_GC_HEAP_PERCENT:-60}
+${gc_conserve:+DOTNET_GCConserveMemory=$gc_conserve}
 ${LAPLACE_WORKLOAD_POLICY_FILE:+LAPLACE_WORKLOAD_POLICY_FILE=$LAPLACE_WORKLOAD_POLICY_FILE}
 ${LAPLACE_PUBLIC_BASE_URL:+LAPLACE_PUBLIC_BASE_URL=$LAPLACE_PUBLIC_BASE_URL}
 EOF

@@ -24,6 +24,64 @@ public static class ChessLabPaths
             ? configuredPath.Trim()
             : Path.Combine(Path.GetTempPath(), "laplace-chess-lab");
 
+    /// <summary>
+    /// Resolves a writable chess persistence directory for runtime artifacts (curated FIDE links,
+    /// Laplace-played PGNs, derived FIDE rating snapshot). An explicit environment override is always
+    /// authoritative; next comes the mounted corpus root (<c>LAPLACE_DATA</c>) when it actually exists
+    /// on this host; finally hosting-only machines without a local corpus mount fall back to their
+    /// writable service state (<c>LAPLACE_OUT</c>, <c>LAPLACE_WORK</c>, or <c>LAPLACE_CHESS_LAB_DIR</c>)
+    /// instead of failing trying to create <c>/vault/Data</c>.
+    /// </summary>
+    public static string ResolveWritableChessStateDir(string? explicitEnvKey, params string[] relative)
+    {
+        string? explicitPath = string.IsNullOrWhiteSpace(explicitEnvKey)
+            ? null
+            : ChessRuntimeConfiguration.Read(explicitEnvKey);
+        string? dataRoot = ChessRuntimeConfiguration.Read("LAPLACE_DATA");
+        string? outRoot = ChessRuntimeConfiguration.Read("LAPLACE_OUT");
+        string? workRoot = ChessRuntimeConfiguration.Read("LAPLACE_WORK");
+        return ResolveWritableChessStateDirCore(explicitPath, dataRoot, outRoot, workRoot, LabDir, relative);
+    }
+
+    internal static string ResolveWritableChessStateDirCore(
+        string? explicitPath,
+        string? dataRoot,
+        string? outRoot,
+        string? workRoot,
+        string labDir,
+        params string[] relative)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitPath))
+            return Path.GetFullPath(explicitPath.Trim());
+
+        string suffix = relative.Length == 0 ? "" : Path.Combine(relative);
+
+        if (!string.IsNullOrWhiteSpace(dataRoot))
+        {
+            string fullDataRoot = Path.GetFullPath(dataRoot.Trim());
+            if (Directory.Exists(fullDataRoot))
+            {
+                string chessRoot = Path.Combine(fullDataRoot, "Games", "Chess");
+                return Path.GetFullPath(suffix.Length == 0 ? chessRoot : Path.Combine(chessRoot, suffix));
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(outRoot))
+        {
+            string chessRoot = Path.Combine(Path.GetFullPath(outRoot.Trim()), "chess");
+            return Path.GetFullPath(suffix.Length == 0 ? chessRoot : Path.Combine(chessRoot, suffix));
+        }
+
+        if (!string.IsNullOrWhiteSpace(workRoot))
+        {
+            string chessRoot = Path.Combine(Path.GetFullPath(workRoot.Trim()), "chess");
+            return Path.GetFullPath(suffix.Length == 0 ? chessRoot : Path.Combine(chessRoot, suffix));
+        }
+
+        string fallbackRoot = Path.Combine(Path.GetFullPath(labDir), "state");
+        return Path.GetFullPath(suffix.Length == 0 ? fallbackRoot : Path.Combine(fallbackRoot, suffix));
+    }
+
     public static Probe Cutechess => ResolveExecutable(
         "LAPLACE_CUTECHESS",
         _ => TryDefaultCutechessCandidate(),

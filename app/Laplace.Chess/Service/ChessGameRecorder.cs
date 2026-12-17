@@ -57,11 +57,9 @@ public sealed class ChessGameRecorder
         _execute = execute ?? throw new ArgumentNullException(nameof(execute));
     }
 
-    /// <summary>Where Laplace's games are kept: the laplace-chess source's root.</summary>
+    /// <summary>Where Laplace's games are kept: the laplace-chess source's root (or writable service state on hosting-only hosts).</summary>
     public static string GamesDirectory()
-        => ChessRuntimeConfiguration.Read("LAPLACE_CHESS_GAMES") is { Length: > 0 } configured
-            ? Path.GetFullPath(configured.Trim())
-            : Path.Combine(LaplaceInstall.DeclaredIngestRoot(), "Games", "Chess", "laplace");
+        => ChessLabPaths.ResolveWritableChessStateDir("LAPLACE_CHESS_GAMES", "laplace");
 
     /// <summary>The file a game's PGN is kept in: its text's BLAKE3, so one game is one file.</summary>
     public string PathFor(string pgn)

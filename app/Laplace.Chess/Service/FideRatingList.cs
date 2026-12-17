@@ -57,18 +57,35 @@ internal static class FideRatingList
         int BirthYear,
         string Flag);
 
-    private sealed class PlayerBuilder
+    /// <summary>
+    /// Deduplicate low-cardinality repeated string fields (federation, sex, title, flag) across
+    /// ~1.5M+ FIDE records so Gen2 does not retain millions of duplicate short string instances.
+    /// </summary>
+    internal static Player[] InternSharedFields(Player[] players)
     {
-        public string FideId = "";
-        public string Name = "";
-        public string Federation = "";
-        public string Sex = "";
-        public string Title = "";
-        public int Standard;
-        public int Rapid;
-        public int Blitz;
-        public string Birthday = "";
-        public string Flag = "";
+        var pool = new Dictionary<string, string>(512, StringComparer.Ordinal) { [""] = "" };
+        string Intern(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            if (pool.TryGetValue(s, out var existing)) return existing;
+            if (pool.Count < 4096) pool.Add(s, s);
+            return s;
+        }
+
+        for (int i = 0; i < players.Length; i++)
+        {
+            var p = players[i];
+            string fed = Intern(p.Federation);
+            string sex = Intern(p.Sex);
+            string title = Intern(p.Title);
+            string flag = Intern(p.Flag);
+            if (!ReferenceEquals(fed, p.Federation) || !ReferenceEquals(sex, p.Sex)
+                || !ReferenceEquals(title, p.Title) || !ReferenceEquals(flag, p.Flag))
+            {
+                players[i] = p with { Federation = fed, Sex = sex, Title = title, Flag = flag };
+            }
+        }
+        return players;
     }
 
     public static async Task<IReadOnlyList<FidePlayerCandidate>> SearchAsync(
@@ -169,21 +186,25 @@ internal static class FideRatingList
     {
         string compact = canonical.Replace(" ", "", StringComparison.Ordinal);
         string[] queryTokens = canonical.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        int seen = 0;
+        var players = index.Players;
+        var matches = new List<(Player Player, int Score)>(Math.Min(cap * 4, 256));
 
-        return index.Names
-            .Select(entry =>
-            {
-                if ((++seen & 4095) == 0) ct.ThrowIfCancellationRequested();
-                return (Entry: entry, Score: CandidateScore(canonical, compact, queryTokens, entry));
-            })
-            .Where(static x => x.Score < 10)
+        for (int i = 0; i < players.Length; i++)
+        {
+            if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
+            var player = players[i];
+            int score = CandidateScore(canonical, compact, queryTokens, player.Name);
+            if (score < 10)
+                matches.Add((player, score));
+        }
+
+        return matches
             .OrderBy(static x => x.Score)
-            .ThenByDescending(static x => x.Entry.Player.Standard)
-            .ThenBy(static x => x.Entry.Player.Name, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(static x => x.Entry.Player.FideId, StringComparer.Ordinal)
+            .ThenByDescending(static x => x.Player.Standard)
+            .ThenBy(static x => x.Player.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static x => x.Player.FideId, StringComparer.Ordinal)
             .Take(cap)
-            .Select(static x => ToCandidate(x.Entry.Player))
+            .Select(static x => ToCandidate(x.Player))
             .ToArray();
     }
 
@@ -308,9 +329,19 @@ internal static class FideRatingList
     private static async Task<Player[]> RefreshUnderGateAsync(CancellationToken ct)
     {
         DateTimeOffset fetchedAt = DateTimeOffset.UtcNow;
-        byte[] archive = await DownloadArchiveAsync(ct).ConfigureAwait(false);
-        string archiveSha256 = Convert.ToHexString(SHA256.HashData(archive));
-        var players = await Task.Run(() => ParseArchive(archive, ct), ct).ConfigureAwait(false);
+        // Stream the FIDE zip archive directly to disk while hashing so a 4 GiB hosting VM
+        // never retains both the raw zip byte[] and the parsed player array simultaneously.
+        (string archivePath, string archiveSha256) = await DownloadArchiveToTempFileAsync(ct).ConfigureAwait(false);
+        Player[] players;
+        try
+        {
+            players = await Task.Run(() => ParseArchiveFile(archivePath, ct), ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            try { if (File.Exists(archivePath)) File.Delete(archivePath); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
         if (players.Length == 0)
             throw new InvalidDataException(
                 "FIDE published rating artifact parsed successfully but contained no valid player records.");
@@ -348,10 +379,10 @@ internal static class FideRatingList
         var index = new FideRatingIndex(players);
         _index = index;
         _playersFetchedAt = fetchedAt;
-        Volatile.Write(ref _players, players);
+        Volatile.Write(ref _players, index.Players);
     }
 
-    private static async Task<byte[]> DownloadArchiveAsync(CancellationToken ct)
+    private static async Task<(string Path, string Sha256)> DownloadArchiveToTempFileAsync(CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, XmlArchiveUrl);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/zip"));
@@ -363,20 +394,42 @@ internal static class FideRatingList
             throw new InvalidDataException(
                 $"FIDE rating archive is larger than the {MaxArchiveBytes} byte safety cap.");
 
-        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        using var buffer = new MemoryStream();
-        var block = new byte[1024 * 1024];
-        long total = 0;
-        int read;
-        while ((read = await stream.ReadAsync(block.AsMemory(0, block.Length), ct).ConfigureAwait(false)) > 0)
+        string tempPath = Path.Combine(
+            Path.GetTempPath(),
+            $"laplace-fide-archive-{Environment.ProcessId}-{Guid.NewGuid():N}.zip");
+        try
         {
-            total += read;
-            if (total > MaxArchiveBytes)
-                throw new InvalidDataException(
-                    $"FIDE rating archive exceeded the {MaxArchiveBytes} byte safety cap while reading.");
-            buffer.Write(block, 0, read);
+            await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            await using var file = new FileStream(
+                tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                bufferSize: 128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var block = new byte[256 * 1024];
+            long total = 0;
+            int read;
+            while ((read = await stream.ReadAsync(block.AsMemory(0, block.Length), ct).ConfigureAwait(false)) > 0)
+            {
+                total += read;
+                if (total > MaxArchiveBytes)
+                    throw new InvalidDataException(
+                        $"FIDE rating archive exceeded the {MaxArchiveBytes} byte safety cap while reading.");
+                hash.AppendData(block, 0, read);
+                await file.WriteAsync(block.AsMemory(0, read), ct).ConfigureAwait(false);
+            }
+            return (tempPath, Convert.ToHexString(hash.GetCurrentHash()));
         }
-        return buffer.ToArray();
+        catch
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            throw;
+        }
+    }
+
+    private static Player[] ParseArchiveFile(
+        string archivePath, CancellationToken ct, int? parseWorkers = null)
+    {
+        using var zip = ZipFile.OpenRead(archivePath);
+        return ParseZipArchive(zip, ct, parseWorkers);
     }
 
     private static Player[] ParseArchive(
@@ -384,6 +437,12 @@ internal static class FideRatingList
     {
         using var backing = new MemoryStream(archive, writable: false);
         using var zip = new ZipArchive(backing, ZipArchiveMode.Read, leaveOpen: false);
+        return ParseZipArchive(zip, ct, parseWorkers);
+    }
+
+    private static Player[] ParseZipArchive(
+        ZipArchive zip, CancellationToken ct, int? parseWorkers)
+    {
         var xmlEntries = zip.Entries
             .Where(e => e.Name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(e => e.Name.Contains("players", StringComparison.OrdinalIgnoreCase))
@@ -409,17 +468,19 @@ internal static class FideRatingList
     private static Player[] ParsePlayers(
         Stream xml, long maximumBytes, CancellationToken ct, int? parseWorkers = null)
     {
-        int workerCount = Math.Clamp(
-            parseWorkers ?? CpuTopology.ResolveCpuBoundWorkers(),
-            1,
-            MaxProjectionWorkers);
+        int defaultWorkers = CpuTopology.ResolveCpuBoundWorkers();
+        // On small hosting VMs (< 8 GiB RAM), bound concurrent native XML grammar batch
+        // workers to 2 so peak batch buffer memory stays well inside host RAM.
+        if (parseWorkers is null && GC.GetGCMemoryInfo().TotalAvailableMemoryBytes < 8L * 1024 * 1024 * 1024)
+            defaultWorkers = Math.Min(defaultWorkers, 2);
+        int workerCount = Math.Clamp(parseWorkers ?? defaultWorkers, 1, MaxProjectionWorkers);
 
         using var pipelineCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         CancellationToken token = pipelineCts.Token;
-        var projectedBatches = new Dictionary<int, PlayerBuilder[]>();
-        var inFlight = new List<(int Ordinal, Task<PlayerBuilder[]> Work)>(workerCount);
+        var projectedBatches = new Dictionary<int, Player[]>();
+        var inFlight = new List<(int Ordinal, Task<Player[]> Work)>(workerCount);
         using var batch = new MemoryStream(MaxGrammarBatchBytes);
-        var block = new byte[1024 * 1024];
+        var block = new byte[256 * 1024];
         byte[] carry = [];
         long total = 0;
         int batchCount = 0;
@@ -428,7 +489,7 @@ internal static class FideRatingList
         void DrainOne()
         {
             token.ThrowIfCancellationRequested();
-            Task<PlayerBuilder[]> completed = Task.WhenAny(inFlight.Select(static x => x.Work))
+            Task<Player[]> completed = Task.WhenAny(inFlight.Select(static x => x.Work))
                 .WaitAsync(token).GetAwaiter().GetResult();
             int index = inFlight.FindIndex(x => ReferenceEquals(x.Work, completed));
             if (index < 0) throw new InvalidOperationException("FIDE projection worker result was lost.");
@@ -515,34 +576,28 @@ internal static class FideRatingList
             throw;
         }
 
-        var builders = new List<PlayerBuilder>();
+        int totalValid = 0;
         for (int ordinal = 0; ordinal < batchOrdinal; ordinal++)
         {
             if (!projectedBatches.TryGetValue(ordinal, out var projected))
                 throw new InvalidDataException($"FIDE projection omitted batch {ordinal}.");
-            builders.AddRange(projected);
+            totalValid += projected.Length;
         }
 
-        if (builders.Count == 0)
+        if (totalValid == 0)
             throw new InvalidDataException(
                 "FIDE XML player list did not contain canonical <player> records.");
 
-        return builders
-            .Where(p => p.FideId.Length is >= 4 and <= 12
-                        && p.FideId.All(char.IsDigit)
-                        && !string.IsNullOrWhiteSpace(p.Name))
-            .Select(p => new Player(
-                p.FideId,
-                p.Name.Trim(),
-                p.Federation.Trim().ToUpperInvariant(),
-                p.Sex.Trim().ToUpperInvariant(),
-                NormalizeTitle(p.Title),
-                p.Standard,
-                p.Rapid,
-                p.Blitz,
-                BirthYear(p.Birthday),
-                p.Flag.Trim()))
-            .ToArray();
+        var result = new Player[totalValid];
+        int offset = 0;
+        for (int ordinal = 0; ordinal < batchOrdinal; ordinal++)
+        {
+            var projected = projectedBatches[ordinal];
+            projectedBatches.Remove(ordinal);
+            Array.Copy(projected, 0, result, offset, projected.Length);
+            offset += projected.Length;
+        }
+        return InternSharedFields(result);
     }
 
     internal static void DrainFailedWorkers(IEnumerable<Task> workers)
@@ -560,32 +615,36 @@ internal static class FideRatingList
         }
     }
 
-    private static PlayerBuilder[] ParsePlayerProjectionBatch(
+    private static Player[] ParsePlayerProjectionBatch(
         byte[] records, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var projected = new FidePlayerProjection[MaxPlayersPerGrammarBatch];
         int count = FideXmlProjection.Project(records, projected);
-        var players = new PlayerBuilder[count];
+        var players = new List<Player>(count);
         for (int i = 0; i < count; i++)
         {
             if ((i & 1023) == 0) ct.ThrowIfCancellationRequested();
             ref readonly FidePlayerProjection p = ref projected[i];
-            players[i] = new PlayerBuilder
-            {
-                FideId = Text(records, p.FideId),
-                Name = Text(records, p.Name),
-                Federation = Text(records, p.Country),
-                Sex = Text(records, p.Sex),
-                Title = Text(records, p.Title),
-                Standard = Int(Text(records, p.StandardRating)),
-                Rapid = Int(Text(records, p.RapidRating)),
-                Blitz = Int(Text(records, p.BlitzRating)),
-                Birthday = Text(records, p.Birthday),
-                Flag = Text(records, p.Flag),
-            };
+            string fideId = Text(records, p.FideId);
+            if (fideId.Length is < 4 or > 12 || !fideId.All(char.IsDigit))
+                continue;
+            string name = Text(records, p.Name);
+            if (string.IsNullOrWhiteSpace(name))
+                continue;
+            players.Add(new Player(
+                fideId,
+                name,
+                Text(records, p.Country).ToUpperInvariant(),
+                Text(records, p.Sex).ToUpperInvariant(),
+                NormalizeTitle(Text(records, p.Title)),
+                Int(Text(records, p.StandardRating)),
+                Int(Text(records, p.RapidRating)),
+                Int(Text(records, p.BlitzRating)),
+                BirthYear(Text(records, p.Birthday)),
+                Text(records, p.Flag)));
         }
-        return players;
+        return players.ToArray();
     }
 
     private static string Text(ReadOnlySpan<byte> utf8, NativeTextSpan span)
@@ -605,14 +664,50 @@ internal static class FideRatingList
         string canonicalQuery,
         string compactQuery,
         string[] queryTokens,
-        FideRatingIndex.NameEntry candidate)
+        string rawName)
     {
-        if (canonicalQuery == candidate.CanonicalName) return 0;
-        if (compactQuery == candidate.CompactCanonicalName) return 1;
-        if (queryTokens.Length > 0
-            && queryTokens.All(token => candidate.Tokens.Contains(token, StringComparer.Ordinal))) return 2;
-        if (candidate.CanonicalName.Contains(canonicalQuery, StringComparison.Ordinal)) return 3;
+        string canonicalName = PlayerAlias.Canonical(rawName);
+        if (canonicalQuery == canonicalName) return 0;
+        if (CompactEquals(canonicalName, compactQuery)) return 1;
+        if (queryTokens.Length > 0 && ContainsAllSpaceTokens(canonicalName, queryTokens)) return 2;
+        if (canonicalName.Contains(canonicalQuery, StringComparison.Ordinal)) return 3;
         return 10;
+    }
+
+    private static bool CompactEquals(string canonicalName, string compactQuery)
+    {
+        int q = 0;
+        for (int i = 0; i < canonicalName.Length; i++)
+        {
+            char c = canonicalName[i];
+            if (c == ' ') continue;
+            if (q >= compactQuery.Length || c != compactQuery[q]) return false;
+            q++;
+        }
+        return q == compactQuery.Length;
+    }
+
+    private static bool ContainsAllSpaceTokens(string canonicalName, string[] queryTokens)
+    {
+        ReadOnlySpan<char> span = canonicalName;
+        foreach (string token in queryTokens)
+        {
+            bool found = false;
+            int pos = 0;
+            while (pos < span.Length)
+            {
+                while (pos < span.Length && span[pos] == ' ') pos++;
+                int start = pos;
+                while (pos < span.Length && span[pos] != ' ') pos++;
+                if (pos > start && span[start..pos].SequenceEqual(token))
+                {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) return false;
+        }
+        return true;
     }
 
     private static string Mode(string cohort)
