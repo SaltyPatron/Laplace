@@ -288,6 +288,57 @@ export interface LabeledEvidenceItem {
   dependence_root?: string | null;
   position?: number | null;
 }
+export interface ExploreGraphResponse {
+  id_hex: string;
+  label: string;
+  hops: number;
+  fanout: number;
+  nodes: {
+    id_hex: string;
+    label: string;
+    hop: number;
+    tier?: number | null;
+    belief_x?: number | null;
+    belief_y?: number | null;
+    belief_z?: number | null;
+  }[];
+  edges: {
+    source_id_hex: string;
+    target_id_hex: string;
+    type: string;
+    kind: 'path' | 'attestation' | 'consensus';
+    ordinal?: number | null;
+    run_length?: number | null;
+    said?: number | null;
+    matches?: number | null;
+    claim_id_hex?: string | null;
+    predicate_id_hex?: string | null;
+    eff_mu: number;
+    witnesses: number;
+    hop: number;
+    complete_weight?: number;
+    refuted?: boolean;
+    rating?: number;
+    rd?: number;
+    volatility?: number;
+  }[];
+  truncated?: boolean;
+  max_nodes?: number;
+}
+
+export interface ExploreScanMetadata {
+  full: boolean;
+  consensus_limit?: number | null;
+  evidence_limit?: number | null;
+  hops: number;
+  fanout: number;
+  max_nodes?: number | null;
+  consensus_out_truncated: boolean;
+  consensus_in_truncated: boolean;
+  evidence_truncated: boolean;
+  graph_truncated: boolean;
+}
+
 export interface ExploreEntityResponse {
   id_hex: string;
   label: string;
@@ -312,6 +363,8 @@ export interface ExploreEntityResponse {
   hilbert?: string | null;
   entity_mask?: number | null;
   statement?: ExploreStatementView | null;
+  graph?: ExploreGraphResponse | null;
+  scan?: ExploreScanMetadata | null;
 }
 
 export interface ExploreAdjacencyRow {
@@ -388,6 +441,8 @@ export interface ExploreTrainingExportDetailResponse {
     entity: ExploreEntityResponse;
     members: { member_id_hex: string; member_label: string; kind: string; eff_mu: number; witnesses: number; }[];
     peers: { peer: string; kind: string; strength: number; }[];
+    graph?: ExploreGraphResponse | null;
+    scan?: ExploreScanMetadata | null;
   };
   billing?: BillingReceipt | null;
 }

@@ -2,4 +2,7 @@
   .page { height: 100%; overflow: auto; max-width: 64rem; margin-inline: auto; padding: var(--space-4); overflow-wrap: anywhere; }
   .page pre { white-space: pre-wrap; font-size: var(--text-sm); }
   .actions { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; }
+  .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: var(--space-3); }
+  .checkRow { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: center; }
+  .checkRow label { display: inline-flex; gap: var(--space-2); align-items: center; cursor: pointer; }
 }

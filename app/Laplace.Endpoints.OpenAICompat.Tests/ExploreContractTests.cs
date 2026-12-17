@@ -168,4 +168,45 @@ public sealed class ExploreContractTests : IClassFixture<ExploreFactory>
         Assert.Equal(expected.CoordZ, body.Z);
         Assert.Equal(expected.CoordM, body.M);
     }
+
+    [Fact]
+    public async Task ExploreEntity_AcceptsFullScanAndTreeWalkBounds_AndRejectsInvalidBounds()
+    {
+        using var resolve = await _client.GetAsync("/v1/explore/resolve?reference=whale");
+        var hit = await resolve.Content.ReadFromJsonAsync<ExploreResolveResponse>();
+        Assert.NotNull(hit);
+
+        using var fullResp = await _client.GetAsync($"/v1/explore/entities/{hit!.IdHex}?full=true&hops=2&fanout=32&max_nodes=512");
+        Assert.Equal(HttpStatusCode.OK, fullResp.StatusCode);
+        var fullDetail = await fullResp.Content.ReadFromJsonAsync<ExploreEntityDetailResponse>();
+        Assert.NotNull(fullDetail?.Entity);
+        Assert.Equal(hit.IdHex, fullDetail!.Entity.IdHex);
+
+        using var badLimit = await _client.GetAsync($"/v1/explore/entities/{hit.IdHex}?consensus_limit=-2");
+        Assert.Equal(HttpStatusCode.BadRequest, badLimit.StatusCode);
+
+        using var badHops = await _client.GetAsync($"/v1/explore/entities/{hit.IdHex}?hops=9");
+        Assert.Equal(HttpStatusCode.BadRequest, badHops.StatusCode);
+
+        using var exportResp = await _client.PostAsJsonAsync(
+            $"/v1/explore/entities/{hit.IdHex}/export",
+            new ExploreTrainingExportRequest(
+                ConsensusLimit: -1,
+                EvidenceLimit: -1,
+                IncludeMembers: true,
+                IncludePeers: true,
+                Full: true,
+                Hops: 2,
+                Fanout: 32,
+                MaxNodes: 512));
+        Assert.Equal(HttpStatusCode.OK, exportResp.StatusCode);
+        var exportDetail = await exportResp.Content.ReadFromJsonAsync<ExploreTrainingExportDetailResponse>();
+        Assert.NotNull(exportDetail?.Export);
+        Assert.Equal(hit.IdHex, exportDetail!.Export.IdHex);
+
+        using var badExport = await _client.PostAsJsonAsync(
+            $"/v1/explore/entities/{hit.IdHex}/export",
+            new ExploreTrainingExportRequest(ConsensusLimit: -2));
+        Assert.Equal(HttpStatusCode.BadRequest, badExport.StatusCode);
+    }
 }

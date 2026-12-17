@@ -11,7 +11,7 @@ public static partial class NpgsqlSubstrateReads
     {
         const string sql = """
             SELECT count(*)::bigint
-            FROM public.laplace_claim_testimony_labeled(ARRAY[$1::bytea], 0::smallint, 256, false, 0)
+            FROM public.laplace_claim_testimony_labeled(ARRAY[$1::bytea], 0::smallint, -1, false, 0)
             """;
         return NpgsqlRead.ExecuteScalarAsync<long?>(conn, sql,
             p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id }),
@@ -25,6 +25,11 @@ public static partial class NpgsqlSubstrateReads
 
     public static Task<IReadOnlyList<EvidenceSeriesRow>> EvidenceSeriesReceiptAsync(
         NpgsqlConnection conn, byte[] id, int limit, bool inbound, CancellationToken ct,
+        NpgsqlRead.ErrorTranslator? onError = null) =>
+        EvidenceSeriesReceiptAsync(conn, id, limit, inbound ? (short)2 : (short)1, ct, onError);
+
+    public static Task<IReadOnlyList<EvidenceSeriesRow>> EvidenceSeriesReceiptAsync(
+        NpgsqlConnection conn, byte[] id, int limit, short direction, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
@@ -44,8 +49,8 @@ public static partial class NpgsqlSubstrateReads
                    position_val
             FROM public.laplace_claim_testimony_labeled(
                 ARRAY[$1::bytea],
-                CASE WHEN $3 THEN 2::smallint ELSE 1::smallint END,
-                greatest(0, $2),
+                $3::smallint,
+                $2,
                 false,
                 160)
             """;
@@ -60,7 +65,7 @@ public static partial class NpgsqlSubstrateReads
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id });
                 p.AddWithValue(limit);
-                p.AddWithValue(inbound);
+                p.AddWithValue(direction);
             }, ct: ct, label: "evidence_series_receipt", onError: onError);
     }
 
@@ -90,7 +95,7 @@ public static partial class NpgsqlSubstrateReads
                    score,
                    CASE WHEN dependence_root IS NULL THEN NULL ELSE encode(dependence_root, 'hex') END,
                    position_val
-            FROM public.laplace_claim_testimony_labeled($1::bytea[], 0::smallint, greatest(1, $2), true, 160)
+            FROM public.laplace_claim_testimony_labeled($1::bytea[], 0::smallint, $2, true, 160)
             """;
 
         return NpgsqlRead.ReadRowsAsync(conn, sql,

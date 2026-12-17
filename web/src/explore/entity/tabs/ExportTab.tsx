@@ -1,4 +1,5 @@
 import { Panel } from '@ui';
+import type { ExploreExportRequestBody } from '../../api';
 import { ExportPanel } from '../../components/ExportPanel';
 import type { BillingReceipt } from '../../types';
 
@@ -10,7 +11,7 @@ export function ExportTab({
   consensusRows,
 }: {
   busy: boolean;
-  onExport: () => void;
+  onExport: (options?: ExploreExportRequestBody) => void;
   receipt?: BillingReceipt | null;
   witnessRows?: number;
   consensusRows?: number;

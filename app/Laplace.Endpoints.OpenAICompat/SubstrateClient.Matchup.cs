@@ -138,13 +138,14 @@ internal sealed partial class SubstrateClient
     }
 
     private static async Task<ResponseFieldResponse> ReadLexiconEntryAsync(
-        global::Npgsql.NpgsqlConnection connection, byte[] id, string? preferredLang, CancellationToken ct)
+        global::Npgsql.NpgsqlConnection connection, byte[] id, string? preferredLang,
+        int fanout = 24, int rounds = 2, int readingsLimit = 24, CancellationToken ct = default)
     {
-        var rows = await NpgsqlSubstrateReads.LexiconFieldAsync(connection, [id], ct, preferredLang).ConfigureAwait(false);
+        var rows = await NpgsqlSubstrateReads.LexiconFieldAsync(connection, [id], ct, preferredLang, fanout, rounds).ConfigureAwait(false);
         var relations = await NpgsqlSubstrateReads.LexiconRelationsAsync(connection,
             rows.Where(row => row.Relation is not null).Select(row => row.Relation!).DistinctBy(value => Convert.ToHexStringLower(value)).ToArray(),
             DescriptiveRelations, ct).ConfigureAwait(false);
-        var directReadings = await NpgsqlSubstrateReads.LexiconReadingsAsync(connection, [id], DescriptiveRelations, 24, ct).ConfigureAwait(false);
+        var directReadings = await NpgsqlSubstrateReads.LexiconReadingsAsync(connection, [id], DescriptiveRelations, readingsLimit, ct).ConfigureAwait(false);
         var (described, unresolved) = await DescribeLexiconReferencesAsync(connection, rows, relations, directReadings, true, ct).ConfigureAwait(false);
         return ProjectLexiconField(described, relations, true, 0, 0, true, unresolved, [id], directReadings);
     }

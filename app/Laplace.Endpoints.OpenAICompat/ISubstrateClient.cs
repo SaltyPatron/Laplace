@@ -15,6 +15,15 @@ internal sealed record CodeSymbolHit(
     string Snippet,
     string Language);
 
+internal sealed record ExploreEntityReadOptions(
+    int ConsensusLimit = 80,
+    int EvidenceLimit = 40,
+    string? PreferredLang = null,
+    bool Full = false,
+    int Hops = 0,
+    int Fanout = 24,
+    int? MaxNodes = null);
+
 internal interface ISubstrateClient
 {
 
@@ -159,6 +168,10 @@ internal interface ISubstrateClient
         string idHex, int consensusLimit, int evidenceLimit, string? preferredLang, CancellationToken ct) =>
         ExploreEntityAsync(idHex, consensusLimit, evidenceLimit, ct);
 
+    Task<ExploreEntityResponse?> ExploreEntityAsync(
+        string idHex, ExploreEntityReadOptions options, CancellationToken ct) =>
+        ExploreEntityAsync(idHex, options.ConsensusLimit, options.EvidenceLimit, options.PreferredLang, ct);
+
     Task<IReadOnlyList<ExploreAnchorNeighborRow>> ExploreAnchorNeighborsAsync(
         ExploreAnchor anchor, int geodesicK, int frechetK, double frechetMax, CancellationToken ct);
 
@@ -167,6 +180,16 @@ internal interface ISubstrateClient
 
     Task<ExploreTrainingExportResponse?> ExploreTrainingExportAsync(
         string idHex, int consensusLimit, int evidenceLimit, bool includeMembers, bool includePeers, CancellationToken ct);
+
+    Task<ExploreTrainingExportResponse?> ExploreTrainingExportAsync(
+        string idHex,
+        ExploreEntityReadOptions options,
+        bool includeMembers,
+        bool includePeers,
+        int membersLimit,
+        int peersLimit,
+        CancellationToken ct) =>
+        ExploreTrainingExportAsync(idHex, options.ConsensusLimit, options.EvidenceLimit, includeMembers, includePeers, ct);
 
     Task<ExploreNeighborsResponse?> ExploreNeighborsAsync(string idHex, int k, CancellationToken ct);
 

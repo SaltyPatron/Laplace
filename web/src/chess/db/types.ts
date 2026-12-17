@@ -95,6 +95,7 @@ export interface ChessGameRow {
 /** A game row of the player read. `outcome` is the page's player's: 2 win, 1 draw, 0 loss, null unscored. */
 export interface ChessPlayerGameRow extends ChessGameRow {
   as_white: boolean;
+  both_sides?: boolean;
   opponent: string | null;
   outcome: number | null;
 }

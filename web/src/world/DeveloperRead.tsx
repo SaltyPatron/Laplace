@@ -4,11 +4,24 @@ import { Link, useSearchParams, useLocation, useNavigate } from 'react-router-do
 import { Button, Field, Input, Muted, Panel, ReadStatus, Stack, useReadResource } from '@ui';
 import { readEntity } from '../data/facets';
 import { apiGet } from '../api/client';
+import { buildExploreEntityPath, type ExploreEntityQuery } from '../explore/api';
 import { useAppStore } from '../store';
-import type { ExploreEntityPreviewResponse, ExploreResolveResponse } from '../explore/types';
+import type { ExploreEntityPreviewResponse, ExploreEntityResponse, ExploreResolveResponse } from '../explore/types';
 import styles from './DeveloperRead.module.css';
 
 const validId = /^[0-9a-f]{32}$/i;
+
+function parseOptionalInt(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const n = Number(trimmed);
+  return Number.isInteger(n) ? n : undefined;
+}
+
+function isEntityRecord(data: unknown): data is ExploreEntityResponse {
+  return typeof data === 'object' && data !== null && 'consensus_out' in data && 'evidence' in data;
+}
+
 export default function DeveloperRead() {
   const [params] = useSearchParams();
   const id = params.get('id');
@@ -21,66 +34,185 @@ function ReadForm({ initial }: { initial: string }) {
   const {state} = useLocation();
   const navigate = useNavigate();
   const revision = useAppStore(s => s.authorityRevision);
-  const [full, setFull] = useState(false);
+  const [includeRecord, setIncludeRecord] = useState(validId.test(initial));
+  const [fullScan, setFullScan] = useState(false);
+  const [consensusLimit, setConsensusLimit] = useState('80');
+  const [evidenceLimit, setEvidenceLimit] = useState('40');
+  const [hops, setHops] = useState('0');
+  const [fanout, setFanout] = useState('24');
+  const [maxNodes, setMaxNodes] = useState('');
   const [subject, setSubject] = useState(initial);
   const [notice, setNotice] = useState('');
-  const byId = validId.test(subject);
-  const path = byId && full ? '/v1/explore/entities/' + subject.toLowerCase()
-    : byId ? `/v1/explore/entities/${subject.toLowerCase()}/preview`
-    : `/v1/explore/resolve?reference=${encodeURIComponent(subject)}`;
+  const byId = validId.test(subject.trim());
+  const normalizedSubject = subject.trim();
+
+  const entityQuery: ExploreEntityQuery = {
+    full: fullScan,
+    consensus_limit: fullScan ? undefined : parseOptionalInt(consensusLimit),
+    evidence_limit: fullScan ? undefined : parseOptionalInt(evidenceLimit),
+    hops: parseOptionalInt(hops),
+    fanout: parseOptionalInt(fanout),
+    max_nodes: parseOptionalInt(maxNodes),
+  };
+
+  const path = byId && includeRecord
+    ? buildExploreEntityPath(normalizedSubject, entityQuery)
+    : byId
+      ? `/v1/explore/entities/${normalizedSubject.toLowerCase()}/preview`
+      : `/v1/explore/resolve?reference=${encodeURIComponent(normalizedSubject)}`;
+
   const result = useReadResource({
     key: JSON.stringify(['developer', path]), enabled: false,
     read: async signal => {
-      if (byId && full) return readEntity(subject, {tenant, signal});
+      if (byId && includeRecord) return readEntity(normalizedSubject, { tenant, signal }, entityQuery);
       const data = await apiGet<ExploreEntityPreviewResponse | ExploreResolveResponse>(path, { tenant, signal });
-      if (!validId.test(data.id_hex) || (byId && data.id_hex.toLowerCase() !== subject.toLowerCase()))
+      if (!validId.test(data.id_hex) || (byId && data.id_hex.toLowerCase() !== normalizedSubject.toLowerCase()))
         throw new Error('The response identity does not match the requested subject.');
       return data;
     },
   });
+
   async function copy() {
     try {
       await navigator.clipboard.writeText('GET ' + path);
       setNotice('Copied the request without credentials.');
     } catch { setNotice('Clipboard unavailable. Select the request above to copy it.'); }
   }
+
   function download() {
     if (!result.data) return;
-    const url = URL.createObjectURL(new Blob([JSON.stringify(result.data, null, 2)], {type:'application/json'}));
+    const url = URL.createObjectURL(new Blob([JSON.stringify(result.data, null, 2)], { type: 'application/json' }));
     const link = document.createElement('a');
     link.download = `laplace-${result.data.id_hex}.json`;
     link.href = url;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+
+  function switchToFullRecord(idHex: string) {
+    setSubject(idHex.toLowerCase());
+    setIncludeRecord(true);
+    setFullScan(true);
+    setNotice('Loaded entity ID with unbounded full scan enabled. Click Run read to fetch.');
+  }
+
+  const record = isEntityRecord(result.data) ? result.data : null;
+
   return <div className={styles.page}><Stack>
     <h1>Developers</h1>
     {state?.subject === initial && state.revision === revision &&
       <Button variant="ghost" onClick={() => navigate(-1)}>Return to subject</Button>}
     <Panel title="Read a subject">
-      <form onSubmit={event => { event.preventDefault(); if (subject.trim()) void result.refresh(); }}>
+      <form onSubmit={event => { event.preventDefault(); if (normalizedSubject) void result.refresh(); }}>
         <Stack>
-          <Field label="Reference or entity ID"><Input value={subject} onChange={e => { setSubject(e.target.value); setNotice(''); }} /></Field>
-          {byId && <label><input type="checkbox" checked={full} onChange={event => {
-            setFull(event.target.checked); setNotice('');
-          }} /> Include physicalities and ordered parts</label>}
+          <Field label="Reference or entity ID">
+            <Input value={subject} onChange={e => { setSubject(e.target.value); setNotice(''); }} />
+          </Field>
+          {byId && (
+            <div className={styles.checkRow}>
+              <label>
+                <input type="checkbox" checked={includeRecord} onChange={event => {
+                  setIncludeRecord(event.target.checked); setNotice('');
+                }} /> Include physicalities, claims, and evidence
+              </label>
+              {includeRecord && (
+                <label>
+                  <input type="checkbox" checked={fullScan} onChange={event => {
+                    setFullScan(event.target.checked); setNotice('');
+                  }} /> Full scan (no top-k truncation)
+                </label>
+              )}
+            </div>
+          )}
+          {byId && includeRecord && (
+            <div className={styles.controls}>
+              <Field label="Consensus limit (-1 = all)">
+                <Input
+                  type="number"
+                  min={-1}
+                  disabled={fullScan}
+                  value={fullScan ? '' : consensusLimit}
+                  placeholder={fullScan ? 'Unbounded (-1)' : '80'}
+                  onChange={e => { setConsensusLimit(e.target.value); setNotice(''); }}
+                />
+              </Field>
+              <Field label="Evidence limit (-1 = all)">
+                <Input
+                  type="number"
+                  min={-1}
+                  disabled={fullScan}
+                  value={fullScan ? '' : evidenceLimit}
+                  placeholder={fullScan ? 'Unbounded (-1)' : '40'}
+                  onChange={e => { setEvidenceLimit(e.target.value); setNotice(''); }}
+                />
+              </Field>
+              <Field label="Tree walk hops (0–8)">
+                <Input
+                  type="number"
+                  min={0}
+                  max={8}
+                  value={hops}
+                  placeholder="0"
+                  onChange={e => { setHops(e.target.value); setNotice(''); }}
+                />
+              </Field>
+              <Field label="Fanout per subject">
+                <Input
+                  type="number"
+                  min={1}
+                  value={fanout}
+                  placeholder="24"
+                  onChange={e => { setFanout(e.target.value); setNotice(''); }}
+                />
+              </Field>
+              <Field label="Max tree nodes (optional)">
+                <Input
+                  type="number"
+                  min={1}
+                  value={maxNodes}
+                  placeholder="Auto from hops & fanout"
+                  onChange={e => { setMaxNodes(e.target.value); setNotice(''); }}
+                />
+              </Field>
+            </div>
+          )}
           <code>GET {path}</code>
-          <Muted>Uses your current workspace access. Copied requests include the reference you enter.</Muted>
+          <Muted>
+            Uses your current workspace access. Enable Full scan to export every claim, spider, and attestation row without top-k caps, or set hops/fanout/max_nodes to walk and export the surrounding tree.
+          </Muted>
           <div className={styles.actions}>
-            <Button type="submit" disabled={result.busy || !subject.trim()}>Run read</Button>
-            <Button type="button" variant="ghost" disabled={!subject.trim()} onClick={copy}>Copy request</Button>
+            <Button type="submit" disabled={result.busy || !normalizedSubject}>Run read</Button>
+            <Button type="button" variant="ghost" disabled={!normalizedSubject} onClick={copy}>Copy request</Button>
           </div>
           {notice && <span role="status">{notice}</span>}
         </Stack>
       </form>
       <ReadStatus resource={result} label="Subject read" />
     </Panel>
-    {result.data && <Panel title={byId && full ? 'Entity record' : byId ? 'Entity preview' : 'Resolved reference'}>
-      <div className={styles.actions}>
-        <Link to={`/explore/entity/${result.data.id_hex}`}>Inspect {result.data.label}</Link>
-        <Button variant="ghost" onClick={download}>Download response JSON</Button>
-      </div>
-      <pre>{JSON.stringify(result.data, null, 2)}</pre>
+    {result.data && <Panel title={byId && includeRecord ? 'Entity record' : byId ? 'Entity preview' : 'Resolved reference'}>
+      <Stack>
+        <div className={styles.actions}>
+          <Link to={`/explore/entity/${result.data.id_hex}`}>Inspect {result.data.label}</Link>
+          {(!byId || !includeRecord) && (
+            <Button variant="ghost" onClick={() => switchToFullRecord(result.data!.id_hex)}>
+              Switch to full scan for {result.data.id_hex.slice(0, 8)}…
+            </Button>
+          )}
+          <Button variant="ghost" onClick={download}>Download response JSON</Button>
+        </div>
+        {record && (
+          <Muted>
+            {record.scan?.full ? 'Full unbounded scan' : 'Bounded read'} ·{' '}
+            {record.consensus_out.length.toLocaleString()} outbound / {record.consensus_in.length.toLocaleString()} inbound claims ·{' '}
+            {record.evidence.length.toLocaleString()} of {record.evidence_count.toLocaleString()} witness rows
+            {record.graph ? ` · tree: ${record.graph.nodes.length.toLocaleString()} nodes, ${record.graph.edges.length.toLocaleString()} edges${record.graph.truncated ? ' (max_nodes reached)' : ''}` : ''}
+            {record.scan && (record.scan.consensus_out_truncated || record.scan.consensus_in_truncated || record.scan.evidence_truncated)
+              ? ' · truncated by active limit (enable Full scan for all rows)'
+              : ''}
+          </Muted>
+        )}
+        <pre>{JSON.stringify(result.data, null, 2)}</pre>
+      </Stack>
     </Panel>}
     <DeveloperCatalog />
   </Stack></div>;

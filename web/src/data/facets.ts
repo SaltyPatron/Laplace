@@ -9,7 +9,7 @@
 import { useAppStore } from '../store';
 import { orderedPaths } from './occurrence';
 import { apiGet, type ApiOptions } from '../api/client';
-import { exploreContainers, exploreEntity, exploreNeighbors, exploreNextTo, exploreOccursWith } from '../explore/api';
+import { exploreContainers, exploreEntity, exploreNeighbors, exploreNextTo, exploreOccursWith, type ExploreEntityQuery } from '../explore/api';
 import type { ExploreEntityResponse, ExploreSpiderRow, LabeledEvidenceItem } from '../explore/types';
 import type { EntityRef, Facet, FacetName, FacetQuery, Identity, Spider, Strand, StrandState } from './contract';
 
@@ -63,17 +63,17 @@ function scope(opts: ApiOptions) {
   return JSON.stringify([state.authorityRevision, opts.tenant ?? state.tenant, opts.quoteId, opts.session]);
 }
 
-export const readEntity = (id: string, opts: ApiOptions = {}) => entity(id, opts);
+export const readEntity = (id: string, opts: ApiOptions = {}, params?: ExploreEntityQuery) => entity(id, opts, params);
 type EntityRead = { controller: AbortController; pending: Promise<ExploreEntityResponse>; readers: number };
 const pendingEntities = new Map<string, EntityRead>();
-async function entity(id: string, opts: ApiOptions) {
+async function entity(id: string, opts: ApiOptions, params?: ExploreEntityQuery) {
   const { signal } = opts;
   signal?.throwIfAborted();
-  const key = JSON.stringify([scope(opts), id.toLowerCase()]);
+  const key = JSON.stringify([scope(opts), id.toLowerCase(), params ?? null]);
   let entry = opts.operatorToken ? undefined : pendingEntities.get(key);
   if (!entry) {
     const controller = new AbortController();
-    const pending = exploreEntity(id.toLowerCase(), { ...opts, signal: controller.signal }).then(result => {
+    const pending = exploreEntity(id.toLowerCase(), { ...opts, signal: controller.signal }, params).then(result => {
       if (result.entity.id_hex.toLowerCase() !== id.toLowerCase()) throw new Error('Unexpected entity identity.');
       return result.entity;
     });

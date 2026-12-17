@@ -215,6 +215,18 @@ public sealed record ExploreMemberRow(
     [property: JsonPropertyName("eff_mu")] decimal EffMu,
     [property: JsonPropertyName("witnesses")] long Witnesses);
 
+public sealed record ExploreScanMetadata(
+    [property: JsonPropertyName("full")] bool Full,
+    [property: JsonPropertyName("consensus_limit")] int? ConsensusLimit,
+    [property: JsonPropertyName("evidence_limit")] int? EvidenceLimit,
+    [property: JsonPropertyName("hops")] int Hops,
+    [property: JsonPropertyName("fanout")] int Fanout,
+    [property: JsonPropertyName("max_nodes")] int? MaxNodes,
+    [property: JsonPropertyName("consensus_out_truncated")] bool ConsensusOutTruncated,
+    [property: JsonPropertyName("consensus_in_truncated")] bool ConsensusInTruncated,
+    [property: JsonPropertyName("evidence_truncated")] bool EvidenceTruncated,
+    [property: JsonPropertyName("graph_truncated")] bool GraphTruncated);
+
 public sealed record ExploreEntityResponse(
     [property: JsonPropertyName("id_hex")] string IdHex,
     [property: JsonPropertyName("label")] string Label,
@@ -238,7 +250,9 @@ public sealed record ExploreEntityResponse(
     [property: JsonPropertyName("banks"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? Banks = null,
     [property: JsonPropertyName("hilbert"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Hilbert = null,
     [property: JsonPropertyName("entity_mask"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? EntityMask = null,
-    [property: JsonPropertyName("statement"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExploreStatementView? Statement = null);
+    [property: JsonPropertyName("statement"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExploreStatementView? Statement = null,
+    [property: JsonPropertyName("graph"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExploreGraphResponse? Graph = null,
+    [property: JsonPropertyName("scan"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExploreScanMetadata? Scan = null);
 
 public sealed record ExploreEntityDetailResponse(
     [property: JsonPropertyName("id")] string Id,
@@ -502,7 +516,9 @@ public sealed record ExploreTrainingExportResponse(
     [property: JsonPropertyName("consensus_rows")] long ConsensusRows,
     [property: JsonPropertyName("entity")] ExploreEntityResponse Entity,
     [property: JsonPropertyName("members")] IReadOnlyList<ExploreMemberRow> Members,
-    [property: JsonPropertyName("peers")] IReadOnlyList<ExplorePeerRow> Peers);
+    [property: JsonPropertyName("peers")] IReadOnlyList<ExplorePeerRow> Peers,
+    [property: JsonPropertyName("graph"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExploreGraphResponse? Graph = null,
+    [property: JsonPropertyName("scan"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExploreScanMetadata? Scan = null);
 
 public sealed record ExploreTrainingExportDetailResponse(
     [property: JsonPropertyName("id")] string Id,
@@ -512,10 +528,17 @@ public sealed record ExploreTrainingExportDetailResponse(
     [property: JsonPropertyName("billing")] BillingReceipt? Billing);
 
 public sealed record ExploreTrainingExportRequest(
-    [property: JsonPropertyName("consensus_limit")] int? ConsensusLimit,
-    [property: JsonPropertyName("evidence_limit")] int? EvidenceLimit,
-    [property: JsonPropertyName("include_members")] bool IncludeMembers,
-    [property: JsonPropertyName("include_peers")] bool IncludePeers);
+    [property: JsonPropertyName("consensus_limit")] int? ConsensusLimit = null,
+    [property: JsonPropertyName("evidence_limit")] int? EvidenceLimit = null,
+    [property: JsonPropertyName("include_members")] bool IncludeMembers = true,
+    [property: JsonPropertyName("include_peers")] bool IncludePeers = true,
+    [property: JsonPropertyName("full")] bool Full = false,
+    [property: JsonPropertyName("members_limit")] int? MembersLimit = null,
+    [property: JsonPropertyName("peers_limit")] int? PeersLimit = null,
+    [property: JsonPropertyName("include_graph")] bool IncludeGraph = false,
+    [property: JsonPropertyName("hops")] int? Hops = null,
+    [property: JsonPropertyName("fanout")] int? Fanout = null,
+    [property: JsonPropertyName("max_nodes")] int? MaxNodes = null);
 
 public sealed record ExploreAdjacencyRow(
     [property: JsonPropertyName("direction")] string Direction,

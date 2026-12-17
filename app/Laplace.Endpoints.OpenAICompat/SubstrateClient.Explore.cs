@@ -411,16 +411,28 @@ internal sealed partial class SubstrateClient
 
     public Task<ExploreEntityResponse?> ExploreEntityAsync(
         string idHex, int consensusLimit, int evidenceLimit, CancellationToken ct) =>
-        ExploreEntityAsync(idHex, consensusLimit, evidenceLimit, null, ct);
+        ExploreEntityAsync(idHex, new ExploreEntityReadOptions(consensusLimit, evidenceLimit), ct);
+
+    public Task<ExploreEntityResponse?> ExploreEntityAsync(
+        string idHex, int consensusLimit, int evidenceLimit, string? preferredLang, CancellationToken ct) =>
+        ExploreEntityAsync(idHex, new ExploreEntityReadOptions(consensusLimit, evidenceLimit, preferredLang), ct);
 
     public async Task<ExploreEntityResponse?> ExploreEntityAsync(
-        string idHex, int consensusLimit, int evidenceLimit, string? preferredLang, CancellationToken ct)
+        string idHex, ExploreEntityReadOptions options, CancellationToken ct)
     {
         var id = TryParseIdHex(idHex);
         if (id is null) return null;
 
-        consensusLimit = Math.Max(0, consensusLimit);
-        evidenceLimit = Math.Max(0, evidenceLimit);
+        bool full = options.Full;
+        int consensusLimit = full ? -1 : (options.ConsensusLimit < 0 ? -1 : options.ConsensusLimit);
+        int evidenceLimit = full ? -1 : (options.EvidenceLimit < 0 ? -1 : options.EvidenceLimit);
+        int hops = Math.Max(0, options.Hops);
+        int fanout = Math.Max(1, options.Fanout);
+        string? preferredLang = options.PreferredLang;
+        int lexiconRounds = hops > 0 ? Math.Clamp(hops, 1, 8) : 2;
+        int lexiconFanout = full ? Math.Max(fanout, 64) : fanout;
+        int readingsLimit = full ? Math.Max(256, lexiconFanout * 4) : Math.Max(24, lexiconFanout);
+        short evidenceDirection = (full || evidenceLimit < 0) ? (short)0 : (short)1;
 
         try
         {
@@ -448,7 +460,7 @@ internal sealed partial class SubstrateClient
             var consensusOut = await ReadConsensusAsync(conn, id, "out", consensusLimit, ct);
             var consensusIn = await ReadConsensusAsync(conn, id, "in", consensusLimit, ct);
             var senses = await ReadSensesAsync(conn, id, ct);
-            var lexicon = await ReadLexiconEntryAsync(conn, id, preferredLang, ct);
+            var lexicon = await ReadLexiconEntryAsync(conn, id, preferredLang, lexiconFanout, lexiconRounds, readingsLimit, ct);
             var trajectory = await NpgsqlSubstrateReads.TrajectoryAsync(conn, id, ct);
             var constituents = trajectory.Select(v => new ExploreConstituentRow(
                 v.Ordinal, v.ChildIdHex, v.ChildLabel, v.RunLength, v.Flags)).ToArray();
@@ -468,7 +480,7 @@ internal sealed partial class SubstrateClient
                 v.ChildIdHex, v.RunLength, v.Flags)).ToArray();
             var realized = trajectory.Select(v => new ExploreRealizedVertexRow(
                 v.Ordinal, v.X, v.Y, v.Z, v.M, v.ChildIdHex, v.ChildLabel, v.Radius)).ToArray();
-            var evidence = await ReadEvidenceItemsAsync(conn, id, evidenceLimit, ct);
+            var evidence = await ReadEvidenceItemsAsync(conn, id, evidenceLimit, evidenceDirection, ct);
 
             var claimHexSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var c in consensusOut)
@@ -487,8 +499,16 @@ internal sealed partial class SubstrateClient
 
             if (claimHexSet.Count > 0)
             {
-                var claimBytes = claimHexSet.Take(256).Select(Convert.FromHexString).ToArray();
-                var spiderRows = await NpgsqlSubstrateReads.ClaimSpidersByClaimsAsync(conn, claimBytes, 8, ct);
+                var allClaimBytes = claimHexSet.Select(Convert.FromHexString).ToArray();
+                var spiderRows = new List<NpgsqlSubstrateReads.ClaimSpiderRow>(allClaimBytes.Length * 2);
+                const int SpiderChunkSize = 512;
+                int spiderLimit = full ? -1 : 32;
+                for (int offset = 0; offset < allClaimBytes.Length; offset += SpiderChunkSize)
+                {
+                    var chunk = allClaimBytes.Skip(offset).Take(SpiderChunkSize).ToArray();
+                    spiderRows.AddRange(await NpgsqlSubstrateReads.ClaimSpidersByClaimsAsync(conn, chunk, spiderLimit, ct));
+                }
+
                 var spidersByClaim = spiderRows
                     .GroupBy(static s => s.ClaimIdHex.ToLowerInvariant(), StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(
@@ -521,18 +541,46 @@ internal sealed partial class SubstrateClient
                             foreach (var sp in list)
                             {
                                 if (merged.TryGetValue(sp.WitnessIdHex, out var prev))
-                                    merged[sp.WitnessIdHex] = prev with { Games = prev.Games + sp.Games };
+                                    merged[sp.WitnessIdHex] = prev with
+                                    {
+                                        Games = prev.Games + sp.Games,
+                                        Score = prev.Score + sp.Score,
+                                    };
                                 else
                                     merged[sp.WitnessIdHex] = sp;
                             }
                         }
-                        return merged.Count > 0 ? rd with { Spiders = merged.Values.ToArray() } : rd;
+                        return merged.Count > 0
+                            ? rd with { Witnesses = Math.Max(rd.Witnesses ?? 0L, (long)merged.Count), Spiders = merged.Values.ToArray() }
+                            : rd;
                     }).ToArray();
                     lexicon = lexicon with { Readings = enrichedReadings };
                 }
             }
 
             await transaction.CommitAsync(ct);
+
+            ExploreGraphResponse? graph = null;
+            int? resolvedMaxNodes = options.MaxNodes;
+            if (hops > 0)
+            {
+                int effectiveMaxNodes = resolvedMaxNodes ?? ComputeDefaultWalkCapacity(hops, fanout);
+                resolvedMaxNodes = effectiveMaxNodes;
+                graph = await ExploreConsensusGraphAsync(normHex, hops, fanout, effectiveMaxNodes, ct);
+            }
+
+            var scan = new ExploreScanMetadata(
+                Full: full || (consensusLimit < 0 && evidenceLimit < 0),
+                ConsensusLimit: consensusLimit < 0 ? null : consensusLimit,
+                EvidenceLimit: evidenceLimit < 0 ? null : evidenceLimit,
+                Hops: hops,
+                Fanout: fanout,
+                MaxNodes: hops > 0 ? resolvedMaxNodes : null,
+                ConsensusOutTruncated: consensusLimit >= 0 && consensusOut.Count >= consensusLimit,
+                ConsensusInTruncated: consensusLimit >= 0 && consensusIn.Count >= consensusLimit,
+                EvidenceTruncated: evidenceLimit >= 0 && evidence.Count < evidenceCount,
+                GraphTruncated: graph?.Truncated ?? false);
+
             IReadOnlyList<SalientFactRow> exactFacts =
             [
                 .. senses.Select(r=>new SalientFactRow("meaning",r.SynsetLabel,r.EffMu,r.Witnesses))
@@ -561,7 +609,9 @@ internal sealed partial class SubstrateClient
                 Banks: detail is { } db ? ParseFacetBanks(db.BanksJson) : null,
                 Hilbert: FormatHilbertHex(detail?.Hilbert),
                 EntityMask: entityMask,
-                Statement: detail is { } ds ? ParseFacetStatement(ds) : null);
+                Statement: detail is { } ds ? ParseFacetStatement(ds) : null,
+                Graph: graph,
+                Scan: scan);
         }
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
         {
@@ -569,10 +619,43 @@ internal sealed partial class SubstrateClient
         }
     }
 
-    public async Task<ExploreTrainingExportResponse?> ExploreTrainingExportAsync(
-        string idHex, int consensusLimit, int evidenceLimit, bool includeMembers, bool includePeers, CancellationToken ct)
+    private static int ComputeDefaultWalkCapacity(int hops, int fanout)
     {
-        var entity = await ExploreEntityAsync(idHex, consensusLimit, evidenceLimit, ct);
+        if (hops <= 0 || fanout <= 0) return 1;
+        long total = 1;
+        long layer = 1;
+        const long Cap = 16384;
+        for (int h = 0; h < hops; h++)
+        {
+            if (layer > Cap / Math.Max(1, fanout)) return (int)Cap;
+            layer *= fanout;
+            total += layer;
+            if (total >= Cap) return (int)Cap;
+        }
+        return (int)total;
+    }
+
+    public Task<ExploreTrainingExportResponse?> ExploreTrainingExportAsync(
+        string idHex, int consensusLimit, int evidenceLimit, bool includeMembers, bool includePeers, CancellationToken ct) =>
+        ExploreTrainingExportAsync(
+            idHex,
+            new ExploreEntityReadOptions(consensusLimit, evidenceLimit),
+            includeMembers,
+            includePeers,
+            100,
+            48,
+            ct);
+
+    public async Task<ExploreTrainingExportResponse?> ExploreTrainingExportAsync(
+        string idHex,
+        ExploreEntityReadOptions options,
+        bool includeMembers,
+        bool includePeers,
+        int membersLimit,
+        int peersLimit,
+        CancellationToken ct)
+    {
+        var entity = await ExploreEntityAsync(idHex, options, ct);
         if (entity is null) return null;
 
         IReadOnlyList<ExploreMemberRow> members = Array.Empty<ExploreMemberRow>();
@@ -580,13 +663,13 @@ internal sealed partial class SubstrateClient
 
         if (includeMembers)
         {
-            var m = await ExploreMembersAsync(idHex, 100, ct);
+            var m = await ExploreMembersAsync(idHex, options.Full ? -1 : membersLimit, ct);
             members = m?.Members ?? Array.Empty<ExploreMemberRow>();
         }
 
         if (includePeers)
         {
-            var p = await ExplorePeersAsync(idHex, 48, ct);
+            var p = await ExplorePeersAsync(idHex, options.Full ? -1 : peersLimit, ct);
             peers = p?.Peers ?? Array.Empty<ExplorePeerRow>();
         }
 
@@ -603,7 +686,9 @@ internal sealed partial class SubstrateClient
             ConsensusRows: consensusRows,
             Entity: entity,
             Members: members,
-            Peers: peers);
+            Peers: peers,
+            Graph: entity.Graph,
+            Scan: entity.Scan);
     }
 
     public async Task<ExploreNeighborsResponse?> ExploreNeighborsAsync(string idHex, int k, CancellationToken ct)
@@ -656,7 +741,7 @@ internal sealed partial class SubstrateClient
     {
         var id = TryParseIdHex(idHex);
         if (id is null) return null;
-        limit = Math.Max(0, limit);
+        if (limit < -1) limit = -1;
 
         try
         {
@@ -691,7 +776,7 @@ internal sealed partial class SubstrateClient
     {
         var id = TryParseIdHex(idHex);
         if (id is null) return null;
-        limit = Math.Max(0, limit);
+        if (limit < -1) limit = -1;
 
         try
         {

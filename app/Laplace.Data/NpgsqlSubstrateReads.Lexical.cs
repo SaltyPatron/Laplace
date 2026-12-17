@@ -89,7 +89,7 @@ public static partial class NpgsqlSubstrateReads
                    coalesce(subject_label, encode(subject_id, 'hex')),
                    confidence::numeric,
                    witnesses
-            FROM public.laplace_entity_claims(ARRAY[$1::bytea], 2::smallint, greatest(0, $2), false, false, 160)
+            FROM public.laplace_entity_claims(ARRAY[$1::bytea], 2::smallint, $2, false, false, 160)
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new ConceptMemberRow(
@@ -111,9 +111,9 @@ public static partial class NpgsqlSubstrateReads
             SELECT coalesce(public.laplace_label_text(public.blake3_send(c.entity), false), encode(public.blake3_send(c.entity), 'hex')),
                    coalesce(public.laplace_label_text(public.blake3_send(c.rel), false), 'peer'),
                    public.laplace_confidence(c.rating, c.deviation, 2::double precision)
-            FROM public.laplace_couple(ARRAY[public.blake3_from_bytea($1)], greatest(1, $2)::bigint, '{}'::public.blake3[], 0::smallint, 0.0, greatest(1, $2)) c
+            FROM public.laplace_couple(ARRAY[public.blake3_from_bytea($1)], CASE WHEN $2 < 0 THEN 100000::bigint ELSE greatest(1, $2)::bigint END, '{}'::public.blake3[], 0::smallint, 0.0, CASE WHEN $2 < 0 THEN 100000 ELSE greatest(1, $2) END) c
             ORDER BY 3 DESC NULLS LAST
-            LIMIT greatest(0, $2)
+            LIMIT CASE WHEN $2 < 0 THEN NULL ELSE greatest(0, $2) END
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new ConceptPeerRow(r.GetString(0), r.GetString(1), r.GetDouble(2)),

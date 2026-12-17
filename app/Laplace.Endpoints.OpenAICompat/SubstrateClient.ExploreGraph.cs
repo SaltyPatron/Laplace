@@ -322,7 +322,7 @@ internal sealed partial class SubstrateClient
     private static async Task<IReadOnlyList<ExploreConsensusRow>> ReadConsensusAsync(
         NpgsqlConnection conn, byte[] id, string direction, int limit, CancellationToken ct)
     {
-        var rows = new List<ExploreConsensusRow>(limit);
+        var rows = new List<ExploreConsensusRow>(limit > 0 ? Math.Min(limit, 1024) : 64);
         if (direction == "out")
         {
             foreach (var c in await NpgsqlSubstrateReads.ConsensusOutLabeledAsync(conn, id, limit, ct))
@@ -422,9 +422,9 @@ internal sealed partial class SubstrateClient
     }
 
     private static async Task<IReadOnlyList<LabeledEvidenceItem>> ReadEvidenceItemsAsync(
-        NpgsqlConnection conn, byte[] id, int limit, CancellationToken ct)
+        NpgsqlConnection conn, byte[] id, int limit, short direction, CancellationToken ct)
     {
-        var rows = await NpgsqlSubstrateReads.EvidenceSeriesReceiptAsync(conn, id, limit, false, ct);
+        var rows = await NpgsqlSubstrateReads.EvidenceSeriesReceiptAsync(conn, id, limit, direction, ct);
         var result = rows.Select(e => new LabeledEvidenceItem(
             TypeId: e.TypeId,
             TypeLabel: e.TypeLabel,

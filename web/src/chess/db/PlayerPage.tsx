@@ -209,14 +209,16 @@ export function PlayerPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {games.map((g) => (
-                      <tr key={g.id}>
+                    {games.map((g) => {
+                      const bothSides = g.both_sides === true || (g.white != null && g.black != null && g.white === g.black);
+                      return (
+                      <tr key={`${g.id}-${bothSides ? 'both' : g.as_white ? 'w' : 'b'}`}>
                         <Td>
                           <Link className={styles.playerLink} to={`/chess/games/${g.id}`}>
                             {g.date ?? 'undated'}
                           </Link>
                         </Td>
-                        <Td>{g.as_white ? 'White' : 'Black'}</Td>
+                        <Td>{bothSides ? 'White & Black' : g.as_white ? 'White' : 'Black'}</Td>
                         <Td>
                           {g.opponent ? (
                             <Link className={styles.playerLink} to={playerPath(g.opponent)}>
@@ -232,7 +234,8 @@ export function PlayerPage() {
                         <Td>{g.eco ?? '—'}</Td>
                         <Td><DeepestOpeningCell id={g.id} openings={deepest} /></Td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </Table>
                 <div className={styles.pager}>

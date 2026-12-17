@@ -17,6 +17,7 @@ import {
   exploreDecompose,
   exploreEntity,
   exploreExport,
+  type ExploreExportRequestBody,
   exploreMembers,
   exploreNeighbors,
   explorePeers,
@@ -233,13 +234,13 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
     }
   }
 
-  async function downloadExport() {
+  async function downloadExport(options?: ExploreExportRequestBody) {
     setExportBusy(true);
     setErr(null);
     try {
       const res = await exploreExport(
         idHex,
-        { include_members: true, include_peers: true },
+        options ?? { full: true, include_members: true, include_peers: true },
         { tenant, quoteId: quote },
       );
       if (res.export.id_hex.toLowerCase() !== idHex.toLowerCase())
@@ -387,7 +388,7 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
               peers={peers}
               onLoadLinks={() => void loadLinks()}
               exportBusy={exportBusy}
-              onExport={() => void downloadExport()}
+              onExport={(opts) => void downloadExport(opts)}
               exportReceipt={exportReceipt}
             />
           </div>

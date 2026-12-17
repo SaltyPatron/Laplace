@@ -136,12 +136,13 @@ public static partial class NpgsqlSubstrateReads
 
     public static Task<IReadOnlyList<ResponseFieldRow>> LexiconFieldAsync(
         NpgsqlConnection connection, IReadOnlyList<byte[]> occurrences,
-        CancellationToken ct = default, string? preferredLang = null) =>
-        ReadFieldAsync(connection, occurrences, 0, 0, true, preferredLang, ct);
+        CancellationToken ct = default, string? preferredLang = null,
+        int fanout = 24, int rounds = 2) =>
+        ReadFieldAsync(connection, occurrences, fanout, 0, true, preferredLang, ct, rounds);
 
     private static Task<IReadOnlyList<ResponseFieldRow>> ReadFieldAsync(
         NpgsqlConnection connection, IReadOnlyList<byte[]> occurrences, int fanout, int nearest,
-        bool lexical, string? preferredLang, CancellationToken ct)
+        bool lexical, string? preferredLang, CancellationToken ct, int rounds = 2)
     {
         if (occurrences.Count == 0)
             return Task.FromResult<IReadOnlyList<ResponseFieldRow>>(Array.Empty<ResponseFieldRow>());
@@ -201,8 +202,8 @@ public static partial class NpgsqlSubstrateReads
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = occurrences.ToArray() });
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = lexical ? 24 : Math.Max(1, fanout) });
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = 2 });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = Math.Max(1, fanout) });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = Math.Clamp(rounds, 1, 8) });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = lexical ? 0 : Math.Max(0, nearest) });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = 0 });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)preferredLang ?? DBNull.Value });

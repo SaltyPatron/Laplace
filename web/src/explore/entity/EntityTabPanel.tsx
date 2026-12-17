@@ -4,7 +4,7 @@ import { LoadingText } from '@ui';
 import type { GlomeNode } from '../glome/GlomeCanvas';
 import type { WalkPathNode } from '../store';
 import type { BillingReceipt, ExploreEntityPreviewResponse, ExploreEntityResponse } from '../types';
-import type { exploreContainers, exploreDecompose, exploreMembers, explorePeers } from '../api';
+import type { exploreContainers, exploreDecompose, exploreMembers, explorePeers, ExploreExportRequestBody } from '../api';
 import type { EntityTab, NeighborMode } from './tabs/types';
 
 const loadOverviewTab = () => import('./tabs/OverviewTab');
@@ -83,7 +83,7 @@ export function EntityTabPanel({
   peers: Awaited<ReturnType<typeof explorePeers>>['peers'] | null;
   onLoadLinks: () => void;
   exportBusy: boolean;
-  onExport: () => void;
+  onExport: (options?: ExploreExportRequestBody) => void;
   exportReceipt: BillingReceipt | null;
 }) {
   return (

@@ -126,7 +126,7 @@ public static partial class NpgsqlSubstrateReads
                    confidence::numeric,
                    witnesses,
                    encode(claim_id, 'hex')
-            FROM public.laplace_entity_claims(ARRAY[$1::bytea], 1::smallint, greatest(0, $2), true, false, 160)
+            FROM public.laplace_entity_claims(ARRAY[$1::bytea], 1::smallint, $2, true, false, 160)
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new ConsensusOutLabeledRow(
@@ -153,7 +153,7 @@ public static partial class NpgsqlSubstrateReads
                    confidence::numeric,
                    witnesses,
                    encode(claim_id, 'hex')
-            FROM public.laplace_entity_claims(ARRAY[$1::bytea], 2::smallint, greatest(0, $2), true, false, 160)
+            FROM public.laplace_entity_claims(ARRAY[$1::bytea], 2::smallint, $2, true, false, 160)
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new ConsensusInLabeledRow(

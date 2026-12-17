@@ -253,20 +253,35 @@ internal static partial class ExploreEndpoints
             string idHex,
             int? consensus_limit,
             int? evidence_limit,
+            bool? full,
+            int? hops,
+            int? fanout,
+            int? max_nodes,
             string? lang,
             ISubstrateClient substrate,
             IBillingOrchestrator billing,
             CancellationToken ct) =>
         {
-            var preferredLang = OperatorLanguage.Resolve(request, lang)?.Code;
+            if (consensus_limit < -1 || evidence_limit < -1)
+                return EndpointJson.BadRequest("invalid_request_error", "Limits must be >= 0 or -1 for unbounded full scan.");
+            if (hops < 0 || fanout < 0 || max_nodes < 0)
+                return EndpointJson.BadRequest("invalid_request_error", "Tree walk bounds (hops, fanout, max_nodes) cannot be negative.");
+            if (hops > 8)
+                return EndpointJson.BadRequest("invalid_request_error", "Tree walk hops must be between 0 and 8.");
+
+            bool fullScan = full == true;
+            var options = new ExploreEntityReadOptions(
+                ConsensusLimit: fullScan ? -1 : (consensus_limit ?? 80),
+                EvidenceLimit: fullScan ? -1 : (evidence_limit ?? 40),
+                PreferredLang: OperatorLanguage.Resolve(request, lang)?.Code,
+                Full: fullScan,
+                Hops: hops ?? 0,
+                Fanout: fanout ?? 24,
+                MaxNodes: max_nodes);
+
             return await RunGatedExploreAsync(request, billing, "inspect", ct, async gateQuote =>
             {
-                var entity = await substrate.ExploreEntityAsync(
-                    idHex,
-                    consensus_limit ?? 80,
-                    evidence_limit ?? 40,
-                    preferredLang,
-                    ct);
+                var entity = await substrate.ExploreEntityAsync(idHex, options, ct);
                 if (entity is null)
                     return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");
 
@@ -397,16 +412,35 @@ internal static partial class ExploreEndpoints
             CancellationToken ct) =>
         {
             var payload = await EndpointJson.ReadJsonAsync<ExploreTrainingExportRequest>(request, ct)
-                ?? new ExploreTrainingExportRequest(null, null, true, true);
+                ?? new ExploreTrainingExportRequest();
+
+            if (payload.ConsensusLimit < -1 || payload.EvidenceLimit < -1 || payload.MembersLimit < -1 || payload.PeersLimit < -1)
+                return EndpointJson.BadRequest("invalid_request_error", "Export limits must be >= 0 or -1 for unbounded full scan.");
+            if (payload.Hops < 0 || payload.Fanout < 0 || payload.MaxNodes < 0)
+                return EndpointJson.BadRequest("invalid_request_error", "Tree walk bounds (hops, fanout, max_nodes) cannot be negative.");
+            if (payload.Hops > 8)
+                return EndpointJson.BadRequest("invalid_request_error", "Tree walk hops must be between 0 and 8.");
+
+            bool fullScan = payload.Full;
+            int effectiveHops = payload.Hops ?? (payload.IncludeGraph ? 2 : 0);
+            var options = new ExploreEntityReadOptions(
+                ConsensusLimit: fullScan ? -1 : (payload.ConsensusLimit ?? 120),
+                EvidenceLimit: fullScan ? -1 : (payload.EvidenceLimit ?? 80),
+                PreferredLang: OperatorLanguage.Resolve(request, null)?.Code,
+                Full: fullScan,
+                Hops: effectiveHops,
+                Fanout: payload.Fanout ?? 24,
+                MaxNodes: payload.MaxNodes);
 
             return await RunGatedExploreAsync(request, billing, "recipe.export", ct, async gateQuote =>
             {
                 var export = await substrate.ExploreTrainingExportAsync(
                     idHex,
-                    payload.ConsensusLimit ?? 120,
-                    payload.EvidenceLimit ?? 80,
+                    options,
                     payload.IncludeMembers,
                     payload.IncludePeers,
+                    fullScan ? -1 : (payload.MembersLimit ?? 100),
+                    fullScan ? -1 : (payload.PeersLimit ?? 48),
                     ct);
                 if (export is null)
                     return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");

@@ -71,13 +71,50 @@ export function exploreNotFound(reference: string, opts: ApiOptions = {}) {
   );
 }
 
-export function exploreEntity(idHex: string, opts: ApiOptions = {}) {
-  return apiGet<ExploreEntityDetailResponse>(`/v1/explore/entities/${idHex}`, opts);
+export interface ExploreEntityQuery {
+  full?: boolean;
+  consensus_limit?: number;
+  evidence_limit?: number;
+  hops?: number;
+  fanout?: number;
+  max_nodes?: number;
+}
+
+export function buildExploreEntityPath(idHex: string, params?: ExploreEntityQuery): string {
+  const qs = new URLSearchParams();
+  if (params?.full) qs.set('full', 'true');
+  if (!params?.full && params?.consensus_limit != null) qs.set('consensus_limit', String(params.consensus_limit));
+  if (!params?.full && params?.evidence_limit != null) qs.set('evidence_limit', String(params.evidence_limit));
+  if (params?.hops != null && params.hops > 0) qs.set('hops', String(params.hops));
+  if (params?.fanout != null && params.fanout > 0 && (params.full || (params.hops != null && params.hops > 0) || params.fanout !== 24))
+    qs.set('fanout', String(params.fanout));
+  if (params?.hops != null && params.hops > 0 && params?.max_nodes != null && params.max_nodes > 0)
+    qs.set('max_nodes', String(params.max_nodes));
+  const suffix = qs.toString();
+  return `/v1/explore/entities/${idHex.toLowerCase()}${suffix ? `?${suffix}` : ''}`;
+}
+
+export function exploreEntity(idHex: string, opts: ApiOptions = {}, params?: ExploreEntityQuery) {
+  return apiGet<ExploreEntityDetailResponse>(buildExploreEntityPath(idHex, params), opts);
+}
+
+export interface ExploreExportRequestBody {
+  full?: boolean;
+  consensus_limit?: number;
+  evidence_limit?: number;
+  members_limit?: number;
+  peers_limit?: number;
+  include_members?: boolean;
+  include_peers?: boolean;
+  include_graph?: boolean;
+  hops?: number;
+  fanout?: number;
+  max_nodes?: number;
 }
 
 export function exploreExport(
   idHex: string,
-  body: { consensus_limit?: number; evidence_limit?: number; include_members?: boolean; include_peers?: boolean },
+  body: ExploreExportRequestBody,
   opts: ApiOptions = {},
 ) {
   return apiPost<ExploreTrainingExportDetailResponse>(
