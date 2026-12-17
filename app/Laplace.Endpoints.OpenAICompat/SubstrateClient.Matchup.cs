@@ -100,6 +100,13 @@ internal sealed partial class SubstrateClient
     public Task<ResponseFieldResponse?> LexiconAsync(string xRef, string? yRef, string? preferredLang, CancellationToken ct)
         => ReadComparisonAsync(xRef, yRef, 0, 0, true, preferredLang, ct);
 
+    private static readonly string[] DescriptiveRelations =
+    [
+        "definition", "definitions", "definition of the synset", "synset gloss",
+        "skos:definition", "short definition", "gloss",
+        "example", "examples", "example sentence"
+    ];
+
     private async Task<ResponseFieldResponse?> ReadComparisonAsync(
         string xRef, string? yRef, int fanout, int nearest, bool lexical, string? preferredLang, CancellationToken ct)
     {
@@ -116,23 +123,30 @@ internal sealed partial class SubstrateClient
         var relations = await NpgsqlSubstrateReads.LexiconRelationsAsync(connection,
             rows.Where(row => row.Relation is not null).Select(row => row.Relation!)
                 .DistinctBy(id => Convert.ToHexStringLower(id)).ToArray(),
-            ["definition", "definitions", "definition of the synset", "synset gloss", "skos:definition", "short definition", "gloss", "example", "examples", "example sentence"],ct).ConfigureAwait(false);
-        HashSet<string>? unresolved=null;
-        if (lexical && roots.Count == 1)
-            (rows,unresolved) = await DescribeLexiconReferencesAsync(connection,rows,relations,ct).ConfigureAwait(false);
+            DescriptiveRelations, ct).ConfigureAwait(false);
+        IReadOnlyList<NpgsqlSubstrateReads.LexicalReadingRow>? directReadings = null;
+        HashSet<string>? unresolved = null;
+        if (lexical)
+        {
+            directReadings = await NpgsqlSubstrateReads.LexiconReadingsAsync(
+                connection, occurrences, DescriptiveRelations, 24, ct).ConfigureAwait(false);
+            (rows, unresolved) = await DescribeLexiconReferencesAsync(
+                connection, rows, relations, directReadings, roots.Count == 1, ct).ConfigureAwait(false);
+        }
         await snapshot.CommitAsync(ct).ConfigureAwait(false);
-        return ProjectLexiconField(rows,relations,lexical,fanout,nearest,roots.Count==1,unresolved,occurrences);
+        return ProjectLexiconField(rows, relations, lexical, fanout, nearest, roots.Count == 1, unresolved, occurrences, directReadings);
     }
 
     private static async Task<ResponseFieldResponse> ReadLexiconEntryAsync(
         global::Npgsql.NpgsqlConnection connection, byte[] id, string? preferredLang, CancellationToken ct)
     {
-        var rows=await NpgsqlSubstrateReads.LexiconFieldAsync(connection,[id],ct,preferredLang).ConfigureAwait(false);
-        var relations=await NpgsqlSubstrateReads.LexiconRelationsAsync(connection,
-            rows.Where(row=>row.Relation is not null).Select(row=>row.Relation!).DistinctBy(value=>Convert.ToHexStringLower(value)).ToArray(),
-            ["definition","definitions","definition of the synset","synset gloss","skos:definition","short definition","gloss","example","examples","example sentence"],ct).ConfigureAwait(false);
-        var (described,unresolved) = await DescribeLexiconReferencesAsync(connection,rows,relations,ct).ConfigureAwait(false);
-        return ProjectLexiconField(described,relations,true,0,0,true,unresolved,[id]);
+        var rows = await NpgsqlSubstrateReads.LexiconFieldAsync(connection, [id], ct, preferredLang).ConfigureAwait(false);
+        var relations = await NpgsqlSubstrateReads.LexiconRelationsAsync(connection,
+            rows.Where(row => row.Relation is not null).Select(row => row.Relation!).DistinctBy(value => Convert.ToHexStringLower(value)).ToArray(),
+            DescriptiveRelations, ct).ConfigureAwait(false);
+        var directReadings = await NpgsqlSubstrateReads.LexiconReadingsAsync(connection, [id], DescriptiveRelations, 24, ct).ConfigureAwait(false);
+        var (described, unresolved) = await DescribeLexiconReferencesAsync(connection, rows, relations, directReadings, true, ct).ConfigureAwait(false);
+        return ProjectLexiconField(described, relations, true, 0, 0, true, unresolved, [id], directReadings);
     }
 
     // A source address is useful for inspection, but is not a description.
@@ -153,20 +167,48 @@ internal sealed partial class SubstrateClient
         => !string.IsNullOrWhiteSpace(label) && label.Any(char.IsLetter)
            && !IsEncodedLexiconReference(label,id);
 
+    private static string NormalizeReadingDedupKey(string text)
+    {
+        var trimmed = text.Trim();
+        if (trimmed.Length > 8 && trimmed[0] == '[' && trimmed[^1] == ']')
+        {
+            var sep = trimmed.LastIndexOf(" · ", StringComparison.Ordinal);
+            if (sep > 1 && trimmed.Length - sep - 4 <= 8)
+                trimmed = trimmed[1..sep].Trim();
+        }
+        return trimmed;
+    }
+
     private static async Task<(IReadOnlyList<NpgsqlSubstrateReads.ResponseFieldRow> Rows,HashSet<string> Unresolved)> DescribeLexiconReferencesAsync(
         global::Npgsql.NpgsqlConnection connection,IReadOnlyList<NpgsqlSubstrateReads.ResponseFieldRow> rows,
-        IReadOnlyList<NpgsqlSubstrateReads.LexiconRelationRow> relations,CancellationToken ct)
+        IReadOnlyList<NpgsqlSubstrateReads.LexiconRelationRow> relations,
+        IReadOnlyList<NpgsqlSubstrateReads.LexicalReadingRow>? directReadings,
+        bool singleEntity,CancellationToken ct)
     {
         var descriptive=relations.Where(row=>row.Descriptive).Select(row=>Convert.ToHexStringLower(row.Id)).ToHashSet();
         var labels=rows.Where(row=>row.Anchor is not null && row.Outbound==true && row.Textual && row.Matches>0 && row.Relation is not null
                 && descriptive.Contains(Convert.ToHexStringLower(row.Relation)) && IsReadableLexiconValue(row.Label,row.Entity))
-            .OrderByDescending(row=>row.Rating-row.Deviation*2)
+            .OrderBy(row=>row.Label.StartsWith('[') ? 1 : 0)
+            .ThenByDescending(row=>row.Rating-row.Deviation*2)
             .DistinctBy(row=>Convert.ToHexStringLower(row.Anchor!))
             .ToDictionary(row=>Convert.ToHexStringLower(row.Anchor!),row=>row.Label);
-        var references=rows.SelectMany(row=>new[]{(Id:row.Entity,Label:(string?)row.Label),(Id:row.Anchor,Label:row.AnchorLabel)})
+        if (directReadings is not null)
+        {
+            foreach (var reading in directReadings
+                .Where(r => IsReadableLexiconValue(r.TargetLabel, r.Target) && !r.RelationLabel.Contains("example", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(r => r.TargetLabel.StartsWith('[') ? 1 : 0)
+                .ThenByDescending(r => r.Rating - 2 * r.Deviation))
+            {
+                labels.TryAdd(Convert.ToHexStringLower(reading.Subject), reading.TargetLabel);
+            }
+        }
+        var candidateRows = singleEntity
+            ? rows
+            : rows.Where(row => row.Route == 0 && row.Anchors.Any(side => row.Targets.Any(target => target != side))).ToArray();
+        var references=candidateRows.SelectMany(row=>new[]{(Id:row.Entity,Label:(string?)row.Label),(Id:row.Anchor,Label:row.AnchorLabel)})
             .Where(item=>item.Id is not null && MayBeLexiconReference(item.Label,item.Id)
                 && !labels.ContainsKey(Convert.ToHexStringLower(item.Id)))
-            .Select(item=>item.Id!).DistinctBy(Convert.ToHexStringLower).ToArray();
+            .Select(item=>item.Id!).DistinctBy(Convert.ToHexStringLower).Take(24).ToArray();
         var descriptions=await NpgsqlSubstrateReads.LexiconDescriptionsAsync(connection,references,ct).ConfigureAwait(false);
         var identifiers=descriptions.Where(row=>row.Identifier).Select(row=>Convert.ToHexStringLower(row.Id)).ToHashSet();
         foreach(var description in descriptions.Where(row=>IsReadableLexiconValue(row.Label,row.Id)))
@@ -193,10 +235,12 @@ internal sealed partial class SubstrateClient
     private static ResponseFieldResponse ProjectLexiconField(
         IReadOnlyList<NpgsqlSubstrateReads.ResponseFieldRow> rows,
         IReadOnlyList<NpgsqlSubstrateReads.LexiconRelationRow> relations,
-        bool lexical,int fanout,int nearest,bool singleEntity,HashSet<string>? unresolved=null,IReadOnlyList<byte[]>? roots=null)
+        bool lexical,int fanout,int nearest,bool singleEntity,HashSet<string>? unresolved=null,IReadOnlyList<byte[]>? roots=null,
+        IReadOnlyList<NpgsqlSubstrateReads.LexicalReadingRow>? directReadings=null)
     {
         var byRelation = relations.ToDictionary(row => Convert.ToHexStringLower(row.Id));
         static string? Hex(byte[]? id) => id is null ? null : Convert.ToHexStringLower(id);
+        var rootIds = roots?.Select(id => Hex(id)!).ToHashSet();
         var compared = rows.Where(row => row.Route == 0 && row.Via is not null && row.Relation is not null && row.Matches>0
                 && (byRelation[Hex(row.Relation)!].Canonical is not null || byRelation[Hex(row.Relation)!].Textual)
                 && (singleEntity
@@ -207,17 +251,54 @@ internal sealed partial class SubstrateClient
                     : row.Anchors.Any(side => row.Targets.Any(target => target != side)))).ToArray();
         var comparedClaims = compared.SelectMany(row => row.BindingClaims).Select(id => Hex(id)!).ToHashSet();
         var comparedEntities = compared.SelectMany(row => new[] { Hex(row.Anchor),Hex(row.Entity) }).ToHashSet();
-        var readings = rows.Where(row => row.Route == 0 && row.Outbound == true && row.Via is not null && row.Textual
+
+        var fieldReadings = rows.Where(row => row.Route == 0 && row.Outbound == true && row.Via is not null && row.Textual
                 && row.Matches>0 && row.Relation is not null && row.Label != Hex(row.Entity) && row.Label.Any(char.IsLetter)
+                && !(rootIds?.Contains(Hex(row.Entity)!) ?? false)
                 && byRelation[Hex(row.Relation)!].Descriptive)
-            .OrderByDescending(row => comparedEntities.Contains(Hex(row.Anchor)) || row.BindingClaims.Any(id => comparedClaims.Contains(Hex(id)!)))
-            .ThenByDescending(row => row.Rating!.Value-2*row.Deviation!.Value)
-            .SelectMany(row => row.ReadingOrigins.Select(side => new LexiconReading(side,row.Label,
-                row.RelationLabel!,row.AnchorLabel!,
-                row.BindingClaims.Append(row.Via!).Select(id => Hex(id)!).Distinct().ToArray(),
-                row.Witnesses,row.Rating!.Value-2*row.Deviation!.Value,Hex(row.Anchor))))
-            .DistinctBy(row => (row.Side,row.Text)).ToArray();
-        var rootIds=roots?.Select(id=>Hex(id)!).ToHashSet();
+            .SelectMany(row =>
+            {
+                var claimIds = row.BindingClaims.Append(row.Via!).Select(id => Hex(id)!).Distinct().ToArray();
+                var anchorHex = Hex(row.Anchor);
+                bool bridged = (anchorHex is not null && comparedEntities.Contains(anchorHex))
+                    || claimIds.Any(comparedClaims.Contains);
+                double standing = row.Rating!.Value - 2 * row.Deviation!.Value;
+                return row.ReadingOrigins.Select(side => (
+                    Bridged: bridged,
+                    Bracketed: row.Label.StartsWith('['),
+                    Matches: row.Matches ?? 0,
+                    Reading: new LexiconReading(side, row.Label, row.RelationLabel!, row.AnchorLabel!,
+                        claimIds, row.Witnesses, standing, anchorHex)));
+            });
+
+        var resolvedReadings = (directReadings ?? Array.Empty<NpgsqlSubstrateReads.LexicalReadingRow>())
+            .Where(row => row.Matches > 0 && IsReadableLexiconValue(row.TargetLabel, row.Target)
+                && !(rootIds?.Contains(Hex(row.Target)!) ?? false))
+            .Select(row =>
+            {
+                var claimIds = row.ViaClaim is not null
+                    ? new[] { Hex(row.ViaClaim)!, Hex(row.Claim)! }.Distinct().ToArray()
+                    : new[] { Hex(row.Claim)! };
+                var anchorHex = Hex(row.Subject)!;
+                bool bridged = comparedEntities.Contains(anchorHex) || claimIds.Any(comparedClaims.Contains);
+                double standing = row.Rating - 2 * row.Deviation;
+                return (
+                    Bridged: bridged,
+                    Bracketed: row.TargetLabel.StartsWith('['),
+                    Matches: row.Matches,
+                    Reading: new LexiconReading(row.Side, row.TargetLabel, row.RelationLabel, row.SubjectLabel,
+                        claimIds, row.Witnesses, standing, anchorHex));
+            });
+
+        var readings = fieldReadings.Concat(resolvedReadings)
+            .OrderByDescending(item => item.Bridged)
+            .ThenBy(item => item.Bracketed ? 1 : 0)
+            .ThenByDescending(item => item.Reading.Standing)
+            .ThenByDescending(item => item.Matches)
+            .Select(item => item.Reading)
+            .DistinctBy(row => (row.Side, NormalizeReadingDedupKey(row.Text)))
+            .ToArray();
+
         var connections = compared
             .OrderByDescending(row=>rootIds?.Contains(Hex(row.Anchor)!)??false)
             .ThenByDescending(row=>row.Rating-2*row.Deviation)

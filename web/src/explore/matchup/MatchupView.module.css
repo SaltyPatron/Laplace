@@ -32,7 +32,7 @@
   /* Tale of the tape — two cards flanking a verdict column */
   .tale {
     display: grid;
-    grid-template-columns: 1fr auto 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem) minmax(0, 1fr);
     gap: var(--space-4);
     align-items: start;
   }
@@ -49,7 +49,7 @@
 
   .right { text-align: right; }
   .right .record, .right .topStat { justify-content: flex-end; }
-  .right .facts { text-align: right; }
+  .right .facts { text-align: left; }
 
   .sideName {
     font-size: var(--heading-display);
@@ -160,6 +160,28 @@
     color: var(--color-accent);
   }
   .verdictPending { margin: 0; font-size: var(--text-sm); }
+  .bridgeList {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    text-align: left;
+  }
+  .bridgeItem {
+    padding: var(--space-2);
+    border: 1px solid var(--color-border-default);
+    border-radius: var(--radius-sm);
+    background: var(--color-bg-panel);
+    font-size: var(--text-xs);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+  .bridgeLine { color: var(--color-text-primary); }
+  .bridgeMeta { margin-top: var(--space-1); font-size: var(--text-xs); color: var(--color-text-muted); }
+  .factsDetails { margin-top: var(--space-3); }
 
   /* Tale of the tape grid */
   .tapeGrid {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { WorldLink as RouterLink } from '../../world/WorldLink';
 import { changeWorld } from '../../world/context';
 import { useRouteText } from '../../layout/useRouteText';
@@ -13,12 +13,15 @@ import { PaymentRequiredError } from '../../api/client';
 import { GatePrompt } from '../components/GatePrompt';
 import styles from './MatchupView.module.css';
 
+const HEX_ID_RE = /^[a-f0-9]{32}$/i;
+
 /**
  * Head-to-head of two entities: their meanings and usage, and the verdict path between them.
  */
 export function MatchupView({ selectedId, embedded = false }: { selectedId?: string; embedded?: boolean } = {}) {
   const routeX = useRouteText('/explore/matchup/:x/:y', 'x');
   const routeY = useRouteText('/explore/matchup/:x/:y', 'y');
+  const location = useLocation();
   const [params, setParams] = useSearchParams();
   const queryX = params.get('x') ?? '';
   const queryY = params.get('y') ?? '';
@@ -59,11 +62,17 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
       .then((m) => {
         if (stale) return;
         for (const [requested, returned] of [[x, m.x.id], [y, m.y.id]]) {
-          if (!/^[a-f0-9]{32}$/i.test(returned) ||
-              (/^[a-f0-9]{32}$/i.test(requested) && requested.toLowerCase() !== returned.toLowerCase()))
+          if (!HEX_ID_RE.test(returned) ||
+              (HEX_ID_RE.test(requested) && requested.toLowerCase() !== returned.toLowerCase()))
             throw new Error('Comparison returned a different subject. Check the selected IDs and try again.');
         }
         setData(m);
+        if (!embedded && HEX_ID_RE.test(x) && m.x.label && m.x.label.length <= 120) {
+          setXInput((prev) => (prev.toLowerCase() === m.x.id.toLowerCase() ? m.x.label : prev));
+        }
+        if (HEX_ID_RE.test(y) && m.y.label && m.y.label.length <= 120) {
+          setYInput((prev) => (prev.toLowerCase() === m.y.id.toLowerCase() ? m.y.label : prev));
+        }
         exploreLexicon(m.x.id, m.y.id, opts)
           .then((field) => { if (!stale) setResponseField(field); })
           .catch((e) => { if (!stale) setResponseError(e instanceof Error ? e.message : String(e)); });
@@ -76,31 +85,39 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
       .finally(() => { if (!stale) setLoading(false); });
 
     return () => { stale = true; controller.abort(); };
-  }, [x, y, tenant, quoteId, retry]);
+  }, [x, y, embedded, tenant, quoteId, retry]);
+
+  const displayedXInput = embedded
+    ? (data?.x.label || knownSelectedLabel || xInput)
+    : xInput;
 
   const submit = () => {
-    if (!xInput.trim() || !yInput.trim()) return;
+    const trimmedY = yInput.trim();
+    const trimmedX = xInput.trim();
+    if (!trimmedX || !trimmedY) return;
+    const resolvedY = (data && trimmedY === data.y.label && HEX_ID_RE.test(y)) ? data.y.id : trimmedY;
     if (embedded) {
-      setParams(changeWorld(params, { other: yInput.trim() }), { preventScrollReset: true });
+      setParams(changeWorld(params, { other: resolvedY }), { preventScrollReset: true });
       return;
     }
-    nav(`/explore/matchup/${encodeURIComponent(xInput.trim())}/${encodeURIComponent(yInput.trim())}`);
+    const resolvedX = (data && trimmedX === data.x.label && HEX_ID_RE.test(x)) ? data.x.id : trimmedX;
+    nav(`/explore/matchup/${encodeURIComponent(resolvedX)}/${encodeURIComponent(resolvedY)}`);
   };
 
   return (
     <div className={styles.page}>
       {!embedded && <h2>Head-to-head comparison</h2>}
-      {embedded && knownSelectedLabel && knownSelectedLabel !== x && (
-        <Muted>Comparing <strong>{knownSelectedLabel}</strong></Muted>
+      {embedded && (data?.x.label || knownSelectedLabel) && (data?.x.label || knownSelectedLabel) !== x && (
+        <Muted>Comparing <strong>{data?.x.label || knownSelectedLabel}</strong></Muted>
       )}
       <form
         className={styles.picker}
         onSubmit={(e) => { e.preventDefault(); submit(); }}
       >
-        <Input aria-label="first entity" value={xInput} placeholder="dog" readOnly={embedded} onChange={(e) => setXInput(e.target.value)} />
+        <Input aria-label="first entity" value={displayedXInput} placeholder="dog" readOnly={embedded} onChange={(e) => setXInput(e.target.value)} />
         <span className={styles.vs}>vs</span>
         <Input aria-label="second entity" value={yInput} placeholder="cat" onChange={(e) => setYInput(e.target.value)} />
-        <Button type="submit" disabled={!xInput.trim() || !yInput.trim()}>Compare</Button>
+        <Button type="submit" disabled={!displayedXInput.trim() || !yInput.trim()}>Compare</Button>
       </form>
 
       {!x || !y ? (
@@ -115,8 +132,18 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
         <>
           <div className={styles.picker}>
             <Button variant="ghost" onClick={() => {
-              if (embedded) setParams(changeWorld(params, {selected:data.y.id, other:data.x.id, answer:null}));
-              else nav(`/explore/matchup?x=${data.y.id}&y=${data.x.id}`);
+              if (embedded) {
+                if (selectedId && params.get('peek')?.toLowerCase() === selectedId.toLowerCase()) {
+                  setParams(changeWorld(params, { peek: data.y.id, other: data.x.id, answer: null }));
+                } else if (location.pathname.startsWith('/explore/entity/')) {
+                  const next = changeWorld(params, { selected: null, other: data.x.id, answer: null });
+                  nav(`/explore/entity/${data.y.id}?${next}`);
+                } else {
+                  setParams(changeWorld(params, { selected: data.y.id, other: data.x.id, answer: null }));
+                }
+              } else {
+                nav(`/explore/matchup/${encodeURIComponent(data.y.id)}/${encodeURIComponent(data.x.id)}`);
+              }
             }}>Swap subjects</Button>
             <RouterLink to={`/explore/shape?x=${data.x.id}&y=${data.y.id}`}>Compare these shapes</RouterLink>
           </div>
@@ -124,7 +151,7 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
             <SideCard side={data.x} align="left" readings={responseField?.readings?.filter(row => row.side === 1)} readingError={responseError} />
             <div className={styles.center}>
               <span className={styles.vsBig}>vs</span>
-              <Connections field={responseField} error={responseError} />
+              <Connections field={responseField} error={responseError} tape={data.tape} />
             </div>
             <SideCard side={data.y} align="right" readings={responseField?.readings?.filter(row => row.side === 2)} readingError={responseError} />
           </div>
@@ -151,45 +178,117 @@ function SupportingRecords({ x, y }: { x: string; y: string }) {
 }
 
 function SideCard({ side, align, readings, readingError }: { side: MatchupSide; align: 'left' | 'right'; readings?: LexiconReading[]; readingError: string | null }) {
+  const facts = side.top_facts ?? [];
+  const totalRecord = side.record.confirmed + side.record.contested + side.record.refuted + side.record.thin;
   return (
     <div className={`${styles.side} ${align === 'right' ? styles.right : ''}`}>
       <RouterLink className={styles.sideName} to={`/explore/entity/${side.id}`}>{side.label}</RouterLink>
       <code style={{overflowWrap:'anywhere'}}>{side.id}</code>
-      <Readings rows={readings} error={readingError} />
+      {totalRecord > 0 && (
+        <div className={styles.record}>
+          <div className={styles.rec}><span className={`${styles.recN} ${styles.confirm}`}>{side.record.confirmed.toLocaleString()}</span><span className={styles.recLabel}>confirmed</span></div>
+          {side.record.contested > 0 && <div className={styles.rec}><span className={`${styles.recN} ${styles.draw}`}>{side.record.contested.toLocaleString()}</span><span className={styles.recLabel}>contested</span></div>}
+          {side.record.refuted > 0 && <div className={styles.rec}><span className={`${styles.recN} ${styles.refute}`}>{side.record.refuted.toLocaleString()}</span><span className={styles.recLabel}>refuted</span></div>}
+          {side.record.thin > 0 && <div className={styles.rec}><span className={styles.recN}>{side.record.thin.toLocaleString()}</span><span className={styles.recLabel}>thin</span></div>}
+        </div>
+      )}
+      <Readings rows={readings} facts={facts} error={readingError} />
     </div>
   );
 }
 
-function Readings({ rows, error }: { rows?: LexiconReading[]; error: string | null }) {
+function Readings({ rows, facts, error }: { rows?: LexiconReading[]; facts: MatchupSide['top_facts']; error: string | null }) {
   const [count, setCount] = useState(6);
   if (error) return <ErrorText>{error}</ErrorText>;
   if (!rows) return <LoadingText>Reading meanings and usage…</LoadingText>;
   return <div className={styles.readings}>
-    <h2>Meanings and usage</h2>
-    {rows.length === 0 && <Muted>This comparison has not reached a source description or example.</Muted>}
-    <ol>{rows.slice(0, count).map(row => <li key={row.text}>
-      <p>{row.text}</p>
-      <details><summary>Source evidence{row.witnesses != null && <> · {row.witnesses} {row.witnesses === 1 ? 'witness' : 'witnesses'}</>}</summary>
-        <p>{row.via} — {row.relation}</p>
-        {row.claim_ids.map((id, index) => <p key={id}><RouterLink to={`/explore/entity/${id}`}>Recorded claim {index + 1}</RouterLink></p>)}
-      </details>
-    </li>)}</ol>
-    {rows.length > count && <Button onClick={() => setCount(count + 6)}>More meanings and usage ({rows.length - count})</Button>}
+    {rows.length > 0 ? (
+      <>
+        <h2>Meanings and usage</h2>
+        <ol>{rows.slice(0, count).map(row => <li key={`${row.side}:${row.text}`}>
+          <p>{row.text}</p>
+          <details><summary>Source evidence{row.witnesses != null && <> · {row.witnesses} {row.witnesses === 1 ? 'witness' : 'witnesses'}</>}</summary>
+            <p>{row.via} — {row.relation}</p>
+            {row.claim_ids.map((id, index) => <p key={id}><RouterLink to={`/explore/entity/${id}`}>Recorded claim {index + 1}</RouterLink></p>)}
+          </details>
+        </li>)}</ol>
+        {rows.length > count && <Button variant="ghost" onClick={() => setCount(count + 6)}>More meanings and usage ({rows.length - count})</Button>}
+        {facts.length > 0 && (
+          <details className={styles.factsDetails}>
+            <summary>Direct attested facts ({facts.length})</summary>
+            <ul className={styles.facts}>
+              {facts.map((f, i) => (
+                <li key={`${f.type}:${f.fact}:${i}`}><span className={styles.factType}>{f.type}</span> {f.fact}</li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </>
+    ) : facts.length > 0 ? (
+      <>
+        <h2>Attested facts</h2>
+        <ul className={styles.facts}>
+          {facts.map((f, i) => (
+            <li key={`${f.type}:${f.fact}:${i}`}><span className={styles.factType}>{f.type}</span> {f.fact}</li>
+          ))}
+        </ul>
+      </>
+    ) : (
+      <>
+        <h2>Meanings and usage</h2>
+        <Muted>No recorded description or attested facts were reached for this entity.</Muted>
+      </>
+    )}
   </div>;
 }
 
-function Connections({ field, error }: { field: ResponseField | null; error: string | null }) {
+function Connections({ field, error, tape }: { field: ResponseField | null; error: string | null; tape: TapeRow[] }) {
+  const [limit, setLimit] = useState(6);
   if (error) return <ErrorText>{error}</ErrorText>;
   if (!field) return <LoadingText>Reading their relationship…</LoadingText>;
   const connections = field.connections ?? [];
   const relations = [...new Set(connections.map(row => row.relation))];
+  const sharedTape = tape.filter((t) => t.holder === 'both');
   return <div className={styles.verdict}>
-    {relations.length ? <><Muted>Witnessed relationships between readings</Muted><div className={styles.verdictPills}>{relations.map(relation =>
-      <span key={relation} className={styles.verdictText}>{relation}</span>)}</div>
-      <details><summary>Source evidence</summary>{connections.map(row => <p key={row.claim_id}>
-        {row.from} — {row.relation} — {row.to}{' '}
-        <RouterLink to={`/explore/entity/${row.claim_id}`}>Recorded claim{row.witnesses != null && <> · {row.witnesses} {row.witnesses === 1 ? 'witness' : 'witnesses'}</>}</RouterLink>
-      </p>)}</details></> : <Muted>No relationship was realized from the evidence read.</Muted>}
+    {connections.length > 0 ? (
+      <>
+        <Muted>Witnessed relationships ({connections.length})</Muted>
+        <div className={styles.verdictPills}>{relations.map(relation =>
+          <span key={relation} className={styles.verdictText}>{relation}</span>)}</div>
+        <ul className={styles.bridgeList}>
+          {connections.slice(0, limit).map(row => (
+            <li key={row.claim_id} className={styles.bridgeItem}>
+              <div className={styles.bridgeLine}>
+                {row.from_id ? <RouterLink to={`/explore/entity/${row.from_id}`}>{row.from}</RouterLink> : row.from}
+                {` — ${row.relation} — `}
+                {row.to_id ? <RouterLink to={`/explore/entity/${row.to_id}`}>{row.to}</RouterLink> : row.to}
+              </div>
+              <div className={styles.bridgeMeta}>
+                <RouterLink to={`/explore/entity/${row.claim_id}`}>
+                  Recorded claim{row.witnesses != null && <> · {row.witnesses} {row.witnesses === 1 ? 'witness' : 'witnesses'}</>}
+                </RouterLink>
+              </div>
+            </li>
+          ))}
+        </ul>
+        {connections.length > limit && (
+          <Button variant="ghost" onClick={() => setLimit(limit + 8)}>More relationships ({connections.length - limit})</Button>
+        )}
+      </>
+    ) : sharedTape.length > 0 ? (
+      <>
+        <Muted>Shared attested claims ({sharedTape.length})</Muted>
+        <ul className={styles.bridgeList}>
+          {sharedTape.slice(0, limit).map((row, idx) => (
+            <li key={`${row.type}:${row.fact}:${idx}`} className={styles.bridgeItem}>
+              <span className={styles.factType}>{row.type}</span> {row.fact}
+            </li>
+          ))}
+        </ul>
+      </>
+    ) : (
+      <Muted>No relationship was realized from the evidence read.</Muted>
+    )}
   </div>;
 }
 
