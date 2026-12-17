@@ -9,8 +9,13 @@ namespace Laplace.Endpoints.OpenAICompat;
 
 internal sealed partial class SubstrateClient
 {
+    public Task<ExploreGraphResponse?> ExploreConsensusGraphAsync(
+        string idHex, int hops, int fanout, int maxNodes, CancellationToken ct) =>
+        ExploreConsensusGraphAsync(idHex, hops, fanout, maxNodes, null, ct);
+
     public async Task<ExploreGraphResponse?> ExploreConsensusGraphAsync(
-        string idHex, int hops, int fanout, int maxNodes, CancellationToken ct)
+        string idHex, int hops, int fanout, int maxNodes,
+        ExploreGraphWalkOptions? options, CancellationToken ct)
     {
         var seed = TryParseIdHex(idHex);
         if (seed is null) return null;
@@ -20,7 +25,9 @@ internal sealed partial class SubstrateClient
         {
             await using var conn = await _dataSourceReadOnly.OpenConnectionAsync(ct);
             var seedHex = idHex.ToLowerInvariant();
-            var rows = await NpgsqlSubstrateReads.GraphWalkAsync(conn, seed, hops, fanout, maxNodes, ct);
+            var rows = await NpgsqlSubstrateReads.GraphWalkAsync(
+                conn, seed, hops, fanout, maxNodes,
+                options?.Families, options?.MinTier, options?.MaxTier, options?.MinWitnesses ?? 0, ct);
             var depth = new Dictionary<string,int>(StringComparer.Ordinal) { [seedHex] = 0 };
             var names = new HashSet<string>(StringComparer.Ordinal) { seedHex };
             foreach (var row in rows)
@@ -92,7 +99,11 @@ internal sealed partial class SubstrateClient
                 Nodes: nodes.Values.OrderBy(n => n.Hop).ThenBy(n => n.Label).ToList(),
                 Edges: edges,
                 Truncated: rows.Any(r => r.Truncated),
-                MaxNodes: maxNodes);
+                MaxNodes: maxNodes,
+                Families: options?.Families is { Length: > 0 } f ? f : null,
+                MinTier: options?.MinTier,
+                MaxTier: options?.MaxTier,
+                MinWitnesses: options is { MinWitnesses: > 0 } ? options.MinWitnesses : null);
         }
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException or OperationCanceledException)
         {

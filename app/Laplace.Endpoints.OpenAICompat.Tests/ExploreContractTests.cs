@@ -208,5 +208,22 @@ public sealed class ExploreContractTests : IClassFixture<ExploreFactory>
             $"/v1/explore/entities/{hit.IdHex}/export",
             new ExploreTrainingExportRequest(ConsensusLimit: -2));
         Assert.Equal(HttpStatusCode.BadRequest, badExport.StatusCode);
+
+        // Pre-fanout graph filters: accept canonical families/tier/witness bounds and reject invalid ones loudly.
+        using var filteredGraph = await _client.GetAsync(
+            $"/v1/explore/entities/{hit.IdHex}/graph?hops=2&fanout=8&max_nodes=64&families=consensus&min_tier=1&max_tier=3&min_witnesses=2");
+        Assert.Equal(HttpStatusCode.OK, filteredGraph.StatusCode);
+
+        using var badFamily = await _client.GetAsync(
+            $"/v1/explore/entities/{hit.IdHex}/graph?hops=2&fanout=8&families=unknown_plane");
+        Assert.Equal(HttpStatusCode.BadRequest, badFamily.StatusCode);
+
+        using var badTierOrder = await _client.GetAsync(
+            $"/v1/explore/entities/{hit.IdHex}/graph?hops=2&fanout=8&min_tier=4&max_tier=1");
+        Assert.Equal(HttpStatusCode.BadRequest, badTierOrder.StatusCode);
+
+        using var badWitnesses = await _client.GetAsync(
+            $"/v1/explore/entities/{hit.IdHex}/graph?hops=2&fanout=8&min_witnesses=-1");
+        Assert.Equal(HttpStatusCode.BadRequest, badWitnesses.StatusCode);
     }
 }

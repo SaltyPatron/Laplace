@@ -9,6 +9,7 @@ import styles from './ConsensusGraph.module.css';
 import { useGraphFlyControls } from './useGraphFlyControls';
 import { useDeferredWebGlMount } from '../useDeferredWebGlMount';
 import {
+  applyGraphFilters,
   spring,
   CHARGE,
   fromStar,
@@ -18,8 +19,8 @@ import {
   NODE_REL_SIZE,
   relationCounts,
   SHELL_RADIUS,
-  withoutRelations,
   type Dim,
+  type OrphanMode,
   type WebEdge,
   type WebGraph,
   type WebNode,
@@ -121,8 +122,36 @@ export function ConsensusGraph({
   );
   const relations = useMemo(() => relationCounts(rawData.links), [rawData.links]);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
-  useEffect(() => setHidden(new Set()), [centerId]);
-  const baseData = useMemo(() => withoutRelations(rawData, hidden, centerId), [rawData, hidden, centerId]);
+  const [hiddenTiers, setHiddenTiers] = useState<ReadonlySet<string>>(() => new Set());
+  const [hopCeiling, setHopCeiling] = useState<number | null>(null);
+  const [requireBelief, setRequireBelief] = useState(false);
+  const [orphanMode, setOrphanMode] = useState<OrphanMode>('hide');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [egoNodeId, setEgoNodeId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setHidden(new Set());
+    setHiddenTiers(new Set());
+    setHopCeiling(null);
+    setRequireBelief(false);
+    setOrphanMode('hide');
+    setSearchQuery('');
+    setEgoNodeId(null);
+  }, [centerId]);
+
+  const filtered = useMemo(
+    () => applyGraphFilters(rawData, centerId, {
+      hiddenRelations: hidden,
+      maxHop: hopCeiling,
+      hiddenTiers,
+      requireBelief,
+      orphanMode,
+      searchQuery,
+      egoNodeId,
+    }),
+    [rawData, centerId, hidden, hopCeiling, hiddenTiers, requireBelief, orphanMode, searchQuery, egoNodeId],
+  );
+  const baseData = filtered.data;
   const data = useMemo(
     () => graphForDimension(baseData, dim, centerId),
     [baseData, dim, centerId],
@@ -132,9 +161,18 @@ export function ConsensusGraph({
     if (next.has(type)) next.delete(type); else next.add(type);
     return next;
   });
+  const toggleTier = (bucket: string) => setHiddenTiers((prev) => {
+    const next = new Set(prev);
+    if (next.has(bucket)) next.delete(bucket); else next.add(bucket);
+    return next;
+  });
+  const egoLabel = useMemo(
+    () => (egoNodeId ? rawData.nodes.find((n) => n.id === egoNodeId)?.label ?? egoNodeId.slice(0, 8) : null),
+    [egoNodeId, rawData.nodes],
+  );
 
   const maxHop = useMemo(
-    () => Math.max(0, ...data.nodes.map((n) => n.hop)),
+    () => Math.max(0, ...data.nodes.filter((n) => !n.ghost).map((n) => n.hop)),
     [data.nodes],
   );
 
@@ -278,28 +316,28 @@ export function ConsensusGraph({
 
   function handleNodeClick(node: WebNode) {
     if (dim !== '2d') focusNode(node);
-    if (!onNodeClick || node.id === centerId || node.id.length !== 32) return;
     if (clickTimer.current) {
       clearTimeout(clickTimer.current);
       clickTimer.current = null;
-      onNodeClick(node.id);
+      if (onNodeClick && node.id !== centerId && node.id.length === 32) onNodeClick(node.id);
       return;
     }
     clickTimer.current = setTimeout(() => {
       clickTimer.current = null;
+      setEgoNodeId((prev) => (prev === node.id ? null : node.id));
     }, 280);
   }
 
   function handleNodeClick2d(n: WebNode) {
-    if (!onNodeClick || n.id === centerId || n.id.length !== 32) return;
     if (clickTimer.current) {
       clearTimeout(clickTimer.current);
       clickTimer.current = null;
-      onNodeClick(n.id);
+      if (onNodeClick && n.id !== centerId && n.id.length === 32) onNodeClick(n.id);
       return;
     }
     clickTimer.current = setTimeout(() => {
       clickTimer.current = null;
+      setEgoNodeId((prev) => (prev === n.id ? null : n.id));
     }, 280);
   }
 
@@ -325,13 +363,33 @@ export function ConsensusGraph({
         maxNodesMax={maxNodesMax}
         onMaxNodesChange={onMaxNodesChange}
         toolbar={toolbar}
-        nodeCount={data.nodes.length}
-        linkCount={data.links.length}
+        nodeCount={filtered.visibleNodes}
+        totalNodeCount={filtered.totalNodes}
+        linkCount={filtered.visibleLinks}
+        totalLinkCount={filtered.totalLinks}
+        orphanCount={filtered.orphanCount}
         maxHop={maxHop}
+        maxAvailableHop={filtered.maxAvailableHop}
+        hopCeiling={hopCeiling}
+        onHopCeilingChange={setHopCeiling}
+        availableTiers={filtered.availableTiers}
+        hiddenTiers={hiddenTiers}
+        onToggleTier={toggleTier}
+        hasNullBelief={filtered.hasNullBelief}
+        requireBelief={requireBelief}
+        onToggleRequireBelief={() => setRequireBelief((v) => !v)}
+        orphanMode={orphanMode}
+        onToggleOrphanMode={() => setOrphanMode((m) => (m === 'hide' ? 'ghost' : 'hide'))}
+        searchQuery={searchQuery}
+        searchMatchCount={filtered.searchMatchCount}
+        onSearchQueryChange={setSearchQuery}
+        egoLabel={egoLabel}
+        onClearEgo={() => setEgoNodeId(null)}
         expanded={expanded}
         relations={relations}
         hidden={hidden}
         onToggleRelation={toggleRelation}
+        onShowAllRelations={() => setHidden(new Set())}
         beliefMode={beliefMode}
         walkSteps={walkPath.length}
         isFullscreen={isFullscreen}

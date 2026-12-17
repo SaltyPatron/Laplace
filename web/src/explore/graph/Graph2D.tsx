@@ -47,6 +47,8 @@ export function Graph2D({
       linkDirectionalArrowLength={(l: WebEdge) => l.hop <= 1 ? 5 : 0}
       linkDirectionalArrowRelPos={0.75}
       linkColor={(l: WebEdge) => {
+        if (l.ghost) return rgba(palette.muted, 0.12);
+        if (l.dimmed) return rgba(palette.muted, 0.16);
         if (l.walk) return palette.primary;
         if (l.kind === 'path') return rgba(palette.amber, l.hop === 1 ? 0.92 : 0.42);
         if (l.kind === 'attestation') return rgba(palette.violet, 0.85);
@@ -60,18 +62,26 @@ export function Graph2D({
         const r = 1.7 + Math.cbrt(Math.max(1, visual?.val ?? 1)) * 1.15;
         const x = (node as WebNode & { x: number; y: number }).x;
         const y = (node as WebNode & { x: number; y: number }).y;
+        const baseColor = visual?.color ?? hopColor(node.hop, node.walk || node.id === centerId, palette);
         ctx.beginPath();
         ctx.arc(x, y, r, 0, 2 * Math.PI);
-        ctx.fillStyle = visual?.color ?? hopColor(node.hop, node.walk || node.id === centerId, palette);
+        ctx.fillStyle = node.ghost ? rgba(palette.muted, 0.12) : node.dimmed ? rgba(baseColor, 0.22) : baseColor;
         ctx.fill();
-        if (labelledIds.has(node.id) || globalScale >= 2.5) {
+        if (node.highlighted) {
+          ctx.beginPath();
+          ctx.arc(x, y, r + 1.6, 0, 2 * Math.PI);
+          ctx.strokeStyle = palette.amber;
+          ctx.lineWidth = 1.5 / globalScale;
+          ctx.stroke();
+        }
+        if (!node.ghost && (node.highlighted || labelledIds.has(node.id) || (globalScale >= 2.5 && !node.dimmed))) {
           const label = node.label.length > 22 ? `${node.label.slice(0, 21)}…` : node.label;
           const fontSize = 11 / globalScale;
-          ctx.font = `${node.id === centerId ? '600 ' : ''}${fontSize}px sans-serif`;
+          ctx.font = `${node.id === centerId || node.highlighted ? '600 ' : ''}${fontSize}px sans-serif`;
           ctx.lineWidth = 3 / globalScale;
           ctx.strokeStyle = palette.background;
           ctx.strokeText(label, x + r + 1.2, y + fontSize * 0.35);
-          ctx.fillStyle = node.id === centerId ? palette.primary : palette.muted;
+          ctx.fillStyle = node.id === centerId || node.highlighted ? palette.primary : palette.muted;
           ctx.fillText(label, x + r + 1.2, y + fontSize * 0.35);
         }
       }}

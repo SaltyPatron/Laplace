@@ -257,6 +257,10 @@ internal static partial class ExploreEndpoints
             int? hops,
             int? fanout,
             int? max_nodes,
+            string? families,
+            short? min_tier,
+            short? max_tier,
+            long? min_witnesses,
             string? lang,
             ISubstrateClient substrate,
             IBillingOrchestrator billing,
@@ -268,6 +272,8 @@ internal static partial class ExploreEndpoints
                 return EndpointJson.BadRequest("invalid_request_error", "Tree walk bounds (hops, fanout, max_nodes) cannot be negative.");
             if (hops > 8)
                 return EndpointJson.BadRequest("invalid_request_error", "Tree walk hops must be between 0 and 8.");
+            if (!TryParseGraphWalkOptions(families, min_tier, max_tier, min_witnesses, out var graphOptions, out var graphError))
+                return EndpointJson.BadRequest("invalid_request_error", graphError!);
 
             bool fullScan = full == true;
             var options = new ExploreEntityReadOptions(
@@ -277,7 +283,8 @@ internal static partial class ExploreEndpoints
                 Full: fullScan,
                 Hops: hops ?? 0,
                 Fanout: fanout ?? 24,
-                MaxNodes: max_nodes);
+                MaxNodes: max_nodes,
+                GraphOptions: graphOptions);
 
             return await RunGatedExploreAsync(request, billing, "inspect", ct, async gateQuote =>
             {
@@ -420,6 +427,8 @@ internal static partial class ExploreEndpoints
                 return EndpointJson.BadRequest("invalid_request_error", "Tree walk bounds (hops, fanout, max_nodes) cannot be negative.");
             if (payload.Hops > 8)
                 return EndpointJson.BadRequest("invalid_request_error", "Tree walk hops must be between 0 and 8.");
+            if (!TryParseGraphWalkOptions(payload.Families, payload.MinTier, payload.MaxTier, payload.MinWitnesses, out var graphOptions, out var graphError))
+                return EndpointJson.BadRequest("invalid_request_error", graphError!);
 
             bool fullScan = payload.Full;
             int effectiveHops = payload.Hops ?? (payload.IncludeGraph ? 2 : 0);
@@ -430,7 +439,8 @@ internal static partial class ExploreEndpoints
                 Full: fullScan,
                 Hops: effectiveHops,
                 Fanout: payload.Fanout ?? 24,
-                MaxNodes: payload.MaxNodes);
+                MaxNodes: payload.MaxNodes,
+                GraphOptions: graphOptions);
 
             return await RunGatedExploreAsync(request, billing, "recipe.export", ct, async gateQuote =>
             {
@@ -623,6 +633,10 @@ internal static partial class ExploreEndpoints
             int? hops,
             int? fanout,
             int? max_nodes,
+            string? families,
+            short? min_tier,
+            short? max_tier,
+            long? min_witnesses,
             ISubstrateClient substrate,
             IBillingOrchestrator billing,
             CancellationToken ct) =>
@@ -631,6 +645,8 @@ internal static partial class ExploreEndpoints
             {
                 if (hops < 0 || fanout < 0 || max_nodes < 0)
                     return EndpointJson.BadRequest("invalid_request_error", "Graph bounds cannot be negative.");
+                if (!TryParseGraphWalkOptions(families, min_tier, max_tier, min_witnesses, out var graphOptions, out var graphError))
+                    return EndpointJson.BadRequest("invalid_request_error", graphError!);
                 var normalizedHops = hops ?? 2;
                 var normalizedFanout = fanout ?? 10;
                 var derivedNodes = DeriveGraphNodeCapacity(normalizedHops, normalizedFanout);
@@ -641,7 +657,7 @@ internal static partial class ExploreEndpoints
 
                 var graph = await substrate.ExploreConsensusGraphAsync(
                     idHex, normalizedHops, normalizedFanout,
-                    max_nodes ?? derivedNodes!.Value, ct);
+                    max_nodes ?? derivedNodes!.Value, graphOptions, ct);
                 if (graph is null)
                     return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");
 
@@ -717,5 +733,90 @@ internal static partial class ExploreEndpoints
         .Produces<ExploreHighwayResponse>()
         .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
         .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
+    }
+
+    private static bool TryParseGraphWalkOptions(
+        string? familiesCsv,
+        short? minTier,
+        short? maxTier,
+        long? minWitnesses,
+        out ExploreGraphWalkOptions? options,
+        out string? error)
+    {
+        string[]? families = null;
+        if (familiesCsv is not null)
+        {
+            var raw = familiesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (raw.Length == 0)
+            {
+                options = null;
+                error = "Graph families parameter cannot be empty; omit it for all families or supply consensus, attestation, and/or path.";
+                return false;
+            }
+            families = raw;
+        }
+        return TryParseGraphWalkOptions(families, minTier, maxTier, minWitnesses, out options, out error);
+    }
+
+    private static bool TryParseGraphWalkOptions(
+        string[]? rawFamilies,
+        short? minTier,
+        short? maxTier,
+        long? minWitnesses,
+        out ExploreGraphWalkOptions? options,
+        out string? error)
+    {
+        options = null;
+        error = null;
+        if (minTier < 0 || maxTier < 0)
+        {
+            error = "Graph tier bounds (min_tier, max_tier) must be >= 0.";
+            return false;
+        }
+        if (minTier.HasValue && maxTier.HasValue && minTier.Value > maxTier.Value)
+        {
+            error = $"min_tier ({minTier.Value}) cannot exceed max_tier ({maxTier.Value}).";
+            return false;
+        }
+        if (minWitnesses < 0)
+        {
+            error = "min_witnesses cannot be negative.";
+            return false;
+        }
+
+        string[]? normalized = null;
+        if (rawFamilies is not null)
+        {
+            if (rawFamilies.Length == 0)
+            {
+                error = "Graph families array cannot be empty; omit it for all families or supply consensus, attestation, and/or path.";
+                return false;
+            }
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var list = new List<string>(3);
+            foreach (var item in rawFamilies)
+            {
+                var token = item?.Trim().ToLowerInvariant() ?? string.Empty;
+                var canonical = token switch
+                {
+                    "consensus" or "claim" or "claims" => "consensus",
+                    "attestation" or "attestations" => "attestation",
+                    "path" or "paths" or "constituent" or "constituents" or "tuple" => "path",
+                    _ => null,
+                };
+                if (canonical is null)
+                {
+                    error = $"Unknown graph edge family '{item}'. Expected consensus, attestation, or path.";
+                    return false;
+                }
+                if (seen.Add(canonical)) list.Add(canonical);
+            }
+            normalized = list.ToArray();
+        }
+
+        long witnesses = minWitnesses ?? 0;
+        if (normalized is not null || minTier.HasValue || maxTier.HasValue || witnesses > 0)
+            options = new ExploreGraphWalkOptions(normalized, minTier, maxTier, witnesses);
+        return true;
     }
 }

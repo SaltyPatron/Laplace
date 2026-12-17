@@ -6,7 +6,7 @@ import { readEntity } from '../data/facets';
 import { apiGet } from '../api/client';
 import { buildExploreEntityPath, type ExploreEntityQuery } from '../explore/api';
 import { useAppStore } from '../store';
-import type { ExploreEntityPreviewResponse, ExploreEntityResponse, ExploreResolveResponse } from '../explore/types';
+import type { ExploreEntityPreviewResponse, ExploreEntityResponse, ExploreResolveResponse, GraphEdgeFamily } from '../explore/types';
 import styles from './DeveloperRead.module.css';
 
 const validId = /^[0-9a-f]{32}$/i;
@@ -41,10 +41,24 @@ function ReadForm({ initial }: { initial: string }) {
   const [hops, setHops] = useState('0');
   const [fanout, setFanout] = useState('24');
   const [maxNodes, setMaxNodes] = useState('');
+  const [families, setFamilies] = useState<GraphEdgeFamily[]>(['consensus', 'attestation', 'path']);
+  const [minTier, setMinTier] = useState('');
+  const [maxTier, setMaxTier] = useState('');
+  const [minWitnesses, setMinWitnesses] = useState('');
   const [subject, setSubject] = useState(initial);
   const [notice, setNotice] = useState('');
   const byId = validId.test(subject.trim());
   const normalizedSubject = subject.trim();
+  const parsedHops = parseOptionalInt(hops) ?? 0;
+
+  function toggleFamily(fam: GraphEdgeFamily) {
+    setFamilies(prev => {
+      const has = prev.includes(fam);
+      if (has && prev.length === 1) return prev;
+      return has ? prev.filter(f => f !== fam) : [...prev, fam];
+    });
+    setNotice('');
+  }
 
   const entityQuery: ExploreEntityQuery = {
     full: fullScan,
@@ -53,6 +67,10 @@ function ReadForm({ initial }: { initial: string }) {
     hops: parseOptionalInt(hops),
     fanout: parseOptionalInt(fanout),
     max_nodes: parseOptionalInt(maxNodes),
+    families: parsedHops > 0 && families.length > 0 && families.length < 3 ? families : undefined,
+    min_tier: parsedHops > 0 ? parseOptionalInt(minTier) : undefined,
+    max_tier: parsedHops > 0 ? parseOptionalInt(maxTier) : undefined,
+    min_witnesses: parsedHops > 0 ? parseOptionalInt(minWitnesses) : undefined,
   };
 
   const path = byId && includeRecord
@@ -174,6 +192,53 @@ function ReadForm({ initial }: { initial: string }) {
                   onChange={e => { setMaxNodes(e.target.value); setNotice(''); }}
                 />
               </Field>
+              {parsedHops > 0 && (
+                <>
+                  <Field label="Min tier (optional)">
+                    <Input
+                      type="number"
+                      min={0}
+                      max={16}
+                      value={minTier}
+                      placeholder="any"
+                      onChange={e => { setMinTier(e.target.value); setNotice(''); }}
+                    />
+                  </Field>
+                  <Field label="Max tier (optional)">
+                    <Input
+                      type="number"
+                      min={0}
+                      max={16}
+                      value={maxTier}
+                      placeholder="any"
+                      onChange={e => { setMaxTier(e.target.value); setNotice(''); }}
+                    />
+                  </Field>
+                  <Field label="Min witnesses (claims)">
+                    <Input
+                      type="number"
+                      min={0}
+                      value={minWitnesses}
+                      placeholder="0"
+                      onChange={e => { setMinWitnesses(e.target.value); setNotice(''); }}
+                    />
+                  </Field>
+                </>
+              )}
+            </div>
+          )}
+          {byId && includeRecord && parsedHops > 0 && (
+            <div className={styles.checkRow}>
+              <span>Walk planes (pre-fanout):</span>
+              <label>
+                <input type="checkbox" checked={families.includes('consensus')} onChange={() => toggleFamily('consensus')} /> Consensus claims
+              </label>
+              <label>
+                <input type="checkbox" checked={families.includes('attestation')} onChange={() => toggleFamily('attestation')} /> Witness attestations
+              </label>
+              <label>
+                <input type="checkbox" checked={families.includes('path')} onChange={() => toggleFamily('path')} /> Paths &amp; constituents
+              </label>
             </div>
           )}
           <code>GET {path}</code>

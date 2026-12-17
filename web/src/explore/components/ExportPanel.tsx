@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button, Field, Input, Muted, Stack } from '@ui';
 import type { ExploreExportRequestBody } from '../api';
-import type { BillingReceipt } from '../types';
+import type { BillingReceipt, GraphEdgeFamily } from '../types';
 import styles from './ExportPanel.module.css';
 
 function parseOptionalInt(raw: string): number | undefined {
@@ -31,9 +31,21 @@ export function ExportPanel({
   const [hops, setHops] = useState('0');
   const [fanout, setFanout] = useState('24');
   const [maxNodes, setMaxNodes] = useState('');
+  const [families, setFamilies] = useState<GraphEdgeFamily[]>(['consensus', 'attestation', 'path']);
+  const [minTier, setMinTier] = useState('');
+  const [maxTier, setMaxTier] = useState('');
+  const [minWitnesses, setMinWitnesses] = useState('');
+  const parsedHops = parseOptionalInt(hops) ?? 0;
+
+  function toggleFamily(fam: GraphEdgeFamily) {
+    setFamilies((prev) => {
+      const has = prev.includes(fam);
+      if (has && prev.length === 1) return prev;
+      return has ? prev.filter((f) => f !== fam) : [...prev, fam];
+    });
+  }
 
   function buildBody(): ExploreExportRequestBody {
-    const parsedHops = parseOptionalInt(hops) ?? 0;
     return {
       full,
       consensus_limit: full ? -1 : parseOptionalInt(consensusLimit),
@@ -46,6 +58,10 @@ export function ExportPanel({
       hops: parsedHops,
       fanout: parseOptionalInt(fanout) ?? 24,
       max_nodes: parseOptionalInt(maxNodes),
+      families: parsedHops > 0 && families.length > 0 && families.length < 3 ? families : undefined,
+      min_tier: parsedHops > 0 ? parseOptionalInt(minTier) : undefined,
+      max_tier: parsedHops > 0 ? parseOptionalInt(maxTier) : undefined,
+      min_witnesses: parsedHops > 0 ? parseOptionalInt(minWitnesses) : undefined,
     };
   }
 
@@ -84,7 +100,33 @@ export function ExportPanel({
         <Field label="Max tree nodes">
           <Input type="number" min={1} value={maxNodes} placeholder="Auto" onChange={(e) => setMaxNodes(e.target.value)} />
         </Field>
+        {parsedHops > 0 && (
+          <>
+            <Field label="Min tier">
+              <Input type="number" min={0} max={16} value={minTier} placeholder="any" onChange={(e) => setMinTier(e.target.value)} />
+            </Field>
+            <Field label="Max tier">
+              <Input type="number" min={0} max={16} value={maxTier} placeholder="any" onChange={(e) => setMaxTier(e.target.value)} />
+            </Field>
+            <Field label="Min witnesses">
+              <Input type="number" min={0} value={minWitnesses} placeholder="0" onChange={(e) => setMinWitnesses(e.target.value)} />
+            </Field>
+          </>
+        )}
       </div>
+      {parsedHops > 0 && (
+        <div className={styles.controls}>
+          <label className={styles.toggle}>
+            <input type="checkbox" checked={families.includes('consensus')} onChange={() => toggleFamily('consensus')} /> Consensus claims
+          </label>
+          <label className={styles.toggle}>
+            <input type="checkbox" checked={families.includes('attestation')} onChange={() => toggleFamily('attestation')} /> Witness attestations
+          </label>
+          <label className={styles.toggle}>
+            <input type="checkbox" checked={families.includes('path')} onChange={() => toggleFamily('path')} /> Paths &amp; constituents
+          </label>
+        </div>
+      )}
       {!confirmed ? (
         <Button variant="ghost" onClick={() => setConfirmed(true)}>Review export estimate</Button>
       ) : (

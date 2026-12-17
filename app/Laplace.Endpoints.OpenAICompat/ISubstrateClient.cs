@@ -15,6 +15,12 @@ internal sealed record CodeSymbolHit(
     string Snippet,
     string Language);
 
+internal sealed record ExploreGraphWalkOptions(
+    string[]? Families = null,
+    short? MinTier = null,
+    short? MaxTier = null,
+    long MinWitnesses = 0);
+
 internal sealed record ExploreEntityReadOptions(
     int ConsensusLimit = 80,
     int EvidenceLimit = 40,
@@ -22,7 +28,8 @@ internal sealed record ExploreEntityReadOptions(
     bool Full = false,
     int Hops = 0,
     int Fanout = 24,
-    int? MaxNodes = null);
+    int? MaxNodes = null,
+    ExploreGraphWalkOptions? GraphOptions = null);
 
 internal interface ISubstrateClient
 {
@@ -222,6 +229,11 @@ internal interface ISubstrateClient
 
     Task<ExploreGraphResponse?> ExploreConsensusGraphAsync(
         string idHex, int hops, int fanout, int maxNodes, CancellationToken ct);
+
+    Task<ExploreGraphResponse?> ExploreConsensusGraphAsync(
+        string idHex, int hops, int fanout, int maxNodes,
+        ExploreGraphWalkOptions? options, CancellationToken ct) =>
+        ExploreConsensusGraphAsync(idHex, hops, fanout, maxNodes, ct);
 
     Task<IReadOnlyList<NpgsqlSubstrateReads.ApiCatalogRow>> OperationCatalogAsync(string filter, CancellationToken ct);
 

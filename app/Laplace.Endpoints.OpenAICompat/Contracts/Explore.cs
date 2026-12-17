@@ -349,7 +349,11 @@ public sealed record ExploreGraphResponse(
     [property: JsonPropertyName("nodes")] IReadOnlyList<ExploreGraphNode> Nodes,
     [property: JsonPropertyName("edges")] IReadOnlyList<ExploreGraphEdge> Edges,
     [property: JsonPropertyName("truncated")] bool Truncated = false,
-    [property: JsonPropertyName("max_nodes")] int MaxNodes = 0);
+    [property: JsonPropertyName("max_nodes")] int MaxNodes = 0,
+    [property: JsonPropertyName("families"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Families = null,
+    [property: JsonPropertyName("min_tier"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] short? MinTier = null,
+    [property: JsonPropertyName("max_tier"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] short? MaxTier = null,
+    [property: JsonPropertyName("min_witnesses"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? MinWitnesses = null);
 
 public sealed record ExploreGraphDetailResponse(
     [property: JsonPropertyName("id")] string Id,
@@ -538,7 +542,11 @@ public sealed record ExploreTrainingExportRequest(
     [property: JsonPropertyName("include_graph")] bool IncludeGraph = false,
     [property: JsonPropertyName("hops")] int? Hops = null,
     [property: JsonPropertyName("fanout")] int? Fanout = null,
-    [property: JsonPropertyName("max_nodes")] int? MaxNodes = null);
+    [property: JsonPropertyName("max_nodes")] int? MaxNodes = null,
+    [property: JsonPropertyName("families")] string[]? Families = null,
+    [property: JsonPropertyName("min_tier")] short? MinTier = null,
+    [property: JsonPropertyName("max_tier")] short? MaxTier = null,
+    [property: JsonPropertyName("min_witnesses")] long? MinWitnesses = null);
 
 public sealed record ExploreAdjacencyRow(
     [property: JsonPropertyName("direction")] string Direction,

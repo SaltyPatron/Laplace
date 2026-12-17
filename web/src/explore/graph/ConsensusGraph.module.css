@@ -35,6 +35,43 @@
     flex: 0 0 auto;
   }
 
+  .clientFilters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    padding-block: var(--space-1);
+    border-top: 1px solid color-mix(in srgb, var(--color-border-default) 55%, transparent);
+    flex: 0 0 auto;
+  }
+
+  .filterGroup {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+    font-size: var(--text-sm);
+  }
+
+  .filterLabel {
+    color: var(--color-text-muted);
+    font-size: var(--text-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-right: var(--space-1);
+  }
+
+  .hopRange {
+    width: 6.5rem;
+    accent-color: var(--viz-signal);
+  }
+
+  .searchInput {
+    min-width: 11rem;
+    max-width: 16rem;
+    font-size: var(--text-sm);
+  }
+
   .relation {
     font: inherit;
     font-size: var(--text-sm);

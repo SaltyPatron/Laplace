@@ -6,10 +6,12 @@ import type {
   ExploreCooccurrenceResponse,
   ExploreEntityDetailResponse,
   ExploreEntityPreviewResponse,
+  ExploreGraphResponse,
   ExploreHighwayResponse,
   ExploreNotFoundResponse,
   ExploreResolveResponse,
   ExploreTrainingExportDetailResponse,
+  GraphEdgeFamily,
   SalientFactRow,
   StorageProofResponse,
   UnicodeCloudResponse,
@@ -71,7 +73,14 @@ export function exploreNotFound(reference: string, opts: ApiOptions = {}) {
   );
 }
 
-export interface ExploreEntityQuery {
+export interface ExploreGraphWalkFilter {
+  families?: GraphEdgeFamily[];
+  min_tier?: number;
+  max_tier?: number;
+  min_witnesses?: number;
+}
+
+export interface ExploreEntityQuery extends ExploreGraphWalkFilter {
   full?: boolean;
   consensus_limit?: number;
   evidence_limit?: number;
@@ -90,6 +99,13 @@ export function buildExploreEntityPath(idHex: string, params?: ExploreEntityQuer
     qs.set('fanout', String(params.fanout));
   if (params?.hops != null && params.hops > 0 && params?.max_nodes != null && params.max_nodes > 0)
     qs.set('max_nodes', String(params.max_nodes));
+  if (params?.hops != null && params.hops > 0) {
+    if (params.families && params.families.length > 0 && params.families.length < 3)
+      qs.set('families', params.families.join(','));
+    if (params.min_tier != null && params.min_tier >= 0) qs.set('min_tier', String(params.min_tier));
+    if (params.max_tier != null && params.max_tier >= 0) qs.set('max_tier', String(params.max_tier));
+    if (params.min_witnesses != null && params.min_witnesses > 0) qs.set('min_witnesses', String(params.min_witnesses));
+  }
   const suffix = qs.toString();
   return `/v1/explore/entities/${idHex.toLowerCase()}${suffix ? `?${suffix}` : ''}`;
 }
@@ -98,7 +114,7 @@ export function exploreEntity(idHex: string, opts: ApiOptions = {}, params?: Exp
   return apiGet<ExploreEntityDetailResponse>(buildExploreEntityPath(idHex, params), opts);
 }
 
-export interface ExploreExportRequestBody {
+export interface ExploreExportRequestBody extends ExploreGraphWalkFilter {
   full?: boolean;
   consensus_limit?: number;
   evidence_limit?: number;
@@ -235,47 +251,22 @@ export function exploreConsensusGraph(
   fanout = 24,
   maxNodes = 256,
   opts: ApiOptions = {},
+  filter?: ExploreGraphWalkFilter,
 ) {
+  const qs = new URLSearchParams({
+    hops: String(hops),
+    fanout: String(fanout),
+    max_nodes: String(maxNodes),
+  });
+  if (filter?.families && filter.families.length > 0 && filter.families.length < 3)
+    qs.set('families', filter.families.join(','));
+  if (filter?.min_tier != null && filter.min_tier >= 0) qs.set('min_tier', String(filter.min_tier));
+  if (filter?.max_tier != null && filter.max_tier >= 0) qs.set('max_tier', String(filter.max_tier));
+  if (filter?.min_witnesses != null && filter.min_witnesses > 0) qs.set('min_witnesses', String(filter.min_witnesses));
   return apiGet<{
-    graph: {
-      id_hex: string;
-      label: string;
-      hops: number;
-      fanout: number;
-      nodes: {
-        id_hex: string;
-        label: string;
-        hop: number;
-        tier?: number | null;
-        belief_x?: number | null;
-        belief_y?: number | null;
-        belief_z?: number | null;
-      }[];
-      edges: {
-        source_id_hex: string;
-        target_id_hex: string;
-        type: string;
-        kind: 'path' | 'attestation' | 'consensus';
-        ordinal?: number | null;
-        run_length?: number | null;
-        said?: number | null;
-        matches?: number | null;
-        claim_id_hex?: string | null;
-        predicate_id_hex?: string | null;
-        eff_mu: number;
-        witnesses: number;
-        hop: number;
-        complete_weight?: number;
-        refuted?: boolean;
-        rating?: number;
-        rd?: number;
-        volatility?: number;
-      }[];
-      truncated?: boolean;
-      max_nodes?: number;
-    };
+    graph: ExploreGraphResponse;
     billing?: BillingReceipt | null;
-  }>(`/v1/explore/entities/${idHex}/graph?hops=${hops}&fanout=${fanout}&max_nodes=${maxNodes}`, opts);
+  }>(`/v1/explore/entities/${idHex}/graph?${qs.toString()}`, opts);
 }
 
 export async function preflight(serviceId: string, tenant: string, units = 1) {

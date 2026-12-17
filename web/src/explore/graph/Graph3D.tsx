@@ -73,6 +73,8 @@ export function Graph3D({
       }}
       linkWidth={(l: WebEdge) => l.kind === 'path' ? (l.hop === 1 ? 0.6 : 0.18) : l.kind === 'attestation' ? 0.6 : 0.05 + binding(l.weight) * 0.48 + witnessMass(l.witnesses) * 0.22}
       linkColor={(l: WebEdge) => {
+        if (l.ghost) return rgba(palette.muted, 0.12);
+        if (l.dimmed) return rgba(palette.muted, 0.16);
         if (l.walk) return palette.primary;
         if (l.kind === 'path') return rgba(palette.amber, l.hop === 1 ? 0.88 : 0.36);
         if (l.kind === 'attestation') return rgba(palette.violet, 0.85);
@@ -82,12 +84,17 @@ export function Graph3D({
       nodeLabel={(n: WebNode) => nodeTooltip(n, nodeVisuals)}
       linkLabel={(l: WebEdge) => strandTooltip(l)}
       nodeRelSize={1.55}
-      nodeVal={(n: WebNode) => nodeVisuals.get(n.id)?.val ?? 1}
-      nodeColor={(n: WebNode) => nodeVisuals.get(n.id)?.color ?? palette.muted}
+      nodeVal={(n: WebNode) => n.ghost ? 0.6 : (nodeVisuals.get(n.id)?.val ?? 1)}
+      nodeColor={(n: WebNode) => {
+        const base = nodeVisuals.get(n.id)?.color ?? palette.muted;
+        if (n.ghost) return rgba(palette.muted, 0.12);
+        if (n.dimmed) return rgba(base, 0.22);
+        return n.highlighted ? palette.amber : base;
+      }}
       nodeThreeObjectExtend
       nodeThreeObject={(n: WebNode) => {
         const root = new Object3D();
-        if (labelledIds.has(n.id)) {
+        if (!n.ghost && (n.highlighted || labelledIds.has(n.id))) {
           const label = n.label.length > 22 ? `${n.label.slice(0, 21)}…` : n.label;
           const sprite = labelSprite(
             label,

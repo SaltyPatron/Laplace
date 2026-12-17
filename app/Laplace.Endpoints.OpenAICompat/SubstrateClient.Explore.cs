@@ -566,7 +566,7 @@ internal sealed partial class SubstrateClient
             {
                 int effectiveMaxNodes = resolvedMaxNodes ?? ComputeDefaultWalkCapacity(hops, fanout);
                 resolvedMaxNodes = effectiveMaxNodes;
-                graph = await ExploreConsensusGraphAsync(normHex, hops, fanout, effectiveMaxNodes, ct);
+                graph = await ExploreConsensusGraphAsync(normHex, hops, fanout, effectiveMaxNodes, options.GraphOptions, ct);
             }
 
             var scan = new ExploreScanMetadata(

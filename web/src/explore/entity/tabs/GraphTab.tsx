@@ -2,15 +2,15 @@ import { useEffect, useMemo, useState, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button, ErrorText, Field, Input, LoadingText, Muted, Panel } from '@ui';
 import { PaymentRequiredError } from '../../../api/client';
-import { exploreConsensusGraph } from '../../api';
+import { exploreConsensusGraph, type ExploreGraphWalkFilter } from '../../api';
 import { GatePrompt } from '../../components/GatePrompt';
 import { ConsensusGraph, type WebGraph } from '../../graph/ConsensusGraph';
-import { graphReading, inReading, readings } from '../../graph/reading';
+import { graphReading, inReading, readings, type Reading } from '../../graph/reading';
 import { changeWorld } from '../../../world/context';
 import { useAppStore } from '../../../store';
 import { useEntityLabels } from '../../../shell/inspector';
 import { useExploreStore } from '../../store';
-import type { BillingReceipt, ExploreConsensusRow } from '../../types';
+import type { BillingReceipt, ExploreConsensusRow, GraphEdgeFamily } from '../../types';
 import { captureRows, type RowSnapshot } from '../../../ui/lib/resultRows';
 import { ResultWorkspace } from '../../../ui/composites/ResultWorkspace/ResultWorkspace';
 import styles from './GraphTab.module.css';
@@ -19,6 +19,7 @@ type Edge = Awaited<ReturnType<typeof exploreConsensusGraph>>['graph']['edges'][
 const HOPS_MAX = 8;
 const FANOUT_MAX = 256;
 const NODES_MAX = 2048;
+const ALL_FAMILIES: GraphEdgeFamily[] = ['consensus', 'attestation', 'path'];
 
 function clamp(n: number, lo: number, hi: number) {
   return Math.min(hi, Math.max(lo, Math.trunc(n)));
@@ -27,6 +28,23 @@ function clamp(n: number, lo: number, hi: number) {
 function bound(value: string | null, initial: number, lo: number, hi: number) {
   const n = Number(value);
   return value && Number.isInteger(n) && n >= lo && n <= hi ? n : initial;
+}
+
+function parseOptionalNonNegInt(raw: string | null): number | undefined {
+  if (!raw || !raw.trim()) return undefined;
+  const n = Number(raw.trim());
+  return Number.isInteger(n) && n >= 0 ? n : undefined;
+}
+
+function parseFamiliesParam(raw: string | null, reading: Reading): GraphEdgeFamily[] {
+  if (raw) {
+    const parsed = raw.split(',').map((s) => s.trim().toLowerCase()).filter(
+      (s): s is GraphEdgeFamily => s === 'consensus' || s === 'attestation' || s === 'path',
+    );
+    if (parsed.length > 0) return Array.from(new Set(parsed));
+  }
+  if (reading !== 'all') return ['consensus'];
+  return [...ALL_FAMILIES];
 }
 
 export function GraphTab({
@@ -52,12 +70,34 @@ export function GraphTab({
   const [hops, setHops] = useState(() => bound(params.get('hops'), 4, 1, HOPS_MAX));
   const [fanout, setFanout] = useState(() => bound(params.get('fanout'), 24, 2, FANOUT_MAX));
   const [nodeCapacity, setNodeCapacity] = useState(() => bound(params.get('max_nodes'), 256, 32, NODES_MAX));
-  const graphParams = (value: string) => ({
-    reading: value === 'all' ? null : value,
-    hops: String(edges?.context?.hops ?? hops),
-    fanout: String(edges?.context?.fanout ?? fanout),
-    max_nodes: String(edges?.context?.max_nodes ?? nodeCapacity),
-  });
+  const [families, setFamilies] = useState<GraphEdgeFamily[]>(() => parseFamiliesParam(params.get('families'), reading));
+  const [minTier, setMinTier] = useState<string>(() => params.get('min_tier') ?? '');
+  const [maxTier, setMaxTier] = useState<string>(() => params.get('max_tier') ?? '');
+  const [minWitnesses, setMinWitnesses] = useState<string>(() => params.get('min_witnesses') ?? '');
+
+  const buildFilter = (overrideFamilies?: GraphEdgeFamily[]): ExploreGraphWalkFilter => {
+    const activeFamilies = overrideFamilies ?? families;
+    return {
+      families: activeFamilies.length > 0 && activeFamilies.length < ALL_FAMILIES.length ? activeFamilies : undefined,
+      min_tier: parseOptionalNonNegInt(minTier),
+      max_tier: parseOptionalNonNegInt(maxTier),
+      min_witnesses: parseOptionalNonNegInt(minWitnesses),
+    };
+  };
+
+  const graphParams = (value: string, overrideFamilies?: GraphEdgeFamily[]) => {
+    const activeFamilies = overrideFamilies ?? families;
+    return {
+      reading: value === 'all' ? null : value,
+      hops: String(edges?.context?.hops ?? hops),
+      fanout: String(edges?.context?.fanout ?? fanout),
+      max_nodes: String(edges?.context?.max_nodes ?? nodeCapacity),
+      families: activeFamilies.length > 0 && activeFamilies.length < ALL_FAMILIES.length ? activeFamilies.join(',') : null,
+      min_tier: minTier.trim() ? minTier.trim() : null,
+      max_tier: maxTier.trim() ? maxTier.trim() : null,
+      min_witnesses: minWitnesses.trim() && Number(minWitnesses) > 0 ? minWitnesses.trim() : null,
+    };
+  };
   const graphLink = (id: string) => `/explore/entity/${id}?${changeWorld(new URLSearchParams(),
     { lens: 'graph', ...graphParams(reading) })}`;
   const [dim, setDim] = useState<'belief' | '2d' | '3d'>('2d');
@@ -66,7 +106,6 @@ export function GraphTab({
   const [needsGate, setNeedsGate] = useState(false);
   const [receipt, setReceipt] = useState<BillingReceipt | null>(null);
   const [err, setErr] = useState<string | null>(null);
-
 
   const starEdges = useMemo(
     () => [...edgesOut, ...edgesIn],
@@ -89,24 +128,34 @@ export function GraphTab({
   const direct = useMemo(() => visible?.rows.filter(e =>
     e.source_id_hex === centerId || e.target_id_hex === centerId) ?? [], [centerId, visible]);
 
-  async function expand() {
+  async function expand(overrideFamilies?: GraphEdgeFamily[]) {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
     setErr(null);
+    const filter = buildFilter(overrideFamilies);
     try {
       const res = await exploreConsensusGraph(
-        centerId, hops, fanout, nodeCapacity, { tenant, quoteId: useExploreStore.getState().quoteId || quoteId, signal: controller.signal },
+        centerId, hops, fanout, nodeCapacity,
+        { tenant, quoteId: useExploreStore.getState().quoteId || quoteId, signal: controller.signal },
+        filter,
       );
       if (controller.signal.aborted) return;
       const graph = res.graph;
       if (graph.id_hex.toLowerCase() !== centerId.toLowerCase()) throw new Error('Graph subject does not match this selection.');
       useEntityLabels.getState().remember(centerId, graph.label);
+      const filterParts: string[] = [];
+      if (graph.families && graph.families.length > 0) filterParts.push(`families: ${graph.families.join('+')}`);
+      if (graph.min_tier != null || graph.max_tier != null)
+        filterParts.push(`tiers ${graph.min_tier ?? 0}–${graph.max_tier ?? '∞'}`);
+      if (graph.min_witnesses != null && graph.min_witnesses > 0)
+        filterParts.push(`≥${graph.min_witnesses} witnesses`);
       const boundary = [
         `${graph.nodes.length} subjects · ${graph.edges.length} links`,
         `${graph.edges.filter(e => e.kind === 'path').length} placements · ${graph.edges.filter(e => e.kind === 'attestation').length} attestations · ${graph.edges.filter(e => e.kind === 'consensus').length} consensus relations`,
         `Hop limit ${graph.hops} · fanout ${graph.fanout} · capacity ${graph.max_nodes ?? 'unreported'}`,
+        ...(filterParts.length > 0 ? [`Pre-fanout: ${filterParts.join(', ')}`] : []),
         graph.truncated ? 'Partial graph returned' : graph.truncated === false ? 'Within reported limits' : 'Truncation unknown',
       ].join(' · ');
       setEdges(captureRows(graph.edges, boundary, {
@@ -117,6 +166,7 @@ export function GraphTab({
           id: n.id_hex,
           label: n.label,
           hop: n.hop,
+          tier: n.tier ?? null,
           beliefX: n.belief_x == null ? undefined : Number(n.belief_x),
           beliefY: n.belief_y == null ? undefined : Number(n.belief_y),
           beliefZ: n.belief_z == null ? undefined : Number(n.belief_z),
@@ -153,6 +203,14 @@ export function GraphTab({
     }
   }
 
+  function toggleFamily(fam: GraphEdgeFamily) {
+    setFamilies((prev) => {
+      const has = prev.includes(fam);
+      if (has && prev.length === 1) return prev; // Keep at least one family active
+      return has ? prev.filter((f) => f !== fam) : [...prev, fam];
+    });
+  }
+
   useEffect(() => {
     setWeb(null);
     setEdges(null);
@@ -161,6 +219,8 @@ export function GraphTab({
     void expand();
     return () => request.current?.abort();
   }, [centerId, tenant]);
+
+  const familySummary = families.length === ALL_FAMILIES.length ? 'all planes' : families.join('+');
 
   return (
     <Panel title="Web" fill expandable>
@@ -187,7 +247,7 @@ export function GraphTab({
           })}
         </nav>}
         <ConsensusGraph
-          key={reading}
+          key={`${reading}:${families.join(',')}`}
           centerId={centerId}
           centerLabel={centerLabel}
           edges={reading === 'all' ? starEdges : []}
@@ -200,15 +260,36 @@ export function GraphTab({
           toolbar={
             <div className={styles.actions}>
               <select className={styles.reading} aria-label="Filter returned graph links" value={reading}
-                onChange={e => setParams(changeWorld(params, graphParams(e.target.value)),
-                  { preventScrollReset: true })}>
+                onChange={e => {
+                  const nextReading = graphReading(e.target.value);
+                  const nextFamilies: GraphEdgeFamily[] = nextReading === 'all' ? [...ALL_FAMILIES] : ['consensus'];
+                  setFamilies(nextFamilies);
+                  setParams(changeWorld(params, graphParams(nextReading, nextFamilies)),
+                    { preventScrollReset: true });
+                  void expand(nextFamilies);
+                }}>
                 {Object.entries(readings).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
               </select>
               <details className={styles.settings}>
                 <summary className={styles.settingsSummary}>
-                  Graph settings · {hops} {hops === 1 ? 'hop' : 'hops'} · {fanout} per subject · up to {nodeCapacity} subjects
+                  Graph settings · {hops} {hops === 1 ? 'hop' : 'hops'} · {fanout}/node · {nodeCapacity} cap · {familySummary}
                 </summary>
                 <div className={styles.settingsBody}>
+                  <div className={styles.familyRow} role="group" aria-label="Server pre-fanout edge families">
+                    <span>Walk planes (server pre-fanout):</span>
+                    <label>
+                      <input type="checkbox" checked={families.includes('consensus')} onChange={() => toggleFamily('consensus')} />
+                      Consensus claims
+                    </label>
+                    <label>
+                      <input type="checkbox" checked={families.includes('attestation')} onChange={() => toggleFamily('attestation')} />
+                      Witness attestations
+                    </label>
+                    <label>
+                      <input type="checkbox" checked={families.includes('path')} onChange={() => toggleFamily('path')} />
+                      Paths &amp; constituents
+                    </label>
+                  </div>
                   <Field label="hops" layout="row" htmlFor="web-hops">
                     <Input
                       id="web-hops"
@@ -243,10 +324,45 @@ export function GraphTab({
                       aria-label="Maximum graph nodes"
                     />
                   </Field>
+                  <Field label="min tier" layout="row" htmlFor="web-min-tier">
+                    <Input
+                      id="web-min-tier"
+                      type="number"
+                      min={0}
+                      max={16}
+                      placeholder="any"
+                      value={minTier}
+                      onChange={(e) => setMinTier(e.target.value)}
+                      aria-label="Minimum traversal tier"
+                    />
+                  </Field>
+                  <Field label="max tier" layout="row" htmlFor="web-max-tier">
+                    <Input
+                      id="web-max-tier"
+                      type="number"
+                      min={0}
+                      max={16}
+                      placeholder="any"
+                      value={maxTier}
+                      onChange={(e) => setMaxTier(e.target.value)}
+                      aria-label="Maximum traversal tier"
+                    />
+                  </Field>
+                  <Field label="min witnesses" layout="row" htmlFor="web-min-witnesses">
+                    <Input
+                      id="web-min-witnesses"
+                      type="number"
+                      min={0}
+                      placeholder="0"
+                      value={minWitnesses}
+                      onChange={(e) => setMinWitnesses(e.target.value)}
+                      aria-label="Minimum witnesses for claim expansion"
+                    />
+                  </Field>
                 </div>
               </details>
               <Button type="button" size="sm" onClick={() => {
-                setParams(changeWorld(params, { hops: String(hops), fanout: String(fanout), max_nodes: String(nodeCapacity) }),
+                setParams(changeWorld(params, graphParams(reading)),
                   { replace: true, preventScrollReset: true });
                 void expand();
               }} disabled={busy}>

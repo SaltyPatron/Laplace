@@ -288,6 +288,8 @@ export interface LabeledEvidenceItem {
   dependence_root?: string | null;
   position?: number | null;
 }
+export type GraphEdgeFamily = 'consensus' | 'attestation' | 'path';
+
 export interface ExploreGraphResponse {
   id_hex: string;
   label: string;
@@ -324,6 +326,10 @@ export interface ExploreGraphResponse {
   }[];
   truncated?: boolean;
   max_nodes?: number;
+  families?: GraphEdgeFamily[] | null;
+  min_tier?: number | null;
+  max_tier?: number | null;
+  min_witnesses?: number | null;
 }
 
 export interface ExploreScanMetadata {

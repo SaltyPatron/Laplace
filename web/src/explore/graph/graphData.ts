@@ -6,7 +6,11 @@ export interface WebNode {
   id: string;
   label: string;
   hop: number;
+  tier?: number | null;
   walk?: boolean;
+  ghost?: boolean;
+  highlighted?: boolean;
+  dimmed?: boolean;
   beliefX?: number;
   beliefY?: number;
   beliefZ?: number;
@@ -37,6 +41,8 @@ export interface WebEdge {
   rd: number;
   volatility: number;
   walk?: boolean;
+  ghost?: boolean;
+  dimmed?: boolean;
 }
 
 export interface WebGraph {
@@ -190,7 +196,8 @@ export function graphForDimension(base: GraphData, dim: Dim, centerId: string): 
   const softOuterLimit = targetRadius * 1.6;
   const nodes = base.nodes.map((node) => {
     const clean: WebNode = {
-      id: node.id, label: node.label, hop: node.hop, walk: node.walk,
+      id: node.id, label: node.label, hop: node.hop, tier: node.tier, walk: node.walk,
+      ghost: node.ghost, highlighted: node.highlighted, dimmed: node.dimmed,
       beliefX: node.beliefX, beliefY: node.beliefY, beliefZ: node.beliefZ,
     };
     if (beliefReady) {
@@ -260,6 +267,7 @@ export function fromWeb(web: WebGraph, walkPath: WalkPathNode[]): GraphData {
       id: n.id,
       label: n.label,
       hop: n.hop,
+      tier: n.tier ?? null,
       beliefX: n.beliefX,
       beliefY: n.beliefY,
       beliefZ: n.beliefZ,
@@ -386,17 +394,223 @@ function walkIdsHas(walkPath: WalkPathNode[], id: string) {
 
 const endpoint = (end: unknown) => (typeof end === 'string' ? end : (end as WebNode).id);
 
-/** Drop strands of hidden relations, then subjects no remaining strand reaches. */
+export type OrphanMode = 'hide' | 'ghost';
+
+export interface GraphClientFilters {
+  hiddenRelations?: ReadonlySet<string> | null;
+  maxHop?: number | null;
+  hiddenTiers?: ReadonlySet<string> | null;
+  requireBelief?: boolean;
+  orphanMode?: OrphanMode;
+  searchQuery?: string;
+  egoNodeId?: string | null;
+}
+
+export interface FilteredGraphResult {
+  data: GraphData;
+  visibleNodes: number;
+  totalNodes: number;
+  visibleLinks: number;
+  totalLinks: number;
+  orphanCount: number;
+  hasNullBelief: boolean;
+  availableTiers: [string, number][];
+  maxAvailableHop: number;
+  searchMatchCount: number;
+}
+
+export function tierBucket(tier: number | null | undefined): string {
+  if (tier == null || tier <= 0) return '0';
+  if (tier === 1) return '1';
+  if (tier === 2) return '2';
+  if (tier === 3) return '3';
+  return '4+';
+}
+
+export function tierBucketLabel(bucket: string): string {
+  if (bucket === '0') return 'T0 / Atom';
+  if (bucket === '4+') return 'T4+';
+  return `T${bucket}`;
+}
+
+function buildSearchMatcher(query: string): ((label: string) => boolean) | null {
+  const trimmed = query.trim();
+  if (!trimmed) return null;
+  if (trimmed.length >= 2 && trimmed.startsWith('/') && trimmed.lastIndexOf('/') > 0) {
+    const last = trimmed.lastIndexOf('/');
+    const body = trimmed.slice(1, last);
+    const flags = trimmed.slice(last + 1) || 'i';
+    try {
+      const re = new RegExp(body, flags);
+      return (label) => re.test(label);
+    } catch {
+      /* fall back to case-insensitive substring while typing partial regex */
+    }
+  }
+  const needle = trimmed.toLowerCase();
+  return (label) => label.toLowerCase().includes(needle);
+}
+
+function hasBeliefCoords(n: WebNode): boolean {
+  return Number.isFinite(n.beliefX) && Number.isFinite(n.beliefY) && Number.isFinite(n.beliefZ);
+}
+
+/**
+ * Pure client-side graph filter with BFS reachability from root (or ego focus) over
+ * active edges. Hides or ghosts disconnected orphan clusters, supports hop clamping,
+ * tier pills, 4D belief filtering, text/regex highlight, and 1-hop ego isolation.
+ */
+export function applyGraphFilters(
+  raw: GraphData,
+  centerId: string,
+  filters: GraphClientFilters = {},
+): FilteredGraphResult {
+  const totalNodes = raw.nodes.length;
+  const totalLinks = raw.links.length;
+  let maxAvailableHop = 0;
+  let hasNullBelief = false;
+  const tierCounts = new Map<string, number>();
+
+  for (const n of raw.nodes) {
+    if (n.hop > maxAvailableHop) maxAvailableHop = n.hop;
+    if (!hasBeliefCoords(n)) hasNullBelief = true;
+    const b = tierBucket(n.tier);
+    tierCounts.set(b, (tierCounts.get(b) ?? 0) + 1);
+  }
+
+  const tierOrder = ['0', '1', '2', '3', '4+'];
+  const availableTiers: [string, number][] = tierOrder
+    .filter((b) => (tierCounts.get(b) ?? 0) > 0)
+    .map((b) => [b, tierCounts.get(b)!]);
+
+  const hiddenRelations = filters.hiddenRelations ?? null;
+  const hiddenTiers = filters.hiddenTiers ?? null;
+  const maxHop = filters.maxHop ?? null;
+  const requireBelief = Boolean(filters.requireBelief);
+  const orphanMode: OrphanMode = filters.orphanMode ?? 'hide';
+  const egoNodeId = filters.egoNodeId ?? null;
+  const matcher = buildSearchMatcher(filters.searchQuery ?? '');
+
+  // 1. Eligible nodes (center and walk nodes stay anchored unless ego isolates another node).
+  const eligibleIds = new Set<string>();
+  for (const n of raw.nodes) {
+    if (n.id === centerId || n.walk || n.id === egoNodeId) {
+      eligibleIds.add(n.id);
+      continue;
+    }
+    if (maxHop != null && n.hop > maxHop) continue;
+    if (hiddenTiers && hiddenTiers.size > 0 && hiddenTiers.has(tierBucket(n.tier))) continue;
+    if (requireBelief && !hasBeliefCoords(n)) continue;
+    eligibleIds.add(n.id);
+  }
+
+  // 2. Active edges over eligible endpoints.
+  let activeEdges = raw.links.filter((l) => {
+    const s = endpoint(l.source);
+    const t = endpoint(l.target);
+    if (!eligibleIds.has(s) || !eligibleIds.has(t)) return false;
+    if (l.walk) return true;
+    if (hiddenRelations && hiddenRelations.size > 0 && hiddenRelations.has(l.type)) return false;
+    if (maxHop != null && l.hop > maxHop) return false;
+    return true;
+  });
+
+  // 3. Optional 1-hop ego isolation around a clicked subject.
+  const egoActive = Boolean(egoNodeId && eligibleIds.has(egoNodeId));
+  if (egoActive && egoNodeId) {
+    activeEdges = activeEdges.filter((l) => {
+      const s = endpoint(l.source);
+      const t = endpoint(l.target);
+      return s === egoNodeId || t === egoNodeId;
+    });
+  }
+
+  // 4. BFS reachability from root (or ego focus) over activeEdges.
+  const anchor = egoActive && egoNodeId ? egoNodeId : centerId;
+  const adj = new Map<string, string[]>();
+  for (const l of activeEdges) {
+    const s = endpoint(l.source);
+    const t = endpoint(l.target);
+    let sl = adj.get(s);
+    if (!sl) { sl = []; adj.set(s, sl); }
+    sl.push(t);
+    let tl = adj.get(t);
+    if (!tl) { tl = []; adj.set(t, tl); }
+    tl.push(s);
+  }
+
+  const reachable = new Set<string>([anchor]);
+  const queue: string[] = [anchor];
+  for (let head = 0; head < queue.length; head++) {
+    const cur = queue[head];
+    const nexts = adj.get(cur);
+    if (!nexts) continue;
+    for (const nb of nexts) {
+      if (!reachable.has(nb)) {
+        reachable.add(nb);
+        queue.push(nb);
+      }
+    }
+  }
+
+  let orphanCount = 0;
+  for (const n of raw.nodes) {
+    if (eligibleIds.has(n.id) && !reachable.has(n.id) && !n.walk) orphanCount++;
+  }
+
+  const outNodes: WebNode[] = [];
+  let visibleNodes = 0;
+  let searchMatchCount = 0;
+  for (const n of raw.nodes) {
+    if (!eligibleIds.has(n.id)) continue;
+    const isReachable = reachable.has(n.id) || Boolean(n.walk);
+    if (!isReachable && orphanMode === 'hide') continue;
+    const isMatch = matcher ? matcher(n.label) : false;
+    if (isReachable && isMatch) searchMatchCount++;
+    if (isReachable) visibleNodes++;
+    outNodes.push({
+      ...n,
+      ghost: !isReachable,
+      highlighted: isReachable && isMatch,
+      dimmed: Boolean(matcher) && isReachable && !isMatch && n.id !== anchor,
+    });
+  }
+
+  const outNodeSet = new Set(outNodes.map((n) => n.id));
+  const outLinks: WebEdge[] = [];
+  let visibleLinks = 0;
+  for (const l of activeEdges) {
+    const s = endpoint(l.source);
+    const t = endpoint(l.target);
+    if (!outNodeSet.has(s) || !outNodeSet.has(t)) continue;
+    const isReachable = (reachable.has(s) && reachable.has(t)) || Boolean(l.walk);
+    if (!isReachable && orphanMode === 'hide') continue;
+    if (isReachable) visibleLinks++;
+    outLinks.push({
+      ...l,
+      ghost: !isReachable,
+      dimmed: Boolean(matcher) && isReachable && !outNodes.some((n) => (n.id === s || n.id === t) && n.highlighted),
+    });
+  }
+
+  return {
+    data: { nodes: outNodes, links: outLinks },
+    visibleNodes,
+    totalNodes,
+    visibleLinks,
+    totalLinks,
+    orphanCount,
+    hasNullBelief,
+    availableTiers,
+    maxAvailableHop,
+    searchMatchCount,
+  };
+}
+
+/** Drop strands of hidden relations, then prune nodes unreachable from centerId. */
 export function withoutRelations(data: GraphData, hidden: ReadonlySet<string> | null, centerId: string): GraphData {
   if (!hidden || hidden.size === 0) return data;
-  const links = data.links.filter((l) => l.walk || !hidden.has(l.type));
-  if (links.length === data.links.length) return data;
-  const kept = new Set<string>([centerId]);
-  for (const l of links) {
-    kept.add(endpoint(l.source));
-    kept.add(endpoint(l.target));
-  }
-  return { nodes: data.nodes.filter((n) => n.walk || kept.has(n.id)), links };
+  return applyGraphFilters(data, centerId, { hiddenRelations: hidden, orphanMode: 'hide' }).data;
 }
 
 export function relationCounts(links: WebEdge[]): [string, number][] {
