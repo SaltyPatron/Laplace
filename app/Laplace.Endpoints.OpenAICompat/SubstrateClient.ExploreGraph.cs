@@ -38,16 +38,19 @@ internal sealed partial class SubstrateClient
                 names.Add(row.To);
                 if (row.Predicate is { } predicate) names.Add(predicate);
             }
-            // No label or geometry participates in discovery. Use the same
-            // bounded display projection as the branch inspector.
+            // No label or geometry participates in discovery. Resolve every node
+            // through native O(1) bounded preview labels (files, witness trunks,
+            // collections, large records, and holds blocks resolve structurally).
             var keys = names.ToArray();
             var handles = keys.Select(Convert.FromHexString).ToArray();
             var points = (await NpgsqlSubstrateReads.GraphPointsAsync(conn, handles, ct))
                 .ToDictionary(p => p.Id, StringComparer.Ordinal);
-            var labels = await PreviewLabelsAsync(conn, keys, handles, 7, ct);
-            foreach (var row in rows)
-                if (row.Said == 4 && string.IsNullOrEmpty(labels[row.From]))
-                    labels[row.From] = labels[row.To];
+            var rawLabels = await NpgsqlSubstrateReads.PreviewLabelsAsync(conn, handles, 96, ct);
+            if (rawLabels.Count != keys.Length)
+                throw new InvalidOperationException("Preview labels lost input positions.");
+            var labels = new Dictionary<string, string?>(keys.Length, StringComparer.Ordinal);
+            for (int i = 0; i < keys.Length; i++)
+                labels[keys[i]] = rawLabels[i];
 
             string Display(string id) => labels[id] switch
             {
@@ -55,8 +58,6 @@ internal sealed partial class SubstrateClient
                 "\n" => "↵",
                 "\t" => "⇥",
                 { Length: > 0 } text => TrimGraphLabel(text, id),
-                _ when points.TryGetValue(id, out var point) && point.Tier is { } tier =>
-                    $"Tier {tier} · {id[..8]}",
                 _ => IdentityDisplayLabel(id)
             };
             var label = Display(seedHex);
@@ -273,14 +274,14 @@ internal sealed partial class SubstrateClient
 
     private static string TrimGraphLabel(string label, string? idHex = null)
     {
-        // Collapses whitespace and truncates at 48 text elements, on grapheme
+        // Collapses whitespace and truncates at 72 text elements, on grapheme
         // boundaries so combining sequences stay whole.
         label = string.Join(' ', label.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         if (label.Length == 0) return IdentityDisplayLabel(idHex);
 
         var starts = StringInfo.ParseCombiningCharacters(label);
-        if (starts.Length <= 48) return label;
-        return label[..starts[47]] + "…";
+        if (starts.Length <= 72) return label;
+        return label[..starts[71]] + "…";
     }
 
     private static byte[]? TryParseIdHex(string idHex)

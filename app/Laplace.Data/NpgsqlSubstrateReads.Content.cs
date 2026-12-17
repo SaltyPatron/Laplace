@@ -95,6 +95,19 @@ public static partial class NpgsqlSubstrateReads
             p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = ids }),
             ct: ct, label: "branch_labels");
 
+    public static Task<IReadOnlyList<string?>> PreviewLabelsAsync(
+        NpgsqlConnection conn, byte[][] ids, int maxChars, CancellationToken ct) =>
+        NpgsqlRead.ReadRowsAsync(conn, """
+            SELECT label
+            FROM unnest(public.laplace_preview_labels($1::bytea[], $2)) WITH ORDINALITY AS l(label, ord)
+            ORDER BY ord
+            """,
+            static r => r.IsDBNull(0) ? null : r.GetString(0),
+            p => {
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = ids });
+                p.AddWithValue(Math.Max(16, maxChars));
+            }, ct: ct, label: "preview_labels");
+
     // A graph preview needs the file's metadata. Enumerating every declaration
     // below each file can dominate a bounded walk even when text is disabled.
     public static Task<IReadOnlyList<(string Id, string Path)>> BranchFileNamesAsync(
