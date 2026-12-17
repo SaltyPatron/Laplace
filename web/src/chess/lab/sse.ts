@@ -1,3 +1,5 @@
+import { apiFetch } from '../../api/client';
+
 export interface LabEvent {
   at?: string;
   // log
@@ -59,7 +61,7 @@ export interface LabCatalog {
 
 /** Server-sent events as a typed async iterator; the one frame parser for the job feed and the raw transcript. */
 export async function* sseJson<T>(url: string, signal?: AbortSignal): AsyncGenerator<T> {
-  const res = await fetch(url, { signal });
+  const res = await apiFetch(url, { signal, credentials: 'same-origin' });
   if (!res.ok || !res.body) throw new Error(`${res.status} SSE failed`);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();

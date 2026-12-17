@@ -79,15 +79,20 @@ public static class GrammarDecomposer
         return Parse(utf8, KnownModalities[idx]);
     }
 
+    public static bool SupportsManagedParse(string? modalityId) =>
+        !string.IsNullOrWhiteSpace(modalityId)
+        && modalityId.Trim().ToLowerInvariant() is "pgn" or "json";
+
     public static GrammarAst Parse(ReadOnlySpan<byte> utf8, string modalityId)
     {
         if (string.IsNullOrWhiteSpace(modalityId) || LookupById(modalityId) == IntPtr.Zero)
             throw new ArgumentException($"unknown modality '{modalityId}'", nameof(modalityId));
-        return modalityId.ToLowerInvariant() switch
+        return modalityId.Trim().ToLowerInvariant() switch
         {
             "pgn" => ParsePgn(utf8),
             "json" => ParseJson(utf8),
-            _ => ParseGeneric(utf8),
+            _ => throw new NotSupportedException(
+                $"Managed GrammarDecomposer only parses 'pgn' and 'json'; use native Tree-sitter via Laplace-Engine for '{modalityId}'."),
         };
     }
 
@@ -118,15 +123,6 @@ public static class GrammarDecomposer
             };
             return new GrammarAst(["document"], nodes, new GrammarAstDiagnostics(1, 1, 1, 0, 1));
         }
-    }
-
-    private static GrammarAst ParseGeneric(ReadOnlySpan<byte> utf8)
-    {
-        var nodes = new List<LaplaceAstNode>
-        {
-            new() { NodeTypeId = 0, StartByte = 0, EndByte = (uint)utf8.Length, Parent = GrammarAst.Root, IsError = 0 },
-        };
-        return new GrammarAst(["source_file"], nodes, new GrammarAstDiagnostics(1, 1, 0, 0, 0));
     }
 
     private static GrammarAst ParsePgn(ReadOnlySpan<byte> utf8)

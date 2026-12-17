@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, ErrorText, Muted } from '@ui';
-import { laplaceHeaders } from '../api/client';
+import { apiFetch, laplaceHeaders } from '../api/client';
 import { useAppStore } from '../store';
 
 export function ArtifactDownload({ticket,digest,filename,size}:{ticket:string;digest:string;filename:string;size:number}) {
@@ -16,7 +16,7 @@ export function ArtifactDownload({ticket,digest,filename,size}:{ticket:string;di
     setBusy(true);
     setError('');
     try {
-      const response=await fetch('/v1/synthesis/download',{method:'POST',credentials:'same-origin',headers:laplaceHeaders({tenant}),
+      const response=await apiFetch('/v1/synthesis/download',{method:'POST',credentials:'same-origin',headers:laplaceHeaders({tenant}),
         body:JSON.stringify({ticket}),signal:controller.signal,cache:'no-store'});
       if(!response.ok) throw new Error(response.status===409?'The artifact changed.':response.status===403?'Export access changed.':
         response.status===404?'The ticket expired or the artifact is unavailable.':'Download failed. Retry the download without exporting again.');

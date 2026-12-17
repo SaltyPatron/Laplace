@@ -1,6 +1,8 @@
+using System.Text;
 using Laplace.Api.Contracts;
 using Laplace.Chess.Service;
 using Laplace.Data;
+using Laplace.Engine.Core;
 using Npgsql;
 
 namespace Laplace.Endpoints.OpenAICompat;
@@ -81,19 +83,15 @@ internal sealed partial class SubstrateClient
     private static IReadOnlyList<string> ExtractSalientCandidateTokens(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return [];
+        byte[] utf8 = Encoding.UTF8.GetBytes(text);
         var list = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        int i = 0;
-        while (i < text.Length)
+        foreach (var seg in TextDecomposer.SearchSegments(utf8))
         {
-            while (i < text.Length && (char.IsWhiteSpace(text[i]) || char.IsPunctuation(text[i]))) i++;
-            int start = i;
-            while (i < text.Length && !char.IsWhiteSpace(text[i]) && !char.IsPunctuation(text[i])) i++;
-            if (i > start)
-            {
-                var tok = text[start..i];
-                if (seen.Add(tok)) list.Add(tok);
-            }
+            if (seg.Length <= 0 || seg.Offset < 0 || seg.Offset + seg.Length > utf8.Length) continue;
+            string tok = Encoding.UTF8.GetString(utf8, seg.Offset, seg.Length);
+            if (!string.IsNullOrWhiteSpace(tok) && seen.Add(tok))
+                list.Add(tok);
         }
         return list;
     }

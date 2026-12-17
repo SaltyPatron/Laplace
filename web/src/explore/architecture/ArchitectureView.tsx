@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link as RouteLink, useSearchParams } from 'react-router-dom';
 import { Badge, Button, ErrorText, Field, Input, LoadingText, Muted, NavTabs, Panel, Select, Stack, Table, TableScroll, Td, Th, useReadResource } from '@ui';
+import { apiFetch } from '../../api/client';
 import styles from './ArchitectureView.module.css';
 
 interface Evidence { path: string; sha256?: string; source?: string; verification?: string }
@@ -24,7 +25,7 @@ const asset = (path: string) => `/architecture/${path}`;
 const address = (values: Record<string, string>) => `${root}?${new URLSearchParams(values)}`;
 const plain = (text: string) => text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)').replace(/\*\*|`/g, '');
 async function json<T>(url: string, signal: AbortSignal): Promise<T> {
-  const result = await fetch(url, { signal });
+  const result = await apiFetch(url, { signal, credentials: 'same-origin' });
   if (!result.ok) throw new Error(`Architecture resource could not be loaded (${result.status}).`);
   return result.json() as Promise<T>;
 }

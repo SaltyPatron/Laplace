@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Banner } from '@ui';
-import type { Schemas } from '../api/client';
+import { apiFetch, type Schemas } from '../api/client';
 
 type Readiness = Schemas['ReadinessResponse'];
 
@@ -38,7 +38,7 @@ export function SubstrateStatusBanner() {
       if (!alive || document.hidden || controller) return;
       controller = new AbortController();
       try {
-        const res = await fetch('/health/status', { signal: controller.signal, credentials: 'same-origin' });
+        const res = await apiFetch('/health/status', { signal: controller.signal, credentials: 'same-origin' });
         if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
         const data = (await res.json()) as Readiness;
         if (alive) setReport(data.ready ? null : data);

@@ -26,8 +26,12 @@ public static unsafe class Math4d
 
     public static double[] KarcherMean(ReadOnlySpan<double> points, double tol = 1e-12, int maxIters = 64)
     {
-        _ = tol;
-        _ = maxIters;
+        if (!double.IsFinite(tol) || tol <= 0.0)
+            throw new ArgumentOutOfRangeException(nameof(tol), "Tolerance must be finite and positive.");
+        if (maxIters <= 0)
+            throw new ArgumentOutOfRangeException(nameof(maxIters), "maxIters must be positive.");
+        if (tol != 1e-12 || maxIters != 64)
+            throw new NotSupportedException("Native lp_karcher_mean4 uses canonical deterministic convergence settings (tol=1e-12, maxIters=64).");
         var outv = new double[4];
         nuint n = (nuint)(points.Length / 4);
         if (n == 0) return outv;

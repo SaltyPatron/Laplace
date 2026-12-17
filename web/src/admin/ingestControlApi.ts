@@ -109,6 +109,60 @@ export function startIngest(request: IngestStartRequest, opts: ApiOptions = {}) 
   return apiPost<IngestStartReceipt>('/v1/admin/ingest/start', request, opts);
 }
 
+export interface WikidataCartridge {
+  id: string;
+  description: string;
+  emit_formulas: boolean;
+  include_all_properties: boolean;
+  closure_hops: number;
+  property_selectors: string[];
+  class_selectors: string[];
+  seed_ids: string[];
+  staged_on_disk: boolean;
+  staged_path: string | null;
+  staged_files: number;
+  ingest_source: string;
+}
+
+export interface WikidataCartridgesList {
+  object: string;
+  catalog_path: string | null;
+  extractor_available: boolean;
+  data_dir: string | null;
+  dump_present: boolean;
+  dump_path: string | null;
+  cartridges: WikidataCartridge[];
+}
+
+export interface WikidataExtractRequest {
+  cartridge?: string;
+  qids?: string[];
+  source_name?: string;
+  start_ingest?: boolean;
+}
+
+export interface WikidataExtractResult {
+  object: string;
+  ok: boolean;
+  exit_code: number;
+  elapsed_ms: number;
+  cartridge: string | null;
+  qids: string[];
+  output_dir: string;
+  mode: string;
+  stdout: string;
+  stderr: string;
+  ingest?: { pid: number; process_run_id: string; source: string; path: string | null } | null;
+}
+
 export function stopIngest(pid: number, opts: ApiOptions = {}) {
   return apiPost<IngestStopReceipt>('/v1/admin/ingest/stop', { pid }, opts);
+}
+
+export function listWikidataCartridges(opts: ApiOptions = {}) {
+  return apiGet<WikidataCartridgesList>('/v1/admin/ingest/wikidata/cartridges', opts);
+}
+
+export function extractWikidataCartridge(request: WikidataExtractRequest, opts: ApiOptions = {}) {
+  return apiPost<WikidataExtractResult>('/v1/admin/ingest/wikidata/extract', request, opts);
 }

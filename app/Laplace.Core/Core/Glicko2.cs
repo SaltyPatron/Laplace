@@ -90,7 +90,9 @@ public static unsafe class Glicko2
         long tauFp1e9 = DefaultTauFp1e9)
     {
         if (games <= 0) throw new ArgumentOutOfRangeException(nameof(games));
-        _ = tauFp1e9;
+        if (tauFp1e9 <= 0) throw new ArgumentOutOfRangeException(nameof(tauFp1e9), "tau must be positive.");
+        if (tauFp1e9 != DefaultTauFp1e9)
+            throw new NotSupportedException("AccumulateGames uses canonical native lp_series_update (tau=0.5); custom tau is supported via UpdatePeriod.");
         lp_rating prior = new()
         {
             rating = priorRatingFp1e9 / (double)FpScale,

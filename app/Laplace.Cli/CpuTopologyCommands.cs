@@ -126,7 +126,8 @@ internal static class CpuTopologyCommands
         w.WriteLine($"ALTER SYSTEM SET autovacuum_max_workers = {pg.AutovacuumWorkers};");
 
         // Workload policy, machine-independent (durability/checkpoint/IO shape).
-        w.WriteLine("ALTER SYSTEM SET synchronous_commit = off;");
+        // Aligned with Laplace-Operations/tune-pg.{sh,ps1}.
+        w.WriteLine("ALTER SYSTEM SET synchronous_commit = on;");
         // wal_compression is not emitted: this generator has no connection to probe the
         // available codecs, and pg_apply_wal_compression (scripts/pg-machine-tuning.sh)
         // picks lz4 > zstd > pglz from the binary.
@@ -153,7 +154,9 @@ internal static class CpuTopologyCommands
         w.WriteLine($"ALTER SYSTEM SET effective_io_concurrency = {pg.IoConcurrency};");
         w.WriteLine($"ALTER SYSTEM SET maintenance_io_concurrency = {pg.IoConcurrency};");
         w.WriteLine("ALTER SYSTEM SET random_page_cost = 1.1;");
-        w.WriteLine("ALTER SYSTEM SET autovacuum_vacuum_cost_delay = 0;");
+        w.WriteLine("ALTER SYSTEM SET autovacuum_vacuum_cost_delay = '2ms';");
+        w.WriteLine("ALTER SYSTEM SET autovacuum_vacuum_cost_limit = 2000;");
+        w.WriteLine("ALTER SYSTEM SET shared_preload_libraries = 'pg_stat_statements,auto_explain';");
         // huge_pages = try: huge pages accelerate when available but are never a start
         // prerequisite.
         w.WriteLine("ALTER SYSTEM SET huge_pages = try;");

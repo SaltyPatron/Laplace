@@ -3,8 +3,10 @@ import { Link } from 'react-router-dom';
 import { Badge, Button, ErrorText, Input, Modal, Muted, Panel, ReadStatus, Select, useReadResource } from '@ui';
 import { useAppStore } from '../store';
 import {
+  extractWikidataCartridge,
   listIngestProcesses,
   listIngestSources,
+  listWikidataCartridges,
   planIngestSource,
   startIngest,
   stopIngest,
@@ -12,6 +14,8 @@ import {
   type IngestProcessReceipt,
   type IngestSourceEntry,
   type IngestStartReceipt,
+  type WikidataCartridge,
+  type WikidataExtractResult,
 } from './ingestControlApi';
 import styles from './Admin.module.css';
 
@@ -32,6 +36,9 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
   const [processNote, setProcessNote] = useState<string | null>(null);
   const [review, setReview] = useState(false);
   const [stopTarget, setStopTarget] = useState<IngestProcessReceipt | null>(null);
+  const [customQids, setCustomQids] = useState('');
+  const [extractingCartridge, setExtractingCartridge] = useState<string | null>(null);
+  const [extractResult, setExtractResult] = useState<WikidataExtractResult | null>(null);
   const submitting = useRef(false);
   const sourcesRead = useReadResource({
     key: JSON.stringify(['ingest-sources', tenant]),
@@ -41,6 +48,10 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
     key: JSON.stringify(['ingest-processes', tenant]),
     refreshMs: PROCESS_REFRESH_MS,
     read: (signal) => listIngestProcesses({ tenant, signal }),
+  });
+  const cartridgesRead = useReadResource({
+    key: JSON.stringify(['wikidata-cartridges', tenant]),
+    read: (signal) => listWikidataCartridges({ tenant, signal }),
   });
 
   const entries: IngestSourceEntry[] = sourcesRead.data?.entries ?? [];
@@ -93,6 +104,35 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
       submitting.current = false;
       setStarting(false);
     }
+  }
+
+  async function runWikidataExtract(opts: { cartridge?: string; qids?: string[]; startIngest?: boolean }) {
+    const label = opts.cartridge ?? 'custom';
+    setExtractingCartridge(label);
+    setError(null);
+    setExtractResult(null);
+    try {
+      const res = await extractWikidataCartridge({
+        ...(opts.cartridge ? { cartridge: opts.cartridge } : {}),
+        ...(opts.qids && opts.qids.length > 0 ? { qids: opts.qids } : {}),
+        start_ingest: opts.startIngest ?? false,
+      }, { tenant });
+      setExtractResult(res);
+      await Promise.all([cartridgesRead.refresh(), sourcesRead.refresh(), processesRead.refresh()]);
+      if (opts.startIngest) onStarted?.();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setExtractingCartridge(null);
+    }
+  }
+
+  function selectCartridgeForIngest(cart: WikidataCartridge) {
+    setCustom(false);
+    setSource(cart.ingest_source);
+    setPath(cart.staged_path ?? '');
+    setPlanResult(null);
+    setError(null);
   }
 
   async function stop(process: IngestProcessReceipt) {
@@ -204,6 +244,100 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
     {processNote && <p className={styles.processEvent} role="status">{processNote}</p>}
 
     <div className={styles.processHeader}>
+      <strong>Wikidata catalog &amp; ID-addressable cartridges</strong>
+      <Button variant="ghost" onClick={() => void cartridgesRead.refresh()}>Refresh cartridges</Button>
+    </div>
+    <ReadStatus label="Wikidata cartridges" resource={cartridgesRead} />
+    {cartridgesRead.data && (
+      <div className={styles.processList}>
+        <Muted>
+          {cartridgesRead.data.dump_present
+            ? `Local Wikidata dump available at ${cartridgesRead.data.dump_path}`
+            : 'No local Wikidata dump detected — extraction queries Wikidata API online by Q/P ID.'}
+        </Muted>
+        {cartridgesRead.data.cartridges.map((cart) => (
+          <section key={cart.id} className={styles.processReceipt} aria-label={`Wikidata cartridge ${cart.id}`}>
+            <div>
+              <strong>{cart.id}</strong>{' '}
+              <Badge>{cart.staged_on_disk ? `staged (${cart.staged_files} files)` : 'not staged'}</Badge>{' '}
+              {cart.emit_formulas && <Badge>formulas</Badge>}{' '}
+              {cart.include_all_properties && <Badge>all P-properties</Badge>}{' '}
+              {cart.property_selectors.length > 0 && <Badge>{cart.property_selectors.length} props</Badge>}{' '}
+              {cart.class_selectors.length > 0 && <Badge>{cart.class_selectors.length} classes</Badge>}{' '}
+              {cart.seed_ids.length > 0 && <Badge>{cart.seed_ids.length} seeds</Badge>}
+            </div>
+            <p>{cart.description}</p>
+            <div className={styles.toolbar}>
+              <Button variant="ghost" disabled={starting} onClick={() => selectCartridgeForIngest(cart)}>
+                Load in run form
+              </Button>
+              <Button
+                variant="ghost"
+                loading={extractingCartridge === cart.id}
+                disabled={extractingCartridge !== null || !cartridgesRead.data?.extractor_available}
+                onClick={() => void runWikidataExtract({ cartridge: cart.id, startIngest: false })}
+              >
+                Extract cartridge
+              </Button>
+              <Button
+                loading={extractingCartridge === cart.id}
+                disabled={extractingCartridge !== null || !cartridgesRead.data?.extractor_available || !sourcesRead.data?.cliAvailable}
+                onClick={() => void runWikidataExtract({ cartridge: cart.id, startIngest: true })}
+              >
+                Extract &amp; ingest
+              </Button>
+            </div>
+          </section>
+        ))}
+        <section className={styles.processReceipt} aria-label="Custom Wikidata IDs">
+          <strong>Extract custom Wikidata Q / P identifiers</strong>
+          <div className={styles.ingestFormGrid}>
+            <label className={styles.field}>
+              <span>Wikidata IDs <em>comma or space separated (e.g. Q187235, Q205966, Q167)</em></span>
+              <Input
+                value={customQids}
+                onChange={(event) => setCustomQids(event.target.value)}
+                placeholder="Q187235, Q205966, Q167"
+                disabled={extractingCartridge !== null}
+              />
+            </label>
+          </div>
+          <div className={styles.toolbar}>
+            <Button
+              variant="ghost"
+              loading={extractingCartridge === 'custom'}
+              disabled={extractingCartridge !== null || !customQids.trim() || !cartridgesRead.data?.extractor_available}
+              onClick={() => {
+                const qids = customQids.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
+                if (qids.length > 0) void runWikidataExtract({ qids, startIngest: false });
+              }}
+            >
+              Extract IDs
+            </Button>
+            <Button
+              loading={extractingCartridge === 'custom'}
+              disabled={extractingCartridge !== null || !customQids.trim() || !cartridgesRead.data?.extractor_available || !sourcesRead.data?.cliAvailable}
+              onClick={() => {
+                const qids = customQids.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
+                if (qids.length > 0) void runWikidataExtract({ qids, startIngest: true });
+              }}
+            >
+              Extract IDs &amp; ingest
+            </Button>
+          </div>
+        </section>
+        {extractResult && (
+          <div className={styles.processReceipt} role="status">
+            <strong>{`Wikidata extract (${extractResult.mode}) — ${extractResult.ok ? 'ok' : `exit ${extractResult.exit_code}`} in ${extractResult.elapsed_ms}ms`}</strong>
+            <code>{extractResult.output_dir}</code>
+            {extractResult.stdout && <pre className={styles.processCommand}>{extractResult.stdout}</pre>}
+            {extractResult.stderr && <pre className={styles.processCommand}>{extractResult.stderr}</pre>}
+          </div>
+        )}
+      </div>
+    )}
+
+    <div className={styles.processHeader}>
       <strong>Active ingestion jobs</strong>
       <Button variant="ghost" onClick={() => void processesRead.refresh()}>Refresh jobs</Button>
     </div>
@@ -265,5 +399,8 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
 
 const SOURCE_NAMES: Record<string, string> = { document: 'Documents', repo: 'Code repository', code: 'Source code', tabular: 'Tables', parquet: 'Parquet data',
   wordnet: 'WordNet', wiktionary: 'Wiktionary', framenet: 'FrameNet', ud: 'Universal Dependencies', omw: 'Open Multilingual WordNet',
-  unicode: 'Unicode', conceptnet: 'ConceptNet', chess: 'Chess games', model: 'Model snapshot', 'rgba-image': 'Images', 'track-audio': 'Audio', 'frame-video': 'Video' };
+  unicode: 'Unicode', conceptnet: 'ConceptNet', chess: 'Chess games', model: 'Model snapshot', 'rgba-image': 'Images', 'track-audio': 'Audio', 'frame-video': 'Video',
+  openmath: 'OpenMath CDs', 'unicode-math': 'Unicode Math (TR #25)', 'latex-math': 'LaTeX Math Crosswalk',
+  'wikidata-catalog': 'Wikidata Property & Class Catalog', 'wikidata-math': 'Wikidata Mathematics & Formulas',
+  metamath: 'Metamath (set.mm)', oeis: 'OEIS Integer Sequences', mathlib4: 'Lean 4 Mathlib4', 'the-algorithms': 'The Algorithms (Polyglot)' };
 function sourceName(source: string) { return SOURCE_NAMES[source] ?? source; }

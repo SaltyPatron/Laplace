@@ -64,9 +64,12 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, string prompt, byte[]? session, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        _ = session;
+        if (session is not null && session.Length != 16)
+            throw new ArgumentException("Session identifier must be a 16-byte BLAKE3-128 ID.", nameof(session));
+        byte[]? topic = string.IsNullOrWhiteSpace(prompt) ? session : null;
+        byte[][]? contextIds = session is { Length: 16 } ? [session] : null;
         return NpgsqlRead.ReadRowsAsync(conn, ConverseIntentSql, MapConverseReply,
-            p => BindConverseIntent(p, "session", limit: 24, prompt: prompt),
+            p => BindConverseIntent(p, "session", topic: topic, contextIds: contextIds, limit: 24, prompt: prompt),
             ct: ct, label: "recall_session", onError: onError);
     }
 
@@ -201,14 +204,24 @@ public static partial class NpgsqlSubstrateReads
     public readonly record struct QueryShapeRow(
         string Shape, string Summary, bool NeedsTopic2, bool NeedsType, bool AcceptsLang);
 
-    public static Task<IReadOnlyList<QueryShapeRow>> QueryShapesAsync(
+    public static async Task<IReadOnlyList<QueryShapeRow>> QueryShapesAsync(
         NpgsqlDataSource dataSource, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        _ = dataSource;
-        _ = ct;
-        _ = onError;
-        IReadOnlyList<QueryShapeRow> rows =
+        const string probeSql = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM pg_proc p
+                JOIN pg_namespace n ON n.oid = p.pronamespace
+                WHERE n.nspname = 'public' AND p.proname = 'laplace_converse_intent'
+            )
+            """;
+        var available = await NpgsqlRead.ReadRowsAsync(
+            dataSource, probeSql, static r => r.GetBoolean(0),
+            ct: ct, label: "query_shapes", onError: onError).ConfigureAwait(false);
+        if (available.Count == 0 || !available[0])
+            return [];
+        return
         [
             new("define", "Definitional assertions for a topic", false, false, true),
             new("describe", "Definitions and highest-standing assertions for a topic", false, false, true),
@@ -219,7 +232,6 @@ public static partial class NpgsqlSubstrateReads
             new("walk", "Best-first rated beam walk from a topic", false, false, false),
             new("complete", "Forward trajectory suffix continuation", false, false, false),
         ];
-        return Task.FromResult(rows);
     }
 
     public readonly record struct RelationBandRow(

@@ -1,6 +1,10 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Laplace.Engine.Core;
+using Laplace.Ops;
 
 namespace Laplace.Endpoints.OpenAICompat;
 
@@ -43,13 +47,8 @@ internal static class FirmwareCatalog
         new("without-layout", "without-layout", "Layout-free navigation refusing SpaceAfter and punctuation"),
     ];
 
-    private static readonly HashSet<string> ScalarDirectives = new(StringComparer.Ordinal)
-    {
-        "k", "lambda", "hops", "fan", "emit", "enough", "ooda", "salience", "risk",
-        "abstain", "fact", "top", "order", "tie", "seed", "shape", "rounds",
-        "breadth", "nearest", "walks", "walkfan", "steps", "restart", "sure",
-        "lift", "multitier", "combine", "default", "search", "elect", "prevalence",
-    };
+    private static readonly ConcurrentDictionary<string, (DateTime UtcMtime, long Bytes, IReadOnlyDictionary<string, string> Directives)> NativeParseCache =
+        new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
     private static readonly StringComparer PathComparer =
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -277,7 +276,19 @@ internal static class FirmwareCatalog
 
         string idHex = Hash128.Blake3(bytes).ToHex();
         string text = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
-        var (headerSummary, directives) = ParseContent(text);
+        var (headerSummary, textDirectives) = ParseContent(text, filePath);
+        IReadOnlyDictionary<string, string> directives = textDirectives;
+        if (!string.Equals(id, "chess", StringComparison.OrdinalIgnoreCase)
+            && TryReadNativeDirectives(filePath, bytes.LongLength) is { Count: > 0 } nativeDirectives)
+        {
+            var merged = new Dictionary<string, string>(nativeDirectives, StringComparer.Ordinal);
+            foreach (var kv in textDirectives)
+            {
+                if (!merged.ContainsKey(kv.Key))
+                    merged[kv.Key] = kv.Value;
+            }
+            directives = merged;
+        }
         string summary = !string.IsNullOrWhiteSpace(summaryOverride)
             ? summaryOverride
             : !string.IsNullOrWhiteSpace(headerSummary)
@@ -296,7 +307,92 @@ internal static class FirmwareCatalog
             Modality: ModalityFor(id, directives));
     }
 
-    private static (string? HeaderSummary, IReadOnlyDictionary<string, string> Directives) ParseContent(string text)
+    private static IReadOnlyDictionary<string, string>? TryReadNativeDirectives(string filePath, long bytes)
+    {
+        DateTime mtime;
+        try { mtime = File.GetLastWriteTimeUtc(filePath); }
+        catch { return null; }
+
+        if (NativeParseCache.TryGetValue(filePath, out var cached)
+            && cached.UtcMtime == mtime && cached.Bytes == bytes)
+            return cached.Directives;
+
+        var cli = IngestProcessRunner.ResolveCliBinary();
+        if (string.IsNullOrWhiteSpace(cli) || !File.Exists(cli))
+            return null;
+
+        try
+        {
+            var psi = new ProcessStartInfo(cli)
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8,
+            };
+            psi.ArgumentList.Add("firmware");
+            psi.ArgumentList.Add("--firmware");
+            psi.ArgumentList.Add(filePath);
+            psi.ArgumentList.Add("--json");
+            using var proc = Process.Start(psi);
+            if (proc is null) return null;
+            string stdout = proc.StandardOutput.ReadToEnd();
+            if (!proc.WaitForExit(3000))
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { }
+                return null;
+            }
+            if (proc.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
+                return null;
+
+            using var doc = JsonDocument.Parse(stdout);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return null;
+            var map = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (prop.Name is "firmware_id" or "path") continue;
+                string formatted = prop.Value.ValueKind switch
+                {
+                    JsonValueKind.String => prop.Value.GetString() ?? "",
+                    JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => prop.Value.GetRawText(),
+                    JsonValueKind.Array => FormatJsonArraySummary(prop.Value),
+                    _ => prop.Value.GetRawText(),
+                };
+                if (formatted.Length > 0)
+                    map[prop.Name] = Truncate(formatted, 120);
+            }
+            NativeParseCache[filePath] = (mtime, bytes, map);
+            return map;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string FormatJsonArraySummary(JsonElement arr)
+    {
+        int count = arr.GetArrayLength();
+        if (count == 0) return string.Empty;
+        var items = new List<string>(Math.Min(count, 8));
+        int idx = 0;
+        foreach (var el in arr.EnumerateArray())
+        {
+            if (idx++ >= 8) { items.Add($"(+{count - 8} more)"); break; }
+            if (el.ValueKind == JsonValueKind.String)
+                items.Add(el.GetString() ?? "");
+            else if (el.ValueKind == JsonValueKind.Object && el.TryGetProperty("name", out var n))
+                items.Add(n.GetString() ?? el.GetRawText());
+            else
+                items.Add(el.GetRawText());
+        }
+        return string.Join(", ", items);
+    }
+
+    private static (string? HeaderSummary, IReadOnlyDictionary<string, string> Directives) ParseContent(
+        string text, string? filePath = null, int depth = 0)
     {
         var directives = new Dictionary<string, string>(StringComparer.Ordinal);
         string? headerSummary = null;
@@ -334,6 +430,23 @@ internal static class FirmwareCatalog
             if (keyword.Length == 0)
                 continue;
 
+            if (string.Equals(keyword, "include", StringComparison.Ordinal) && depth < 8 && filePath is not null)
+            {
+                string incName = ReadPossiblyQuotedToken(rest);
+                string? baseDir = Path.GetDirectoryName(filePath);
+                if (!string.IsNullOrWhiteSpace(incName) && baseDir is not null)
+                {
+                    string incPath = Path.IsPathRooted(incName) ? incName : Path.GetFullPath(Path.Combine(baseDir, incName));
+                    if (File.Exists(incPath))
+                    {
+                        var (_, incDir) = ParseContent(File.ReadAllText(incPath, Encoding.UTF8).TrimStart('\uFEFF'), incPath, depth + 1);
+                        foreach (var kv in incDir)
+                            directives[kv.Key] = kv.Value;
+                    }
+                }
+                continue;
+            }
+
             if (string.Equals(keyword, "for", StringComparison.Ordinal))
             {
                 var (op, _) = SplitFirstToken(rest);
@@ -358,7 +471,7 @@ internal static class FirmwareCatalog
                 continue;
             }
 
-            if (!ScalarDirectives.Contains(keyword) || rest.Length == 0)
+            if (rest.Length == 0)
                 continue;
 
             if (string.Equals(keyword, "fan", StringComparison.Ordinal) && section is "hop" or "search")
@@ -369,8 +482,10 @@ internal static class FirmwareCatalog
                 continue;
             }
 
-            if (section.Length == 0 || string.Equals(section, "pull", StringComparison.Ordinal) || !directives.ContainsKey(keyword))
-                directives[keyword] = Truncate(rest, 120);
+            string key = section.Length > 0 && !string.Equals(section, "pull", StringComparison.Ordinal) && directives.ContainsKey(keyword)
+                ? $"{section}.{keyword}"
+                : keyword;
+            directives[key] = Truncate(rest, 120);
         }
 
         if (variants.Count > 0)

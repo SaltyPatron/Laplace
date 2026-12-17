@@ -1,4 +1,4 @@
-import { apiPost, laplaceHeaders, ApiError, PaymentRequiredError, type PaymentRequiredResponse, type ErrorResponse } from '../api/client';
+import { apiFetch, apiPost, laplaceHeaders, ApiError, PaymentRequiredError, type PaymentRequiredResponse, type ErrorResponse } from '../api/client';
 import type { components } from '../api/types.gen';
 
 export type CodeCompletionRequest = components['schemas']['CodeCompletionRequest'];
@@ -24,8 +24,9 @@ export async function completeCode(
   body: CodeCompletionRequest,
   opts: { tenant: string; quoteId?: string; signal?: AbortSignal },
 ): Promise<{ status: number; data: CodeCompletionResponse }> {
-  const res = await fetch('/v1/code/completions', {
+  const res = await apiFetch('/v1/code/completions', {
     method: 'POST',
+    credentials: 'same-origin',
     headers: laplaceHeaders(opts),
     body: JSON.stringify(body),
     signal: opts.signal,

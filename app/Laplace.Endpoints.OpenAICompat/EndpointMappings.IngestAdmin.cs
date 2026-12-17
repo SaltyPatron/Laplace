@@ -1,8 +1,13 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Laplace.Api.Contracts;
 using Laplace.Data;
 using Laplace.Endpoints.OpenAICompat.Auth;
+using Laplace.Engine.Core;
 using Laplace.Ops;
 
 namespace Laplace.Endpoints.OpenAICompat;
@@ -45,6 +50,56 @@ internal static class IngestAdminEndpoints
         [property: JsonPropertyName("recipe_dsl")] string RecipeDsl,
         [property: JsonPropertyName("source_name")] string? SourceName = null,
         [property: JsonPropertyName("witness_name")] string? WitnessName = null);
+
+    internal sealed record WikidataExtractRequest(
+        string? Cartridge = null,
+        string[]? Qids = null,
+        [property: JsonPropertyName("source_name")] string? SourceName = null,
+        [property: JsonPropertyName("start_ingest")] bool StartIngest = false);
+
+    private static readonly Regex WikidataIdRegex = new(@"^[QP][1-9][0-9]{0,11}$", RegexOptions.Compiled);
+
+    private static string? ResolveWikidataFile(string filename)
+    {
+        var candidates = new List<string>();
+        var src = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_SRC");
+        if (!string.IsNullOrWhiteSpace(src))
+            candidates.Add(Path.Combine(src, "Laplace-Operations", "corpora", filename));
+        if (LaplaceInstall.TryRepoRoot(out var repoRoot))
+        {
+            var parent = Path.GetDirectoryName(repoRoot);
+            if (!string.IsNullOrWhiteSpace(parent))
+                candidates.Add(Path.Combine(parent, "Laplace-Operations", "corpora", filename));
+        }
+        for (var dir = new DirectoryInfo(Directory.GetCurrentDirectory()); dir is not null; dir = dir.Parent)
+            candidates.Add(Path.Combine(dir.FullName, "Laplace-Operations", "corpora", filename));
+        return candidates.FirstOrDefault(File.Exists);
+    }
+
+    private static string? ResolveWikidataDump(string? dataDir)
+    {
+        if (string.IsNullOrWhiteSpace(dataDir)) return null;
+        string[] candidates =
+        [
+            Path.Combine(dataDir, "Wikidata", "latest-all.json.bz2"),
+            Path.Combine(dataDir, "Wikidata", "latest-all.json.gz"),
+            Path.Combine(dataDir, "Wikidata", "latest-all.json"),
+            Path.Combine(dataDir, "wikidata", "latest-all.json.bz2"),
+            Path.Combine(dataDir, "wikidata", "latest-all.json.gz"),
+            Path.Combine(dataDir, "wikidata", "latest-all.json"),
+        ];
+        return candidates.FirstOrDefault(File.Exists);
+    }
+
+    private static string ResolveCartridgeStageDir(string dataDir, string cartridgeId) =>
+        Path.Combine(dataDir, "Wikidata", "cartridges", cartridgeId);
+
+    private static string ResolveCartridgeIngestSource(string cartridgeId) => cartridgeId switch
+    {
+        "catalog" => "wikidata-catalog",
+        "mathematics" => "wikidata-math",
+        _ => "wikidata-math",
+    };
 
     public static void MapIngestAdminEndpoints(this WebApplication app)
     {
@@ -306,6 +361,179 @@ internal static class IngestAdminEndpoints
                 ["rows"] = new JsonArray(result),
             });
         }).WithTags("admin");
+
+        // ---- Wikidata Catalog & ID-Addressable Cartridges -----------------
+
+        app.MapGet("/v1/admin/ingest/wikidata/cartridges", async (HttpContext http, PlatformAuthorization authorization, CancellationToken ct) =>
+        {
+            if (!await authorization.AllowsAsync(http, PlatformPolicy.Read, ct))
+                return Forbidden("Reading Wikidata cartridges requires platform.read permission.");
+
+            var estate = studio.GetEstate();
+            var dataDir = estate.DataDir;
+            var catalogPath = ResolveWikidataFile("wikidata_cartridges.json");
+            var scriptPath = ResolveWikidataFile("wikidata_cartridge.py");
+            var dumpPath = ResolveWikidataDump(dataDir);
+            var rows = new JsonArray();
+
+            if (!string.IsNullOrWhiteSpace(catalogPath) && File.Exists(catalogPath))
+            {
+                using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(catalogPath, ct));
+                if (doc.RootElement.TryGetProperty("cartridges", out var carts) && carts.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var prop in carts.EnumerateObject())
+                    {
+                        var cid = prop.Name;
+                        var el = prop.Value;
+                        string? stageDir = !string.IsNullOrWhiteSpace(dataDir) ? ResolveCartridgeStageDir(dataDir, cid) : null;
+                        int stagedFiles = 0;
+                        if (!string.IsNullOrWhiteSpace(stageDir) && Directory.Exists(stageDir))
+                            stagedFiles = Directory.EnumerateFiles(stageDir, "*", SearchOption.AllDirectories).Count();
+
+                        rows.Add(new JsonObject
+                        {
+                            ["id"] = cid,
+                            ["description"] = el.TryGetProperty("description", out var desc) ? desc.GetString() : "",
+                            ["emit_formulas"] = el.TryGetProperty("emit_formulas", out var ef) && ef.GetBoolean(),
+                            ["include_all_properties"] = el.TryGetProperty("include_all_properties", out var iap) && iap.GetBoolean(),
+                            ["closure_hops"] = el.TryGetProperty("closure_hops", out var ch) ? ch.GetInt32() : 0,
+                            ["property_selectors"] = el.TryGetProperty("property_selectors", out var ps) ? JsonNode.Parse(ps.GetRawText()) : new JsonArray(),
+                            ["class_selectors"] = el.TryGetProperty("class_selectors", out var cs) ? JsonNode.Parse(cs.GetRawText()) : new JsonArray(),
+                            ["seed_ids"] = el.TryGetProperty("seed_ids", out var si) ? JsonNode.Parse(si.GetRawText()) : new JsonArray(),
+                            ["staged_on_disk"] = stagedFiles > 0,
+                            ["staged_path"] = stageDir,
+                            ["staged_files"] = stagedFiles,
+                            ["ingest_source"] = ResolveCartridgeIngestSource(cid),
+                        });
+                    }
+                }
+            }
+
+            return Results.Json(new JsonObject
+            {
+                ["object"] = "list",
+                ["catalog_path"] = catalogPath,
+                ["extractor_available"] = !string.IsNullOrWhiteSpace(scriptPath),
+                ["data_dir"] = dataDir,
+                ["dump_present"] = !string.IsNullOrWhiteSpace(dumpPath),
+                ["dump_path"] = dumpPath,
+                ["cartridges"] = rows,
+            });
+        }).WithTags("admin");
+
+        app.MapPost("/v1/admin/ingest/wikidata/extract", async (HttpContext http, PlatformAuthorization authorization, CancellationToken ct) =>
+        {
+            if (!await authorization.AllowsAsync(http, PlatformPolicy.Ingest, ct))
+                return Forbidden("Extracting Wikidata cartridges requires ingestion.manage permission.");
+
+            var request = await EndpointJson.ReadJsonAsync<WikidataExtractRequest>(http.Request, ct);
+            if (request is null)
+                return EndpointJson.BadRequest("invalid_json", "Request body must be valid JSON with 'cartridge' or 'qids'.");
+
+            var scriptPath = ResolveWikidataFile("wikidata_cartridge.py");
+            var catalogPath = ResolveWikidataFile("wikidata_cartridges.json");
+            if (string.IsNullOrWhiteSpace(scriptPath) || string.IsNullOrWhiteSpace(catalogPath))
+                return EndpointJson.ServiceUnavailable("wikidata_extractor_unavailable", "wikidata_cartridge.py or wikidata_cartridges.json is not installed on this host.");
+
+            var dataDir = studio.GetEstate().DataDir;
+            if (string.IsNullOrWhiteSpace(dataDir))
+                return EndpointJson.ServiceUnavailable("data_dir_unavailable", "LAPLACE_DATA is not configured on this host.");
+
+            string? cartridge = string.IsNullOrWhiteSpace(request.Cartridge) ? null : request.Cartridge.Trim();
+            string[] qids = (request.Qids ?? []).Select(static q => q.Trim().ToUpperInvariant()).Where(static q => q.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
+            if (cartridge is null && qids.Length == 0)
+                return EndpointJson.BadRequest("invalid_wikidata_request", "Supply either a named 'cartridge' or one or more Wikidata 'qids' (e.g. Q187235).");
+            if (qids.Length > 256)
+                return EndpointJson.BadRequest("invalid_wikidata_request", "At most 256 custom Wikidata IDs may be extracted per request.");
+            foreach (var qid in qids)
+            {
+                if (!WikidataIdRegex.IsMatch(qid))
+                    return EndpointJson.BadRequest("invalid_wikidata_id", $"Invalid Wikidata identifier '{qid}'. Expected Q<digits> or P<digits>.");
+            }
+            if (cartridge is not null)
+            {
+                using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(catalogPath, ct));
+                if (!doc.RootElement.TryGetProperty("cartridges", out var carts) || !carts.TryGetProperty(cartridge, out _))
+                    return EndpointJson.BadRequest("unknown_wikidata_cartridge", $"Unknown Wikidata cartridge '{cartridge}'.");
+            }
+
+            string targetName = cartridge ?? (string.IsNullOrWhiteSpace(request.SourceName) ? "custom-" + qids[0].ToLowerInvariant() : Regex.Replace(request.SourceName.Trim().ToLowerInvariant(), @"[^a-z0-9_-]", "-"));
+            string outDir = cartridge is not null ? ResolveCartridgeStageDir(dataDir, cartridge) : Path.Combine(dataDir, "Wikidata", "cartridges", targetName);
+            Directory.CreateDirectory(outDir);
+
+            var psi = new ProcessStartInfo(OperatingSystem.IsWindows() ? "python" : "python3")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+            };
+            psi.ArgumentList.Add(scriptPath);
+            if (cartridge is not null)
+            {
+                psi.ArgumentList.Add("--cartridge");
+                psi.ArgumentList.Add(cartridge);
+            }
+            if (qids.Length > 0)
+            {
+                psi.ArgumentList.Add("--ids");
+                psi.ArgumentList.Add(string.Join(",", qids));
+            }
+            psi.ArgumentList.Add("--out");
+            psi.ArgumentList.Add(outDir);
+            var dumpPath = ResolveWikidataDump(dataDir);
+            if (!string.IsNullOrWhiteSpace(dumpPath))
+            {
+                psi.ArgumentList.Add("--dump");
+                psi.ArgumentList.Add(dumpPath);
+            }
+            else
+            {
+                psi.ArgumentList.Add("--online");
+            }
+
+            var sw = Stopwatch.StartNew();
+            using var proc = Process.Start(psi);
+            if (proc is null)
+                return EndpointJson.ServiceUnavailable("python_unavailable", "Could not start Python for wikidata_cartridge.py.");
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
+            var stderrTask = proc.StandardError.ReadToEndAsync(ct);
+            await proc.WaitForExitAsync(ct);
+            sw.Stop();
+            string stdout = await stdoutTask;
+            string stderr = await stderrTask;
+
+            JsonObject? ingestReceipt = null;
+            if (proc.ExitCode == 0 && request.StartIngest)
+            {
+                var ingestSource = cartridge is not null ? ResolveCartridgeIngestSource(cartridge) : "wikidata-math";
+                var started = IngestProcessRunner.Start(ingestSource, outDir);
+                ingestReceipt = new JsonObject
+                {
+                    ["pid"] = started.ProcessId,
+                    ["process_run_id"] = started.ProcessRunId,
+                    ["source"] = started.Source,
+                    ["path"] = started.Path,
+                };
+            }
+
+            return Results.Json(new JsonObject
+            {
+                ["object"] = "wikidata.extract",
+                ["ok"] = proc.ExitCode == 0,
+                ["exit_code"] = proc.ExitCode,
+                ["elapsed_ms"] = sw.ElapsedMilliseconds,
+                ["cartridge"] = cartridge,
+                ["qids"] = new JsonArray(qids.Select(static q => (JsonNode)JsonValue.Create(q)!).ToArray()),
+                ["output_dir"] = outDir,
+                ["mode"] = !string.IsNullOrWhiteSpace(dumpPath) ? "local_dump" : "online_api",
+                ["stdout"] = stdout,
+                ["stderr"] = stderr,
+                ["ingest"] = ingestReceipt,
+            }, statusCode: proc.ExitCode == 0 ? 200 : 502);
+        }).WithTags("admin").Accepts<WikidataExtractRequest>("application/json");
 
         // ---- Corpus Estate Manager ----------------------------------------
 

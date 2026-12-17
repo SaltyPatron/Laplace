@@ -392,8 +392,10 @@ pg_apply_machine_tuning_fallback() {
     -c "ALTER SYSTEM SET effective_io_concurrency = $PG_TUNE_IO_CONC" \
     -c "ALTER SYSTEM SET maintenance_io_concurrency = $PG_TUNE_IO_CONC" \
     -c "ALTER SYSTEM SET random_page_cost = 1.1" \
-    -c "ALTER SYSTEM SET autovacuum_vacuum_cost_delay = 0" \
-    -c "ALTER SYSTEM SET synchronous_commit = off" \
+    -c "ALTER SYSTEM SET autovacuum_vacuum_cost_delay = '2ms'" \
+    -c "ALTER SYSTEM SET autovacuum_vacuum_cost_limit = 2000" \
+    -c "ALTER SYSTEM SET synchronous_commit = on" \
+    -c "ALTER SYSTEM SET shared_preload_libraries = 'pg_stat_statements,auto_explain'" \
     -c "ALTER SYSTEM SET io_workers = $PG_TUNE_IOW" \
     -c "ALTER SYSTEM SET max_locks_per_transaction = 1024"
 
@@ -477,7 +479,8 @@ WITH want(name, expected, mode) AS (VALUES
   ('hash_mem_multiplier','1','eq'),
   ('autovacuum_work_mem','${PG_TUNE_AVWM}','mem'),
   ('temp_buffers','${PG_TUNE_TEMPB}','mem'),
-  ('synchronous_commit','off','eq'),
+  ('synchronous_commit','on','eq'),
+  ('autovacuum_vacuum_cost_limit','2000','eq'),
   ('checkpoint_timeout','${PG_TUNE_CHECKPOINT}','eq'),
   ('wal_compression','on','enabled'),
   ('max_parallel_maintenance_workers','${PG_TUNE_PDEG}','eq'),
@@ -521,8 +524,8 @@ PG_EOF
     fi
   done <<< "$rows"
   # Every expectation above must produce a row, including unavailable GUCs.
-  if [ "$nrows" -ne 18 ]; then
-    $_bad "  ✗ Incomplete tuning result: $nrows of 18 settings"
+  if [ "$nrows" -ne 19 ]; then
+    $_bad "  ✗ Incomplete tuning result: $nrows of 19 settings"
     vbad=1
   fi
 
