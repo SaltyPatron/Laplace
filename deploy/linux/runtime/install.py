@@ -508,13 +508,15 @@ def install_refresh(config, lock):
     SYNC.atomic(directory / 'host-lock.sh', (HERE.parent / 'host-lock.sh').read_text(), 0o755, 0, 0)
     refresh = directory / 'database-refresh'
     SYNC.atomic(refresh, (HERE / 'database-refresh.sh').read_text(), 0o755, 0, 0)
+    (directory / 'knowledge-sync.py').unlink(missing_ok=True)
     arguments = ['--host', config['host'],
                  '--user', config['runtime_user'], '--prefix', config['prefix'],
                  '--machine-file', config['machine_file'],
                  '--lock', config['host_lock'], '--root-certificate', config['tls']['root_certificate'],
                  '--verify-application']
     command = ['/usr/bin/python3', str(script), *arguments]
-    checked(command, env=dict(os.environ, LAPLACE_HOST_LOCK_FD=str(lock.fileno())),
+    checked(command, env=dict(os.environ, LAPLACE_HOST_LOCK_FD=str(lock.fileno()),
+                              PATH=config['pgbin'] + os.pathsep + os.environ.get('PATH', '')),
             pass_fds=(lock.fileno(),), timeout=120)
     launcher = directory / 'refresh'
     queued = ['/bin/bash', str(refresh), config['host_lock'], *command]

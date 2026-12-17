@@ -206,7 +206,10 @@ def install(c, source, secrets_path=None):
     private = directory / 'agent'
     private.mkdir(exist_ok=True, mode=0o700)
     private.chmod(0o700)
-    identity.write(private / 'installation.json', json.dumps(c, indent=2))
+    cleaned = {k: v for k, v in c.items() if k not in ('address', 'record', 'role', 'certificate_export')}
+    if isinstance(cleaned.get('uci_setup'), dict):
+        cleaned['uci_setup'] = {k: v for k, v in cleaned['uci_setup'].items() if k != 'enrollment'}
+    identity.write(private / 'installation.json', json.dumps(cleaned, indent=2))
     for name in ['chess-host.py', 'identity-runtime.py']:
         identity.write(private / name, Path(__file__).with_name(name).read_text(), 0o700)
     for filename, content in c.get('public_files', {}).items():

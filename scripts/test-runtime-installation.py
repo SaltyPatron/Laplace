@@ -250,6 +250,40 @@ class RuntimeBoundaries(unittest.TestCase):
                 self.assertIn('different installation', result.stderr)
                 self.assertNotIn('FileNotFoundError', result.stderr)
 
+    def test_activate_uses_isolated_runtime_users_private_log_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            prefix = root / 'opt'
+            (prefix / 'app/logs').mkdir(parents=True)
+            private_home = root / 'runtime-api'
+            private_logs = private_home / 'logs'
+            private_logs.mkdir(parents=True)
+            uid = os.getuid()
+            account = Mock(pw_uid=uid, pw_gid=os.getgid(), pw_dir=str(private_home))
+            calls = []
+
+            def fake_run(cmd, **kwargs):
+                calls.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, '', '')
+
+            with patch.object(runtime.SYNC.pwd, 'getpwnam', return_value=account), \
+                 patch.object(runtime.SYNC.subprocess, 'run', side_effect=fake_run):
+                runtime.SYNC.activate('laplace-api', prefix, 'http://127.0.0.1:5187')
+            verify_cmd = calls[1]
+            state_arg = verify_cmd[verify_cmd.index('--state-file') + 1]
+            self.assertEqual(state_arg, str(private_logs / 'substrate-selection-verification.json'))
+
+            legacy_home = root / 'legacy-runner'
+            legacy_home.mkdir(parents=True)
+            legacy_account = Mock(pw_uid=uid, pw_gid=os.getgid(), pw_dir=str(legacy_home))
+            calls.clear()
+            with patch.object(runtime.SYNC.pwd, 'getpwnam', return_value=legacy_account), \
+                 patch.object(runtime.SYNC.subprocess, 'run', side_effect=fake_run):
+                runtime.SYNC.activate('laplace-runner', prefix, 'http://127.0.0.1:5187')
+            verify_cmd = calls[1]
+            state_arg = verify_cmd[verify_cmd.index('--state-file') + 1]
+            self.assertEqual(state_arg, str(prefix / 'app/logs/substrate-selection-verification.json'))
+
 
 if __name__ == '__main__':
     unittest.main()

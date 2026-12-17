@@ -10,6 +10,7 @@ from pathlib import Path
 import pwd
 import re
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -65,12 +66,27 @@ def configuration_transaction(paths, recover):
         raise
 
 
+def verification_log_dir(user, prefix):
+    try:
+        account = pwd.getpwnam(user)
+    except KeyError:
+        return prefix / 'app/logs'
+    account_logs = Path(account.pw_dir) / 'logs'
+    if account_logs.is_dir() and not account_logs.is_symlink():
+        try:
+            if account_logs.stat().st_uid == account.pw_uid:
+                return account_logs
+        except OSError:
+            pass
+    return prefix / 'app/logs'
+
+
 def activate(user, prefix, base):
     started = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')
     subprocess.run(["systemctl", "restart", "laplace-api"], check=True, timeout=30)
     verifier = prefix / "app/operations/scripts/verify-application-release.py"
     env = dict(os.environ)
-    logs = prefix / 'app/logs'
+    logs = verification_log_dir(user, prefix)
     api_env = prefix / 'app/laplace-api.env'
     if api_env.is_file():
         for line in api_env.read_text().splitlines():
@@ -339,7 +355,8 @@ def main():
             if not args.root_certificate.is_absolute() or not args.root_certificate.is_file():
                 raise ValueError('Database verification requires an installed absolute trust file')
             env.update(PGSSLMODE='verify-full', PGSSLROOTCERT=str(args.root_certificate))
-        check = subprocess.run(["psql", "-X", "-w", "-h", host, "-p", str(port), "-U", role, "-d", database,
+        psql_bin = shutil.which("psql") or "/usr/local/pgsql/bin/psql"
+        check = subprocess.run([psql_bin, "-X", "-w", "-h", host, "-p", str(port), "-U", role, "-d", database,
             "-Atqc", "SELECT current_user, public.laplace_fingerprint()"], env=env,
             text=True, capture_output=True, timeout=20)
         if check.returncode or not check.stdout.startswith(role + "|"):
@@ -352,7 +369,7 @@ def main():
             validate_substrate_receipt(args.prefix, fingerprint, user=args.user)
         if application is not None:
             ahost, aport, adb, arole = application["database_host"], application["port"], application["database"], application["role"]
-            appcheck = subprocess.run(['psql', '-X', '-w', '-h', ahost, '-p', str(aport), '-U', arole, '-d', adb,
+            appcheck = subprocess.run([psql_bin, '-X', '-w', '-h', ahost, '-p', str(aport), '-U', arole, '-d', adb,
                 '-Atqc', 'SELECT current_user'], env=dict(env, PGPASSWORD=application['password']), capture_output=True, text=True, timeout=20)
             if appcheck.returncode or appcheck.stdout.strip() != arole:
                 raise ValueError('Application runtime authentication failed; credentials were not published')

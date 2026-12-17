@@ -211,9 +211,12 @@ PY
   done
   rm -f \
     /etc/laplace/approle.json /etc/laplace/runtime-approle.json \
-    /etc/laplace-mono/identity/{enrollment.json,agent.hcl,role-id,secret-id,role_id,secret_id,candidate.json} \
+    /etc/laplace-mono/identity/{enrollment.json,agent.hcl,role-id,secret-id,role_id,secret_id,candidate.json,identity.ctmpl} \
     /etc/laplace-mono/chess/{agent.hcl,role-id,secret-id,role_id,secret_id,enrollment.json} \
-    /etc/laplace-mono/uci/{agent.hcl,role-id,secret-id,role_id,secret_id,enrollment.json}
+    /etc/laplace-mono/chess/agent/{agent.hcl,role-id,secret-id,role_id,secret_id,enrollment.json,candidate.json} \
+    /etc/laplace-mono/uci/{agent.hcl,role-id,secret-id,role_id,secret_id,enrollment.json} \
+    /etc/laplace-mono/uci/agent/{agent.hcl,role-id,secret-id,role_id,secret_id,enrollment.json,candidate.json} \
+    /usr/local/libexec/laplace-mono/knowledge-sync.py
   systemctl daemon-reload
   systemctl reset-failed 2>/dev/null || true
 }
