@@ -602,9 +602,7 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
 
     public async Task<EmbeddingResult> EmbeddingAsync(string input, bool includeMeaning, int meaningLimit, CancellationToken ct)
     {
-        // ONE round-trip: resolve CTE feeds both the physical form (kind=0 anchor row) and the
-        // meaning neighbors (kind=1 rows, gated by @include). ORDER BY kind, ord preserves the
-        // form-then-meaning read order and consensus_out_readable's internal ranking.
+        // One round trip returns the physical form followed by the requested witnessed neighbors.
         try
         {
             await using var conn = await _dataSource.OpenConnectionAsync(ct);

@@ -1,4 +1,5 @@
 using System.Globalization;
+using Laplace.Engine.Core;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -442,87 +443,41 @@ public static partial class NpgsqlSubstrateReads
             r.IsDBNull(11) ? null : r.GetDecimal(11),
             r.IsDBNull(12) ? null : r.GetInt64(12));
 
-        if (!includeMeaning || meaningLimit <= 0)
-        {
-            const string sqlFacetOnly = """
-                SELECT 0,
-                       0::bigint,
-                       f.id,
-                       f.x, f.y, f.z, f.m,
-                       f.radius,
-                       greatest(coalesce(f.path_len, 1), 1),
-                       NULL::text,
-                       NULL::text,
-                       NULL::numeric,
-                       NULL::bigint
-                FROM public.laplace_entity_facets(
-                    ARRAY[coalesce(public.laplace_resolve_ref($1), public.blake3_send(public.laplace_text_id($1)))],
-                    0) f
-                WHERE f.present AND f.x IS NOT NULL
-                """;
-            return NpgsqlRead.ReadRowsAsync(conn, sqlFacetOnly, MapRow,
-                p => p.AddWithValue(target),
-                ct: ct, label: "embedding_lookup_facet", onError: onError);
-        }
-
-        const string sqlWithMeaning = """
-            WITH resolved AS (
-                SELECT coalesce(public.laplace_resolve_ref($1), public.blake3_send(public.laplace_text_id($1))) AS id
-            ),
-            scored AS (
-                SELECT rf.target,
-                       coalesce(rf.relation_label, 'related') AS rel_label,
-                       coalesce(rf.target_label, encode(rf.target, 'hex')) AS tgt_label,
-                       public.laplace_confidence(coalesce(rf.rating, 1500.0), coalesce(rf.deviation, 350.0), 2)::numeric AS eff_mu,
-                       greatest(1, coalesce(rf.witnesses, rf.matches, 1))::bigint AS witnesses
-                FROM resolved r,
-                LATERAL public.laplace_response_field(
-                    ARRAY[r.id]
-                    || ARRAY(
-                        SELECT public.blake3_send(public.laplace_text_id(t))
-                        FROM unnest(coalesce($3::text[], ARRAY[]::text[])) AS t
-                    ),
-                    greatest(1, $2), 1, 0, 0, NULL) rf
-            )
-            SELECT 0,
-                   0::bigint,
-                   f.id,
-                   f.x, f.y, f.z, f.m,
-                   f.radius,
-                   greatest(coalesce(f.path_len, 1), 1),
-                   NULL::text,
-                   NULL::text,
-                   NULL::numeric,
-                   NULL::bigint
-            FROM resolved r,
-            LATERAL public.laplace_entity_facets(ARRAY[r.id], 0) f
+        // Keep the form-only plan free of the response-field probe. The combined
+        // projection returns both native row sets in one database round trip.
+        const string resolved = "coalesce(public.laplace_resolve_ref($1), public.blake3_send(public.laplace_text_id($1)))";
+        const string facet = $"""
+            SELECT 0, 0::bigint, f.id, f.x, f.y, f.z, f.m, f.radius,
+                   greatest(f.path_len, 1), NULL::text, NULL::text, NULL::numeric, NULL::bigint
+            FROM public.laplace_entity_facets(ARRAY[{resolved}], 0) f
             WHERE f.present AND f.x IS NOT NULL
+            """;
+        if (!includeMeaning || meaningLimit <= 0)
+            return NpgsqlRead.ReadRowsAsync(conn, facet, MapRow, p => p.AddWithValue(target),
+                ct: ct, label: "embedding_lookup_facet", onError: onError);
+
+        // Route zero carries the witnessed claim. Containment and shape rows
+        // have no claim standing and cannot supply a meaning or witness count.
+        const string withMeaning = $"""
+            {facet}
             UNION ALL
-            SELECT 1,
-                   m.ord,
-                   m.target,
-                   NULL::float8, NULL::float8, NULL::float8, NULL::float8,
-                   NULL::float8, NULL::int4,
-                   m.rel_label,
-                   m.tgt_label,
-                   m.eff_mu,
-                   m.witnesses
-            FROM (
-                SELECT row_number() OVER (ORDER BY eff_mu DESC NULLS LAST) AS ord,
-                       target, rel_label, tgt_label, eff_mu, witnesses
-                FROM scored
-                ORDER BY eff_mu DESC NULLS LAST
-                LIMIT greatest(0, $2)
-            ) m
+            (SELECT 1, row_number() OVER (ORDER BY public.laplace_confidence(rf.rating, rf.deviation) DESC,
+                                                   rf.claim, rf.occ),
+                    rf.target, NULL, NULL, NULL, NULL, NULL, NULL,
+                    rf.relation_label, rf.target_label,
+                    public.laplace_confidence(rf.rating, rf.deviation)::numeric, rf.witnesses
+             FROM public.laplace_response_field(ARRAY[{resolved}] || $3::bytea[], $2, 1, 0, 160) rf
+             WHERE rf.route = 0 AND rf.claim IS NOT NULL AND rf.witnesses > 0
+             ORDER BY 2 LIMIT $2)
             ORDER BY 1, 2
             """;
-
-        return NpgsqlRead.ReadRowsAsync(conn, sqlWithMeaning, MapRow,
+        var terms = constituentTerms?.Select(t => Hash128.Text(t).ToBytes()).ToArray() ?? [];
+        return NpgsqlRead.ReadRowsAsync(conn, withMeaning, MapRow,
             p =>
             {
                 p.AddWithValue(target);
                 p.AddWithValue(meaningLimit);
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text, Value = (object?)constituentTerms ?? DBNull.Value });
+                p.AddWithValue(NpgsqlDbType.Array | NpgsqlDbType.Bytea, terms);
             }, ct: ct, label: "embedding_lookup", onError: onError);
     }
 
