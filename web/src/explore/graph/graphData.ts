@@ -186,9 +186,29 @@ export function fromWeb(web: WebGraph, walkPath: WalkPathNode[]): GraphData {
       seen.add(step.idHex);
     }
   }
-  const links: WebEdge[] = web.edges
+  const rawLinks: WebEdge[] = web.edges
     .filter((e) => e.source !== e.target)
     .map((e) => ({ ...e, walk: false }));
+  // Collapse parallel repeated path placements between the same (source, target, type)
+  // onto one canvas line with aggregated run count; consensus/attestation links stay 1:1
+  // with their distinct claims and the inspection table retains every raw placement.
+  const links: WebEdge[] = [];
+  const collapsedPaths = new Map<string, WebEdge>();
+  for (const edge of rawLinks) {
+    if (edge.kind !== 'path') {
+      links.push(edge);
+      continue;
+    }
+    const key = `${edge.source}\0${edge.target}\0${edge.type}`;
+    const existing = collapsedPaths.get(key);
+    if (!existing) {
+      collapsedPaths.set(key, edge);
+      links.push(edge);
+    } else {
+      existing.run = (existing.run ?? 1) + (edge.run ?? 1);
+      existing.hop = Math.min(existing.hop, edge.hop);
+    }
+  }
   for (let i = 1; i < walkPath.length; i++) {
     if (walkPath[i - 1].idHex === walkPath[i].idHex) continue;
     links.push({
