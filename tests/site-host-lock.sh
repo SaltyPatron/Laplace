@@ -20,28 +20,32 @@ source "$FUNCTIONS"
   SITE_BUILD=$LAPLACE_BUILD/Laplace/release
   LAPLACE_EXTERNAL=$SITE_WORK/external
   LAPLACE_GRAMMARS=$LAPLACE_BUILD/grammars
-  [[ $(site_lock_mode externals build) == shared && $(site_lock_mode app) == shared ]]
-  [[ $(site_lock_mode smoke) == shared && $(site_lock_mode serve) == none ]]
+  [[ $(site_lock_mode externals build) == none && $(site_lock_mode app) == none ]]
+  [[ $(site_lock_mode smoke) == none && $(site_lock_mode serve) == none ]]
   [[ $(site_lock_mode install database extensions migrate) == exclusive ]]
   [[ $(site_lock_mode app publish restart) == app ]]
   [[ $(site_lock_mode receive migrate_app publish restart) == app ]]
   [[ $(site_lock_mode checks) == exclusive ]]
   exec 9>>"$work/host-resource.lock"
   flock -s 9
-  host_lock "$(site_lock_mode externals build)"
-  exec 8>&-
-  # Application publish/restart uses app-publish.lock and does NOT block behind a running ingest.
+  # Simulate an exclusive waiter holding the turnstile while ingest holds shared.
+  exec 10>>"$work/host-resource.lock.turnstile"
+  flock -x 10
+  # Isolated build/app/smoke take no host lock and app publish uses app-publish.lock,
+  # so none of them block behind a turnstile waiter or running ingest.
+  [[ $(site_lock_mode externals build) == none ]]
   host_lock "$(site_lock_mode app publish restart)"
   exec 8>&-
+  exec 10>&-
   if (host_lock "$(site_lock_mode install database extensions migrate)") 9>&- 2>/dev/null; then
     echo 'allowed installation while an ingest held the shared lock'; exit 1
   fi
   LAPLACE_GRAMMARS=$work/shared
   [[ $(site_lock_mode build) == exclusive ]]
   # app never writes LAPLACE_GRAMMARS, so an external LAPLACE_GRAMMARS must not escalate app to exclusive.
-  [[ $(site_lock_mode app) == shared ]]
+  [[ $(site_lock_mode app) == none ]]
 )
-echo 'PASS isolated preparation and app publish overlap an ingest while native installation still waits'
+echo 'PASS isolated preparation and app publish overlap an ingest and turnstile waiter while native installation still waits'
 # An operator's restrictive umask must not create a lock that excludes the runner.
 original_mask=$(umask)
 umask 077

@@ -13,9 +13,10 @@
 #     immediate refusal, wait (or none) to wait as long as it takes. 0 held; 3 the deadline expired, nothing held; 2 misused.
 #
 # Lock scopes:
-#   none      - foreground serve (no host mutation)
-#   shared    - read-only host checks (smoke, readback, status, bundle) and isolated runner preparation
-#               (app never writes LAPLACE_GRAMMARS; externals/build need isolated LAPLACE_GRAMMARS)
+#   none      - read-only checks (smoke, readback, status, bundle), foreground serve, and isolated
+#               CI runner preparation (externals, build, app): writes only to the runner's private
+#               workspace, never mutates shared host binaries or substrate DB, and must NOT enter
+#               host-resource.lock.turnstile where a queued exclusive waiter would stall builds
 #   app       - application-layer publish/restart/receive/migrate_app/configure: mutates only LAPLACE_APP_DIR
 #               and the application DB/service triggers, never PostgreSQL extensions or substrate ingest;
 #               serialized on app-publish.lock so UI/API deploys never block behind a multi-hour ingest
@@ -25,8 +26,7 @@ site_lock_mode() {
   local phase mode=none needs_app=0
   for phase in "$@"; do
     case "$phase" in
-      serve) continue ;;
-      smoke|readback|status|bundle) ;;
+      serve|smoke|readback|status|bundle) continue ;;
       app)
         if [[ ${GITHUB_ACTIONS:-} != true || ${LAPLACE_WORK:-} != */agents/Laplace ||
               ${LAPLACE_BUILD:-} != */agents/Laplace ||
@@ -45,7 +45,6 @@ site_lock_mode() {
         needs_app=1 ;;
       *) echo exclusive; return ;;
     esac
-    mode=shared
   done
   if (( needs_app )); then
     echo app

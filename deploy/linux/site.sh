@@ -1259,18 +1259,14 @@ substrate_install_matches() {
 }
 
 phases=("$@"); [[ ${#phases[@]} -gt 0 ]] || phases=(externals build install database extensions migrate app publish restart smoke)
-if [[ "${phases[*]}" == "install database extensions migrate" ]]; then
-  if host_lock shared && substrate_install_matches; then
-    exec 8>&-
-    say "substrate installation, extensions, and schema already match built closure; skipping exclusive host lock"
-    if [[ -n "${LAPLACE_APP_DB:-}" ]]; then
-      host_lock app
-      say "migrate application database only (app-up)"
-      migrations app-up
-    fi
-    exit 0
+if [[ "${phases[*]}" == "install database extensions migrate" ]] && substrate_install_matches; then
+  say "substrate installation, extensions, and schema already match built closure; skipping exclusive host lock"
+  if [[ -n "${LAPLACE_APP_DB:-}" ]]; then
+    host_lock app
+    say "migrate application database only (app-up)"
+    migrations app-up
   fi
-  exec 8>&- 2>/dev/null || true
+  exit 0
 fi
 lock_mode=$(site_lock_mode "${phases[@]}")
 [[ "$lock_mode" == none ]] || host_lock "$lock_mode"
