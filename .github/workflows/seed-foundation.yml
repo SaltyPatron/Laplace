@@ -5,11 +5,11 @@ on:
   workflow_dispatch:
     inputs:
       source:
-        description: "Choose the complete foundation ladder or one foundation source"
+        description: "Choose the complete foundation ladder (lexical + social) or one foundation source"
         type: choice
         required: true
         default: ladder
-        options: [ladder, unicode, iso639, operational, cili, wordnet, oewn, propbank, verbnet, verbnet-gl, framenet, semlink, predicatematrix, mapnet, verbatlas, wordframenet, universal-dependencies-tools, brown, framebase, atomic2020, atomic-10x, openings]
+        options: [ladder, unicode, iso-639, universal-dependencies-tools, cili, roget-thesaurus, open-english-wordnet, brown, princeton-wordnet, mapnet, wordframenet, verbatlas, verbnet, verbnet-gl, propbank, semlink, predicate-matrix, open-multilingual-wordnet, framenet, framebase, atomic-2020, atomic-10x, hatecheck, xstest, sghatecheck, social-bias-frames, real-toxicity-prompts, prosocial-dialog, measuring-hate-speech, social-chemistry-101, toxigen, civil-comments]
       advanced_path_override:
         description: "ADVANCED: local file/directory override for a single source; normally leave blank"
         type: string

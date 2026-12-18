@@ -6,15 +6,21 @@ internal static class IngestCatalogCommands
 {
     internal static int Run(string[] args)
     {
-        if (args.Length == 0 || args.Length > 2 || (args.Length == 2 && args[1] != "--json"))
+        if (args.Length == 0 || args.Length > 2 || (args.Length == 2 && args[1] is not ("--json" or "--categories")))
         {
-            Console.Error.WriteLine("usage: laplace ingest catalog [--json]");
+            Console.Error.WriteLine("usage: laplace ingest catalog [--json | --categories]");
             return 2;
         }
         var catalog = NativeRecipeCatalog.Catalog;
         if (args[0] == "--list-sources")
         {
             foreach (var source in catalog.Sources) Console.WriteLine(source.Name);
+            return 0;
+        }
+        if (args[0] == "--list-categories" || args.Contains("--categories", StringComparer.Ordinal))
+        {
+            foreach (var cat in catalog.Sources.Select(static s => s.Category).Where(static c => c.Length > 0).Distinct(StringComparer.Ordinal))
+                Console.WriteLine(cat);
             return 0;
         }
         if (args.Contains("--json", StringComparer.Ordinal) || args[0] == "--catalog")
@@ -26,7 +32,10 @@ internal static class IngestCatalogCommands
         foreach (var source in catalog.Sources)
         {
             string command = source.Aliases.FirstOrDefault() ?? source.Name;
-            Console.WriteLine($"{command}: {source.Name}" + (source.Aliases.Count > 0 ? $" (aliases: {string.Join(", ", source.Aliases)})" : ""));
+            string flags = (source.Category.Length > 0 ? $" [{source.Category}]" : "")
+                + (source.Foundation ? " (foundation)" : "")
+                + (source.OptIn ? " (opt-in)" : "");
+            Console.WriteLine($"{command}: {source.Name}{flags}" + (source.Aliases.Count > 0 ? $" (aliases: {string.Join(", ", source.Aliases)})" : ""));
             Console.WriteLine($"  witness: {source.Witness}" + (source.Lineage.Length > 0 ? $"; lineage: {source.Lineage}" : ""));
             Console.WriteLine($"  content: {string.Join("; ", source.Files.Count > 0 ? source.Files : source.Roots)}");
             foreach (var recipe in source.Recipes)

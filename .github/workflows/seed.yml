@@ -261,8 +261,11 @@ jobs:
               echo "- Verify source gate: $RUN_GATE"
               echo "- Verify idempotency: $RUN_IDEMPOTENCY"
             elif [[ "$MODE" == foundation-ladder ]]; then
-              echo "- Campaign: ordered foundation ladder"
+              echo "- Campaign: ordered foundation ladder (lexical + social)"
               echo "- Force every rung: $FORCE_INPUT"
+            elif [[ "$MODE" == category ]]; then
+              echo "- Category: $SOURCE_KEY"
+              echo "- Force every source in category: $FORCE_INPUT"
             elif [[ "$MODE" == model ]]; then
               echo "- Model preset: $MODEL_PRESET"
               echo "- Resolved snapshot: $model_dir"
@@ -415,6 +418,12 @@ jobs:
               ;;
             foundation-ladder)
               args=()
+              [[ "$FORCE_INPUT" != 1 ]] || args+=(--force)
+              exec bash scripts/ensure-foundation.sh "${args[@]}"
+              ;;
+            category)
+              [[ -n "$SOURCE_KEY" ]] || { echo "::error::mode=category requires source (category slug)"; exit 2; }
+              args=(--category "$SOURCE_KEY")
               [[ "$FORCE_INPUT" != 1 ]] || args+=(--force)
               exec bash scripts/ensure-foundation.sh "${args[@]}"
               ;;

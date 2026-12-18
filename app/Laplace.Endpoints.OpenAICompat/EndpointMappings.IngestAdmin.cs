@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -28,6 +29,48 @@ internal static class IngestAdminEndpoints
     internal sealed record StopRequest(int Pid);
 
     internal sealed record SourceActionRequest(string Source);
+
+    internal sealed record CategoryIngestRequest(string Category);
+
+    private static readonly IReadOnlyDictionary<string, (string Label, string Description)> CategoryMetadata =
+        new Dictionary<string, (string Label, string Description)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["foundation"] = (
+                "Foundation (Lexical + Social)",
+                "Complete deduplication-ordered bootstrap ladder: 21 lexical & linguistic standards followed by 10 social & safety corpora (smallest to largest)."),
+            ["lexical"] = (
+                "Lexical & Linguistic Standards",
+                "Unicode codepoint atoms, ISO-639 languages, UD schema vocabulary, CILI concept anchors, WordNets, frames, VerbNet, PropBank, and commonsense lexicons (included in Foundation)."),
+            ["social"] = (
+                "Social & Safety Corpora",
+                "Normative, hate-speech, bias, toxicity, and prosocial dialogue corpora ordered smallest to largest for lexical deduplication (included in Foundation)."),
+            ["geography"] = (
+                "Geography & Cartography",
+                "Natural Earth boundaries followed by the GeoNames global gazetteer — ordered smallest to largest to reuse country/language entities."),
+            ["models"] = (
+                "Models & Tokenizers",
+                "Conventional model tokenizer vocabularies and cross-model anchor vocabularies."),
+            ["mathematics"] = (
+                "Mathematics & Formal Proofs",
+                "Unicode Math, OpenMath, LaTeX notation, Wikidata math cartridges, Metamath, Lean 4 Mathlib4, OEIS, and research preprints."),
+            ["chess"] = (
+                "Chess",
+                "ECO opening lines, FIDE player identities, curated handle links, study books, games, and Syzygy tablebases (identities & openings first)."),
+            ["media"] = (
+                "Media & Visual Assets",
+                "Reference media assets and COCO visual dataset."),
+            ["reference"] = (
+                "Reference, Dictionaries & Usage",
+                "Historical dictionaries, encyclopedias, literature, WSD corpora, Universal Dependencies treebanks, Wiktionary, ConceptNet, Tatoeba, and OpenSubtitles."),
+            ["opt-in"] = (
+                "Opt-in & Local / Personal",
+                "Personal agent transcripts, local workspace repositories, operational seeds, and validated slices. Strictly excluded from Foundation and bulk sweeps — select individually only."),
+        };
+
+    private static (string Label, string Description) DescribeCategory(string slug) =>
+        CategoryMetadata.TryGetValue(slug, out var info)
+            ? info
+            : (CultureInfo.InvariantCulture.TextInfo.ToTitleCase(slug.Replace('-', ' ')), $"Registered corpus category '{slug}'.");
 
     internal sealed record SourceFetchRequest(
         string Source,
@@ -144,7 +187,11 @@ internal static class IngestAdminEndpoints
                 entries.Add(new JsonObject
                 {
                     ["kind"] = "recipe_source",
+                    ["order"] = entry.Order,
                     ["name"] = entry.Name,
+                    ["category"] = entry.Category,
+                    ["foundation"] = entry.Foundation,
+                    ["opt_in"] = entry.OptIn,
                     ["witness"] = entry.Witness,
                     ["witness_id"] = entry.WitnessId,
                     ["staged_on_disk"] = entry.StagedOnDisk,
@@ -160,6 +207,45 @@ internal static class IngestAdminEndpoints
                     ["registration_count"] = admitted,
                 });
             }
+
+            var categories = new JsonArray();
+            JsonObject BuildCategorySummary(string id, IReadOnlyList<EstateSourceEntry> members, bool isVirtual, bool isOptInGroup)
+            {
+                var (label, description) = DescribeCategory(id);
+                int stagedCount = members.Count(static m => m.StagedOnDisk);
+                int admittedCount = members.Count(m =>
+                    !string.IsNullOrWhiteSpace(m.WitnessId)
+                    && liveWitnessCounts.TryGetValue(m.WitnessId, out var c)
+                    && c > 0);
+                return new JsonObject
+                {
+                    ["id"] = id,
+                    ["label"] = label,
+                    ["description"] = description,
+                    ["virtual"] = isVirtual,
+                    ["opt_in"] = isOptInGroup,
+                    ["source_count"] = members.Count,
+                    ["staged_count"] = stagedCount,
+                    ["admitted_count"] = admittedCount,
+                    ["sources"] = new JsonArray(members.Select(static m => (JsonNode)JsonValue.Create(m.Name)!).ToArray()),
+                };
+            }
+
+            var foundationMembers = estate.Sources.Where(static s => s.Foundation && !s.OptIn).ToArray();
+            if (foundationMembers.Length > 0)
+                categories.Add(BuildCategorySummary("foundation", foundationMembers, isVirtual: true, isOptInGroup: false));
+
+            foreach (var slug in estate.Sources.Select(static s => s.Category).Where(static c => !string.IsNullOrWhiteSpace(c)).Distinct(StringComparer.Ordinal))
+            {
+                if (string.Equals(slug, "opt-in", StringComparison.Ordinal)) continue;
+                var members = estate.Sources.Where(s => string.Equals(s.Category, slug, StringComparison.Ordinal) && !s.OptIn).ToArray();
+                if (members.Length > 0)
+                    categories.Add(BuildCategorySummary(slug, members, isVirtual: false, isOptInGroup: false));
+            }
+
+            var optInMembers = estate.Sources.Where(static s => s.OptIn || string.Equals(s.Category, "opt-in", StringComparison.Ordinal)).ToArray();
+            if (optInMembers.Length > 0)
+                categories.Add(BuildCategorySummary("opt-in", optInMembers, isVirtual: false, isOptInGroup: true));
 
             foreach (var lane in new[] { "file", "folder", "code", "gguf", "pgn", "media" })
             {
@@ -191,6 +277,7 @@ internal static class IngestAdminEndpoints
             {
                 ["sources"] = new JsonArray(sources.Select(static s => (JsonNode)JsonValue.Create(s)!).ToArray()),
                 ["entries"] = new JsonArray(entries.ToArray()),
+                ["categories"] = categories,
                 ["data_dir"] = estate.DataDir,
                 ["recipes_dir"] = estate.RecipesDir,
                 ["scope"] = "estate_and_manifest",
@@ -242,6 +329,67 @@ internal static class IngestAdminEndpoints
                 }).ToArray()),
             });
         }).WithTags("admin");
+
+        app.MapPost("/v1/admin/ingest/category", async (HttpContext http, PlatformAuthorization authorization, CancellationToken ct) =>
+        {
+            if (!await authorization.AllowsAsync(http, PlatformPolicy.Ingest, ct))
+                return Forbidden("Starting a category ingestion requires ingestion.manage permission.");
+
+            var request = await EndpointJson.ReadJsonAsync<CategoryIngestRequest>(http.Request, ct);
+            if (request is null || string.IsNullOrWhiteSpace(request.Category))
+                return EndpointJson.BadRequest("invalid_json", "Request body must be valid JSON with a 'category' field.");
+
+            string slug = request.Category.Trim().ToLowerInvariant();
+            if (slug == "opt-in")
+                return EndpointJson.BadRequest("opt_in_isolated", "Opt-in / local sources (such as agent-transcripts) cannot be bulk-ingested. Select an individual source explicitly.");
+
+            var estate = studio.GetEstate();
+            var members = slug == "foundation"
+                ? estate.Sources.Where(static s => s.Foundation && !s.OptIn).ToArray()
+                : estate.Sources.Where(s => string.Equals(s.Category, slug, StringComparison.Ordinal) && !s.OptIn).ToArray();
+            if (members.Length == 0)
+            {
+                bool hasOptInOnly = estate.Sources.Any(s => string.Equals(s.Category, slug, StringComparison.Ordinal) && s.OptIn);
+                if (hasOptInOnly)
+                    return EndpointJson.BadRequest("opt_in_isolated", $"Category '{slug}' contains only opt-in/local sources; select an individual source explicitly.");
+                return EndpointJson.BadRequest("unknown_category", $"Unknown corpus category '{slug}'.");
+            }
+
+            try
+            {
+                var receipt = slug == "foundation"
+                    ? IngestProcessRunner.Start("foundation")
+                    : IngestProcessRunner.Start("category", null, [slug]);
+                return Results.Json(new JsonObject
+                {
+                    ["object"] = "ingest.process",
+                    ["pid"] = receipt.ProcessId,
+                    ["process_run_id"] = receipt.ProcessRunId,
+                    ["source"] = slug == "foundation" ? "foundation" : $"category:{slug}",
+                    ["category"] = slug,
+                    ["sources"] = new JsonArray(members.Select(static m => (JsonNode)JsonValue.Create(m.Name)!).ToArray()),
+                    ["path"] = receipt.Path,
+                    ["cli"] = receipt.CliPath,
+                    ["arguments"] = new JsonArray(receipt.Arguments.Select(static value => (JsonNode)JsonValue.Create(value)!).ToArray()),
+                    ["started_at"] = receipt.StartedAt,
+                    ["status"] = "started",
+                    ["note"] = $"Started deduplication-ordered ingestion for {DescribeCategory(slug).Label} ({members.Length} sources). Follow live output and the ingestion journal below.",
+                });
+            }
+            catch (ArgumentException ex)
+            {
+                return EndpointJson.BadRequest("invalid_ingest_request", ex.Message);
+            }
+            catch (FileNotFoundException ex)
+            {
+                return EndpointJson.BadRequest("ingest_path_not_found", ex.Message);
+            }
+            catch (Exception ex)
+            {
+                app.Logger.LogError(ex, "Category ingest start failed for category={Category}", slug);
+                return Results.Problem("The category ingest process could not start. See the correlated server log.", statusCode: 503);
+            }
+        }).WithTags("admin").Accepts<CategoryIngestRequest>("application/json");
 
         app.MapPost("/v1/admin/ingest/start", (StartRequest request) =>
         {

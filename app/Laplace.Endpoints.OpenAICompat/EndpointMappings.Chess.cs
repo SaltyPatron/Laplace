@@ -624,7 +624,15 @@ internal static class ChessEndpoints
         app.MapPost("/chess/db/game-openings", async (JsonElement body, NativeChessReaderService native, CancellationToken ct) =>
         {
             if (body.ValueKind != JsonValueKind.Object)
-                return Results.BadRequest(new { error = "a JSON object: { pgn } or { line } or { pgns: [...] }" });
+                return Results.BadRequest(new { error = "a JSON object: { pgn } or { line } or { pgns: [...] } or { lines: [...] }" });
+            if (body.TryGetProperty("lines", out var lines))
+            {
+                if (lines.ValueKind != JsonValueKind.Array || lines.GetArrayLength() > 512
+                    || lines.EnumerateArray().Any(l => l.ValueKind != JsonValueKind.String || !IsId(l.GetString())))
+                    return Results.BadRequest(new { error = "lines: up to 512 32-hex line IDs" });
+                return NativeAnswer(await native.ReadAsync("/v1/chess_game_openings",
+                    new { lines = lines.EnumerateArray().Select(l => l.GetString()!.ToLowerInvariant()).ToArray() }, ct));
+            }
             if (body.TryGetProperty("pgns", out var pgns))
             {
                 if (pgns.ValueKind != JsonValueKind.Array || pgns.GetArrayLength() > 512
@@ -641,7 +649,7 @@ internal static class ChessEndpoints
             }
             if (body.TryGetProperty("line", out var line) && line.ValueKind == JsonValueKind.String && IsId(line.GetString()))
                 return NativeAnswer(await native.ReadAsync("/v1/chess_game_openings", new { line = line.GetString()!.ToLowerInvariant() }, ct));
-            return Results.BadRequest(new { error = "{ pgn } or { line } or { pgns: [...] }" });
+            return Results.BadRequest(new { error = "{ pgn } or { line } or { pgns: [...] } or { lines: [...] }" });
         }).WithTags("chess");
 
         app.MapGet("/chess/db/players", async (string? search, int? limit, int? offset, NativeChessReaderService native, CancellationToken ct) =>

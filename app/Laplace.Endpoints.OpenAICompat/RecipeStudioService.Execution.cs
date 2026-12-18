@@ -10,13 +10,26 @@ namespace Laplace.Endpoints.OpenAICompat;
 
 internal sealed partial class RecipeStudioService
 {
-    private static readonly TimeSpan PlanTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan PlanTimeout = TimeSpan.FromSeconds(90);
     private static readonly TimeSpan InspectTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan MaintenanceTimeout = TimeSpan.FromSeconds(180);
 
     public Task<StudioCliResult> PlanSourceAsync(string source, CancellationToken ct = default)
     {
-        var clean = ValidateSourceSelector(source);
+        var raw = (source ?? string.Empty).Trim();
+        if (string.Equals(raw, "foundation", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(raw, "category:foundation", StringComparison.OrdinalIgnoreCase))
+        {
+            return RunNativeCliAsync(["ingest", "--foundation", "--plan"], offlineConnInfo: true, PlanTimeout, ct);
+        }
+        if (raw.StartsWith("category:", StringComparison.OrdinalIgnoreCase))
+        {
+            var slug = ValidateSourceSelector(raw["category:".Length..]).ToLowerInvariant();
+            if (slug == "opt-in")
+                throw new ArgumentException("Opt-in / local sources cannot be planned as a bulk category; select an individual source.");
+            return RunNativeCliAsync(["ingest", "--category", slug, "--plan"], offlineConnInfo: true, PlanTimeout, ct);
+        }
+        var clean = ValidateSourceSelector(raw);
         return RunNativeCliAsync(["ingest", "--plan", clean], offlineConnInfo: true, PlanTimeout, ct);
     }
 

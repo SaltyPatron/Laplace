@@ -10,12 +10,14 @@ DB="${LAPLACE_DBNAME:-${PGDATABASE:-laplace}}"
 FORCE=0
 CHECK_ONLY=0
 REQUIRED_LEXICAL=0
+CATEGORY=""
 
 usage() {
-  echo "Usage: $0 [--force|--check-only] [--required-lexical]" >&2
-  echo "  --force       always re-ingest foundation sources" >&2
-  echo "  --check-only  report incomplete foundation layers without ingest" >&2
+  echo "Usage: $0 [--force|--check-only] [--required-lexical] [--category <slug>]" >&2
+  echo "  --force       always re-ingest selected sources" >&2
+  echo "  --check-only  report incomplete layers without ingest" >&2
   echo "  --required-lexical  admit Unicode, ISO639, CILI and WordNet" >&2
+  echo "  --category <slug>   run all non-opt-in sources in one canonical category (or 'foundation')" >&2
   exit 2
 }
 
@@ -24,6 +26,7 @@ while [[ $# -gt 0 ]]; do
     --force) FORCE=1; shift ;;
     --check-only) CHECK_ONLY=1; shift ;;
     --required-lexical) REQUIRED_LEXICAL=1; shift ;;
+    --category) [[ $# -ge 2 ]] || usage; CATEGORY="$2"; shift 2 ;;
     -h|--help) usage ;;
     *) echo "unknown argument: $1" >&2; usage ;;
   esac
@@ -55,16 +58,21 @@ layer_label() {
   layer_predicate "$@" | cut -f2
 }
 
-# The foundation batch and its order are declared once, in scripts/win/witness-manifest.json
-# (foundation.sources); each source's witness or decomposer, and its layer, come from
-# scripts/decomposer-gates.json through source-layer-complete.py.
-mapfile -t FOUNDATION < <(python3 -c 'import json, sys; print("\n".join(json.load(open(sys.argv[1], encoding="utf-8"))["foundation"]["sources"]))' "$SCRIPTS/win/witness-manifest.json" | tr -d '\r')
-[[ ${#FOUNDATION[@]} -gt 0 ]] || { echo "no foundation.sources in $SCRIPTS/win/witness-manifest.json" >&2; exit 2; }
+# The foundation batch (or selected category) and its dedup-maximizing order come
+# canonically from Laplace-Engine/recipes via scripts/ingest_catalog.py.
+LABEL="foundation"
+if [[ -n "$CATEGORY" && "$CATEGORY" != "foundation" ]]; then
+  LABEL="category:${CATEGORY}"
+  mapfile -t FOUNDATION < <(python3 "$SCRIPTS/ingest_catalog.py" --category "$CATEGORY" | tr -d '\r')
+else
+  mapfile -t FOUNDATION < <(python3 "$SCRIPTS/ingest_catalog.py" --foundation | tr -d '\r')
+fi
+[[ ${#FOUNDATION[@]} -gt 0 ]] || { echo "no sources declared for ${LABEL}" >&2; exit 2; }
 
 if [[ "$REQUIRED_LEXICAL" -eq 1 ]]; then
   required=()
   for cli in "${FOUNDATION[@]}"; do
-    case "$cli" in unicode|iso639|cili|wordnet) required+=("$cli") ;; esac
+    case "$cli" in unicode|iso-639|iso639|cili|princeton-wordnet|wordnet) required+=("$cli") ;; esac
   done
   FOUNDATION=("${required[@]}")
   export LAPLACE_INGEST_FORCE=0 LAPLACE_INGEST_MAX_UNITS=0
@@ -87,12 +95,12 @@ else
 fi
 
 if [[ "$needs_work" -eq 0 ]]; then
-  echo "foundation layers OK on $DB"
+  echo "${LABEL} layers OK on $DB"
   exit 0
 fi
 
 if [[ "$CHECK_ONLY" -eq 1 ]]; then
-  echo "foundation incomplete on $DB" >&2
+  echo "${LABEL} incomplete on $DB" >&2
   for cli in "${FOUNDATION[@]}"; do
     layer_ok "$cli" \
       || echo "  missing: ${cli} ($(layer_label "$cli"))" >&2
@@ -114,7 +122,7 @@ for cli in "${FOUNDATION[@]}"; do
 done
 
 if [[ ${#CHAIN[@]} -gt 0 ]]; then
-  echo "ingest foundation chain (${#CHAIN[@]} source(s)): ${CHAIN[*]}"
+  echo "ingest ${LABEL} chain (${#CHAIN[@]} source(s)): ${CHAIN[*]}"
   "$SCRIPTS/ingest-source.sh" chain "${CHAIN[@]}"
 fi
 
@@ -134,7 +142,7 @@ remaining=0
 for cli in "${FOUNDATION[@]}"; do
   if ! layer_ok "$cli"; then
     if [[ "$remaining" -eq 0 ]]; then
-      echo "foundation incomplete after ingest on $DB" >&2
+      echo "${LABEL} incomplete after ingest on $DB" >&2
     fi
     echo "  missing: ${cli} ($(layer_label "$cli"))" >&2
     remaining=1
@@ -142,4 +150,4 @@ for cli in "${FOUNDATION[@]}"; do
 done
 [[ "$remaining" -eq 0 ]] || exit 1
 
-echo "foundation complete: $DB"
+echo "${LABEL} complete: $DB"

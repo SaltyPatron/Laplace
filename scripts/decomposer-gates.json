@@ -442,6 +442,141 @@
     },
     "atomic-10x": {
       "native": true
+    },
+    "roget-thesaurus": {
+      "native": true
+    },
+    "hatecheck": {
+      "native": true
+    },
+    "xstest": {
+      "native": true
+    },
+    "sghatecheck": {
+      "native": true
+    },
+    "social-bias-frames": {
+      "native": true
+    },
+    "real-toxicity-prompts": {
+      "native": true
+    },
+    "prosocial-dialog": {
+      "native": true
+    },
+    "measuring-hate-speech": {
+      "native": true
+    },
+    "social-chemistry-101": {
+      "native": true
+    },
+    "social-chemistry-101-validated": {
+      "native": true
+    },
+    "toxigen": {
+      "native": true
+    },
+    "civil-comments": {
+      "native": true
+    },
+    "natural-earth": {
+      "native": true
+    },
+    "geonames": {
+      "native": true
+    },
+    "tokenizers": {
+      "native": true
+    },
+    "unicode-math": {
+      "native": true
+    },
+    "openmath": {
+      "native": true
+    },
+    "latex-math": {
+      "native": true
+    },
+    "wikidata-catalog": {
+      "native": true
+    },
+    "wikidata-math": {
+      "native": true
+    },
+    "openai-erh-2026": {
+      "native": true
+    },
+    "the-algorithms": {
+      "native": true
+    },
+    "metamath": {
+      "native": true
+    },
+    "mathlib4": {
+      "native": true
+    },
+    "oeis": {
+      "native": true
+    },
+    "alpoge-rh-2026": {
+      "native": true
+    },
+    "fide": {
+      "native": true
+    },
+    "fide-links": {
+      "native": true
+    },
+    "chess-books": {
+      "native": true
+    },
+    "laplace-chess": {
+      "native": true
+    },
+    "chess-com": {
+      "native": true
+    },
+    "twic": {
+      "native": true
+    },
+    "twic-validated": {
+      "native": true
+    },
+    "lumbras-gigabase": {
+      "native": true
+    },
+    "laplace-assets": {
+      "native": true
+    },
+    "coco": {
+      "native": true
+    },
+    "sloane-electrical": {
+      "native": true
+    },
+    "webster-1913": {
+      "native": true
+    },
+    "britannica-1911": {
+      "native": true
+    },
+    "wsd-evaluation-framework": {
+      "native": true
+    },
+    "universal-dependencies-documentation": {
+      "native": true
+    },
+    "wiktionary-kaikki": {
+      "native": true
+    },
+    "wikidata": {
+      "native": true
+    },
+    "wikipedia": {
+      "native": true
+    },
+    "workspace-code": {
+      "native": true
     }
   }
 }

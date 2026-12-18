@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { Muted, ReadStatus, useReadResource } from '@ui';
-import { gameOpeningsBatch, mostSpecific, positionOpenings, type OpeningLine } from './api';
+import { gameOpeningsBatch, gameOpeningsBatchByLines, mostSpecific, positionOpenings, type OpeningLine } from './api';
 import styles from './Openings.module.css';
 
 const plyText = (n: number) => `${n} ${n === 1 ? 'ply' : 'plies'}`;
@@ -39,15 +39,24 @@ export function OpeningList({ openings, emptyText }: { openings: OpeningLine[]; 
 }
 
 /**
- * The deepest named opening of each game on a list page, from one batched read. A game
- * without movetext, or one the substrate cannot replay, maps to null.
+ * The deepest named opening of each game on a list page, from one batched read.
+ * Queries recorded trajectories directly by their 32-hex `line` ID (zero PGN re-parsing),
+ * falling back to `movetext` only when a row has no `line` ID.
  */
-export function useDeepestOpenings(games: { id: string; movetext?: string | null }[] | null) {
-  const readable = (games ?? []).filter((game) => !!game.movetext);
+export function useDeepestOpenings(games: { id: string; line?: string | null; movetext?: string | null }[] | null) {
+  const byLine = (games ?? []).filter((game) => !!game.line && /^[0-9a-f]{32}$/i.test(game.line));
+  const byPgn = (games ?? []).filter((game) => (!game.line || !/^[0-9a-f]{32}$/i.test(game.line)) && !!game.movetext);
+  const readable = [...byLine, ...byPgn];
   const read = useReadResource({
-    key: JSON.stringify(['chess-deepest-openings', readable.map((game) => game.id)]),
+    key: JSON.stringify(['chess-deepest-openings', byLine.map((g) => g.line), byPgn.map((g) => g.id)]),
     enabled: readable.length > 0,
-    read: (signal) => gameOpeningsBatch(readable.map((game) => game.movetext!), signal),
+    read: async (signal) => {
+      const [lineRes, pgnRes] = await Promise.all([
+        byLine.length > 0 ? gameOpeningsBatchByLines(byLine.map((g) => g.line!), signal) : Promise.resolve([]),
+        byPgn.length > 0 ? gameOpeningsBatch(byPgn.map((g) => g.movetext!), signal) : Promise.resolve([]),
+      ]);
+      return [...lineRes, ...pgnRes];
+    },
   });
   const byId = new Map<string, OpeningLine | null>();
   read.data?.forEach((result, index) => byId.set(readable[index].id, result.deepest));
@@ -56,7 +65,7 @@ export function useDeepestOpenings(games: { id: string; movetext?: string | null
 
 /** A list cell: the game's deepest named opening, or why there is none. */
 export function DeepestOpeningCell({ id, openings }: { id: string; openings: ReturnType<typeof useDeepestOpenings> }) {
-  if (!openings.readable.has(id)) return <Muted>no movetext</Muted>;
+  if (!openings.readable.has(id)) return <Muted>no recorded line</Muted>;
   if (openings.read.error) return <Muted>unavailable</Muted>;
   if (!openings.byId.has(id)) return <Muted>reading…</Muted>;
   const deepest = openings.byId.get(id);

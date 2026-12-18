@@ -74,12 +74,22 @@ def load_catalog(root: Path | None = None) -> dict:
         if name != path.parent.name or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
             raise ValueError(f"Invalid source name: {path}")
         aliases = words(fields, "aliases")
+        category = fields.get("category", [""])[0]
+        if category and not re.fullmatch(r"[a-z0-9][a-z0-9-]*", category):
+            raise ValueError(f"Invalid category slug '{category}' in {path}")
+        foundation = "foundation" in fields
+        opt_in = "opt-in" in fields
+        if foundation and opt_in:
+            raise ValueError(f"Source cannot be both foundation and opt-in: {path}")
         for key in [name, *aliases]:
             if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", key) or key in accepted:
                 raise ValueError(f"Invalid or duplicate source name or alias: {key}")
             accepted[key] = name
-        sources[name] = {
+        entry = {
             "name": name, "aliases": aliases,
+            "category": category,
+            "foundation": foundation,
+            "opt_in": opt_in,
             "witness": fields.get("witness", [""])[0],
             "lineage": fields.get("lineage", [""])[0],
             "held": fields.get("held", [""])[0],
@@ -87,6 +97,12 @@ def load_catalog(root: Path | None = None) -> dict:
             "after": words(fields, "after"), "reads": words(fields, "reads"),
             "recipes": [recipe(p, root) for p in sorted(path.parent.glob("*.recipe"))],
         }
+        if "zip" in fields:
+            zip_parts = fields["zip"][0].split()
+            if len(zip_parts) != 2:
+                raise ValueError(f"Invalid zip declaration in {path}")
+            entry["zip"] = {"archive": zip_parts[0], "members": zip_parts[1]}
+        sources[name] = entry
     order = [line.split("#", 1)[0].strip() for line in (root / "order").read_text(encoding="utf-8-sig").splitlines()]
     order = [name for name in order if name]
     if not order or len(order) != len(set(order)) or set(order) - sources.keys():
@@ -132,24 +148,61 @@ def canonical_source(name: str, catalog: dict | None = None) -> str:
     return key  # explicit managed/operator commands are resolved by their owner
 
 
+def list_categories(catalog: dict, exclude_opt_in_only: bool = False) -> list[str]:
+    seen: list[str] = []
+    for source in catalog["sources"]:
+        cat = source.get("category", "")
+        if not cat or cat in seen:
+            continue
+        if exclude_opt_in_only and not any(
+            not s.get("opt_in") for s in catalog["sources"] if s.get("category") == cat
+        ):
+            continue
+        seen.append(cat)
+    return seen
+
+
+def category_sources(catalog: dict, slug: str, allow_opt_in: bool = False) -> list[str]:
+    if slug == "foundation":
+        return [s["name"] for s in catalog["sources"] if s.get("foundation") and not s.get("opt_in")]
+    matched = [s for s in catalog["sources"] if s.get("category") == slug]
+    if not matched:
+        raise ValueError(f"Unknown corpus category: {slug}")
+    selected = [s["name"] for s in matched if not s.get("opt_in") or allow_opt_in]
+    if not selected:
+        raise ValueError(
+            f"Category '{slug}' contains only opt-in/local sources; name a source explicitly or pass --allow-opt-in"
+        )
+    return selected
+
+
 def workflow_choices(catalog: dict, write: bool = False) -> None:
     """Materialize GitHub's static dropdowns from the canonical recipe inventory."""
-    foundation = json.loads((ROOT / 'scripts/win/witness-manifest.json').read_text(encoding='utf-8'))['foundation']['sources']
-    selections = {
-        'seed-foundation.yml': ['ladder', *foundation],
-        'seed-relations.yml': [source['name'] for source in catalog['sources']],
-    }
-    for name, choices in selections.items():
-        path = ROOT / '.github/workflows' / name
-        content = path.read_text(encoding='utf-8')
-        pattern = r'(      source:\n.*?        options: )\[[^\n]*\]'
-        rendered, count = re.subn(pattern, lambda m: m[1] + '[' + ', '.join(choices) + ']', content, count=1, flags=re.S)
+    foundation_catalog = [s["name"] for s in catalog["sources"] if s.get("foundation") and not s.get("opt_in")]
+    manifest = json.loads((ROOT / "scripts/win/witness-manifest.json").read_text(encoding="utf-8"))
+    manifest_foundation = [canonical_source(name, catalog) for name in manifest["foundation"]["sources"]]
+    if manifest_foundation != foundation_catalog:
+        raise ValueError(
+            "witness-manifest.json foundation.sources differs from recipe foundation declarations:\n"
+            f"  manifest: {manifest_foundation}\n"
+            f"  recipes:  {foundation_catalog}"
+        )
+    selections = [
+        ("seed-foundation.yml", "source", ["ladder", *foundation_catalog]),
+        ("seed-category.yml", "category", ["foundation", *list_categories(catalog, exclude_opt_in_only=True)]),
+        ("seed-relations.yml", "source", [s["name"] for s in catalog["sources"] if not s.get("opt_in")]),
+    ]
+    for name, field, choices in selections:
+        path = ROOT / ".github/workflows" / name
+        content = path.read_text(encoding="utf-8")
+        pattern = rf"(      {re.escape(field)}:\n.*?        options: )\[[^\n]*\]"
+        rendered, count = re.subn(pattern, lambda m: m[1] + "[" + ", ".join(choices) + "]", content, count=1, flags=re.S)
         if count != 1:
-            raise ValueError(f'{name}: source must be a catalog dropdown')
+            raise ValueError(f"{name}: {field} must be a catalog dropdown")
         if rendered != content:
             if not write:
-                raise ValueError(f'{name}: corpus choices differ from the recipe catalog; run ingest_catalog.py --write-workflow-choices')
-            path.write_text(rendered, encoding='utf-8')
+                raise ValueError(f"{name}: corpus choices differ from the recipe catalog; run ingest_catalog.py --write-workflow-choices")
+            path.write_text(rendered, encoding="utf-8")
 
 
 def journal_source(name: str, catalog: dict | None = None) -> str:
@@ -215,6 +268,11 @@ def main() -> int:
     parser.add_argument("--format", choices=("json", "markdown", "names"), default="json")
     parser.add_argument("--resolve")
     parser.add_argument("--journal-source")
+    parser.add_argument("--list-categories", action="store_true")
+    parser.add_argument("--category", help="List ordered source names in a canonical corpus category (or 'foundation')")
+    parser.add_argument("--foundation", action="store_true", help="List ordered foundation source names")
+    parser.add_argument("--exclude-opt-in", action="store_true", help="Exclude opt-in/local sources from --format names")
+    parser.add_argument("--allow-opt-in", action="store_true", help="Allow --category to select opt-in sources")
     parser.add_argument("--check-engine", type=Path, help="Verify the actual Engine exposes the same complete catalog")
     parser.add_argument("--check-mono", type=Path, help="Verify the built monorepo CLI catalog without a database or caches")
     parser.add_argument("--grammar-sources", type=Path, help="Select required grammar source revisions from a TSV lock")
@@ -224,6 +282,12 @@ def main() -> int:
     catalog = load_catalog(args.recipes)
     if args.write_workflow_choices or args.check_workflow_choices:
         workflow_choices(catalog, args.write_workflow_choices)
+    elif args.list_categories:
+        print("\n".join(list_categories(catalog)))
+    elif args.foundation:
+        print("\n".join(category_sources(catalog, "foundation")))
+    elif args.category:
+        print("\n".join(category_sources(catalog, args.category, allow_opt_in=args.allow_opt_in)))
     elif args.grammar_sources:
         print(grammar_sources(catalog, args.recipes or recipe_root(), args.grammar_sources))
     elif args.check_mono:
@@ -250,7 +314,8 @@ def main() -> int:
     elif args.resolve:
         print(canonical_source(args.resolve, catalog))
     elif args.format == "names":
-        print("\n".join(s["name"] for s in catalog["sources"]))
+        selected = [s["name"] for s in catalog["sources"] if not (args.exclude_opt_in and s.get("opt_in"))]
+        print("\n".join(selected))
     elif args.format == "markdown":
         print(markdown(catalog))
     else:

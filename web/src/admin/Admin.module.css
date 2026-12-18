@@ -395,6 +395,113 @@
 
   .processReceipt > .progressPct { grid-column: 1 / -1; }
 
+  .categoryList {
+    display: grid;
+    gap: var(--space-3);
+    margin-top: var(--space-2);
+  }
+
+  .categoryCard {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--color-border-default);
+    border-radius: var(--radius-md);
+    background: var(--color-bg-panel);
+  }
+
+  .categoryCardHighlight {
+    border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-border-default));
+    background: color-mix(in srgb, var(--color-accent) 5%, var(--color-bg-panel));
+  }
+
+  .optInCard {
+    border-style: dashed;
+    border-color: color-mix(in srgb, var(--color-draw, var(--color-gold)) 55%, var(--color-border-default));
+    background: color-mix(in srgb, var(--color-draw, var(--color-gold)) 4%, var(--color-bg-panel));
+  }
+
+  .categoryCardHead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+  }
+
+  .categoryBadges {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  .categoryActions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  .categoryDesc {
+    margin: 0;
+    color: var(--color-text-muted);
+    font-size: var(--text-sm);
+    line-height: 1.5;
+  }
+
+  .categorySources > summary {
+    cursor: pointer;
+    font-size: var(--text-xs);
+    color: var(--color-text-muted);
+    user-select: none;
+  }
+
+  .sourceChipList {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    margin-top: var(--space-2);
+  }
+
+  .sourceChip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.2rem 0.55rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-default);
+    background: var(--color-bg-panel);
+    color: var(--color-text-primary);
+    font: inherit;
+    font-size: var(--text-xs);
+    cursor: pointer;
+  }
+
+  .sourceChip:hover {
+    border-color: var(--color-accent);
+    background: color-mix(in srgb, var(--color-accent) 10%, var(--color-bg-panel));
+  }
+
+  .sourceChipAdmitted {
+    border-color: color-mix(in srgb, var(--color-confirm, var(--color-go)) 50%, var(--color-border-default));
+    background: color-mix(in srgb, var(--color-confirm, var(--color-go)) 9%, var(--color-bg-panel));
+  }
+
+  .sourceChipStaged {
+    border-color: color-mix(in srgb, var(--color-accent) 35%, var(--color-border-default));
+  }
+
+  .sourceChipMissing {
+    opacity: 0.72;
+  }
+
+  .sourceChipNum {
+    color: var(--color-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
   @container page (max-width: 36rem) {
     .ingestFormGrid { grid-template-columns: 1fr; }
     .ingestArgs { grid-column: auto; }

@@ -10,7 +10,7 @@ rem table was skipped (Laplace#1879). No step runs as the tables' owner.
 
 echo ===== seed-foundation started %DATE% %TIME% =====
 
-for %%S in (unicode iso639 operational cili wordnet oewn propbank verbnet verbnet-gl framenet semlink predicatematrix mapnet verbatlas wordframenet universal-dependencies-tools brown framebase atomic2020 atomic-10x openings) do (
+for %%S in (unicode iso-639 universal-dependencies-tools cili roget-thesaurus open-english-wordnet brown princeton-wordnet mapnet wordframenet verbatlas verbnet verbnet-gl propbank semlink predicate-matrix open-multilingual-wordnet framenet framebase atomic-2020 atomic-10x hatecheck xstest sghatecheck social-bias-frames real-toxicity-prompts prosocial-dialog measuring-hate-speech social-chemistry-101 toxigen civil-comments) do (
   echo.
   echo ==== %%S %TIME% ====
   call "%~dp0seed-step.cmd" %%S

@@ -13,7 +13,7 @@
     },
     "embeddings": {
       "status": "live",
-      "backend": "public.laplace_entities (form) + ops.consensus_out_readable (meaning)",
+      "backend": "public.laplace_entity_facets (form) + public.laplace_response_field (meaning)",
       "billing": "embeddings"
     },
     "audit_reports": {

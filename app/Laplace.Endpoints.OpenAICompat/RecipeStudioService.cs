@@ -105,7 +105,10 @@ internal sealed partial class RecipeStudioService
                     Recipes: recipes,
                     DataSet: dataSet,
                     Fetchable: fetchable,
-                    FetchKind: fetchKind));
+                    FetchKind: fetchKind,
+                    Category: parsed.Category,
+                    Foundation: parsed.Foundation,
+                    OptIn: parsed.OptIn));
             }
         }
 
@@ -552,6 +555,9 @@ internal sealed partial class RecipeStudioService
     {
         public string Name = "";
         public List<string> Aliases = [];
+        public string Category = "";
+        public bool Foundation;
+        public bool OptIn;
         public string Witness = "";
         public string Called = "";
         public string Lineage = "";
@@ -581,6 +587,15 @@ internal sealed partial class RecipeStudioService
                     break;
                 case "aliases":
                     src.Aliases.AddRange(rest.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+                    break;
+                case "category":
+                    if (rest.Length > 0) src.Category = rest.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[0];
+                    break;
+                case "foundation":
+                    src.Foundation = true;
+                    break;
+                case "opt-in":
+                    src.OptIn = true;
                     break;
                 case "witness":
                     src.Witness = rest;

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using Laplace.Engine.Core;
 using Laplace.Ops;
@@ -140,6 +141,8 @@ public sealed class ChessGameRecorder
             CreateNoWindow = true,
         };
         EnsureWritableWorkDir(psi);
+        ConfigureResourceBounds(psi);
+        int threads = CpuTopology.ResolveCpuBoundWorkers();
 
         string fullPath = Path.GetFullPath(request.Path);
         string rootDir = Path.GetDirectoryName(fullPath) ?? _directory;
@@ -153,6 +156,11 @@ public sealed class ChessGameRecorder
             psi.ArgumentList.Add("ingest");
             psi.ArgumentList.Add("-d");
             psi.ArgumentList.Add(connInfo);
+            if (threads > 0)
+            {
+                psi.ArgumentList.Add("-j");
+                psi.ArgumentList.Add(threads.ToString(CultureInfo.InvariantCulture));
+            }
             psi.ArgumentList.Add("-s");
             psi.ArgumentList.Add(trimmedSource);
             psi.ArgumentList.Add(targetPath);
@@ -162,6 +170,11 @@ public sealed class ChessGameRecorder
             psi.ArgumentList.Add("witness");
             psi.ArgumentList.Add("-d");
             psi.ArgumentList.Add(connInfo);
+            if (threads > 0)
+            {
+                psi.ArgumentList.Add("-j");
+                psi.ArgumentList.Add(threads.ToString(CultureInfo.InvariantCulture));
+            }
             psi.ArgumentList.Add("--as");
             psi.ArgumentList.Add(request.Witness);
             psi.ArgumentList.Add("--class");
@@ -177,6 +190,11 @@ public sealed class ChessGameRecorder
             psi.ArgumentList.Add("ingest");
             psi.ArgumentList.Add("-d");
             psi.ArgumentList.Add(connInfo);
+            if (threads > 0)
+            {
+                psi.ArgumentList.Add("-j");
+                psi.ArgumentList.Add(threads.ToString(CultureInfo.InvariantCulture));
+            }
             psi.ArgumentList.Add(fullPath);
         }
 
@@ -230,6 +248,17 @@ public sealed class ChessGameRecorder
             catch { }
         }
         psi.Environment["LAPLACE_WORK"] = work;
+    }
+
+    private static void ConfigureResourceBounds(ProcessStartInfo psi)
+    {
+        if (psi.Environment.TryGetValue("LAPLACE_WORKING_SET_BYTES", out var existing) && !string.IsNullOrWhiteSpace(existing))
+            return;
+        long budget = MemoryTopology.WorkingSetFlushEnvelopeBytes;
+        if (MemoryTopology.TotalPhysicalBytes < 8L * 1024 * 1024 * 1024)
+            budget = Math.Min(budget, 256L * 1024 * 1024);
+        psi.Environment["LAPLACE_WORKING_SET_BYTES"] =
+            Math.Max(16L * 1024 * 1024, budget).ToString(CultureInfo.InvariantCulture);
     }
 
     internal static string ToLibpqConnInfo(string npgsqlConn)

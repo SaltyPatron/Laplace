@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Laplace.Engine.Core;
 using Npgsql;
@@ -10,14 +11,20 @@ internal enum NativeRecipeMode { Ingest, Plan, Claims, NoLoad }
 
 internal sealed record NativeIngestFormat(string Name, string Grammar, string Like, IReadOnlyList<string> Match);
 
+internal sealed record NativeIngestZip(string Archive, string Members);
+
 internal sealed record NativeIngestSource(
     string Name,
     IReadOnlyList<string> Aliases,
+    string Category,
+    bool Foundation,
+    [property: JsonPropertyName("opt_in")] bool OptIn,
     string Witness,
     string Lineage,
     string Held,
     IReadOnlyList<string> Roots,
     IReadOnlyList<string> Files,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] NativeIngestZip? Zip,
     IReadOnlyList<string> After,
     IReadOnlyList<string> Reads,
     IReadOnlyList<NativeIngestFormat> Recipes);
@@ -46,6 +53,13 @@ internal sealed record NativeIngestCatalog(IReadOnlyList<NativeIngestSource> Sou
             var fields = Fields(path);
             string name = Value(fields, "name");
             string[] aliases = Words(fields, "aliases");
+            string category = Value(fields, "category");
+            if (category.Length > 0 && !Regex.IsMatch(category, "^[a-z0-9][a-z0-9-]*$", RegexOptions.CultureInvariant))
+                throw new InvalidDataException($"Invalid category slug '{category}': {path}");
+            bool foundation = fields.ContainsKey("foundation");
+            bool optIn = fields.ContainsKey("opt-in");
+            if (foundation && optIn)
+                throw new InvalidDataException($"Source cannot be both foundation and opt-in: {path}");
             if (name != Path.GetFileName(directory))
                 throw new InvalidDataException($"Source name differs from its directory: {path}");
             foreach (string key in new[] { name }.Concat(aliases))
@@ -53,14 +67,26 @@ internal sealed record NativeIngestCatalog(IReadOnlyList<NativeIngestSource> Sou
                 if (!Regex.IsMatch(key, "^[a-z0-9][a-z0-9-]*$", RegexOptions.CultureInvariant) || !names.Add(key))
                     throw new InvalidDataException($"Invalid or duplicate source name or alias: {key}");
             }
+            NativeIngestZip? zip = null;
+            if (fields.TryGetValue("zip", out var zipValues) && zipValues.Count > 0)
+            {
+                var zipParts = zipValues[0].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (zipParts.Length != 2)
+                    throw new InvalidDataException($"Invalid zip declaration: {path}");
+                zip = new NativeIngestZip(zipParts[0], zipParts[1]);
+            }
             sources.Add(name, new(
                 name,
                 aliases,
+                category,
+                foundation,
+                optIn,
                 Value(fields, "witness"),
                 Value(fields, "lineage"),
                 Value(fields, "held"),
                 Values(fields, "root"),
                 Values(fields, "files"),
+                zip,
                 Words(fields, "after"),
                 Words(fields, "reads"),
                 Directory.EnumerateFiles(directory, "*.recipe").Order(StringComparer.Ordinal).Select(p => Format(p, root)).ToArray()));

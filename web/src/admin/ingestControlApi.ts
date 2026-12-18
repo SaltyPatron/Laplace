@@ -36,7 +36,11 @@ export interface IngestCompletedReceipt {
 
 export interface IngestSourceEntry {
   kind: 'recipe_source' | 'direct_lane';
+  order?: number;
   name: string;
+  category?: string;
+  foundation?: boolean;
+  opt_in?: boolean;
   witness: string | null;
   witness_id: string | null;
   staged_on_disk: boolean;
@@ -51,9 +55,22 @@ export interface IngestSourceEntry {
   registration_count?: number | null;
 }
 
+export interface IngestCategorySummary {
+  id: string;
+  label: string;
+  description: string;
+  virtual: boolean;
+  opt_in: boolean;
+  source_count: number;
+  staged_count: number;
+  admitted_count: number;
+  sources: string[];
+}
+
 export interface IngestSourcesList {
   sources: string[];
   entries?: IngestSourceEntry[];
+  categories?: IngestCategorySummary[];
   data_dir?: string | null;
   recipes_dir?: string | null;
   scope: string;
@@ -110,6 +127,15 @@ export function listIngestProcesses(opts: ApiOptions = {}) {
 
 export function startIngest(request: IngestStartRequest, opts: ApiOptions = {}) {
   return apiPost<IngestStartReceipt>('/v1/admin/ingest/start', request, opts);
+}
+
+export interface IngestCategoryStartReceipt extends IngestStartReceipt {
+  category: string;
+  sources: string[];
+}
+
+export function startCategoryIngest(category: string, opts: ApiOptions = {}) {
+  return apiPost<IngestCategoryStartReceipt>('/v1/admin/ingest/category', { category }, opts);
 }
 
 export interface WikidataCartridge {

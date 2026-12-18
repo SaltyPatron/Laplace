@@ -45,14 +45,20 @@ export const positionOpenings = (fen: string, signal?: AbortSignal) =>
 export const gameOpenings = (pgn: string, signal?: AbortSignal) =>
   apiPost<GameOpeningsResponse>('/chess/db/game-openings', { pgn }, { signal });
 
+export const gameOpeningsByLine = (line: string, signal?: AbortSignal) =>
+  apiPost<GameOpeningsResponse>('/chess/db/game-openings', { line }, { signal });
+
 /** The most specific opening: the longest line that still contains the position. */
 export const mostSpecific = (openings: OpeningLine[]) => openings.at(-1) ?? null;
 
-/** One batched read for a page of games (at most 512): an array aligned with pgns, each
+/** One batched read for a page of games (at most 512): an array aligned with pgns/lines, each
  * { deepest } (null for a game with an illegal move or no named position). */
 export interface GameDeepestOpening { deepest: OpeningLine | null }
 export const gameOpeningsBatch = (pgns: string[], signal?: AbortSignal) =>
   apiPost<GameDeepestOpening[]>('/chess/db/game-openings', { pgns }, { signal });
+
+export const gameOpeningsBatchByLines = (lines: string[], signal?: AbortSignal) =>
+  apiPost<GameDeepestOpening[]>('/chess/db/game-openings', { lines }, { signal });
 
 /** Syzygy win/draw/loss as the endpoint names it (win, draw, loss, and the 50-move-rule cases). */
 export type Wdl = string;

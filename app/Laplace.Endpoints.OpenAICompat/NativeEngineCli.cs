@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using Laplace.Engine.Core;
 using Laplace.Ops;
 
@@ -85,10 +86,18 @@ internal static class NativeEngineCli
             UseShellExecute = false,
             CreateNoWindow = true,
         };
+        EnsureWritableWorkDir(psi);
+        ConfigureResourceBounds(psi);
+        int threads = CpuTopology.ResolveCpuBoundWorkers();
         if (progressPath is not null) psi.Environment["LAPLACE_INGEST_PROGRESS_PATH"] = progressPath;
         psi.ArgumentList.Add("witness");
         psi.ArgumentList.Add("-d");
         psi.ArgumentList.Add(LaplaceEngineRuntime.ResolveLibpqConnInfo());
+        if (threads > 0)
+        {
+            psi.ArgumentList.Add("-j");
+            psi.ArgumentList.Add(threads.ToString(CultureInfo.InvariantCulture));
+        }
         psi.ArgumentList.Add("--as");
         psi.ArgumentList.Add(witnessName);
         psi.ArgumentList.Add("--class");
@@ -140,9 +149,17 @@ internal static class NativeEngineCli
             UseShellExecute = false,
             CreateNoWindow = true,
         };
+        EnsureWritableWorkDir(psi);
+        ConfigureResourceBounds(psi);
+        int threads = CpuTopology.ResolveCpuBoundWorkers();
         psi.ArgumentList.Add("ingest");
         psi.ArgumentList.Add("-d");
         psi.ArgumentList.Add(LaplaceEngineRuntime.ResolveLibpqConnInfo());
+        if (threads > 0)
+        {
+            psi.ArgumentList.Add("-j");
+            psi.ArgumentList.Add(threads.ToString(CultureInfo.InvariantCulture));
+        }
         psi.ArgumentList.Add("-s");
         psi.ArgumentList.Add(trimmedSource);
         psi.ArgumentList.Add(targetPath);
@@ -156,5 +173,42 @@ internal static class NativeEngineCli
                 $"Native ingest command (-s {sourceName}) exited with code {result.ExitCode}: {detail.Trim()}");
         }
         return result;
+    }
+
+    private static void EnsureWritableWorkDir(ProcessStartInfo psi)
+    {
+        var work = LaplaceInstall.TryResolveWorkDir();
+        if (string.IsNullOrWhiteSpace(work))
+        {
+            var opsLogs = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_OPS_LOG_DIR");
+            work = !string.IsNullOrWhiteSpace(opsLogs)
+                ? Path.GetDirectoryName(Path.GetFullPath(opsLogs.Trim()))
+                : null;
+        }
+        work = string.IsNullOrWhiteSpace(work)
+            ? Path.Combine(Path.GetTempPath(), "laplace-work")
+            : Path.GetFullPath(work.Trim());
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(work, "logs", "ingest", "runs"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            work = Path.Combine(Path.GetTempPath(), "laplace-work");
+            try { Directory.CreateDirectory(Path.Combine(work, "logs", "ingest", "runs")); }
+            catch { }
+        }
+        psi.Environment["LAPLACE_WORK"] = work;
+    }
+
+    private static void ConfigureResourceBounds(ProcessStartInfo psi)
+    {
+        if (psi.Environment.TryGetValue("LAPLACE_WORKING_SET_BYTES", out var existing) && !string.IsNullOrWhiteSpace(existing))
+            return;
+        long budget = MemoryTopology.WorkingSetFlushEnvelopeBytes;
+        if (MemoryTopology.TotalPhysicalBytes < 8L * 1024 * 1024 * 1024)
+            budget = Math.Min(budget, 256L * 1024 * 1024);
+        psi.Environment["LAPLACE_WORKING_SET_BYTES"] =
+            Math.Max(16L * 1024 * 1024, budget).ToString(CultureInfo.InvariantCulture);
     }
 }

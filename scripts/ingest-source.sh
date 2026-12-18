@@ -25,12 +25,13 @@ export LAPLACE_RECIPES="$RECIPE_ROOT"
 catalog_names="$(python3 "$ROOT/scripts/ingest_catalog.py" --format names)"
 mapfile -t SOURCE_ORDER <<< "$catalog_names"
 if [[ "$source" == --list-sources ]]; then printf '%s\n' "${SOURCE_ORDER[@]}"; exit 0; fi
+if [[ "$source" == --list-categories ]]; then exec python3 "$ROOT/scripts/ingest_catalog.py" --list-categories; fi
 if [[ "$source" == --catalog ]]; then exec python3 "$ROOT/scripts/ingest_catalog.py"; fi
 # Normalize once for dispatch, completion and log paths; aliases remain accepted.
 if [[ -n "$source" ]]; then source="$(python3 "$ROOT/scripts/ingest_catalog.py" --resolve "$source")"; fi
 LADDER=" ${SOURCE_ORDER[*]} "
 # Sources outside the ladder; each has its own route below.
-OTHER_SOURCES="chess code repo stack tiny-codes tabular recipe agents rgba-image track-audio frame-video all chain safetensors"
+OTHER_SOURCES="chess code repo stack tiny-codes tabular recipe agents rgba-image track-audio frame-video foundation category all chain safetensors"
 
 usage_sources() {
     echo "Sources: ${SOURCE_ORDER[*]}" >&2
@@ -215,7 +216,7 @@ if [[ "$LADDER" == *" $source "* ]]; then route=@ladder; fi
 case "$route" in
     all)
         require_cli
-        STAGES=( "${SOURCE_ORDER[@]}" )
+        mapfile -t STAGES < <(python3 "$ROOT/scripts/ingest_catalog.py" --format names --exclude-opt-in)
         from="${INGEST_FROM:-}"
         skip=0; [[ -n "$from" ]] && skip=1
         for src in "${STAGES[@]}"; do
@@ -232,6 +233,19 @@ case "$route" in
             fi
             echo ">>> stage $src — done in $((SECONDS - t0))s"
         done
+        ;;
+    foundation)
+        require_cli
+        shift
+        TIMING_LABEL="category=foundation"
+        ingest foundation "$@"
+        ;;
+    category)
+        require_cli
+        shift
+        [[ $# -gt 0 ]] || { echo "Usage: $0 category <slug> [--plan|--no-load]" >&2; exit 2; }
+        TIMING_LABEL="category=$1"
+        ingest category "$@"
         ;;
     chain)
         require_cli

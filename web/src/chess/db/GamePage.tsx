@@ -4,7 +4,7 @@ import { WorldLink as Link } from '../../world/WorldLink';
 import { ErrorText, LoadingText, Muted, Panel, ReadStatus, Stack, useReadResource } from '@ui';
 import { chessGame, playerPath, tagValue } from './api';
 import { GameBoard } from './GameBoard';
-import { gameOpenings } from '../openings/api';
+import { gameOpenings, gameOpeningsByLine } from '../openings/api';
 import { OpeningName } from '../openings/Openings';
 import type { ChessGameResponse } from './types';
 import styles from './ChessDb.module.css';
@@ -34,13 +34,15 @@ export function GamePage({ selectedId, embedded = false }: { selectedId?: string
     return () => { stale = true; controller.abort(); };
   }, [idHex]);
 
-  // One read for every ply's position: which named openings hold each, the deepest one the
-  // line reaches, and the first ply out of book.
+  // One read for every ply's position: query directly by recorded trajectory line ID
+  // when available, falling back to PGN movetext only if no line ID is present.
+  const lineId = game?.line && /^[0-9a-f]{32}$/i.test(game.line) ? game.line : null;
   const movetext = game?.movetext ?? null;
+  const canReadOpening = !!(lineId || movetext);
   const openings = useReadResource({
-    key: JSON.stringify(['chess-game-openings', idHex, movetext]),
-    enabled: !!movetext,
-    read: (signal) => gameOpenings(movetext!, signal),
+    key: JSON.stringify(['chess-game-openings', idHex, lineId, movetext]),
+    enabled: canReadOpening,
+    read: (signal) => (lineId ? gameOpeningsByLine(lineId, signal) : gameOpenings(movetext!, signal)),
   });
   const byPly = new Map(openings.data?.plies.map((row) => [row.ply, row.openings]) ?? []);
 
@@ -83,7 +85,7 @@ export function GamePage({ selectedId, embedded = false }: { selectedId?: string
       </Panel>
 
       <Panel title="Opening">
-        {!movetext ? <Muted>This game carries no movetext, so its opening cannot be read.</Muted> : (
+        {!canReadOpening ? <Muted>This game carries no recorded move line, so its opening cannot be read.</Muted> : (
           <>
             <ReadStatus label="Openings" resource={openings} />
             {openings.data && (

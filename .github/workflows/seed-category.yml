@@ -1,0 +1,33 @@
+name: Data — category ingest
+run-name: "Category ingest — ${{ inputs.category }} → ${{ inputs.database }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      category:
+        description: "Choose a deduplication-ordered corpus category (opt-in/local sources are excluded)"
+        type: choice
+        required: true
+        default: foundation
+        options: [foundation, lexical, social, geography, models, mathematics, chess, media, reference]
+      database:
+        description: "Target database"
+        type: choice
+        options: [laplace]
+        default: laplace
+      force:
+        description: "Re-ingest every source in this category instead of completing only missing layers"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  seed:
+    uses: ./.github/workflows/seed.yml
+    with:
+      mode: category
+      source: ${{ inputs.category }}
+      database: ${{ inputs.database }}
+      force: ${{ inputs.force }}

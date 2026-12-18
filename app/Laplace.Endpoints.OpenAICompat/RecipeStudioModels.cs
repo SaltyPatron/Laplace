@@ -32,7 +32,10 @@ internal sealed record EstateSourceEntry(
     IReadOnlyList<EstateRecipeSummary> Recipes,
     string? DataSet = null,
     bool Fetchable = false,
-    string? FetchKind = null);
+    string? FetchKind = null,
+    string Category = "",
+    bool Foundation = false,
+    [property: JsonPropertyName("opt_in")] bool OptIn = false);
 
 internal sealed record EstateReport(
     [property: JsonPropertyName("object")] string Object,

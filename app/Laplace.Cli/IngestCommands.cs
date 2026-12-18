@@ -137,15 +137,21 @@ internal static partial class IngestCommands
 
     public static async Task<int> IngestAsync(string[] args)
     {
-        if (args.Length > 0 && args[0] is "catalog" or "--catalog" or "--list-sources")
+        if (args.Length > 0 && args[0] is "catalog" or "--catalog" or "--list-sources" or "--list-categories")
             return IngestCatalogCommands.Run(args);
         if (args.Length > 0 && args[0].Equals("chain", StringComparison.OrdinalIgnoreCase))
             return await IngestChainAsync(args[1..]);
+        if (args.Length > 0 && args[0].Equals("foundation", StringComparison.OrdinalIgnoreCase))
+            return await IngestFoundationAsync(args[1..]);
+        if (args.Length > 0 && args[0].Equals("category", StringComparison.OrdinalIgnoreCase))
+            return await IngestCategoryAsync(args[1..]);
 
         var cli = ParseIngestCliArgs(args);
         if (string.IsNullOrEmpty(cli.Source))
             return Fail("usage: laplace ingest <source> [path]\n"
-                        + "       laplace ingest catalog [--json]\n"
+                        + "       laplace ingest foundation [--plan | --no-load]\n"
+                        + "       laplace ingest category <slug[,slug...]> [--plan | --no-load] [--allow-opt-in]\n"
+                        + "       laplace ingest catalog [--json | --categories]\n"
                         + "       laplace ingest chain \"<source [path] [flags]>\" ...\n"
                         + "  sources: " + string.Join(" | ", IngestDispatchTable.DisplayKeys));
 

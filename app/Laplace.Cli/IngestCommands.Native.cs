@@ -21,6 +21,68 @@ internal static partial class IngestCommands
         return 0;
     }
 
+    internal static Task<int> IngestFoundationAsync(string[] args, CancellationToken ct = default)
+        => RunNativeCampaignAsync(foundation: true, categorySlug: null, args, ct);
+
+    internal static Task<int> IngestCategoryAsync(string[] args, CancellationToken ct = default)
+    {
+        if (args.Length == 0 || string.IsNullOrWhiteSpace(args[0]) || args[0].StartsWith('-'))
+        {
+            var cats = NativeRecipeCatalog.Catalog.Sources
+                .Select(static s => s.Category)
+                .Where(static c => c.Length > 0)
+                .Distinct(StringComparer.Ordinal);
+            return Task.FromResult(CliRuntime.Fail(
+                $"usage: laplace ingest category <slug[,slug...]> [--plan | --no-load] [--allow-opt-in]\n  categories: foundation, {string.Join(", ", cats)}"));
+        }
+        string slug = args[0].Trim().ToLowerInvariant();
+        if (slug == "foundation")
+            return RunNativeCampaignAsync(foundation: true, categorySlug: null, args[1..], ct);
+        return RunNativeCampaignAsync(foundation: false, categorySlug: slug, args[1..], ct);
+    }
+
+    private static Task<int> RunNativeCampaignAsync(bool foundation, string? categorySlug, string[] extraArgs, CancellationToken ct)
+    {
+        var mode = NativeRecipeMode.Ingest;
+        bool allowOptIn = false;
+        foreach (var flag in extraArgs)
+        {
+            switch (flag)
+            {
+                case "--plan": mode = NativeRecipeMode.Plan; break;
+                case "--no-load": mode = NativeRecipeMode.NoLoad; break;
+                case "--allow-opt-in": allowOptIn = true; break;
+                default:
+                    return Task.FromResult(CliRuntime.Fail($"Unknown flag '{flag}' for ingest {(foundation ? "foundation" : "category")}."));
+            }
+        }
+
+        var argv = new List<string> { "ingest", "-r", NativeRecipeCatalog.RecipesRoot, "-t", LaplaceInstall.ResolveT0Perfcache() };
+        int threads = CpuTopology.ResolveCpuBoundWorkers();
+        if (threads > 0)
+        {
+            argv.Add("-j");
+            argv.Add(threads.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        if (mode == NativeRecipeMode.Plan) argv.Add("--plan");
+        else if (mode == NativeRecipeMode.NoLoad) argv.Add("--no-load");
+        if (allowOptIn) argv.Add("--allow-opt-in");
+        if (foundation)
+        {
+            argv.Add("--foundation");
+        }
+        else
+        {
+            argv.Add("--category");
+            argv.Add(categorySlug!);
+        }
+
+        string? connInfo = mode == NativeRecipeMode.Ingest
+            ? NativeRecipeCatalog.ConnectionInfoFromNpgsql(CliRuntime.ConnString)
+            : null;
+        return NativeRecipeCatalog.RunNativeAsync(argv, connInfo, expandPrerequisites: true, ct);
+    }
+
     internal static Task<int> IngestNativeRecipeAsync(string source, IngestCliArgs cli, CancellationToken ct = default)
         => RunNativeIngestAsync(source, cli, ct);
 

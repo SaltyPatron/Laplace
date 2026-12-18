@@ -9,8 +9,10 @@ import {
   listIngestSources,
   listWikidataCartridges,
   planIngestSource,
+  startCategoryIngest,
   startIngest,
   stopIngest,
+  type IngestCategorySummary,
   type IngestFetchReceipt,
   type IngestPlanResult,
   type IngestProcessReceipt,
@@ -39,6 +41,9 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
   const [receipt, setReceipt] = useState<IngestStartReceipt | null>(null);
   const [processNote, setProcessNote] = useState<string | null>(null);
   const [review, setReview] = useState(false);
+  const [categoryReview, setCategoryReview] = useState<IngestCategorySummary | null>(null);
+  const [planningCategory, setPlanningCategory] = useState<string | null>(null);
+  const [startingCategory, setStartingCategory] = useState(false);
   const [stopTarget, setStopTarget] = useState<IngestProcessReceipt | null>(null);
   const [customQids, setCustomQids] = useState('');
   const [extractingCartridge, setExtractingCartridge] = useState<string | null>(null);
@@ -59,10 +64,56 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
   });
 
   const entries: IngestSourceEntry[] = sourcesRead.data?.entries ?? [];
-  const stagedSources = entries.filter((e) => e.kind === 'recipe_source' && e.staged_on_disk);
+  const categories: IngestCategorySummary[] = sourcesRead.data?.categories ?? [];
+  const entryByName = new Map(entries.map((e) => [e.name, e]));
   const directLanes = entries.filter((e) => e.kind === 'direct_lane');
-  const unstagedSources = entries.filter((e) => e.kind === 'recipe_source' && !e.staged_on_disk);
+  const bulkCategories = categories.filter((c) => !c.opt_in);
+  const optInCategory = categories.find((c) => c.opt_in) ?? null;
+  const selectGroups = categories.filter((c) => !c.virtual);
   const selectedEntry = entries.find((e) => e.name.toLowerCase() === source.trim().toLowerCase()) ?? null;
+
+  async function runCategoryPlan(cat: IngestCategorySummary) {
+    setPlanningCategory(cat.id);
+    setError(null);
+    setPlanResult(null);
+    try {
+      const target = cat.id === 'foundation' ? 'foundation' : `category:${cat.id}`;
+      setPlanResult(await planIngestSource(target, { tenant }));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setPlanningCategory(null);
+    }
+  }
+
+  async function confirmCategoryStart(cat: IngestCategorySummary) {
+    if (submitting.current) return;
+    submitting.current = true;
+    setStartingCategory(true);
+    setError(null);
+    setReceipt(null);
+    setProcessNote(null);
+    try {
+      const result = await startCategoryIngest(cat.id, { tenant });
+      setReceipt(result);
+      setCategoryReview(null);
+      await processesRead.refresh();
+      onStarted?.();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      submitting.current = false;
+      setStartingCategory(false);
+    }
+  }
+
+  function selectSourceForIngest(name: string) {
+    setCustom(false);
+    setSource(name);
+    setPath('');
+    setPlanResult(null);
+    setError(null);
+  }
 
   async function runFetch(startIngestAfter: boolean) {
     const sourceName = source.trim();
@@ -189,30 +240,31 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
           setPlanResult(null);
         }} disabled={starting}>
           <option value="">Choose a source…</option>
-          {entries.length > 0 ? (
+          {selectGroups.length > 0 ? (
             <>
-              {stagedSources.length > 0 && (
-                <optgroup label={`Staged on disk (${stagedSources.length})`}>
-                  {stagedSources.map((entry) => (
-                    <option key={entry.name} value={entry.name}>
-                      {`${sourceName(entry.name)}${entry.registration_count != null ? ` (${entry.registration_count.toLocaleString()} registrations)` : ''}`}
-                    </option>
-                  ))}
+              {selectGroups.map((cat) => (
+                <optgroup key={cat.id} label={`${cat.label} (${cat.staged_count}/${cat.source_count} staged)`}>
+                  {cat.sources.map((name) => {
+                    const entry = entryByName.get(name);
+                    const status = !entry
+                      ? ''
+                      : entry.registration_count != null
+                        ? ` · ${entry.registration_count.toLocaleString()} reg`
+                        : entry.staged_on_disk
+                          ? ' · staged'
+                          : ` · ${entry.stage_status}`;
+                    return (
+                      <option key={name} value={name}>
+                        {`${sourceName(name)}${status}`}
+                      </option>
+                    );
+                  })}
                 </optgroup>
-              )}
+              ))}
               {directLanes.length > 0 && (
                 <optgroup label="Direct path / media lanes">
                   {directLanes.map((entry) => (
                     <option key={entry.name} value={entry.name}>{sourceName(entry.name)}</option>
-                  ))}
-                </optgroup>
-              )}
-              {unstagedSources.length > 0 && (
-                <optgroup label={`Configured recipes — not staged on host (${unstagedSources.length})`}>
-                  {unstagedSources.map((entry) => (
-                    <option key={entry.name} value={entry.name}>
-                      {`${sourceName(entry.name)}${entry.registration_count != null ? ` (${entry.registration_count.toLocaleString()} registrations)` : ''}`}
-                    </option>
                   ))}
                 </optgroup>
               )}
@@ -233,6 +285,9 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
     {selectedEntry && (
       <div className={styles.processReceipt}>
         <Badge>{selectedEntry.stage_status}</Badge>
+        {selectedEntry.category && <Badge>{selectedEntry.category}</Badge>}
+        {selectedEntry.foundation && <Badge>foundation</Badge>}
+        {selectedEntry.opt_in && <Badge>opt-in</Badge>}
         {selectedEntry.fetchable && <Badge>{`fetchable (${selectedEntry.data_set ?? selectedEntry.fetch_kind})`}</Badge>}
         {selectedEntry.trust_class && <Badge>{selectedEntry.trust_class}</Badge>}
         {selectedEntry.registration_count != null && <Badge>{selectedEntry.registration_count.toLocaleString()} registrations</Badge>}
@@ -288,6 +343,105 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
       Launched <strong>{sourceName(receipt.source)}</strong>. Follow live job output below and witness testimony in the table below.
     </p>}
     {processNote && <p className={styles.processEvent} role="status">{processNote}</p>}
+
+    {categories.length > 0 && (
+      <>
+        <div className={styles.processHeader}>
+          <strong>Corpus categories (deduplication-ordered)</strong>
+          <Button variant="ghost" onClick={() => void sourcesRead.refresh()}>Refresh catalog</Button>
+        </div>
+        <Muted>
+          Every corpus is grouped canonically from <code>Laplace-Engine/recipes</code> and ordered smallest-to-largest within dependencies so later corpora reuse prior entities. Click any source pill to load it into the form above.
+        </Muted>
+        <div className={styles.categoryList}>
+          {bulkCategories.map((cat) => (
+            <section
+              key={cat.id}
+              className={cat.id === 'foundation' ? `${styles.categoryCard} ${styles.categoryCardHighlight}` : styles.categoryCard}
+              aria-label={`Corpus category ${cat.label}`}
+            >
+              <div className={styles.categoryCardHead}>
+                <div className={styles.categoryBadges}>
+                  <strong>{cat.label}</strong>
+                  <Badge>{`${cat.source_count} ${cat.source_count === 1 ? 'source' : 'sources'}`}</Badge>
+                  <Badge>{`${cat.staged_count}/${cat.source_count} staged`}</Badge>
+                  {cat.admitted_count > 0 && <Badge>{`${cat.admitted_count} admitted`}</Badge>}
+                  {cat.id === 'foundation' && <Badge>bootstrap</Badge>}
+                </div>
+                <div className={styles.categoryActions}>
+                  <Button
+                    variant="ghost"
+                    loading={planningCategory === cat.id}
+                    disabled={starting || startingCategory || planningCategory !== null || !sourcesRead.data?.cliAvailable}
+                    onClick={() => void runCategoryPlan(cat)}
+                  >
+                    Preview (--plan)
+                  </Button>
+                  <Button
+                    disabled={starting || startingCategory || !sourcesRead.data?.cliAvailable || !!sourcesRead.error}
+                    onClick={() => { setError(null); setCategoryReview(cat); }}
+                  >
+                    {cat.id === 'foundation' ? 'Ingest foundation' : 'Ingest category'}
+                  </Button>
+                </div>
+              </div>
+              <p className={styles.categoryDesc}>{cat.description}</p>
+              <details className={styles.categorySources} open={cat.source_count <= 6}>
+                <summary>{`Ordered sources (${cat.source_count})`}</summary>
+                <div className={styles.sourceChipList}>
+                  {cat.sources.map((name, idx) => {
+                    const entry = entryByName.get(name);
+                    const isAdmitted = (entry?.registration_count ?? 0) > 0;
+                    const isStaged = entry?.staged_on_disk ?? false;
+                    return (
+                      <button
+                        key={name}
+                        type="button"
+                        className={`${styles.sourceChip} ${isAdmitted ? styles.sourceChipAdmitted : isStaged ? styles.sourceChipStaged : styles.sourceChipMissing}`}
+                        title={`${idx + 1}. ${name} — ${isAdmitted ? `${entry!.registration_count!.toLocaleString()} registrations` : entry?.stage_status ?? 'configured'}`}
+                        onClick={() => selectSourceForIngest(name)}
+                      >
+                        <span className={styles.sourceChipNum}>{idx + 1}.</span> {sourceName(name)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </details>
+            </section>
+          ))}
+          {optInCategory && (
+            <section className={`${styles.categoryCard} ${styles.optInCard}`} aria-label={`Corpus category ${optInCategory.label}`}>
+              <div className={styles.categoryCardHead}>
+                <div className={styles.categoryBadges}>
+                  <strong>{optInCategory.label}</strong>
+                  <Badge>isolated · opt-in only</Badge>
+                  <Badge>{`${optInCategory.source_count} sources`}</Badge>
+                </div>
+                <Muted>Excluded from Foundation &amp; bulk sweeps</Muted>
+              </div>
+              <p className={styles.categoryDesc}>{optInCategory.description}</p>
+              <div className={styles.sourceChipList}>
+                {optInCategory.sources.map((name) => {
+                  const entry = entryByName.get(name);
+                  const isStaged = entry?.staged_on_disk ?? false;
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      className={`${styles.sourceChip} ${isStaged ? styles.sourceChipStaged : styles.sourceChipMissing}`}
+                      title={`Select ${name} individually in the run form`}
+                      onClick={() => selectSourceForIngest(name)}
+                    >
+                      {sourceName(name)}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+        </div>
+      </>
+    )}
 
     <div className={styles.processHeader}>
       <strong>Wikidata catalog &amp; ID-addressable cartridges</strong>
@@ -440,6 +594,23 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
       {argumentsText.trim() && <details><summary>Additional arguments</summary><pre>{argumentsText}</pre></details>}
       <p>The run continues if you leave this page. Progress and completion appear in the ingestion journal.</p>{error && <ErrorText role="alert">{error}</ErrorText>}
     </Modal>
+    <Modal open={categoryReview !== null} onClose={() => { if (!startingCategory) setCategoryReview(null); }} title={`Ingest ${categoryReview?.label ?? 'category'}`} actions={<>
+      <Button variant="ghost" disabled={startingCategory} onClick={() => setCategoryReview(null)}>Back</Button>
+      <Button loading={startingCategory} disabled={startingCategory} onClick={() => categoryReview && void confirmCategoryStart(categoryReview)}>Start category run</Button></>}>
+      {categoryReview && (
+        <>
+          <dl className={styles.reviewDetails}>
+            <dt>Category</dt><dd>{categoryReview.label} (<code>{categoryReview.id}</code>)</dd>
+            <dt>Server</dt><dd>{sourcesRead.data?.host ?? window.location.host}</dd>
+            <dt>Sources</dt><dd>{categoryReview.source_count} total ({categoryReview.staged_count} staged on disk, {categoryReview.admitted_count} admitted)</dd>
+            <dt>CLI equivalent</dt><dd><code>{categoryReview.id === 'foundation' ? 'laplace ingest --foundation' : `laplace ingest --category ${categoryReview.id}`}</code></dd>
+          </dl>
+          <p>Sources execute sequentially in deduplication order (existing witnesses and files are skipped idempotently; opt-in/local sources are excluded):</p>
+          <pre className={styles.replyBox}>{categoryReview.sources.map((s, i) => `${i + 1}. ${sourceName(s)} (${s})`).join('\n')}</pre>
+          {error && <ErrorText role="alert">{error}</ErrorText>}
+        </>
+      )}
+    </Modal>
     <Modal open={stopTarget !== null} onClose={() => { if (stoppingPid === null) setStopTarget(null); }} title="Stop ingestion job?" actions={<>
       <Button variant="ghost" disabled={stoppingPid !== null} onClick={() => setStopTarget(null)}>Keep running</Button>
       <Button loading={stoppingPid !== null} disabled={stoppingPid !== null} onClick={() => stopTarget && void stop(stopTarget)}>Stop job</Button></>}>
@@ -448,11 +619,49 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
   </Panel>;
 }
 
-const SOURCE_NAMES: Record<string, string> = { document: 'Documents', repo: 'Code repository', code: 'Source code', tabular: 'Tables', parquet: 'Parquet data',
-  wordnet: 'WordNet', wiktionary: 'Wiktionary', framenet: 'FrameNet', ud: 'Universal Dependencies', omw: 'Open Multilingual WordNet',
-  unicode: 'Unicode', conceptnet: 'ConceptNet', chess: 'Chess games', model: 'Model snapshot', 'rgba-image': 'Images', 'track-audio': 'Audio', 'frame-video': 'Video',
+const SOURCE_NAMES: Record<string, string> = {
+  foundation: 'Foundation (Lexical + Social)',
+  document: 'Documents', repo: 'Code repository', code: 'Source code', tabular: 'Tables', parquet: 'Parquet data',
+  unicode: 'Unicode (UCD)', 'iso-639': 'ISO 639 Languages', cili: 'CILI Concepts',
+  'universal-dependencies-tools': 'UD Schema & Tools', 'roget-thesaurus': "Roget's Thesaurus",
+  'open-english-wordnet': 'Open English WordNet', brown: 'Brown Corpus',
+  'princeton-wordnet': 'Princeton WordNet 3.0', wordnet: 'WordNet',
+  mapnet: 'MapNet', wordframenet: 'WordFrameNet', verbatlas: 'VerbAtlas',
+  verbnet: 'VerbNet', 'verbnet-gl': 'VerbNet GL', propbank: 'PropBank',
+  semlink: 'SemLink', 'predicate-matrix': 'Predicate Matrix',
+  'open-multilingual-wordnet': 'Open Multilingual WordNet', omw: 'Open Multilingual WordNet',
+  framenet: 'FrameNet', framebase: 'FrameBase', 'atomic-2020': 'ATOMIC 2020', 'atomic-10x': 'ATOMIC 10x',
+  hatecheck: 'HateCheck', xstest: 'XSTest', sghatecheck: 'SGHateCheck',
+  'social-bias-frames': 'Social Bias Frames', 'real-toxicity-prompts': 'RealToxicityPrompts',
+  'prosocial-dialog': 'ProsocialDialog', 'measuring-hate-speech': 'Measuring Hate Speech',
+  'social-chemistry-101': 'Social Chemistry 101', 'social-chemistry-101-validated': 'Social Chemistry 101 (Validated)',
+  toxigen: 'ToxiGen', 'civil-comments': 'Civil Comments',
+  'natural-earth': 'Natural Earth', geonames: 'GeoNames',
+  tokenizers: 'Model Tokenizers',
   openmath: 'OpenMath CDs', 'unicode-math': 'Unicode Math (TR #25)', 'latex-math': 'LaTeX Math Crosswalk',
   'wikidata-catalog': 'Wikidata Property & Class Catalog', 'wikidata-math': 'Wikidata Mathematics & Formulas',
-  metamath: 'Metamath (set.mm)', oeis: 'OEIS Integer Sequences', mathlib4: 'Lean 4 Mathlib4', 'the-algorithms': 'The Algorithms (Polyglot)',
-  'alpoge-rh-2026': 'Alpoge RH 2026 (Nov, Lean 4 + PDF)', 'openai-erh-2026': 'OpenAI ERH 2026 (Dec, Lean 4 + LaTeX + PDF)' };
-function sourceName(source: string) { return SOURCE_NAMES[source] ?? source; }
+  metamath: 'Metamath (set.mm)', oeis: 'OEIS Integer Sequences', mathlib4: 'Lean 4 Mathlib4',
+  'the-algorithms': 'The Algorithms (Polyglot)',
+  'alpoge-rh-2026': 'Alpoge RH 2026 (Lean 4 + PDF)', 'openai-erh-2026': 'OpenAI ERH 2026 (Lean 4 + LaTeX + PDF)',
+  openings: 'Lichess Chess Openings', fide: 'FIDE Rating List', 'fide-links': 'Curated FIDE Links',
+  'chess-books': 'Chess Study Books', 'laplace-chess': 'Laplace Played Games', 'chess-com': 'Chess.com Archive',
+  twic: 'The Week in Chess', 'twic-validated': 'TWIC (Validated Slice)', 'lumbras-gigabase': "Lumbra's GigaBase",
+  syzygy: 'Syzygy Tablebases', chess: 'Chess games',
+  'laplace-assets': 'Laplace Media Assets', coco: 'COCO Visual Corpus',
+  'sloane-electrical': 'Sloane Electrical Dictionary', 'webster-1913': "Webster's 1913",
+  'britannica-1911': 'Britannica 1911', 'project-gutenberg': 'Project Gutenberg',
+  'wsd-evaluation-framework': 'WSD Evaluation Framework',
+  'universal-dependencies-documentation': 'UD Documentation', 'universal-dependencies': 'Universal Dependencies', ud: 'Universal Dependencies',
+  'wiktionary-kaikki': 'Wiktionary (Kaikki)', wiktionary: 'Wiktionary', conceptnet: 'ConceptNet',
+  tatoeba: 'Tatoeba', opensubtitles: 'OpenSubtitles', wikidata: 'Wikidata (Full Dump)', wikipedia: 'Wikipedia',
+  'laplace-operational': 'Laplace Operational Seeds', 'workspace-code': 'Workspace Source Code',
+  'agent-transcripts': 'Agent Transcripts (Personal)',
+  model: 'Model snapshot', 'rgba-image': 'Images', 'track-audio': 'Audio', 'frame-video': 'Video',
+};
+function sourceName(source: string) {
+  if (source.startsWith('category:')) {
+    const slug = source.slice('category:'.length);
+    return `Category: ${slug}`;
+  }
+  return SOURCE_NAMES[source] ?? source;
+}

@@ -104,4 +104,34 @@ public sealed class IngestRosterParityTests
     {
         Assert.Equal(expected, IngestDispatchTable.CanonicalSourceName(alias));
     }
+
+    [Fact]
+    public void CatalogCategories_IncludeSocialInFoundation_SeparateGeography_AndIsolateOptInSources()
+    {
+        var catalog = NativeRecipeCatalog.Catalog;
+        var byName = catalog.Sources.ToDictionary(static s => s.Name, StringComparer.Ordinal);
+
+        Assert.All(catalog.Sources, source =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(source.Category), $"Source '{source.Name}' is missing a category.");
+            Assert.False(source.Foundation && source.OptIn, $"Source '{source.Name}' cannot be both foundation and opt-in.");
+        });
+
+        Assert.Equal("geography", byName["natural-earth"].Category);
+        Assert.Equal("geography", byName["geonames"].Category);
+        Assert.True(byName["natural-earth"].Name == catalog.Sources[catalog.Sources.ToList().FindIndex(static s => s.Category == "geography")].Name);
+
+        var foundation = catalog.Sources.Where(static s => s.Foundation).ToArray();
+        Assert.Equal(31, foundation.Length);
+        Assert.Contains(foundation, static s => s.Category == "social" && s.Name == "hatecheck");
+        Assert.Contains(foundation, static s => s.Category == "social" && s.Name == "civil-comments");
+        Assert.DoesNotContain(foundation, static s => s.Name == "openings");
+        Assert.DoesNotContain(foundation, static s => s.Name == "laplace-operational");
+        Assert.DoesNotContain(foundation, static s => s.Name == "agent-transcripts");
+
+        Assert.True(byName["agent-transcripts"].OptIn);
+        Assert.Equal("opt-in", byName["agent-transcripts"].Category);
+        Assert.True(byName["workspace-code"].OptIn);
+        Assert.True(byName["laplace-operational"].OptIn);
+    }
 }
