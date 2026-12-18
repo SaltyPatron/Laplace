@@ -14,11 +14,11 @@ using Npgsql;
 namespace Laplace.Endpoints.OpenAICompat;
 
 /// <summary>
-/// Reads structured JSONL progress streams emitted by <c>laplace ingest</c>
-/// (<c>$LAPLACE_WORK/logs/ingest/runs/*.jsonl</c>), synchronizes them into
-/// <c>app.ingest_runs</c> and <c>app.ingest_run_files</c>, and exposes unified
-/// run and file receipts to the operator UI regardless of whether a run was
-/// started from the UI, CLI, CI, or MCP.
+/// Persists structured ingest progress from active <c>laplace ingest</c> processes into
+/// <c>app.ingest_runs</c> and <c>app.ingest_run_files</c>. Ephemeral JSONL progress pipes are
+/// deleted as soon as a run reaches a terminal state and commits to PostgreSQL, and any
+/// pre-epoch file predating <c>app.ingest_journal_meta.epoch_utc</c> (e.g. after database
+/// drop/recreate or history clear) is purged immediately and never resurrected.
 /// </summary>
 internal sealed class IngestJournalService
 {
@@ -99,51 +99,21 @@ internal sealed class IngestJournalService
 
         var work = LaplaceInstall.TryResolveWorkDir();
         if (!string.IsNullOrWhiteSpace(work))
-        {
-            var trimmed = work.Trim();
-            dirs.Add(Path.Combine(trimmed, "logs", "ingest", "runs"));
-
-            var clientsRoot = Path.Combine(trimmed, "clients");
-            if (Directory.Exists(clientsRoot))
-            {
-                try
-                {
-                    foreach (var userDir in Directory.GetDirectories(clientsRoot))
-                    {
-                        dirs.Add(Path.Combine(userDir, "laplace", "logs", "ingest", "runs"));
-                        dirs.Add(Path.Combine(userDir, "logs", "ingest", "runs"));
-                    }
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                }
-            }
-
-            var agentsRoot = Path.Combine(trimmed, "agents");
-            if (Directory.Exists(agentsRoot))
-            {
-                try
-                {
-                    foreach (var agentDir in Directory.GetDirectories(agentsRoot))
-                    {
-                        dirs.Add(Path.Combine(agentDir, "logs", "ingest", "runs"));
-                    }
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                }
-            }
-        }
-        var opsLogs = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_OPS_LOG_DIR");
-        if (!string.IsNullOrWhiteSpace(opsLogs))
-        {
-            var opsTrimmed = opsLogs.Trim();
-            dirs.Add(Path.Combine(opsTrimmed, "ingest", "runs"));
-            if (Path.GetDirectoryName(Path.GetFullPath(opsTrimmed)) is { Length: > 0 } stateRoot)
-                dirs.Add(Path.Combine(stateRoot, "logs", "ingest", "runs"));
-        }
+            dirs.Add(Path.Combine(work.Trim(), "logs", "ingest", "runs"));
 
         return dirs.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private static bool IsTerminalStatus(string? status) =>
+        string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(status, "failed", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(status, "cancelled", StringComparison.OrdinalIgnoreCase);
+
+    private static void TryDeleteFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     private async Task CheckDatabaseRecreationAsync(NpgsqlConnection conn, CancellationToken ct)
@@ -151,22 +121,37 @@ internal sealed class IngestJournalService
         try
         {
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT oid FROM pg_database WHERE datname = current_database();";
-            var raw = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
-            if (raw is uint oid)
-            {
-                lock (_scanGate)
-                {
-                    if (_observedAppDbOid is { } prev && prev != oid)
-                    {
-                        _cache.Clear();
-                        _recreateCutoffUtc = DateTime.UtcNow.AddSeconds(-2);
-                    }
-                    _observedAppDbOid = oid;
-                }
-            }
+            cmd.CommandText = """
+                SELECT (SELECT oid FROM pg_database WHERE datname = current_database()),
+                       CASE WHEN to_regclass('app.ingest_journal_meta') IS NOT NULL
+                            THEN (SELECT epoch_utc FROM app.ingest_journal_meta WHERE singleton)
+                            ELSE NULL END;
+                """;
+            await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            if (!await r.ReadAsync(ct).ConfigureAwait(false)) return;
+
+            uint? oid = r.IsDBNull(0) ? null : r.GetFieldValue<uint>(0);
+            DateTime? epochUtc = r.IsDBNull(1) ? null : r.GetFieldValue<DateTimeOffset>(1).UtcDateTime;
+            ApplyDatabaseEpoch(oid, epochUtc);
         }
         catch (NpgsqlException) { }
+    }
+
+    internal void ApplyDatabaseEpoch(uint? oid, DateTime? epochUtc)
+    {
+        lock (_scanGate)
+        {
+            bool oidChanged = oid.HasValue && _observedAppDbOid is { } prev && prev != oid.Value;
+            bool epochAdvanced = epochUtc.HasValue && (_recreateCutoffUtc is null || epochUtc.Value > _recreateCutoffUtc.Value);
+            if (oidChanged || epochAdvanced)
+                _cache.Clear();
+            if (oid.HasValue)
+                _observedAppDbOid = oid.Value;
+            if (epochUtc.HasValue)
+                _recreateCutoffUtc = epochUtc.Value;
+            else if (oidChanged)
+                _recreateCutoffUtc = DateTime.UtcNow.AddSeconds(-2);
+        }
     }
 
     public void ScanDiskJournals()
@@ -190,7 +175,13 @@ internal sealed class IngestJournalService
                         {
                             try
                             {
-                                if (File.GetLastWriteTimeUtc(path) < ep) continue;
+                                // Purge pre-epoch ephemeral stream files immediately so a recreated or
+                                // cleared database never resurrects stale runs from disk.
+                                if (File.GetLastWriteTimeUtc(path) < ep)
+                                {
+                                    TryDeleteFile(path);
+                                    continue;
+                                }
                             }
                             catch (IOException) { continue; }
                         }
@@ -432,28 +423,37 @@ internal sealed class IngestJournalService
 
     public async Task SyncDirtyToAppDbAsync(CancellationToken ct)
     {
-        ScanDiskJournals();
         var appDs = _services.GetKeyedService<NpgsqlDataSource>(AppComposition.ApplicationDatabaseKey);
-        if (appDs is null) return;
-
-        List<JournalFileState> dirty;
-        lock (_scanGate)
+        if (appDs is null)
         {
-            dirty = _cache.Values.Where(s => s.Dirty && s.Run.RunId != Guid.Empty).ToList();
+            ScanDiskJournals();
+            return;
         }
-        if (dirty.Count == 0) return;
 
         try
         {
             await using var conn = await appDs.OpenConnectionAsync(ct).ConfigureAwait(false);
+            // Always read database epoch/OID BEFORE scanning disk so pre-epoch ephemeral
+            // files are deleted immediately and never re-inserted into a recreated database.
             await CheckDatabaseRecreationAsync(conn, ct).ConfigureAwait(false);
+            ScanDiskJournals();
+
+            List<JournalFileState> dirty;
+            lock (_scanGate)
+            {
+                dirty = _cache.Values.Where(s => (s.Dirty || IsTerminalStatus(s.Run.Status)) && s.Run.RunId != Guid.Empty).ToList();
+            }
+            if (dirty.Count == 0) return;
+
             foreach (var state in dirty)
             {
                 RunState run;
                 List<FileState> files;
+                bool terminal;
                 lock (_scanGate)
                 {
                     run = CloneRun(state.Run);
+                    terminal = IsTerminalStatus(run.Status);
                     var dirtyFiles = state.Files.Values.Where(static f => f.Dirty);
                     // Cap per-run file receipt persistence so 175k-file corpora never stall the app DB pool;
                     // preserve all failed/running files first, then the most recently updated files.
@@ -504,7 +504,7 @@ internal sealed class IngestJournalService
                             attestations_measured = app.ingest_runs.attestations_measured OR EXCLUDED.attestations_measured,
                             elapsed_ms = GREATEST(app.ingest_runs.elapsed_ms, EXCLUDED.elapsed_ms),
                             error = COALESCE(EXCLUDED.error, app.ingest_runs.error),
-                            journal_path = COALESCE(EXCLUDED.journal_path, app.ingest_runs.journal_path);
+                            journal_path = CASE WHEN $22 THEN NULL ELSE COALESCE(EXCLUDED.journal_path, app.ingest_runs.journal_path) END;
                         """;
                     cmd.Parameters.AddWithValue(run.RunId);
                     cmd.Parameters.AddWithValue(string.IsNullOrWhiteSpace(run.SourceName) ? "unknown" : run.SourceName);
@@ -526,7 +526,8 @@ internal sealed class IngestJournalService
                     cmd.Parameters.AddWithValue(run.AttestationsMeasured);
                     cmd.Parameters.AddWithValue(run.ElapsedMs);
                     cmd.Parameters.AddWithValue((object?)run.Error ?? DBNull.Value);
-                    cmd.Parameters.AddWithValue((object?)run.JournalPath ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue(terminal ? DBNull.Value : (object?)run.JournalPath ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue(terminal);
                     await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 }
 
@@ -569,11 +570,18 @@ internal sealed class IngestJournalService
                     await batch.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 }
 
+                // Once a run reaches a terminal state and commits durably to PostgreSQL,
+                // delete the ephemeral JSONL stream file so disk logs never accumulate or resurrect.
                 lock (_scanGate)
                 {
                     foreach (var fs in state.Files.Values)
                         fs.Dirty = false;
                     state.Dirty = false;
+                    if (terminal)
+                    {
+                        _cache.TryRemove(state.Path, out _);
+                        TryDeleteFile(state.Path);
+                    }
                 }
             }
         }
@@ -596,8 +604,9 @@ internal sealed class IngestJournalService
         limit = Math.Clamp(limit, 1, 500);
         var byRunId = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
 
-        // 1. Check for database recreation (new pg_database.oid) and read persisted runs from app.ingest_runs.
+        // 1. Read database epoch and persisted runs from app.ingest_runs (authoritative store).
         var appDs = _services.GetKeyedService<NpgsqlDataSource>(AppComposition.ApplicationDatabaseKey);
+        bool dbAvailable = false;
         if (appDs is not null)
         {
             try
@@ -639,14 +648,16 @@ internal sealed class IngestJournalService
                         elapsedMs: r.GetInt64(15),
                         error: r.IsDBNull(16) ? null : r.GetString(16));
                 }
+                dbAvailable = true;
             }
             catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or TimeoutException)
             {
-                _logger.LogDebug(ex, "app.ingest_runs unavailable; falling back to disk journals");
+                _logger.LogDebug(ex, "app.ingest_runs unavailable; falling back to active live streams");
             }
         }
 
-        // 2. Scan disk journals after DB-recreation check and overlay live in-memory runs.
+        // 2. Scan active live streams (auto-purging any pre-epoch files) and overlay only
+        //    in-flight runs (or all cached streams if app.ingest_runs is unreachable).
         ScanDiskJournals();
         lock (_scanGate)
         {
@@ -654,6 +665,7 @@ internal sealed class IngestJournalService
             {
                 var run = state.Run;
                 if (run.RunId == Guid.Empty) continue;
+                if (dbAvailable && IsTerminalStatus(run.Status) && !state.Dirty) continue;
                 var id = run.RunId.ToString("D");
                 // Preserve cancelled state if DB already closed it.
                 var status = byRunId.TryGetValue(id, out var existing)
@@ -694,7 +706,6 @@ internal sealed class IngestJournalService
     public async Task<JsonArray> ListFilesAsync(string runId, int limit, ISubstrateClient? substrate, CancellationToken ct)
     {
         limit = Math.Clamp(limit, 1, 5000);
-        ScanDiskJournals();
         var rows = new List<JsonObject>();
 
         if (Guid.TryParse(runId, out var guid))
@@ -706,6 +717,7 @@ internal sealed class IngestJournalService
                 try
                 {
                     await using var conn = await appDs.OpenConnectionAsync(ct).ConfigureAwait(false);
+                    await CheckDatabaseRecreationAsync(conn, ct).ConfigureAwait(false);
                     await using var cmd = conn.CreateCommand();
                     cmd.CommandText = """
                         SELECT run_id::text, file_label, source_name, file_id, status,
@@ -737,6 +749,7 @@ internal sealed class IngestJournalService
                 }
             }
 
+            ScanDiskJournals();
             lock (_scanGate)
             {
                 var cached = _cache.Values.FirstOrDefault(s => s.Run.RunId == guid);
@@ -817,6 +830,83 @@ internal sealed class IngestJournalService
             ["status"] = status,
             ["closed"] = closed,
             ["detail"] = closed ? "Ingest run journal marked closed." : "Run ID not found in active or persisted journals.",
+        };
+    }
+
+    /// <summary>
+    /// Deletes completed/failed/cancelled run receipts from <c>app.ingest_runs</c>
+    /// (cascading to <c>app.ingest_run_files</c>), advances <c>app.ingest_journal_meta.epoch_utc</c>,
+    /// and removes any stale ephemeral JSONL stream files from disk.
+    /// </summary>
+    public async Task<JsonObject> ClearHistoryAsync(CancellationToken ct)
+    {
+        int deletedRuns = 0;
+        int deletedFiles = 0;
+
+        var appDs = _services.GetKeyedService<NpgsqlDataSource>(AppComposition.ApplicationDatabaseKey);
+        if (appDs is not null)
+        {
+            await using var conn = await appDs.OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using (var delCmd = conn.CreateCommand())
+            {
+                delCmd.CommandText = "DELETE FROM app.ingest_runs WHERE status <> 'running';";
+                deletedRuns = await delCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+            try
+            {
+                await using var metaCmd = conn.CreateCommand();
+                metaCmd.CommandText = """
+                    INSERT INTO app.ingest_journal_meta (singleton, epoch_utc)
+                    VALUES (true, now())
+                    ON CONFLICT (singleton) DO UPDATE SET epoch_utc = EXCLUDED.epoch_utc
+                    RETURNING epoch_utc;
+                    """;
+                var raw = await metaCmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+                if (raw is DateTimeOffset dto)
+                {
+                    lock (_scanGate) { _recreateCutoffUtc = dto.UtcDateTime; }
+                }
+            }
+            catch (PostgresException ex) when (ex.SqlState == "42P01") { }
+        }
+
+        lock (_scanGate)
+        {
+            var activePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in _cache.ToArray())
+            {
+                if (!IsTerminalStatus(kv.Value.Run.Status) && kv.Value.Run.Pid is > 0 && IsProcessAlive(kv.Value.Run.Pid.Value))
+                {
+                    activePaths.Add(kv.Key);
+                    continue;
+                }
+                if (_cache.TryRemove(kv.Key, out var removed))
+                {
+                    TryDeleteFile(removed.Path);
+                    deletedFiles++;
+                }
+            }
+            foreach (var dir in ResolveRunsDirectories())
+            {
+                if (!Directory.Exists(dir)) continue;
+                try
+                {
+                    foreach (var path in Directory.GetFiles(dir, "*.jsonl", SearchOption.TopDirectoryOnly))
+                    {
+                        if (activePaths.Contains(path)) continue;
+                        TryDeleteFile(path);
+                        deletedFiles++;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
+
+        return new JsonObject
+        {
+            ["cleared_runs"] = deletedRuns,
+            ["cleared_files"] = deletedFiles,
+            ["detail"] = $"Cleared {deletedRuns} terminal journal receipt(s) and {deletedFiles} ephemeral stream file(s).",
         };
     }
 

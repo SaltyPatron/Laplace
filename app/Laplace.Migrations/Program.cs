@@ -374,25 +374,7 @@ internal static class Program
 
         var work = LaplaceInstall.TryResolveWorkDir();
         if (!string.IsNullOrWhiteSpace(work))
-        {
-            var trimmed = work.Trim();
-            dirs.Add(Path.Combine(trimmed, "logs", "ingest", "runs"));
-            foreach (var sub in new[] { "clients", "agents" })
-            {
-                var root = Path.Combine(trimmed, sub);
-                if (!Directory.Exists(root)) continue;
-                try
-                {
-                    foreach (var child in Directory.GetDirectories(root))
-                    {
-                        if (sub == "clients")
-                            dirs.Add(Path.Combine(child, "laplace", "logs", "ingest", "runs"));
-                        dirs.Add(Path.Combine(child, "logs", "ingest", "runs"));
-                    }
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-            }
-        }
+            dirs.Add(Path.Combine(work.Trim(), "logs", "ingest", "runs"));
 
         int removed = 0;
         foreach (var dir in dirs.Distinct(StringComparer.OrdinalIgnoreCase))
@@ -410,7 +392,8 @@ internal static class Program
         }
 
         // When recreating a substrate whose application database is separate, also clear stale
-        // app.ingest_runs / app.ingest_run_files rows so the journal reflects the fresh substrate.
+        // app.ingest_runs / app.ingest_run_files rows and advance app.ingest_journal_meta.epoch_utc
+        // so any service-private ephemeral progress files from before the reset are purged on sight.
         if (!applicationOnly && !includesApp && LaplaceInstall.HasSeparateAppDatabase)
         {
             try
@@ -418,7 +401,17 @@ internal static class Program
                 using var appConn = new NpgsqlConnection(LaplaceInstall.AppConnectionString());
                 appConn.Open();
                 using var cmd = appConn.CreateCommand();
-                cmd.CommandText = "TRUNCATE TABLE app.ingest_run_files, app.ingest_runs;";
+                cmd.CommandText = """
+                    TRUNCATE TABLE app.ingest_run_files, app.ingest_runs;
+                    DO $$
+                    BEGIN
+                        IF to_regclass('app.ingest_journal_meta') IS NOT NULL THEN
+                            INSERT INTO app.ingest_journal_meta (singleton, epoch_utc)
+                            VALUES (true, now())
+                            ON CONFLICT (singleton) DO UPDATE SET epoch_utc = EXCLUDED.epoch_utc;
+                        END IF;
+                    END $$;
+                    """;
                 cmd.ExecuteNonQuery();
             }
             catch (Exception ex)

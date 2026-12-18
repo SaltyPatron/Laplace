@@ -4,7 +4,7 @@ import { Button, ErrorText, Modal, Muted, Panel, ReadStatus, Toggle, useReadReso
 import { ResultWorkspace, type ResultColumn } from '../ui/composites/ResultWorkspace/ResultWorkspace';
 import { captureRows } from '../ui/lib/resultRows';
 import { useAppStore } from '../store';
-import { closeIngestRun, ingestFiles, ingestRuns, type IngestFile, type IngestRun } from './api';
+import { clearIngestRuns, closeIngestRun, ingestFiles, ingestRuns, type IngestFile, type IngestRun } from './api';
 import { IngestRunFailure } from './IngestRunFailure';
 import { countText, ingestDuration, ingestStatusTone, OPEN_INGEST_STATES, progressText } from './ingestPresentation';
 import styles from './Admin.module.css';
@@ -67,7 +67,9 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
   const [live, setLive] = useState(true);
   const [limit, setLimit] = useState(25);
   const [confirming, setConfirming] = useState<IngestRun | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [closing, setClosing] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const closingRef = useRef(false);
   const expandedRun = params.get('run');
@@ -116,6 +118,24 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
     } finally {
       closingRef.current = false;
       setClosing(false);
+    }
+  }
+
+  async function clearHistory() {
+    if (clearing) return;
+    setClearing(true);
+    setActionError(null);
+    try {
+      await clearIngestRuns({ tenant });
+      setConfirmClear(false);
+      setParam('run', null);
+      await runsRead.refresh();
+    } catch (failure) {
+      setActionError(
+        `Clear history failed: ${failure instanceof Error ? failure.message : String(failure)}.`,
+      );
+    } finally {
+      setClearing(false);
     }
   }
 
@@ -226,6 +246,11 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
             </Select>
           </label>
           <Button variant="ghost" onClick={() => void runsRead.refresh()}>Refresh</Button>
+          {canManage && (runsRead.data?.rows.length ?? 0) > 0 && (
+            <Button variant="ghost" disabled={clearing} onClick={() => { setConfirmClear(true); setActionError(null); }}>
+              Clear history
+            </Button>
+          )}
         </div>
         <ReadStatus label="Ingestion runs" resource={runsRead} />
         {sourceId && <p>{valid(sourceId) ? <>Exact source ID <code>{sourceId}</code></> : 'Invalid source ID.'}
@@ -258,6 +283,21 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
           onClose={() => setParam('run', null)}
         />
       )}
+
+      <Modal
+        open={confirmClear}
+        onClose={() => { if (!clearing) setConfirmClear(false); }}
+        title="Clear ingestion run history?"
+        actions={(
+          <>
+            <Button variant="ghost" disabled={clearing} onClick={() => setConfirmClear(false)}>Keep history</Button>
+            <Button loading={clearing} onClick={() => void clearHistory()}>Clear terminal runs</Button>
+          </>
+        )}
+      >
+        <p>Removes completed, failed, and cancelled receipts from the application database and deletes any stale progress stream files. Active running ingests and substrate data are untouched.</p>
+        {actionError && <ErrorText role="alert">{actionError}</ErrorText>}
+      </Modal>
 
       <Modal
         open={confirming != null}

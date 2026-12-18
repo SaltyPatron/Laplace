@@ -739,8 +739,16 @@ CREATE INDEX IF NOT EXISTS tenant_knowledge_packages_pkg
     ON app.tenant_knowledge_packages (package_id);
 
 -- =============================================================================
--- 5. Operational Ingest Run Journal (synced from native JSONL progress streams)
+-- 5. Operational Ingest Run Journal (durable in app DB; live streams are ephemeral)
 -- =============================================================================
+
+CREATE TABLE IF NOT EXISTS app.ingest_journal_meta (
+    singleton   boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    epoch_utc   timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO app.ingest_journal_meta (singleton, epoch_utc)
+VALUES (true, now())
+ON CONFLICT (singleton) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS app.ingest_runs (
     run_id                uuid PRIMARY KEY,

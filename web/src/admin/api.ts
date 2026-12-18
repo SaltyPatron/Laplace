@@ -141,6 +141,11 @@ export function closeIngestRun(runId: string, status = 'cancelled', opts: ApiOpt
   );
 }
 
+/** Clear terminal run receipts from app.ingest_runs and purge any stale ephemeral stream files. */
+export function clearIngestRuns(opts: ApiOptions = {}) {
+  return apiPost<OpResult<Record<string, unknown>>>('/v1/admin/ingest/runs/clear', {}, opts);
+}
+
 // ---------------------------------------------------------------------------
 // Activity and cancellation
 // ---------------------------------------------------------------------------

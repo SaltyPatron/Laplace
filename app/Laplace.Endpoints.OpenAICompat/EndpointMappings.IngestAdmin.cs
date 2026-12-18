@@ -517,6 +517,24 @@ internal static class IngestAdminEndpoints
             });
         }).WithTags("admin");
 
+        app.MapPost("/v1/admin/ingest/runs/clear", async (
+            HttpContext http,
+            PlatformAuthorization authorization,
+            IngestJournalService journal,
+            CancellationToken ct) =>
+        {
+            if (!await authorization.AllowsAsync(http, PlatformPolicy.Ingest, ct))
+                return Forbidden("Clearing ingest journal history requires ingestion.manage permission.");
+
+            var result = await journal.ClearHistoryAsync(ct);
+            return Results.Json(new JsonObject
+            {
+                ["object"] = "list",
+                ["name"] = "app.ingest_runs_clear",
+                ["rows"] = new JsonArray(result),
+            });
+        }).WithTags("admin");
+
         // ---- Wikidata Catalog & ID-Addressable Cartridges -----------------
 
         app.MapGet("/v1/admin/ingest/wikidata/cartridges", async (HttpContext http, PlatformAuthorization authorization, CancellationToken ct) =>

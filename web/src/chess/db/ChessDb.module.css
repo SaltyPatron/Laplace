@@ -204,6 +204,10 @@
     align-items: end;
   }
 
+  .fideLinkFields button {
+    white-space: nowrap;
+  }
+
   .resultToolbar {
     display: flex;
     align-items: center;
