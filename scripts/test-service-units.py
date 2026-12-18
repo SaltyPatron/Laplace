@@ -56,6 +56,18 @@ class ServiceUnits(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'EnvironmentFile'):
                 units.verify(directory, [name])
 
+    def test_remote_database_host_omits_local_mcp_units(self):
+        rendered = units.render({'LAPLACE_PGHOST': 'hart-server'})
+        self.assertEqual(
+            sorted(rendered),
+            ['laplace-api-restart.path', 'laplace-api-restart.service', 'laplace-api.service'],
+        )
+        site_sh = (ROOT / 'deploy/linux/site.sh').read_text(encoding='utf-8')
+        self.assertIn('[[ "${PGHOST:-/tmp}" == /* ]]', site_sh)
+        self.assertIn('systemctl is-enabled --quiet laplace-mcp.service', site_sh)
+        site_host = (ROOT / 'deploy/linux/site-host.sh').read_text(encoding='utf-8')
+        self.assertIn('rm -f /etc/systemd/system/laplace-mcp.service', site_host)
+
     def test_invalid_declarations_are_rejected_before_writing_units(self):
         for name, value in [('LAPLACE_INSTALL_PREFIX', 'relative'), ('LAPLACE_LOCKS', '/'),
                             ('LAPLACE_API_USER', 'root\nExecStart=/bin/false'),

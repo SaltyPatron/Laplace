@@ -294,6 +294,9 @@ echo "=== the MCP endpoint"
 # /etc/laplace/machine.env names it) cannot run it, and is told so here in place of a unit that would never start.
 DB_HOST="${LAPLACE_PGHOST:-/tmp}"
 if [[ "$DB_HOST" != /* ]]; then
+  systemctl disable --now -q laplace-mcp.service laplace-mcp-restart.path 2>/dev/null || true
+  rm -f /etc/systemd/system/laplace-mcp.service /etc/systemd/system/laplace-mcp-restart.path /etc/systemd/system/laplace-mcp-restart.service
+  systemctl daemon-reload
   say "laplace-mcp.service" "not declared: this host's database is $DB_HOST, not a local socket (the MCP endpoint runs where the database is)"
 else
 # Its token: every caller presents it, the operator keeps a copy in the secrets store. Made once; a host that has one

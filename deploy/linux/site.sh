@@ -864,12 +864,25 @@ phase_restart() {
   fail "laplace-api did not answer $LAPLACE_API_URL/health within 180 s"
 }
 
-# The MCP endpoint restarts the same way. A host where root has not declared it yet (no unit: site-host.sh) is said
-# and passed over: the API's delivery does not wait on a host's root.
-mcp_declared() { systemctl cat laplace-mcp.service >/dev/null 2>&1; }
+# The MCP endpoint restarts the same way on database hosts where a local Unix-domain socket
+# and enabled laplace-mcp.service exist. Hosting-only hosts (remote LAPLACE_PGHOST, proxying
+# /mcp via LAPLACE_MCP_UPSTREAM) or hosts where root has not declared/enabled it pass over
+# local restart while smoke still verifies $LAPLACE_SITE_URL/mcp.
+mcp_declared() {
+  [[ "${PGHOST:-/tmp}" == /* ]] &&
+    systemctl cat laplace-mcp.service >/dev/null 2>&1 &&
+    systemctl is-enabled --quiet laplace-mcp.service 2>/dev/null
+}
 restart_mcp() {
   local trigger="$LAPLACE_LOCKS/restart-mcp" i previous current
-  mcp_declared || { echo "  laplace-mcp.service is not declared on this host: sudo bash deploy/linux/site-host.sh"; return 0; }
+  if ! mcp_declared; then
+    if [[ "${PGHOST:-/tmp}" != /* ]]; then
+      echo "  laplace-mcp.service runs on the database host ($PGHOST), not locally"
+    else
+      echo "  laplace-mcp.service is not declared on this host: sudo bash deploy/linux/site-host.sh"
+    fi
+    return 0
+  fi
   previous=$(systemctl show -p InvocationID --value laplace-mcp)
   date -u +%FT%TZ > "$trigger"
   for i in $(seq 60); do

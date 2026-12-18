@@ -60,10 +60,11 @@ def render(config):
             database_service += '.service'
         dependencies = f'After=network.target {database_service}\nWants={database_service}\n'
     units = {}
-    for surface, assembly, subdir in (
-        ('api', 'Laplace.Endpoints.OpenAICompat.dll', 'app'),
-        ('mcp', 'Laplace.Endpoints.Mcp.dll', 'app/mcp-runtime'),
-    ):
+    local_mcp = (config.get('LAPLACE_PGHOST') or '/tmp').startswith('/')
+    surfaces = [('api', 'Laplace.Endpoints.OpenAICompat.dll', 'app')]
+    if local_mcp:
+        surfaces.append(('mcp', 'Laplace.Endpoints.Mcp.dll', 'app/mcp-runtime'))
+    for surface, assembly, subdir in surfaces:
         key = surface.upper()
         user = identity(config.get(f'LAPLACE_{key}_USER') or runner)
         service_group = identity(config.get(f'LAPLACE_{key}_GROUP') or (group if user == runner else user))
