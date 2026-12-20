@@ -16,6 +16,30 @@ namespace Laplace.Endpoints.OpenAICompat.Tests;
 public sealed class ExploreDisplayLiveTests
 {
     [SkippableFact]
+    public async Task DiscoveryReportsTheQualifiedSetIndependentlyOfPageAndNamedEntityCapacity()
+    {
+        Skip.IfNot(CanReachSeededSubstrate(), "seeded Postgres substrate not reachable");
+        const string term = "lightning";
+        string root;
+        await using (var conn = new NpgsqlConnection(LaplaceInstall.PostgresConnectionString()))
+        {
+            await conn.OpenAsync();
+            await using var cmd = new NpgsqlCommand("SELECT public.laplace_id($1)::text", conn);
+            cmd.Parameters.AddWithValue(term);
+            root = (string)(await cmd.ExecuteScalarAsync())!;
+        }
+        await using var client = new SubstrateClient();
+        var small = await client.ExploreBrowseAsync(term, root, [root], 0, 1, 1, CancellationToken.None);
+        var large = await client.ExploreBrowseAsync(term, root, [root], 0, 50, 2048, CancellationToken.None);
+        Assert.True(large.Hits.Count > 1, "Expected a seeded term with multiple holders");
+        Assert.Equal(large.Hits[0].IdHex, Assert.Single(small.Hits).IdHex);
+        Assert.Equal(large.Receipt.MatchedEntities, small.Receipt.MatchedEntities);
+        Assert.Equal(0, small.Receipt.CandidateCapacity);
+        Assert.False(small.Receipt.CandidateTruncated);
+        Assert.False(large.Receipt.CandidateTruncated);
+    }
+
+    [SkippableFact]
     public async Task CiliConsensusWeb_KeepsIdentitySeparateFromHumanLabels()
     {
         Skip.IfNot(CanReachSeededSubstrate(), "seeded Postgres substrate not reachable");

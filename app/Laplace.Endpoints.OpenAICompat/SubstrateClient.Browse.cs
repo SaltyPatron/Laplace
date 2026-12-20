@@ -115,8 +115,10 @@ internal sealed partial class SubstrateClient
                         QueryRootIdHex: rootHex,
                         QueryMemberIdsHex: normalizedMemberHex,
                         CandidateNames: totalCount,
-                        CandidateCapacity: candidateCapacity,
-                        CandidateTruncated: candidateCapacity > 0 && totalCount >= candidateCapacity,
+                        // Discover pages the qualified union. Only the named-entity
+                        // reader below accepts a candidate capacity or signals truncation.
+                        CandidateCapacity: 0,
+                        CandidateTruncated: false,
                         MatchedEntities: totalCount,
                         Returned: hits.Count,
                         Offset: offset,
