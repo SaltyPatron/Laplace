@@ -66,11 +66,11 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
   const entries: IngestSourceEntry[] = sourcesRead.data?.entries ?? [];
   const categories: IngestCategorySummary[] = sourcesRead.data?.categories ?? [];
   const entryByName = new Map(entries.map((e) => [e.name, e]));
-  const directLanes = entries.filter((e) => e.kind === 'direct_lane');
+  const directLanes = sourcesRead.data?.direct_inputs ?? entries.filter((e) => e.kind === 'direct_lane');
   const bulkCategories = categories.filter((c) => !c.opt_in);
   const optInCategory = categories.find((c) => c.opt_in) ?? null;
   const selectGroups = categories.filter((c) => !c.virtual);
-  const selectedEntry = entries.find((e) => e.name.toLowerCase() === source.trim().toLowerCase()) ?? null;
+  const selectedEntry = [...entries, ...directLanes].find((e) => e.name.toLowerCase() === source.trim().toLowerCase()) ?? null;
 
   async function runCategoryPlan(cat: IngestCategorySummary) {
     setPlanningCategory(cat.id);
@@ -230,6 +230,8 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
   return <Panel title="New ingestion run">
     <p>Download declared datasets straight into the server data directory or ingest sources already staged on disk. For files on your computer, <Link to="/data">open the upload workspace</Link>.</p>
     <ReadStatus label="Available sources" resource={sourcesRead} />
+    {sourcesRead.data?.registration_issue && <ErrorText>{sourcesRead.data.registration_issue}</ErrorText>}
+    <Muted>Registration links match completed recipe receipts to current witness IDs. A registration alone does not confirm that every file or attestation was published.</Muted>
     {sourcesRead.data?.cliAvailable === false && <ErrorText>The ingestion runner is not installed on this host. A platform administrator needs to repair the installation before a run can start.</ErrorText>}
     <div className={styles.ingestFormGrid}>
       <label className={styles.field}>
@@ -290,7 +292,8 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
         {selectedEntry.opt_in && <Badge>opt-in</Badge>}
         {selectedEntry.fetchable && <Badge>{`fetchable (${selectedEntry.data_set ?? selectedEntry.fetch_kind})`}</Badge>}
         {selectedEntry.trust_class && <Badge>{selectedEntry.trust_class}</Badge>}
-        {selectedEntry.registration_count != null && <Badge>{selectedEntry.registration_count.toLocaleString()} registrations</Badge>}
+        {selectedEntry.registered_witness_ids?.map(id =>
+          <Link key={id} to={'/operator?section=ingest&source_id=' + id + '&linked=true'}>Receipts for {id}</Link>)}
         {selectedEntry.matched_path && <code>{selectedEntry.matched_path}</code>}
         {selectedEntry.after.length > 0 && <Muted>{`After: ${selectedEntry.after.join(', ')}`}</Muted>}
       </div>
@@ -365,7 +368,7 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
                   <strong>{cat.label}</strong>
                   <Badge>{`${cat.source_count} ${cat.source_count === 1 ? 'source' : 'sources'}`}</Badge>
                   <Badge>{`${cat.staged_count}/${cat.source_count} staged`}</Badge>
-                  {cat.admitted_count > 0 && <Badge>{`${cat.admitted_count} admitted`}</Badge>}
+                  {cat.admitted_count > 0 && <Badge>{`${cat.admitted_count} linked to registered witnesses`}</Badge>}
                   {cat.id === 'foundation' && <Badge>bootstrap</Badge>}
                 </div>
                 <div className={styles.categoryActions}>
@@ -391,14 +394,14 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
                 <div className={styles.sourceChipList}>
                   {cat.sources.map((name, idx) => {
                     const entry = entryByName.get(name);
-                    const isAdmitted = (entry?.registration_count ?? 0) > 0;
+                    const isRegistered = (entry?.registration_count ?? 0) > 0;
                     const isStaged = entry?.staged_on_disk ?? false;
                     return (
                       <button
                         key={name}
                         type="button"
-                        className={`${styles.sourceChip} ${isAdmitted ? styles.sourceChipAdmitted : isStaged ? styles.sourceChipStaged : styles.sourceChipMissing}`}
-                        title={`${idx + 1}. ${name} — ${isAdmitted ? `${entry!.registration_count!.toLocaleString()} registrations` : entry?.stage_status ?? 'configured'}`}
+                        className={`${styles.sourceChip} ${isRegistered ? styles.sourceChipAdmitted : isStaged ? styles.sourceChipStaged : styles.sourceChipMissing}`}
+                        title={`${idx + 1}. ${name} — ${isRegistered ? `${entry!.registration_count!.toLocaleString()} registrations` : entry?.stage_status ?? 'configured'}`}
                         onClick={() => selectSourceForIngest(name)}
                       >
                         <span className={styles.sourceChipNum}>{idx + 1}.</span> {sourceName(name)}
@@ -602,7 +605,7 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
           <dl className={styles.reviewDetails}>
             <dt>Category</dt><dd>{categoryReview.label} (<code>{categoryReview.id}</code>)</dd>
             <dt>Server</dt><dd>{sourcesRead.data?.host ?? window.location.host}</dd>
-            <dt>Sources</dt><dd>{categoryReview.source_count} total ({categoryReview.staged_count} staged on disk, {categoryReview.admitted_count} admitted)</dd>
+            <dt>Sources</dt><dd>{categoryReview.source_count} total ({categoryReview.staged_count} staged on disk, {categoryReview.admitted_count} linked to registered witnesses)</dd>
             <dt>CLI equivalent</dt><dd><code>{categoryReview.id === 'foundation' ? 'laplace ingest --foundation' : `laplace ingest --category ${categoryReview.id}`}</code></dd>
           </dl>
           <p>Sources execute sequentially in deduplication order (existing witnesses and files are skipped idempotently; opt-in/local sources are excluded):</p>

@@ -27,8 +27,9 @@ export function opPolicy(opts: ApiOptions = {}) {
   return apiGet<OpPolicy>('/v1/admin/ops/policy', opts);
 }
 
-/** A row of `laplace.ingest_run_journal`, as returned by `ops.ingest_runs`. */
+/** Recipe receipt from the application journal. Older receipts have no recorded substrate generation. */
 export interface IngestRun {
+  substrate_generation?: string | null;
   run_id: string;
   source_name: string;
   source_id: string | null;
@@ -120,14 +121,26 @@ export function listOps(like?: string, opts: ApiOptions = {}) {
 }
 
 /** Recent rows of the live ingest run journal (`app.ingest_runs` + native JSONL streams). */
-export function ingestRuns(limit = 25, opts: ApiOptions = {}) {
-  return apiGet<OpResult<IngestRun>>(`/v1/admin/ingest/runs?limit=${encodeURIComponent(String(limit))}`, opts);
+export function ingestRuns(limit: number | 'all' = 25, opts: ApiOptions = {}, sourceId = '', linked = false) {
+  const query = journalPage(limit, linked);
+  if (sourceId) query.set('source_id', sourceId);
+  return apiGet<OpResult<IngestRun>>(`/v1/admin/ingest/runs?${query}`, opts);
+}
+
+function journalPage(limit: number | 'all', linked: boolean) {
+  const query = new URLSearchParams();
+  if (limit === 'all') query.set('all', 'true');
+  else query.set('limit', String(limit));
+  if (linked) query.set('linked', 'true');
+  return query;
 }
 
 /** Per-file work for one run, with active and failed files sorted first. */
-export function ingestFiles(runId: string, limit = 200, opts: ApiOptions = {}) {
+export function ingestFiles(runId: string, limit: number | 'all' = 200, opts: ApiOptions = {}, linked = false, failures = false) {
+  const query = journalPage(limit, linked);
+  if (failures) query.set('failures', 'true');
   return apiGet<OpResult<IngestFile>>(
-    `/v1/admin/ingest/runs/${encodeURIComponent(runId)}/files?limit=${encodeURIComponent(String(limit))}`,
+    `/v1/admin/ingest/runs/${encodeURIComponent(runId)}/files?${query}`,
     opts,
   );
 }

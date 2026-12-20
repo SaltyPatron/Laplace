@@ -46,6 +46,25 @@ internal sealed partial class RecipeStudioService
 
     private static readonly Regex SafeSourceRegex = new("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", RegexOptions.CultureInvariant);
 
+    // Progress polling needs only the declared identities. It must not scan
+    // staged corpora, parse every recipe, or recompute display-label hashes.
+    private static IEnumerable<(string Directory, ParsedSource Source)> SourceDefinitions(string recipesDir)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var discovered = Directory.EnumerateDirectories(recipesDir)
+            .Select(dir => Path.GetFileName(dir)).Order(StringComparer.Ordinal);
+        foreach (var name in ReadOrderFile(recipesDir).Concat(discovered))
+        {
+            if (!seen.Add(name)) continue;
+            var dir = Path.Combine(recipesDir, name);
+            var definition = Path.Combine(dir, "source");
+            if (File.Exists(definition)) yield return (dir, ParseSourceFile(definition, name));
+        }
+    }
+
+    internal static string[] RecipeNames() => ResolveRecipesDir() is { } dir
+        ? SourceDefinitions(dir).Select(entry => entry.Source.Name).ToArray() : [];
+
     public EstateReport GetEstate()
     {
         string? recipesDir = ResolveRecipesDir();
@@ -58,26 +77,10 @@ internal sealed partial class RecipeStudioService
 
         if (recipesDir is not null)
         {
-            var ordered = ReadOrderFile(recipesDir);
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            var sourceDirs = new List<string>(ordered);
-            foreach (var dir in Directory.EnumerateDirectories(recipesDir).OrderBy(Path.GetFileName, StringComparer.Ordinal))
-            {
-                var dirName = Path.GetFileName(dir);
-                if (File.Exists(Path.Combine(dir, "source")) && !ordered.Contains(dirName, StringComparer.Ordinal))
-                    sourceDirs.Add(dirName);
-            }
-
             int ordinal = 0;
-            foreach (var dirName in sourceDirs)
+            foreach (var (sourceDir, parsed) in SourceDefinitions(recipesDir))
             {
-                if (!seen.Add(dirName)) continue;
-                var sourceDir = Path.Combine(recipesDir, dirName);
-                var sourceFile = Path.Combine(sourceDir, "source");
-                if (!File.Exists(sourceFile)) continue;
-
                 ordinal++;
-                var parsed = ParseSourceFile(sourceFile, dirName);
                 var recipes = EnumerateRecipesIn(sourceDir, recipesDir);
                 string witnessLabel = ResolveWitnessLabel(parsed);
                 string? witnessId = TryComputeWitnessId(witnessLabel);

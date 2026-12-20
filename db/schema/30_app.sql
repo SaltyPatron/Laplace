@@ -774,6 +774,11 @@ CREATE TABLE IF NOT EXISTS app.ingest_runs (
     error                 text,
     journal_path          text
 );
+-- Identifies the actual database, Laplace installation and testimony table
+-- that admitted the run. Legacy receipts have no provable target.
+ALTER TABLE app.ingest_runs ADD COLUMN IF NOT EXISTS substrate_generation text;
+CREATE INDEX IF NOT EXISTS ingest_runs_generation_idx
+    ON app.ingest_runs (substrate_generation, (status = 'running') DESC, started_at DESC, run_id);
 CREATE INDEX IF NOT EXISTS ingest_runs_started_idx
     ON app.ingest_runs (started_at DESC);
 CREATE INDEX IF NOT EXISTS ingest_runs_status_idx

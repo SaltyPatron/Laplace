@@ -13,6 +13,9 @@ using Npgsql;
 
 namespace Laplace.Endpoints.OpenAICompat;
 
+internal sealed class IngestJournalUnavailableException(Exception inner)
+    : Exception("The application ingest journal could not be read.", inner);
+
 /// <summary>
 /// Persists structured ingest progress from active <c>laplace ingest</c> processes into
 /// <c>app.ingest_runs</c> and <c>app.ingest_run_files</c>. Ephemeral JSONL progress pipes are
@@ -35,7 +38,12 @@ internal sealed class IngestJournalService
         public string Path { get; init; } = "";
         public long Offset { get; set; }
         public DateTime LastWriteUtc { get; set; }
-        public bool Dirty { get; set; }
+        public long Revision { get; private set; }
+        public bool Dirty { get; private set; }
+        public bool DirectInput { get; set; }
+        public void Changed() { ++Revision; Dirty = true; }
+        public void Acknowledge(long revision) { if (revision == Revision) Dirty = false; }
+        public Dictionary<string, FileState> Pending { get; } = new(StringComparer.Ordinal);
         public RunState Run { get; } = new();
         public Dictionary<string, FileState> Files { get; } = new(StringComparer.Ordinal);
     }
@@ -45,6 +53,7 @@ internal sealed class IngestJournalService
         public Guid RunId { get; set; }
         public string SourceName { get; set; } = "";
         public string? SourceId { get; set; }
+        public string? Generation { get; set; }
         public string? Host { get; set; }
         public int? Pid { get; set; }
         public string Status { get; set; } = "running";
@@ -80,7 +89,6 @@ internal sealed class IngestJournalService
         public long Physicalities { get; set; }
         public long Attestations { get; set; }
         public string? Error { get; set; }
-        public bool Dirty { get; set; } = true;
     }
 
     public IngestJournalService(IServiceProvider services, ILogger<IngestJournalService> logger)
@@ -118,23 +126,31 @@ internal sealed class IngestJournalService
 
     private async Task CheckDatabaseRecreationAsync(NpgsqlConnection conn, CancellationToken ct)
     {
-        try
+        // PostgreSQL binds every relation during parse, including ones in
+        // unselected CASE arms. Older app schemas lack the optional epoch.
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT oid, to_regclass('app.ingest_journal_meta') IS NOT NULL
+            FROM pg_database WHERE datname = current_database();
+            """;
+        uint oid;
+        bool hasEpoch;
+        await using (var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                SELECT (SELECT oid FROM pg_database WHERE datname = current_database()),
-                       CASE WHEN to_regclass('app.ingest_journal_meta') IS NOT NULL
-                            THEN (SELECT epoch_utc FROM app.ingest_journal_meta WHERE singleton)
-                            ELSE NULL END;
-                """;
-            await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-            if (!await r.ReadAsync(ct).ConfigureAwait(false)) return;
-
-            uint? oid = r.IsDBNull(0) ? null : r.GetFieldValue<uint>(0);
-            DateTime? epochUtc = r.IsDBNull(1) ? null : r.GetFieldValue<DateTimeOffset>(1).UtcDateTime;
-            ApplyDatabaseEpoch(oid, epochUtc);
+            if (!await r.ReadAsync(ct).ConfigureAwait(false))
+                throw new InvalidOperationException("Current database has no catalog row.");
+            oid = r.GetFieldValue<uint>(0);
+            hasEpoch = r.GetBoolean(1);
         }
-        catch (NpgsqlException) { }
+        DateTime? epochUtc = null;
+        if (hasEpoch)
+        {
+            cmd.CommandText = "SELECT epoch_utc FROM app.ingest_journal_meta WHERE singleton";
+            await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            if (await r.ReadAsync(ct).ConfigureAwait(false) && !r.IsDBNull(0))
+                epochUtc = r.GetFieldValue<DateTimeOffset>(0).UtcDateTime;
+        }
+        ApplyDatabaseEpoch(oid, epochUtc);
     }
 
     internal void ApplyDatabaseEpoch(uint? oid, DateTime? epochUtc)
@@ -213,15 +229,15 @@ internal sealed class IngestJournalService
                     if (fi.Length < state.Offset)
                     {
                         // File was truncated or replaced; re-read from start.
-                        state.Offset = 0;
-                        state.Files.Clear();
+                        state = new JournalFileState { Path = filePath };
+                        _cache[filePath] = state;
                     }
 
                     if (fi.Length > state.Offset)
                     {
                         ReadIncremental(state, fi);
                         state.LastWriteUtc = fi.LastWriteTimeUtc;
-                        state.Dirty = true;
+                        state.Changed();
                     }
 
                     // Detect orphaned local runs whose process died without emitting a terminal frame.
@@ -237,7 +253,7 @@ internal sealed class IngestJournalService
                         state.Run.EndedAt = DateTimeOffset.UtcNow;
                         state.Run.UpdatedAt = DateTimeOffset.UtcNow;
                         state.Run.Error ??= $"Process {state.Run.Pid.Value} exited without writing a completion frame.";
-                        state.Dirty = true;
+                        state.Changed();
                     }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -306,7 +322,17 @@ internal sealed class IngestJournalService
 
     private static void ApplyFrame(JournalFileState state, JsonElement root, string filePath, DateTime createdUtc)
     {
+        if (state.DirectInput) return;
         var run = state.Run;
+        if (TryGetString(root, "scope", out var scope))
+        {
+            if (scope != "recipe") { state.DirectInput = true; return; }
+            if (!TryGetString(root, "substrate_generation", out var generation) ||
+                string.IsNullOrWhiteSpace(generation) || !TryGetString(root, "source", out var recipe) ||
+                string.IsNullOrWhiteSpace(recipe))
+                throw new JsonException("Recipe journal is missing its target or source.");
+            run.Generation = generation;
+        }
         run.JournalPath = filePath;
 
         if (run.RunId == Guid.Empty)
@@ -380,11 +406,13 @@ internal sealed class IngestJournalService
                 run.Status = "running";
                 run.Phase = "source-publication";
                 break;
+            case "run-complete":
             case "complete":
                 run.Status = "completed";
                 run.Phase = "complete";
                 run.EndedAt = ts;
                 break;
+            case "run-failed":
             case "failed":
                 run.Status = "failed";
                 run.Phase = "failed";
@@ -401,24 +429,22 @@ internal sealed class IngestJournalService
     private static void UpsertFile(JournalFileState state, JsonElement root, string status, DateTimeOffset ts, bool ended)
     {
         if (!TryGetString(root, "file", out var label) || string.IsNullOrWhiteSpace(label)) return;
-        if (!state.Files.TryGetValue(label, out var fs))
+        // Keep in-flight versions immutable until their transaction commits.
+        var fs = state.Files.TryGetValue(label, out var prior) ? CloneFile(prior) : new FileState
         {
-            fs = new FileState
-            {
-                RunId = state.Run.RunId,
-                FileLabel = label,
-                SourceName = state.Run.SourceName,
-                StartedAt = ts,
-            };
-            state.Files[label] = fs;
-        }
-        fs.Status = status;
+            RunId = state.Run.RunId,
+            FileLabel = label,
+            SourceName = state.Run.SourceName,
+            StartedAt = ts,
+        };
+        // A subsequent byte update is not a new start of a completed file.
+        if (ended || fs.EndedAt is null) fs.Status = status;
         if (ended) fs.EndedAt = ts;
         if (TryGetString(root, "file_id", out var fid) && !string.IsNullOrWhiteSpace(fid)) fs.FileId = fid;
         if (TryGetLong(root, "file_bytes", out var fb)) fs.Bytes = fb;
         if (TryGetLong(root, "records", out var rec)) fs.Records = rec;
         if (TryGetString(root, "error", out var err) && !string.IsNullOrWhiteSpace(err)) fs.Error = err;
-        fs.Dirty = true;
+        state.Files[label] = state.Pending[label] = fs;
     }
 
     public async Task SyncDirtyToAppDbAsync(CancellationToken ct)
@@ -448,39 +474,35 @@ internal sealed class IngestJournalService
             foreach (var state in dirty)
             {
                 RunState run;
-                List<FileState> files;
+                FileState[] files;
+                long revision;
                 bool terminal;
                 lock (_scanGate)
                 {
+                    if (!_cache.TryGetValue(state.Path, out var current) || current != state) continue;
                     run = CloneRun(state.Run);
                     terminal = IsTerminalStatus(run.Status);
-                    var dirtyFiles = state.Files.Values.Where(static f => f.Dirty);
-                    // Cap per-run file receipt persistence so 175k-file corpora never stall the app DB pool;
-                    // preserve all failed/running files first, then the most recently updated files.
-                    files = dirtyFiles
-                        .OrderBy(static f => string.Equals(f.Status, "failed", StringComparison.OrdinalIgnoreCase) ? 0
-                            : string.Equals(f.Status, "running", StringComparison.OrdinalIgnoreCase) ? 1 : 2)
-                        .ThenByDescending(static f => f.EndedAt ?? f.StartedAt)
-                        .Take(1000)
-                        .Select(CloneFile)
-                        .ToList();
+                    revision = state.Revision;
+                    files = state.Pending.Values.ToArray();
                 }
 
+                await using var transaction = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
                 await using (var cmd = conn.CreateCommand())
                 {
+                    cmd.Transaction = transaction;
                     cmd.CommandText = """
                         INSERT INTO app.ingest_runs (
                             run_id, source_name, source_id, host, pid, status, phase,
                             started_at, updated_at, ended_at,
                             files_done, files_total, bytes_done, bytes_total,
                             entities, physicalities, attestations, attestations_measured,
-                            elapsed_ms, error, journal_path
+                            elapsed_ms, error, journal_path, substrate_generation
                         ) VALUES (
                             $1, $2, $3, $4, $5, $6, $7,
                             $8, $9, $10,
                             $11, $12, $13, $14,
                             $15, $16, $17, $18,
-                            $19, $20, $21
+                            $19, $20, $21, $23
                         )
                         ON CONFLICT (run_id) DO UPDATE SET
                             source_name = EXCLUDED.source_name,
@@ -504,7 +526,9 @@ internal sealed class IngestJournalService
                             attestations_measured = app.ingest_runs.attestations_measured OR EXCLUDED.attestations_measured,
                             elapsed_ms = GREATEST(app.ingest_runs.elapsed_ms, EXCLUDED.elapsed_ms),
                             error = COALESCE(EXCLUDED.error, app.ingest_runs.error),
-                            journal_path = CASE WHEN $22 THEN NULL ELSE COALESCE(EXCLUDED.journal_path, app.ingest_runs.journal_path) END;
+                            journal_path = CASE WHEN $22 THEN NULL ELSE COALESCE(EXCLUDED.journal_path, app.ingest_runs.journal_path) END
+                        WHERE app.ingest_runs.substrate_generation IS NOT DISTINCT FROM EXCLUDED.substrate_generation
+                          AND app.ingest_runs.source_name = EXCLUDED.source_name;
                         """;
                     cmd.Parameters.AddWithValue(run.RunId);
                     cmd.Parameters.AddWithValue(string.IsNullOrWhiteSpace(run.SourceName) ? "unknown" : run.SourceName);
@@ -528,56 +552,24 @@ internal sealed class IngestJournalService
                     cmd.Parameters.AddWithValue((object?)run.Error ?? DBNull.Value);
                     cmd.Parameters.AddWithValue(terminal ? DBNull.Value : (object?)run.JournalPath ?? DBNull.Value);
                     cmd.Parameters.AddWithValue(terminal);
-                    await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                    cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, (object?)run.Generation ?? DBNull.Value);
+                    if (await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1)
+                        throw new InvalidOperationException("Ingest run receipt was not stored.");
                 }
+                await IngestJournalFiles.MergeAsync(conn, transaction, run, files, ct).ConfigureAwait(false);
+                await transaction.CommitAsync(ct).ConfigureAwait(false);
 
-                const int batchSize = 200;
-                for (int offset = 0; offset < files.Count; offset += batchSize)
-                {
-                    await using var batch = conn.CreateBatch();
-                    int end = Math.Min(offset + batchSize, files.Count);
-                    for (int i = offset; i < end; i++)
-                    {
-                        var file = files[i];
-                        var fcmd = new NpgsqlBatchCommand("""
-                            INSERT INTO app.ingest_run_files (
-                                run_id, file_label, source_name, file_id, status,
-                                started_at, ended_at, bytes, records, entities, physicalities, attestations, error
-                            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-                            ON CONFLICT (run_id, file_label) DO UPDATE SET
-                                file_id = COALESCE(EXCLUDED.file_id, app.ingest_run_files.file_id),
-                                status = EXCLUDED.status,
-                                ended_at = COALESCE(EXCLUDED.ended_at, app.ingest_run_files.ended_at),
-                                bytes = GREATEST(app.ingest_run_files.bytes, EXCLUDED.bytes),
-                                records = GREATEST(app.ingest_run_files.records, EXCLUDED.records),
-                                error = COALESCE(EXCLUDED.error, app.ingest_run_files.error);
-                            """);
-                        fcmd.Parameters.AddWithValue(file.RunId);
-                        fcmd.Parameters.AddWithValue(file.FileLabel);
-                        fcmd.Parameters.AddWithValue(string.IsNullOrWhiteSpace(file.SourceName) ? run.SourceName : file.SourceName);
-                        fcmd.Parameters.AddWithValue((object?)file.FileId ?? DBNull.Value);
-                        fcmd.Parameters.AddWithValue(file.Status);
-                        fcmd.Parameters.AddWithValue(file.StartedAt);
-                        fcmd.Parameters.AddWithValue((object?)file.EndedAt ?? DBNull.Value);
-                        fcmd.Parameters.AddWithValue(file.Bytes);
-                        fcmd.Parameters.AddWithValue(file.Records);
-                        fcmd.Parameters.AddWithValue(file.Entities);
-                        fcmd.Parameters.AddWithValue(file.Physicalities);
-                        fcmd.Parameters.AddWithValue(file.Attestations);
-                        fcmd.Parameters.AddWithValue((object?)file.Error ?? DBNull.Value);
-                        batch.BatchCommands.Add(fcmd);
-                    }
-                    await batch.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-                }
-
-                // Once a run reaches a terminal state and commits durably to PostgreSQL,
-                // delete the ephemeral JSONL stream file so disk logs never accumulate or resurrect.
+                // A new stream frame can arrive while the batch is writing.
+                // Only acknowledge the exact versions in the committed set.
                 lock (_scanGate)
                 {
-                    foreach (var fs in state.Files.Values)
-                        fs.Dirty = false;
-                    state.Dirty = false;
-                    if (terminal)
+                    if (!_cache.TryGetValue(state.Path, out var current) || current != state) continue;
+                    foreach (var file in files)
+                        if (state.Pending.TryGetValue(file.FileLabel, out var pending) && pending == file)
+                            state.Pending.Remove(file.FileLabel);
+                    state.Acknowledge(revision);
+                    if (state.Dirty || state.Pending.Count != 0) continue;
+                    if (terminal && new FileInfo(state.Path) is { Exists: true } stream && stream.Length == state.Offset)
                     {
                         _cache.TryRemove(state.Path, out _);
                         TryDeleteFile(state.Path);
@@ -595,13 +587,65 @@ internal sealed class IngestJournalService
         }
         catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or TimeoutException)
         {
-            _logger.LogDebug(ex, "Transient error syncing ingest journals to app.ingest_runs");
+            _logger.LogWarning(ex, "Ingest journal sync failed, retaining uncommitted receipts for retry");
         }
     }
 
-    public async Task<JsonArray> ListRunsAsync(int limit, ISubstrateClient? substrate, CancellationToken ct)
+    // Same identifiers as LP_SQL_INGEST_GENERATION. Re-read after each reset
+    // even when the web process and the application database stay up.
+    private static async Task<(string? Generation, string[] Witnesses)> CurrentGenerationAsync(
+        ISubstrateClient? substrate, CancellationToken ct)
     {
-        limit = Math.Clamp(limit, 1, 500);
+        // Only internal raw journal inspection omits a substrate. Product
+        // reads always supply a client and never widen on a resolution error.
+        if (substrate is null) return (null, []);
+        if (substrate is not SubstrateClient client)
+            throw new IngestJournalUnavailableException(new InvalidOperationException("No substrate connection."));
+        await using var cmd = client.DataSource.CreateCommand("""
+            SELECT d.oid::text || '/' || e.oid::text || '/' || a.oid::text,
+                   ARRAY(SELECT w.witness::text FROM public.laplace_witness_trust() w)
+            FROM pg_catalog.pg_database d, pg_catalog.pg_extension e
+            JOIN pg_catalog.pg_class a ON a.relnamespace=e.extnamespace AND a.relname='attestation'
+            WHERE d.datname=current_database() AND e.extname='laplace'
+            """);
+        try
+        {
+            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+                throw new InvalidOperationException("Missing substrate identity.");
+            return (reader.GetString(0), reader.GetFieldValue<string[]>(1));
+        }
+        catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or TimeoutException)
+        {
+            throw new IngestJournalUnavailableException(ex);
+        }
+    }
+
+    // A witness can have many receipts. Count the currently registered trunk
+    // once, regardless of how often it was ingested. A shared label alone
+    // cannot distinguish recipes. Refuse conflicting producer identities.
+    public async Task<Dictionary<string, string>> RegisteredRecipesAsync(string[] witnessIds, CancellationToken ct)
+    {
+        var sources = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (witnessIds.Length == 0) return sources;
+        var ds = _services.GetRequiredKeyedService<NpgsqlDataSource>(AppComposition.ApplicationDatabaseKey);
+        await using var cmd = ds.CreateCommand("""
+            SELECT source_id, min(source_name)
+            FROM app.ingest_runs
+            WHERE source_id = ANY($1) AND status = 'completed'
+            GROUP BY source_id HAVING count(DISTINCT source_name) = 1
+            """);
+        cmd.Parameters.AddWithValue(witnessIds);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) sources.Add(reader.GetString(0), reader.GetString(1));
+        return sources;
+    }
+
+    public async Task<JsonArray> ListRunsAsync(int limit, ISubstrateClient? substrate, CancellationToken ct,
+        string? sourceId = null, string[]? linkedRecipes = null)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        var (generation, witnesses) = await CurrentGenerationAsync(substrate, ct);
         var byRunId = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
 
         // 1. Read database epoch and persisted runs from app.ingest_runs (authoritative store).
@@ -618,21 +662,29 @@ internal sealed class IngestJournalService
                     SELECT run_id::text, source_name, source_id, status, phase,
                            started_at, ended_at, files_done, files_total,
                            bytes_done, bytes_total, entities, physicalities,
-                           attestations, attestations_measured, elapsed_ms, error
+                           attestations, attestations_measured, elapsed_ms, error, substrate_generation
                     FROM app.ingest_runs
-                    ORDER BY (status = 'running') DESC, started_at DESC
+                    WHERE ($2::text IS NULL OR substrate_generation = $2 OR
+                           (substrate_generation IS NULL AND status <> 'running'
+                            AND source_id = ANY($4) AND source_name = ANY($5)))
+                      AND ($3::text IS NULL OR source_id = $3)
+                    ORDER BY (status = 'running') DESC, started_at DESC NULLS LAST, run_id
                     LIMIT $1;
                     """;
                 cmd.Parameters.AddWithValue(limit);
+                cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, (object?)generation ?? DBNull.Value);
+                cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, (object?)sourceId ?? DBNull.Value);
+                cmd.Parameters.AddWithValue(witnesses);
+                cmd.Parameters.AddWithValue(linkedRecipes ?? Array.Empty<string>());
                 await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
                 while (await r.ReadAsync(ct).ConfigureAwait(false))
                 {
                     var runId = r.GetString(0);
-                    var sourceId = r.IsDBNull(2) ? null : r.GetString(2);
+                    var witnessId = r.IsDBNull(2) ? null : r.GetString(2);
                     byRunId[runId] = BuildRunJson(
                         runId: runId,
                         sourceName: r.GetString(1),
-                        sourceId: sourceId,
+                        sourceId: witnessId,
                         status: r.GetString(3),
                         phase: r.IsDBNull(4) ? null : r.GetString(4),
                         startedAt: r.IsDBNull(5) ? null : r.GetFieldValue<DateTimeOffset>(5),
@@ -647,17 +699,19 @@ internal sealed class IngestJournalService
                         attestationsMeasured: r.GetBoolean(14),
                         elapsedMs: r.GetInt64(15),
                         error: r.IsDBNull(16) ? null : r.GetString(16));
+                    byRunId[runId]["substrate_generation"] = r.IsDBNull(17) ? null : r.GetString(17);
                 }
                 dbAvailable = true;
             }
             catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or TimeoutException)
             {
-                _logger.LogDebug(ex, "app.ingest_runs unavailable; falling back to active live streams");
+                _logger.LogWarning(ex, "Could not read app.ingest_runs");
+                throw new IngestJournalUnavailableException(ex);
             }
         }
 
         // 2. Scan active live streams (auto-purging any pre-epoch files) and overlay only
-        //    in-flight runs (or all cached streams if app.ingest_runs is unreachable).
+        //    in-flight runs (or all cached streams in a disk-only configuration).
         ScanDiskJournals();
         lock (_scanGate)
         {
@@ -665,6 +719,8 @@ internal sealed class IngestJournalService
             {
                 var run = state.Run;
                 if (run.RunId == Guid.Empty) continue;
+                if (generation is not null && run.Generation != generation) continue;
+                if (sourceId is not null && run.SourceId != sourceId) continue;
                 if (dbAvailable && IsTerminalStatus(run.Status) && !state.Dirty) continue;
                 var id = run.RunId.ToString("D");
                 // Preserve cancelled state if DB already closed it.
@@ -690,22 +746,25 @@ internal sealed class IngestJournalService
                     attestationsMeasured: run.AttestationsMeasured,
                     elapsedMs: run.ElapsedMs,
                     error: run.Error);
+                byRunId[id]["substrate_generation"] = run.Generation;
             }
         }
 
         var ordered = byRunId.Values
             .OrderByDescending(o => string.Equals(o["status"]?.GetValue<string>(), "running", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
-            .ThenByDescending(o => o["started_at"]?.GetValue<string>() ?? "")
-            .ThenByDescending(o => o["attestations"]?.GetValue<long>() ?? 0L)
+            .ThenByDescending(o => o["started_at"]?.GetValue<string>(), StringComparer.Ordinal)
+            .ThenBy(o => o["run_id"]?.GetValue<string>(), StringComparer.Ordinal)
             .Take(limit)
             .ToArray();
 
         return new JsonArray(ordered);
     }
 
-    public async Task<JsonArray> ListFilesAsync(string runId, int limit, ISubstrateClient? substrate, CancellationToken ct)
+    public async Task<JsonArray> ListFilesAsync(string runId, int limit, ISubstrateClient? substrate,
+        CancellationToken ct, string[]? linkedRecipes = null, bool failuresOnly = false)
     {
-        limit = Math.Clamp(limit, 1, 5000);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        var (generation, witnesses) = await CurrentGenerationAsync(substrate, ct);
         var rows = new List<JsonObject>();
 
         if (Guid.TryParse(runId, out var guid))
@@ -724,11 +783,20 @@ internal sealed class IngestJournalService
                                started_at, ended_at, bytes, records, entities, physicalities, attestations, error
                         FROM app.ingest_run_files
                         WHERE run_id = $1
-                        ORDER BY (status IN ('running', 'failed')) DESC, started_at DESC
+                          AND (NOT $6::boolean OR status = 'failed' OR nullif(error, '') IS NOT NULL)
+                          AND ($3::text IS NULL OR EXISTS (SELECT FROM app.ingest_runs r
+                               WHERE r.run_id = $1 AND (r.substrate_generation = $3 OR
+                                 (r.substrate_generation IS NULL AND r.status <> 'running'
+                                  AND r.source_id = ANY($4) AND r.source_name = ANY($5)))))
+                        ORDER BY (status IN ('running', 'failed')) DESC, started_at DESC NULLS LAST, file_label COLLATE "C"
                         LIMIT $2;
                         """;
                     cmd.Parameters.AddWithValue(guid);
                     cmd.Parameters.AddWithValue(limit);
+                    cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, (object?)generation ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue(witnesses);
+                    cmd.Parameters.AddWithValue(linkedRecipes ?? Array.Empty<string>());
+                    cmd.Parameters.AddWithValue(failuresOnly);
                     await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
                     while (await r.ReadAsync(ct).ConfigureAwait(false))
                     {
@@ -745,7 +813,8 @@ internal sealed class IngestJournalService
                 }
                 catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or TimeoutException)
                 {
-                    _logger.LogDebug(ex, "app.ingest_run_files unavailable; falling back to disk journal");
+                    _logger.LogWarning(ex, "Could not read app.ingest_run_files");
+                    throw new IngestJournalUnavailableException(ex);
                 }
             }
 
@@ -753,10 +822,15 @@ internal sealed class IngestJournalService
             lock (_scanGate)
             {
                 var cached = _cache.Values.FirstOrDefault(s => s.Run.RunId == guid);
-                if (cached is not null)
+                if (cached is not null && (generation is null || cached.Run.Generation == generation))
                 {
                     foreach (var fs in cached.Files.Values)
                     {
+                        if (failuresOnly && fs.Status != "failed" && string.IsNullOrEmpty(fs.Error))
+                        {
+                            byLabel.Remove(fs.FileLabel);
+                            continue;
+                        }
                         byLabel[fs.FileLabel] = BuildFileJson(
                             guid.ToString("D"), fs.FileLabel, fs.SourceName, fs.FileId, fs.Status,
                             fs.StartedAt, fs.EndedAt, fs.Bytes, fs.Records, fs.Entities, fs.Physicalities, fs.Attestations, fs.Error);
@@ -770,7 +844,8 @@ internal sealed class IngestJournalService
                     var s = o["status"]?.GetValue<string>() ?? "";
                     return s is "running" or "failed" ? 1 : 0;
                 })
-                .ThenBy(o => o["file_label"]?.GetValue<string>() ?? "")
+                .ThenByDescending(o => o["started_at"]?.GetValue<string>(), StringComparer.Ordinal)
+                .ThenBy(o => o["file_label"]?.GetValue<string>(), StringComparer.Ordinal)
                 .Take(limit));
             return new JsonArray(rows.ToArray());
         }
@@ -778,22 +853,23 @@ internal sealed class IngestJournalService
         return new JsonArray(rows.ToArray());
     }
 
-    public async Task<JsonObject> CloseRunAsync(Guid runId, string status, CancellationToken ct)
+    public async Task<JsonObject> CloseRunAsync(Guid runId, string status, CancellationToken ct, SubstrateClient substrate)
     {
+        var (generation, _) = await CurrentGenerationAsync(substrate, ct);
         status = string.Equals(status, "failed", StringComparison.OrdinalIgnoreCase) ? "failed" : "cancelled";
         var now = DateTimeOffset.UtcNow;
         bool closed = false;
 
         lock (_scanGate)
         {
-            var cached = _cache.Values.FirstOrDefault(s => s.Run.RunId == runId);
+            var cached = _cache.Values.FirstOrDefault(s => s.Run.RunId == runId && s.Run.Generation == generation && !IsTerminalStatus(s.Run.Status));
             if (cached is not null)
             {
                 cached.Run.Status = status;
                 cached.Run.Phase = status;
                 cached.Run.EndedAt ??= now;
                 cached.Run.UpdatedAt = now;
-                cached.Dirty = true;
+                cached.Changed();
                 closed = true;
             }
         }
@@ -811,16 +887,18 @@ internal sealed class IngestJournalService
                         phase = $2,
                         ended_at = COALESCE(ended_at, now()),
                         updated_at = now()
-                    WHERE run_id = $1;
+                    WHERE run_id = $1 AND substrate_generation = $3 AND status = 'running';
                     """;
                 cmd.Parameters.AddWithValue(runId);
                 cmd.Parameters.AddWithValue(status);
+                cmd.Parameters.AddWithValue(generation!);
                 var updated = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 if (updated > 0) closed = true;
             }
             catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or TimeoutException)
             {
                 _logger.LogWarning(ex, "Unable to update app.ingest_runs while closing {RunId}", runId);
+                throw new IngestJournalUnavailableException(ex);
             }
         }
 
@@ -833,72 +911,32 @@ internal sealed class IngestJournalService
         };
     }
 
-    /// <summary>
-    /// Deletes completed/failed/cancelled run receipts from <c>app.ingest_runs</c>
-    /// (cascading to <c>app.ingest_run_files</c>), advances <c>app.ingest_journal_meta.epoch_utc</c>,
-    /// and removes any stale ephemeral JSONL stream files from disk.
-    /// </summary>
-    public async Task<JsonObject> ClearHistoryAsync(CancellationToken ct)
+    // Clear only this target. Advancing a shared app epoch here would
+    // invalidate active streams and receipts belonging to other databases.
+    public async Task<JsonObject> ClearHistoryAsync(CancellationToken ct, SubstrateClient? substrate = null)
     {
-        int deletedRuns = 0;
-        int deletedFiles = 0;
-
+        var (generation, _) = await CurrentGenerationAsync(substrate, ct);
+        int deletedRuns = 0, deletedFiles = 0;
         var appDs = _services.GetKeyedService<NpgsqlDataSource>(AppComposition.ApplicationDatabaseKey);
         if (appDs is not null)
         {
-            await using var conn = await appDs.OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using (var delCmd = conn.CreateCommand())
-            {
-                delCmd.CommandText = "DELETE FROM app.ingest_runs WHERE status <> 'running';";
-                deletedRuns = await delCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            }
-            try
-            {
-                await using var metaCmd = conn.CreateCommand();
-                metaCmd.CommandText = """
-                    INSERT INTO app.ingest_journal_meta (singleton, epoch_utc)
-                    VALUES (true, now())
-                    ON CONFLICT (singleton) DO UPDATE SET epoch_utc = EXCLUDED.epoch_utc
-                    RETURNING epoch_utc;
-                    """;
-                var raw = await metaCmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
-                if (raw is DateTimeOffset dto)
-                {
-                    lock (_scanGate) { _recreateCutoffUtc = dto.UtcDateTime; }
-                }
-            }
-            catch (PostgresException ex) when (ex.SqlState == "42P01") { }
+            if (generation is null) throw new InvalidOperationException("Clearing a database journal requires a substrate.");
+            await using var cmd = appDs.CreateCommand("""
+                DELETE FROM app.ingest_runs WHERE substrate_generation = $1 AND status <> 'running'
+                """);
+            cmd.Parameters.AddWithValue(generation);
+            deletedRuns = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
-
         lock (_scanGate)
         {
-            var activePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var kv in _cache.ToArray())
             {
-                if (!IsTerminalStatus(kv.Value.Run.Status) && kv.Value.Run.Pid is > 0 && IsProcessAlive(kv.Value.Run.Pid.Value))
-                {
-                    activePaths.Add(kv.Key);
+                var state = kv.Value;
+                if (state.DirectInput || state.Run.Generation != generation || !IsTerminalStatus(state.Run.Status))
                     continue;
-                }
-                if (_cache.TryRemove(kv.Key, out var removed))
-                {
-                    TryDeleteFile(removed.Path);
-                    deletedFiles++;
-                }
-            }
-            foreach (var dir in ResolveRunsDirectories())
-            {
-                if (!Directory.Exists(dir)) continue;
-                try
-                {
-                    foreach (var path in Directory.GetFiles(dir, "*.jsonl", SearchOption.TopDirectoryOnly))
-                    {
-                        if (activePaths.Contains(path)) continue;
-                        TryDeleteFile(path);
-                        deletedFiles++;
-                    }
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                if (new FileInfo(state.Path) is not { Exists: true } stream || stream.Length != state.Offset) continue;
+                TryDeleteFile(state.Path);
+                if (!File.Exists(state.Path) && _cache.TryRemove(kv.Key, out _)) deletedFiles++;
             }
         }
 
@@ -932,12 +970,14 @@ internal sealed class IngestJournalService
             ["phase"] = phase,
             ["started_at"] = startedAt?.ToString("O"),
             ["ended_at"] = endedAt?.ToString("O"),
-            ["units_attempted"] = filesTotal,
-            ["units_applied"] = filesDone,
-            ["units_failed"] = string.Equals(status, "failed", StringComparison.OrdinalIgnoreCase) ? 1L : 0L,
+            // Inventory and composition counts do not measure publication
+            // outcomes. A failed merge, for example, need not fail any file.
+            ["units_attempted"] = null,
+            ["units_applied"] = null,
+            ["units_failed"] = null,
             ["entities"] = entities,
             ["physicalities"] = physicalities,
-            ["attestations"] = attestations,
+            ["attestations"] = attestationsMeasured ? (long?)attestations : null,
             ["attestations_measured"] = attestationsMeasured,
             ["file_counters_measured"] = true,
             ["files_done"] = filesDone,
@@ -953,7 +993,8 @@ internal sealed class IngestJournalService
             ["throughput_slowdown_ratio"] = null,
             ["throughput_compared"] = false,
             ["throughput_status"] = null,
-            ["evidence_persisted"] = attestations > 0 || string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase),
+            // This is a historical receipt. Live testimony is read via ops.source_status.
+            ["evidence_persisted"] = null,
             ["error"] = error,
         };
     }
@@ -1035,7 +1076,7 @@ internal sealed class IngestJournalService
 
     private static RunState CloneRun(RunState s) => new()
     {
-        RunId = s.RunId, SourceName = s.SourceName, SourceId = s.SourceId, Host = s.Host, Pid = s.Pid,
+        RunId = s.RunId, SourceName = s.SourceName, SourceId = s.SourceId, Generation = s.Generation, Host = s.Host, Pid = s.Pid,
         Status = s.Status, Phase = s.Phase, StartedAt = s.StartedAt, UpdatedAt = s.UpdatedAt, EndedAt = s.EndedAt,
         FilesDone = s.FilesDone, FilesTotal = s.FilesTotal, BytesDone = s.BytesDone, BytesTotal = s.BytesTotal,
         Entities = s.Entities, Physicalities = s.Physicalities, Attestations = s.Attestations,

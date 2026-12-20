@@ -38,12 +38,15 @@ function RunProgress({ run }: { run: IngestRun }) {
   const files = run.file_counters_measured === true ? progress(run.files_done, run.files_total) : null;
   const current = bytes ?? files;
   const active = OPEN_INGEST_STATES.has(run.status.toLowerCase());
+  const elapsed = run.throughput_elapsed_ms;
+  const rate = elapsed && elapsed > 0 && run.input_units_done ? run.input_units_done * 1000 / elapsed : null;
   const fileText = run.file_counters_measured !== true || run.files_done == null
     ? null : files ? progressText(files.done, files.total) : countText(run.files_done);
   const byteText = bytes ? `${formatBytes(bytes.done)} / ${formatBytes(bytes.total)}`
     : run.input_units_done == null ? null : `${formatBytes(run.input_units_done)} read`;
   return (
     <div className={styles.runProgress}>
+      {active && current && current.done === current.total && <strong>Input read · awaiting publication</strong>}
       <div className={styles.progressHeading}>
         <strong>{bytes ? byteText : files ? `Files ${fileText}` : byteText ?? (active ? 'Waiting for counts' : 'No byte count')}</strong>
         {current && <span>{current.percentage}</span>}
@@ -51,6 +54,7 @@ function RunProgress({ run }: { run: IngestRun }) {
       {current
         ? <progress className={styles.progressBar} max={current.total} value={current.done} aria-label={bytes ? 'Byte progress' : 'File progress'} />
         : active && <progress className={styles.progressBar} aria-label="Ingestion in progress" />}
+      {rate != null && <span className={styles.progressPct}>{formatBytes(rate)}/s average input</span>}
       {files && !bytes && byteText && <span className={styles.progressPct}>{byteText}</span>}
       {(bytes || !files) && fileText && <span className={styles.progressPct}>Files {fileText}</span>}
     </div>
@@ -65,7 +69,8 @@ export function IngestJournal({ refreshSignal = 0, canManage = false }: { refres
 function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; refreshSignal: number; canManage: boolean }) {
   const [params, setParams] = useSearchParams();
   const [live, setLive] = useState(true);
-  const [limit, setLimit] = useState(25);
+  const [limit, setLimit] = useState<number | 'all'>(25);
+  const linked = params.get('linked') === 'true';
   const [confirming, setConfirming] = useState<IngestRun | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -78,13 +83,13 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
   const valid = (id?: string | null) => !!id && /^[0-9a-f]{32}$/i.test(id);
 
   const runsRead = useReadResource({
-    key: JSON.stringify(['ingest-runs', tenant, limit]),
+    key: JSON.stringify(['ingest-runs', tenant, limit, sourceId, linked]),
     refreshMs: live ? REFRESH_MS : 0,
     read: async (signal) => {
-      const result = await ingestRuns(limit, { tenant, signal });
+      const result = await ingestRuns(limit, { tenant, signal }, sourceId, linked);
       return captureRows(
         result.rows,
-        `Up to ${limit} requested run receipts${result.truncated_at != null ? `; transport truncated at ${result.truncated_at}` : ''}. Older runs may exist.`,
+        result.truncated_at != null ? `Showing ${result.truncated_at} runs. Choose All for the complete list.` : 'All matching runs.',
         { operation: 'app.ingest_runs', requested_limit: limit },
       );
     },
@@ -96,6 +101,7 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
 
   function setParam(name: string, value: string | null, replace = false) {
     const next = new URLSearchParams(params);
+    if (name === 'linked') next.delete('run');
     if (value) next.set(name, value);
     else next.delete(name);
     setParams(next, { replace });
@@ -149,6 +155,7 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
             ? <Link className={styles.source} to={'/explore/source/' + run.source_id!.toLowerCase()}>{run.source_name}</Link>
             : <><strong>{run.source_name}</strong>
               <Link to={'/explore/sources?sources=' + encodeURIComponent(run.source_name)}>Search by name</Link></>}
+          {!run.substrate_generation && <span className={styles.progressPct}>Earlier receipt · witness present now</span>}
           <code className={styles.runId}>{run.source_id || 'Source ID unavailable'}</code>
           {run.layer != null && <span className={styles.progressPct}>Layer {run.layer}</span>}
           <code className={styles.runId} title={run.run_id}>{run.run_id}</code>
@@ -222,26 +229,27 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
     },
   ];
 
-  const snapshot = runsRead.data && sourceId ? {
-    ...runsRead.data, id: runsRead.data.id + '/' + sourceId,
-    rows: runsRead.data.rows.filter(row => valid(sourceId) && row.source_id?.toLowerCase() === sourceId),
-    context: {...runsRead.data.context, source_id:sourceId},
-    boundary: runsRead.data.boundary + ' Restricted to exact source ID ' + sourceId + '.',
-  } : runsRead.data;
+  const snapshot = runsRead.data;
   const open = snapshot?.rows.filter((run) => OPEN_INGEST_STATES.has(run.status.toLowerCase())).length;
+  const selected = snapshot?.rows.find((run) => run.run_id === expandedRun);
 
   return (
     <>
       <Panel title="Ingestion runs" expandable>
-        <Muted>Only journaled runs appear here. <Link to="/explore/sources">Browse source registrations</Link></Muted>
+        <Muted>Recipe runs on the current substrate. Direct inputs and user turns are kept separate. <Link to="/explore/sources">Browse source registrations</Link></Muted>
         <div className={styles.toolbar}>
           <label className={styles.liveLabel}>
             <Toggle checked={live} onCheckedChange={setLive} aria-label="Live refresh" />
             Live · {REFRESH_MS / 1000}s
           </label>
+          <label className={styles.liveLabel}>
+            <Toggle checked={linked} onCheckedChange={(value) => setParam('linked', value ? 'true' : null)} aria-label="Include earlier receipts for present witnesses" />
+            Include earlier receipts for present witnesses
+          </label>
           <label className={styles.limitLabel}>
             Runs
-            <Select className={styles.limitSelect} value={limit} onChange={(event) => setLimit(Number(event.target.value))}>
+            <Select className={styles.limitSelect} value={limit} onChange={(event) => setLimit(event.target.value === 'all' ? 'all' : Number(event.target.value))}>
+              <option value="all">All</option>
               {[10, 25, 50, 100, 500].map((value) => <option key={value} value={value}>{value}</option>)}
             </Select>
           </label>
@@ -255,8 +263,8 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
         <ReadStatus label="Ingestion runs" resource={runsRead} />
         {sourceId && <p>{valid(sourceId) ? <>Exact source ID <code>{sourceId}</code></> : 'Invalid source ID.'}
           {' '}<Button variant="ghost" onClick={() => setParam('source_id', null)}>Clear source ID</Button></p>}
-        {open != null && <Muted>{open} open · {snapshot?.rows.length ?? 0} of {runsRead.data?.rows.length} recent runs in scope.</Muted>}
-        {sourceId && snapshot?.rows.length === 0 && <p>No matching ID in the returned runs. Earlier runs may exist.</p>}
+        {open != null && <Muted>{open} open among {snapshot?.rows.length ?? 0} received runs.</Muted>}
+        {sourceId && snapshot?.rows.length === 0 && <p>No matching run for this source ID in the selected scope.</p>}
         {snapshot && (
           <ResultWorkspace
             scopeKey={JSON.stringify(['ingest-runs', tenant, sourceId])}
@@ -270,7 +278,7 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
             compact
           />
         )}
-        <Muted>Progress measures input processed. Run counters report committed inserts. File receipts include skipped files and staged work. Check source registration separately.</Muted>
+        <Muted>Progress measures input read. Publication can continue after the last file. Earlier receipts match a current witness ID, but their original database is unknown.</Muted>
       </Panel>
 
       {expandedRun && (
@@ -279,7 +287,8 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
           runId={expandedRun}
           tenant={tenant}
           live={live}
-          countersMeasured={runsRead.data?.rows.find((run) => run.run_id === expandedRun)?.file_counters_measured === true}
+          linked={linked}
+          run={selected}
           onClose={() => setParam('run', null)}
         />
       )}
@@ -295,7 +304,7 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
           </>
         )}
       >
-        <p>Removes completed, failed, and cancelled receipts from the application database and deletes any stale progress stream files. Active running ingests and substrate data are untouched.</p>
+        <p>Removes terminal receipts and completed progress streams for this substrate. Active runs, earlier linked receipts and the substrate data are preserved.</p>
         {actionError && <ErrorText role="alert">{actionError}</ErrorText>}
       </Modal>
 
@@ -323,30 +332,34 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
   );
 }
 
-function RunFiles({ runId, tenant, live, countersMeasured, onClose }: { runId: string; tenant: string; live: boolean; countersMeasured: boolean; onClose: () => void }) {
-  const [limit, setLimit] = useState(250);
+function RunFiles({ runId, tenant, live, linked, run, onClose }: { linked: boolean; runId: string; tenant: string; live: boolean; run?: IngestRun; onClose: () => void }) {
+  const [limit, setLimit] = useState<number | 'all'>(250);
+  const closed = !!run && !OPEN_INGEST_STATES.has(run.status.toLowerCase());
+  const countersMeasured = run?.file_counters_measured === true;
   const valid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(runId) || /^[0-9a-f]{32}$/i.test(runId);
   const filesRead = useReadResource({
-    key: JSON.stringify(['ingest-files', tenant, runId, limit]),
+    key: JSON.stringify(['ingest-files', tenant, runId, limit, linked, closed]),
     enabled: valid,
-    refreshMs: live ? REFRESH_MS : 0,
+    refreshMs: live && !closed && limit !== 'all' ? REFRESH_MS : 0,
     read: async (signal) => {
-      const result = await ingestFiles(runId, limit, { tenant, signal });
+      const result = await ingestFiles(runId, limit, { tenant, signal }, linked);
       return captureRows(
         result.rows,
-        `Requested up to ${limit} file receipts for run ${runId}; active and failed files are returned first${result.truncated_at != null ? `; transport truncated at ${result.truncated_at}` : ''}.`,
+        result.truncated_at != null ? `Showing ${result.truncated_at} files, active and failed first. Choose All to see every receipt.` : 'All matching file receipts.',
         { operation: 'app.ingest_run_files', run_id: runId, requested_limit: limit },
       );
     },
   });
 
   const columns: ResultColumn<IngestFile>[] = [
-    { key: 'status', label: 'Disposition', render: (file) => <Status value={file.status} /> },
+    { key: 'status', label: 'Disposition', render: (file) => closed && file.status === 'running'
+      ? <span title="The last file receipt said running. The run has ended.">No final receipt</span>
+      : <Status value={file.status} /> },
     { key: 'file_label', label: 'File' },
     { key: 'records', label: 'Records', render: (file) => countersMeasured ? countText(file.records) : 'Not measured' },
-    { key: 'entities', label: 'Staged entities', render: (file) => countersMeasured ? countText(file.entities) : 'Not measured' },
-    { key: 'physicalities', label: 'Staged physicalities', render: (file) => countersMeasured ? countText(file.physicalities) : 'Not measured' },
-    { key: 'attestations', label: 'Staged attestations', render: (file) => countersMeasured ? countText(file.attestations) : 'Not measured' },
+    { key: 'file_id', label: 'File ID', render: (file) => file.file_id ? <code>{file.file_id}</code> : 'Not recorded' },
+    { key: 'started_at', label: 'Started', render: (file) => file.started_at ? new Date(file.started_at).toLocaleString() : 'Not recorded' },
+    { key: 'ended_at', label: 'Finished', render: (file) => file.ended_at ? new Date(file.ended_at).toLocaleString() : 'Not recorded' },
     { key: 'bytes', label: 'Bytes' },
     { key: 'error', label: 'Error' },
   ];
@@ -354,13 +367,17 @@ function RunFiles({ runId, tenant, live, countersMeasured, onClose }: { runId: s
   return (
     <Panel title="File receipts" expandable actions={<Button variant="ghost" onClick={onClose}>Close file receipts</Button>}>
       <code>{runId}</code>
+      {closed && filesRead.data?.rows.some(file => file.status === 'running') &&
+        <p>This run ended with unfinished file receipts. The affected files have no recorded outcome.</p>}
       <div className={styles.toolbar}>
         <label className={styles.limitLabel}>
           Files
-          <Select className={styles.limitSelect} value={limit} onChange={(event) => setLimit(Number(event.target.value))}>
+          <Select className={styles.limitSelect} value={limit} onChange={(event) => setLimit(event.target.value === 'all' ? 'all' : Number(event.target.value))}>
+            <option value="all">All</option>
             {[250, 500, 1000, 5000].map((value) => <option key={value} value={value}>{value}</option>)}
           </Select>
         </label>
+        {live && limit === 'all' && <Muted>Full file list is a snapshot. Refresh to read it again.</Muted>}
         <Button variant="ghost" disabled={!valid} onClick={() => void filesRead.refresh()}>Refresh</Button>
       </div>
       {!valid

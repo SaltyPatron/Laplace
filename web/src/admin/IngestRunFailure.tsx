@@ -1,11 +1,8 @@
 import { useState } from 'react';
 import { Muted, ReadStatus, useReadResource } from '@ui';
 import { ingestFiles, type IngestRun } from './api';
-import { describeRunFailure, ingestStatusTone } from './ingestPresentation';
+import { describeRunFailure } from './ingestPresentation';
 import styles from './Admin.module.css';
-
-const FAILED_FILE_LIMIT = 50;
-const FAILED_FILES_SHOWN = 5;
 
 /**
  * Explains a failed or interrupted run: the stage it reached, the file it was on,
@@ -18,11 +15,9 @@ export function IngestRunFailure({ run, tenant }: { run: IngestRun; tenant: stri
   const filesRead = useReadResource({
     key: JSON.stringify(['ingest-failed-files', tenant, run.run_id]),
     enabled: open,
-    read: (signal) => ingestFiles(run.run_id, FAILED_FILE_LIMIT, { tenant, signal }),
+    read: (signal) => ingestFiles(run.run_id, 'all', { tenant, signal }, !run.substrate_generation, true),
   });
-  const failedFiles = (filesRead.data?.rows ?? []).filter((file) => ingestStatusTone(file.status) === 'failed');
-  const withErrors = failedFiles.filter((file) => file.error);
-  const shown = (withErrors.length ? withErrors : failedFiles).slice(0, FAILED_FILES_SHOWN);
+  const shown = filesRead.data?.rows ?? [];
 
   return (
     <div className={styles.runErr}>
@@ -42,7 +37,7 @@ export function IngestRunFailure({ run, tenant }: { run: IngestRun; tenant: stri
           {filesRead.data && (shown.length === 0
             ? <Muted>No file receipt for this run is marked as failed.</Muted>
             : <>
-              <strong>Files marked failed{failedFiles.length > shown.length ? ` (first ${shown.length} of ${failedFiles.length})` : ''}</strong>
+              <strong>Failed files and files with errors ({shown.length})</strong>
               <ul>{shown.map((file) => <li key={`${file.file_label}:${file.file_id ?? ''}`}>
                 <code>{file.file_label}</code>{file.error && <pre className={styles.sig}>{file.error}</pre>}
               </li>)}</ul>

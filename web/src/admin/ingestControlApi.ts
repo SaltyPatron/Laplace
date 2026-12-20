@@ -53,6 +53,7 @@ export interface IngestSourceEntry {
   fetchable?: boolean;
   fetch_kind?: string | null;
   registration_count?: number | null;
+  registered_witness_ids?: string[];
 }
 
 export interface IngestCategorySummary {
@@ -70,6 +71,8 @@ export interface IngestCategorySummary {
 export interface IngestSourcesList {
   sources: string[];
   entries?: IngestSourceEntry[];
+  direct_inputs?: IngestSourceEntry[];
+  registration_issue?: string | null;
   categories?: IngestCategorySummary[];
   data_dir?: string | null;
   recipes_dir?: string | null;

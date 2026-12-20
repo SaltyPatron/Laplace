@@ -283,17 +283,10 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            SELECT w.src_name, w.src_id, true, (coalesce(w.readings, 0) > 0), w.readings::bigint,
-                   (coalesce(w.parts, 0) > 0), NULL::text, NULL::timestamp,
-                   NULL::text, false, NULL::float8, NULL::float8, NULL::float8
-            FROM (
-                SELECT coalesce(nullif(wn.name, ''), encode(public.blake3_send(wn.witness), 'hex')) AS src_name,
-                       public.blake3_send(wn.witness) AS src_id,
-                       wn.readings, wn.parts
-                FROM public.laplace_witnesses_named() wn
-            ) w
-            WHERE $1::text IS NULL OR lower(w.src_name) = lower($1)
-            ORDER BY w.readings DESC NULLS LAST, w.src_name
+            SELECT source, decode(source_id, 'hex'), known, ingested, evidence_approx,
+                   has_entities, last_run_status, last_run_at, throughput_status, throughput_compared,
+                   throughput_rows_per_s, throughput_baseline_rows_per_s, throughput_slowdown_ratio
+            FROM ops.source_status($1::text)
             """;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new SourceStatusRow(

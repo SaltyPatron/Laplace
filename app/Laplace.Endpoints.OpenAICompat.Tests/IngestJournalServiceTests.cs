@@ -1,6 +1,7 @@
 using Laplace.Endpoints.OpenAICompat;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 using Xunit;
 
 namespace Laplace.Endpoints.OpenAICompat.Tests;
@@ -35,6 +36,70 @@ public sealed class IngestJournalServiceTests : IDisposable
         Environment.SetEnvironmentVariable("LAPLACE_WORK", _prevWork);
         Environment.SetEnvironmentVariable("LAPLACE_OPS_LOG_DIR", _prevOpsLog);
         try { if (Directory.Exists(_tempRoot)) Directory.Delete(_tempRoot, recursive: true); } catch { }
+    }
+
+    [SkippableFact]
+    [Trait("Tier", "live")]
+    [Trait("Category", "RequiresNetwork")]
+    public async Task LiveJournal_PreservesEveryRunAndTheLargestFileListing()
+    {
+        var connection = Environment.GetEnvironmentVariable("LAPLACE_JOURNAL_READ_CONNINFO");
+        Skip.If(string.IsNullOrWhiteSpace(connection), "Select a populated app journal for readback.");
+        // The live database is the only source of rows. Isolate ephemeral
+        // stream cleanup from other processes running on the same host.
+        Environment.SetEnvironmentVariable("LAPLACE_INGEST_RUNS", _tempRoot);
+        Environment.SetEnvironmentVariable("LAPLACE_WORK", _tempRoot);
+        await using var ds = NpgsqlDataSource.Create(connection!);
+        await using var provider = new ServiceCollection()
+            .AddKeyedSingleton(AppComposition.ApplicationDatabaseKey, ds).BuildServiceProvider();
+        var reader = new IngestJournalService(provider, NullLogger<IngestJournalService>.Instance);
+        using var snapshot = new System.Transactions.TransactionScope(System.Transactions.TransactionScopeOption.RequiresNew,
+            new System.Transactions.TransactionOptions { IsolationLevel = System.Transactions.IsolationLevel.RepeatableRead },
+            System.Transactions.TransactionScopeAsyncFlowOption.Enabled);
+        var runs = await reader.ListRunsAsync(int.MaxValue, null, CancellationToken.None);
+        Assert.NotEmpty(runs);
+        await using (var cmd = ds.CreateCommand("""
+            SELECT run_id::text, source_name, status, attestations_measured, attestations
+            FROM app.ingest_runs ORDER BY (status='running') DESC, started_at DESC, run_id
+            """))
+        await using (var reference = await cmd.ExecuteReaderAsync())
+        {
+            foreach (var row in runs)
+            {
+                Assert.True(await reference.ReadAsync());
+                Assert.Equal(reference.GetString(0), row!["run_id"]!.GetValue<string>());
+                Assert.Equal(reference.GetString(1), row["source_name"]!.GetValue<string>());
+                Assert.Equal(reference.GetString(2), row["status"]!.GetValue<string>());
+                long? n = reference.GetBoolean(3) ? reference.GetInt64(4) : null;
+                Assert.Equal(n, row["attestations"]?.GetValue<long>());
+                Assert.Equal(reference.GetBoolean(3), row["attestations_measured"]!.GetValue<bool>());
+                Assert.Null(row["evidence_persisted"]);
+                Assert.Null(row["units_failed"]);
+            }
+            Assert.False(await reference.ReadAsync());
+        }
+        await using var largest = ds.CreateCommand("""
+            SELECT run_id FROM app.ingest_run_files GROUP BY run_id ORDER BY count(*) DESC, run_id FETCH FIRST ROW ONLY
+            """);
+        var id = Assert.IsType<Guid>(await largest.ExecuteScalarAsync());
+        var files = await reader.ListFilesAsync(id.ToString("D"), int.MaxValue, null, CancellationToken.None);
+        Assert.NotEmpty(files);
+        await using var check = ds.CreateCommand("""
+            SELECT file_label, file_id, status, records, attestations FROM app.ingest_run_files
+            WHERE run_id=$1 ORDER BY (status IN ('failed','running')) DESC, started_at DESC, file_label COLLATE "C"
+            """);
+        check.Parameters.AddWithValue(id);
+        await using var expected = await check.ExecuteReaderAsync();
+        foreach (var file in files)
+        {
+            Assert.True(await expected.ReadAsync());
+            Assert.Equal(expected.GetString(0), file!["file_label"]!.GetValue<string>());
+            Assert.Equal(expected.IsDBNull(1) ? null : expected.GetString(1), file["file_id"]?.GetValue<string>());
+            Assert.Equal(expected.GetString(2), file["status"]!.GetValue<string>());
+            Assert.Equal(expected.GetInt64(3), file["records"]!.GetValue<long>());
+            Assert.Equal(expected.GetInt64(4), file["attestations"]!.GetValue<long>());
+        }
+        Assert.False(await expected.ReadAsync());
     }
 
     [Fact]

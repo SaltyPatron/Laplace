@@ -183,7 +183,7 @@ public sealed partial class SubstrateTools : IMcpTools
             () => Schema(),
             (_, _) => McpRuntime()),
         new("source_status", "Is a source ingested, and how do we know.",
-            "Checks witness reading/part inventory from public.laplace_witnesses_named().",
+            "Counts stored testimony by registered witness. A registration alone has no evidence. Filter by source name or witness ID.",
             () => Schema(("source", "string", "declared source name; omit for all sources", false)),
             (s, a) => s.SourceStatus(a)),
         new("ingest", "Run a corpus ingest through the CLI's tested pipeline.",

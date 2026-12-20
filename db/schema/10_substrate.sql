@@ -191,34 +191,29 @@ CREATE OR REPLACE FUNCTION ops.source_status(p_source text DEFAULT NULL)
         throughput_slowdown_ratio double precision
     )
     LANGUAGE sql STABLE PARALLEL SAFE
-    SET search_path = pg_catalog, ops, public
 AS $$
-    WITH w AS (
-        SELECT coalesce(nullif(name, ''), encode(public.blake3_send(witness), 'hex')) AS src_name,
-               encode(public.blake3_send(witness), 'hex') AS src_hex,
-               (name IS NOT NULL AND name <> '') AS is_known,
-               parts,
-               readings
-        FROM public.laplace_witnesses_named()
+    -- A reading counts registrations sharing a source record. Only game
+    -- series are testimony. The application journal owns run history.
+    WITH registered AS MATERIALIZED (
+        SELECT w.witness, w.parts, w.name, encode(public.blake3_send(w.witness), 'hex') AS id
+        FROM public.laplace_witnesses_named() w
+        WHERE p_source IS NULL
+           OR lower(w.name) = lower(p_source)
+           OR encode(public.blake3_send(w.witness), 'hex') = lower(p_source)
+    ), totals AS (
+        SELECT a.witness, count(*) AS testimony
+        FROM public.attestation a
+        WHERE a.games > 0 AND (p_source IS NULL OR
+              a.witness OPERATOR(public.=) ANY (ARRAY(SELECT r.witness FROM registered r)))
+        GROUP BY a.witness
     )
-    SELECT src_name,
-           src_hex,
-           is_known,
-           (coalesce(readings, 0) > 0 OR coalesce(parts, 0) > 0),
-           readings,
-           (coalesce(parts, 0) > 0),
-           'admitted'::text,
-           NULL::timestamptz,
-           NULL::text,
-           false,
-           NULL::double precision,
-           NULL::double precision,
-           NULL::double precision
-    FROM w
-    WHERE p_source IS NULL
-       OR lower(src_name) = lower(p_source)
-       OR lower(src_hex) = lower(p_source)
-    ORDER BY readings DESC NULLS LAST, src_name;
+    SELECT coalesce(nullif(w.name, ''), w.id),
+           w.id, true, t.testimony IS NOT NULL, coalesce(t.testimony, 0),
+           (coalesce(w.parts, 0) > 0),
+           NULL::text, NULL::timestamptz, NULL::text, false,
+           NULL::double precision, NULL::double precision, NULL::double precision
+    FROM registered w LEFT JOIN totals t ON w.witness OPERATOR(public.=) t.witness
+    ORDER BY t.testimony DESC NULLS LAST, w.name, w.id;
 $$;
 
 DROP FUNCTION IF EXISTS ops.ingest_runs(integer);
@@ -256,43 +251,13 @@ CREATE OR REPLACE FUNCTION ops.ingest_runs(p_limit integer DEFAULT 25)
         evidence_persisted boolean,
         error text
     )
-    LANGUAGE sql STABLE PARALLEL SAFE
-    SET search_path = pg_catalog, ops, public
+    LANGUAGE plpgsql STABLE
+    SET search_path = pg_catalog
 AS $$
-    SELECT encode(public.blake3_send(w.witness), 'hex') AS run_id,
-           coalesce(nullif(w.name, ''), encode(public.blake3_send(w.witness), 'hex')) AS source_name,
-           encode(public.blake3_send(w.witness), 'hex') AS source_id,
-           NULL::integer AS layer,
-           'completed'::text AS status,
-           'admitted'::text AS phase,
-           NULL::timestamptz AS started_at,
-           NULL::timestamptz AS ended_at,
-           NULL::bigint AS units_attempted,
-           NULL::bigint AS units_applied,
-           NULL::bigint AS units_failed,
-           w.parts AS entities,
-           w.parts AS physicalities,
-           w.readings AS attestations,
-           false AS attestations_measured,
-           false AS file_counters_measured,
-           NULL::bigint AS files_done,
-           NULL::bigint AS files_total,
-           NULL::bigint AS input_units_done,
-           NULL::bigint AS input_units_total,
-           NULL::bigint AS fold_drain_ms,
-           NULL::bigint AS writer_maintenance_ms,
-           NULL::bigint AS throughput_rows,
-           NULL::bigint AS throughput_elapsed_ms,
-           NULL::double precision AS throughput_rows_per_s,
-           NULL::double precision AS throughput_baseline_rows_per_s,
-           NULL::double precision AS throughput_slowdown_ratio,
-           false AS throughput_compared,
-           NULL::text AS throughput_status,
-           (coalesce(w.readings, 0) > 0) AS evidence_persisted,
-           NULL::text AS error
-    FROM public.laplace_witnesses_named() w
-    ORDER BY w.readings DESC NULLS LAST, w.name
-    LIMIT GREATEST(COALESCE(p_limit, 25), 1);
+BEGIN
+    RAISE EXCEPTION 'Ingest journals are stored in the application database'
+        USING ERRCODE = '0A000', HINT = 'Use GET /v1/admin/ingest/runs or the managed /v1/op endpoint.';
+END
 $$;
 
 DROP FUNCTION IF EXISTS ops.ingest_files(text, integer);
@@ -312,27 +277,13 @@ CREATE OR REPLACE FUNCTION ops.ingest_files(p_run_id text, p_limit integer DEFAU
         attestations bigint,
         error text
     )
-    LANGUAGE sql STABLE PARALLEL SAFE
-    SET search_path = pg_catalog, ops, public
+    LANGUAGE plpgsql STABLE
+    SET search_path = pg_catalog
 AS $$
-    SELECT encode(public.blake3_send(w.witness), 'hex') AS run_id,
-           coalesce(nullif(w.name, ''), encode(public.blake3_send(w.witness), 'hex')) AS file_label,
-           coalesce(nullif(w.name, ''), encode(public.blake3_send(w.witness), 'hex')) AS source_name,
-           encode(public.blake3_send(w.record_id), 'hex') AS file_id,
-           'admitted'::text AS status,
-           NULL::timestamptz AS started_at,
-           NULL::timestamptz AS ended_at,
-           NULL::bigint AS bytes,
-           w.readings AS records,
-           w.parts AS entities,
-           w.parts AS physicalities,
-           w.readings AS attestations,
-           NULL::text AS error
-    FROM public.laplace_witnesses_named() w
-    WHERE p_run_id IS NOT NULL
-      AND (encode(public.blake3_send(w.witness), 'hex') = lower(p_run_id)
-           OR lower(coalesce(w.name, '')) = lower(p_run_id))
-    LIMIT GREATEST(COALESCE(p_limit, 200), 1);
+BEGIN
+    RAISE EXCEPTION 'Ingest journals are stored in the application database'
+        USING ERRCODE = '0A000', HINT = 'Use GET /v1/admin/ingest/runs/{runId}/files or the managed /v1/op endpoint.';
+END
 $$;
 
 DROP FUNCTION IF EXISTS ops.ingest_run_close(text, text);

@@ -60,6 +60,10 @@ internal static class OpEndpoints
                     "invalid_request_error",
                     "timeout_seconds must be zero (unbounded) or a positive number of seconds.");
 
+            if (name is "ops.ingest_runs" or "ops.ingest_files")
+                return await ReadJournalAsync(payload, name, timeout, http,
+                    http.RequestServices.GetRequiredService<SubstrateClient>(), ct);
+
             Dictionary<string, JsonNode?>? args = null;
             if (payload.Args is { Count: > 0 })
             {
@@ -92,5 +96,54 @@ internal static class OpEndpoints
         .Produces<OpResponse>()
         .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
         .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
+    }
+
+    // These compatibility operations share the authorized admin journal.
+    // The substrate cannot reconstruct a run UUID or file history from a witness.
+    private static async Task<IResult> ReadJournalAsync(OpRequest request, string name, int timeout,
+        HttpContext http, ISubstrateClient substrate, CancellationToken ct)
+    {
+        bool files = name == "ops.ingest_files";
+        var args = request.Args ?? [];
+        if (args.Keys.Any(k => k != "p_limit" && !(files && k == "p_run_id")))
+            return EndpointJson.BadRequest("invalid_request_error", $"Unknown argument for {name}.");
+        Guid run = default;
+        if (files && (!args.TryGetValue("p_run_id", out var id) || id.ValueKind != JsonValueKind.String ||
+                      !Guid.TryParse(id.GetString(), out run)))
+            return EndpointJson.BadRequest("invalid_run_id", "A UUID p_run_id is required.");
+        int requested = files ? 200 : 25;
+        if (args.TryGetValue("p_limit", out var count) && count.ValueKind != JsonValueKind.Null &&
+            (count.ValueKind != JsonValueKind.Number || !count.TryGetInt32(out requested) || requested <= 0))
+            return EndpointJson.BadRequest("invalid_limit", "p_limit must be a positive integer.");
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (timeout > 0)
+        {
+            if (timeout > (uint.MaxValue - 1) / 1000)
+                return EndpointJson.BadRequest("invalid_request_error", "timeout_seconds exceeds the journal timer range.");
+            deadline.CancelAfter(TimeSpan.FromSeconds(timeout));
+        }
+        var journal = http.RequestServices.GetRequiredService<IngestJournalService>();
+        // Read one extra only where an explicit transport limit can truncate
+        // the requested page. Never infer truncation merely from a full page.
+        int max = request.MaxRows ?? requested;
+        int read = max < requested ? max + 1 : requested;
+        try
+        {
+            var rows = files
+                ? await journal.ListFilesAsync(run.ToString("D"), read, substrate, deadline.Token)
+                : await journal.ListRunsAsync(read, substrate, deadline.Token);
+            int? truncated = rows.Count > max ? max : null;
+            if (truncated.HasValue) rows.RemoveAt(max);
+            return Results.Json(new { @object = "op.result", name, rows, truncated_at = truncated });
+        }
+        catch (IngestJournalUnavailableException ex)
+        {
+            return EndpointJson.ServiceUnavailable("journal_unavailable", ex.Message);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
+        {
+            return EndpointJson.ServiceUnavailable("journal_timeout", "The ingest journal read timed out.");
+        }
     }
 }

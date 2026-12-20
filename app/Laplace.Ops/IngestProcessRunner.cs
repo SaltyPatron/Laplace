@@ -146,16 +146,16 @@ public static class IngestProcessRunner
         var runId = Guid.NewGuid();
         if (!start.Environment.ContainsKey("LAPLACE_INGEST_RUN_ID"))
             start.Environment["LAPLACE_INGEST_RUN_ID"] = runId.ToString("D");
-        if (!start.Environment.ContainsKey("LAPLACE_INGEST_PROGRESS_PATH"))
+        // An explicit progress path also captures private direct inputs. Give the
+        // engine a directory and let its resolved recipe decide whether to journal.
+        if (!start.Environment.ContainsKey("LAPLACE_INGEST_RUNS") &&
+            !start.Environment.ContainsKey("LAPLACE_INGEST_RUNS_DIR"))
         {
-            var work = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_WORK")
-                ?? LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_WORK_ROOT");
-            if (!string.IsNullOrWhiteSpace(work))
-            {
-                var runsDir = Path.Combine(work, "logs", "ingest", "runs");
-                try { Directory.CreateDirectory(runsDir); } catch { /* native CLI also ensures directory */ }
-                start.Environment["LAPLACE_INGEST_PROGRESS_PATH"] = Path.Combine(runsDir, $"{runId:D}.jsonl");
-            }
+            var runs = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_INGEST_RUNS")
+                ?? LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_INGEST_RUNS_DIR");
+            if (string.IsNullOrWhiteSpace(runs) && LaplaceInstall.TryResolveWorkDir() is { Length: > 0 } work)
+                runs = Path.Combine(work, "logs", "ingest", "runs");
+            if (!string.IsNullOrWhiteSpace(runs)) start.Environment["LAPLACE_INGEST_RUNS"] = runs;
         }
         // The run's identity is fixed now; completion and stop can run after the request ends.
         var log = new RunLog(LaplaceLogging.For(typeof(IngestProcessRunner)),
