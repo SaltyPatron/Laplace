@@ -376,10 +376,19 @@ BEGIN
     IF p_source ~ '^[0-9a-fA-F]{32}$' THEN
         v_witness := public.blake3_from_bytea(decode(p_source, 'hex'));
     ELSE
-        SELECT w.witness INTO v_witness
-        FROM public.laplace_witnesses_named() w
-        WHERE lower(coalesce(w.name, '')) = lower(p_source)
-        LIMIT 1;
+        -- Display names need not be unique. The scalar subquery accepts
+        -- duplicate projections of one ID but fails before forgetting
+        -- anything when distinct witnesses share a name.
+        BEGIN
+            v_witness := (
+                SELECT DISTINCT w.witness
+                FROM public.laplace_witnesses_named() w
+                WHERE lower(coalesce(w.name, '')) = lower(p_source)
+            );
+        EXCEPTION WHEN cardinality_violation THEN
+            RAISE EXCEPTION 'ops.evict_source: ambiguous witness name'
+                USING ERRCODE = '21000', HINT = 'Specify the 32-digit hexadecimal witness ID.';
+        END;
         IF v_witness IS NULL THEN
             v_witness := public.laplace_text_id(p_source);
         END IF;
