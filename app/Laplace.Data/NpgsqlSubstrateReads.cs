@@ -253,7 +253,6 @@ public static partial class NpgsqlSubstrateReads
                     SELECT DISTINCT cs.claim
                     FROM public.laplace_contained_series(sc.ids) cs
                     WHERE cs.claim IS NOT NULL AND cs.games > 0
-                    LIMIT 4096
                 ),
                 sc.ids) s
             WHERE s.share_bp > 0
@@ -276,7 +275,7 @@ public static partial class NpgsqlSubstrateReads
             SELECT encode(public.blake3_send(entity), 'hex'), ordinal,
                    encode(public.blake3_send(child), 'hex'), run_length, flags
             FROM public.laplace_constituents(ARRAY[public.blake3_from_bytea($1), public.blake3_from_bytea($2)])
-            ORDER BY entity, ordinal LIMIT 5
+            ORDER BY entity, ordinal
             """;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new ConstituentPartRow(r.GetString(0), r.GetInt32(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4)),

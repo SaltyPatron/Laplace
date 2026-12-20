@@ -126,7 +126,7 @@ public static partial class NpgsqlSubstrateReads
             FROM unnest($1::bytea[]) WITH ORDINALITY AS u(raw_id, ord)
             LEFT JOIN (
                 SELECT ordinal, count(*)::bigint AS cnt
-                FROM public.laplace_claim_testimony_labeled($1::bytea[], 0::smallint, 128, false, 0)
+                FROM public.laplace_claim_testimony_labeled($1::bytea[], 0::smallint, -1, false, 0)
                 GROUP BY ordinal
             ) t ON t.ordinal = u.ord
             ORDER BY u.ord

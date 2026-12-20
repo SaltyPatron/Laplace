@@ -13,7 +13,6 @@ namespace Laplace.Mcp;
 
 public sealed partial class SubstrateTools : IMcpTools
 {
-    private const int DefaultRowCap = 128;
     private readonly McpSessionOwner? _owner;
     private string McpTenant => _owner?.Participant ?? "mcp-local";
     private const string FeedbackTrustClass = "UserPromptContent";
@@ -143,7 +142,8 @@ public sealed partial class SubstrateTools : IMcpTools
                 ("entity", "string", "hex entity id to start from", false),
                 ("relation_type", "string", "optional relation constraint", false),
                 ("depth", "integer", "max depth (default 3)", false),
-                ("breadth", "integer", "beam breadth (default 8)", false)),
+                ("breadth", "integer", "beam breadth (default 8)", false),
+                ("limit", "integer", "maximum returned paths (default 100)", false)),
             (s, a) => s.Walk(a)),
         new("infer", "One forward pass: the topic's distribution reweighted by the prompt's bias tokens.",
             "Computes forward continuation candidates for a prompt.",
@@ -345,7 +345,7 @@ public sealed partial class SubstrateTools : IMcpTools
     private (string, bool) Infer(JsonObject? args)
     {
         string prompt = Req(args, "prompt");
-        int limit = Math.Clamp(Int(args, "limit", 12), 1, 64);
+        int limit = PositiveInt(args, "limit", 12);
         using var conn = _dbReadOnly.OpenConnection();
         var rows = NpgsqlSubstrateReads.CompletionsAsync(conn, prompt, limit, default)
             .GetAwaiter().GetResult();
@@ -379,7 +379,7 @@ public sealed partial class SubstrateTools : IMcpTools
     private (string, bool) PromptLanguage(JsonObject? args)
     {
         var prompt = Req(args, "prompt");
-        int limit = Math.Clamp(Int(args, "limit", 16), 1, 100);
+        int limit = PositiveInt(args, "limit", 16);
         var rows = NpgsqlSubstrateReads.PromptLanguagesAsync(_dbReadOnly, prompt, limit, default)
             .GetAwaiter().GetResult();
         return JsonRows(rows.Select(r => new JsonObject
@@ -387,7 +387,7 @@ public sealed partial class SubstrateTools : IMcpTools
             ["language"] = r.Language,
             ["score"] = r.Score,
             ["source"] = "substrate",
-        }), Math.Max(limit, DefaultRowCap));
+        }));
     }
 
     private (string, bool) Query(JsonObject? args)
@@ -435,13 +435,13 @@ public sealed partial class SubstrateTools : IMcpTools
         if (id is null)
             return ("taxonomy requires 'term' or valid hex 'entity'", true);
 
-        int depth = Math.Clamp(Int(args, "depth", 4), 1, 12);
-        int limit = Math.Clamp(Int(args, "limit", 24), 1, 100);
+        int depth = PositiveInt(args, "depth", 4);
+        int limit = PositiveInt(args, "limit", 24);
         string dir = (Opt(args, "dir") ?? "up").Trim().ToLowerInvariant();
         if (dir is not ("up" or "child" or "down" or "both"))
             return ($"taxonomy 'dir' must be 'up', 'child', 'down', or 'both' (got '{dir}')", true);
 
-        var rows = NpgsqlSubstrateReads.TaxonomyTreeAsync(_dbReadOnly, id, depth, limit, default)
+        var rows = NpgsqlSubstrateReads.TaxonomyTreeAsync(_dbReadOnly, id, depth, limit, default, oneDirection: dir != "both")
             .GetAwaiter().GetResult();
         var filtered = dir switch
         {
@@ -449,7 +449,7 @@ public sealed partial class SubstrateTools : IMcpTools
             "child" or "down" => rows.Where(r => r.Dir is "self" or "down"),
             _ => rows.AsEnumerable(),
         };
-        return JsonRows(filtered.Select(r => new JsonObject
+        return JsonRows(filtered.Take(checked(limit + 1)).Select(r => new JsonObject
         {
             ["dir"] = r.Dir,
             ["ord"] = r.Ord,
@@ -473,7 +473,7 @@ public sealed partial class SubstrateTools : IMcpTools
         if (bandList.Count == 0)
             return ("bands must contain at least one non-negative integer", true);
         int[] bands = bandList.ToArray();
-        int per = Math.Clamp(Int(args, "limit", 10), 1, 50);
+        int per = PositiveInt(args, "limit", 10);
 
         var rows = NpgsqlSubstrateReads.ClaimLeadersNamedAsync(_dbReadOnly, bands, per, default)
             .GetAwaiter().GetResult();
@@ -486,7 +486,7 @@ public sealed partial class SubstrateTools : IMcpTools
             ["confidence"] = r.Confidence,
             ["witnesses"] = r.Witnesses,
             ["trajectory"] = r.Trajectory,
-        }), Math.Max(per * bands.Length, DefaultRowCap));
+        }));
     }
 
     private (string, bool) Facts(JsonObject? args)
@@ -505,7 +505,7 @@ public sealed partial class SubstrateTools : IMcpTools
         if (id is null)
             return ("facts requires 'term' or valid hex 'entity'", true);
 
-        int limit = Math.Clamp(Int(args, "limit", 24), 1, 200);
+        int limit = PositiveInt(args, "limit", 24);
         var rows = NpgsqlSubstrateReads.SalientFactsAsync(_dbReadOnly, id, limit, default)
             .GetAwaiter().GetResult();
         return JsonRows(rows.Select(r => new JsonObject
@@ -514,6 +514,6 @@ public sealed partial class SubstrateTools : IMcpTools
             ["fact"] = r.Fact,
             ["eff_mu"] = r.EffMu,
             ["witnesses"] = r.Witnesses,
-        }), Math.Max(limit, DefaultRowCap));
+        }));
     }
 }

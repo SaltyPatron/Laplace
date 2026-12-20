@@ -202,9 +202,9 @@ public static partial class NpgsqlSubstrateReads
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = occurrences.ToArray() });
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = Math.Max(1, fanout) });
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = Math.Clamp(rounds, 1, 8) });
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = lexical ? 0 : Math.Max(0, nearest) });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = fanout });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = rounds });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = lexical ? 0 : nearest });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = 0 });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)preferredLang ?? DBNull.Value });
             }, ct: ct, label: lexical ? "lexicon_field" : "response_field");

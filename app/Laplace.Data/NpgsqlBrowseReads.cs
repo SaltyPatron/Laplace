@@ -139,6 +139,9 @@ public static class NpgsqlBrowseReads
         bool discover, int offset, int limit, int candidateCapacity, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
+        ArgumentOutOfRangeException.ThrowIfNegative(limit);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(candidateCapacity);
         const string sql = """
             SELECT encode(id, 'hex'),
                    coalesce(label, encode(id, 'hex')),
@@ -176,9 +179,9 @@ public static class NpgsqlBrowseReads
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = memberIds });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = exactRootId });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = variantRootIds });
-                p.AddWithValue(Math.Max(0, offset));
-                p.AddWithValue(Math.Max(0, limit));
-                p.AddWithValue(Math.Max(1, candidateCapacity));
+                p.AddWithValue(offset);
+                p.AddWithValue(limit);
+                p.AddWithValue(candidateCapacity);
                 p.AddWithValue(discover);
             }, ct: ct, label: "named_entities_search", onError: onError);
     }
@@ -195,7 +198,7 @@ public static class NpgsqlBrowseReads
         if (tier is < 0)
             throw new ArgumentOutOfRangeException(nameof(tier), tier, "Physicality tier must be >= 0 or null.");
         offset = Math.Max(0, offset);
-        limit = Math.Clamp(limit, 1, 200);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
         string normalizedSort = sort?.Trim().ToLowerInvariant() switch
         {
             "witnesses" or "matches" => "witnesses",
@@ -259,7 +262,7 @@ public static class NpgsqlBrowseReads
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = string.IsNullOrWhiteSpace(division) ? DBNull.Value : division.Trim() });
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = Math.Clamp(limit, 1, 200) });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = limit });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = Math.Max(0, offset) });
             }, ct: ct, label: "highway_divisions", onError: onError);
     }

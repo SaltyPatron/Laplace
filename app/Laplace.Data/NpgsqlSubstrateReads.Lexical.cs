@@ -37,11 +37,13 @@ public static partial class NpgsqlSubstrateReads
 
     public static Task<IReadOnlyList<TaxonomyTreeRow>> TaxonomyTreeAsync(
         NpgsqlDataSource dataSource, byte[] id, int depth, int childLimit,
-        CancellationToken ct, NpgsqlRead.ErrorTranslator? onError = null)
+        CancellationToken ct, NpgsqlRead.ErrorTranslator? onError = null, bool oneDirection = false)
     {
-        int cappedDepth = Math.Clamp(RequestedLimit(depth), 1, 6);
-        int cappedChildren = Math.Max(1, RequestedLimit(childLimit));
-        int maxNodes = Math.Clamp(1 + cappedChildren * 4, 2, 512);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(depth);
+        ArgumentOutOfRangeException.ThrowIfNegative(childLimit);
+        // The SQL result includes self and balances two directions. A caller
+        // filtering one direction needs room for the other half before filtering.
+        int maxNodes = checked(1 + (oneDirection ? 2 : 1) * childLimit);
 
         const string sql = """
             SELECT t.direction,
@@ -61,7 +63,7 @@ public static partial class NpgsqlSubstrateReads
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text, Value = TaxonomyUpRelations });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text, Value = TaxonomyDownRelations });
-                p.AddWithValue(cappedDepth);
+                p.AddWithValue(depth);
                 p.AddWithValue(maxNodes);
                 p.AddWithValue(160);
             }, ct: ct, label: "taxonomy_tree", onError: onError);
@@ -215,7 +217,7 @@ public static partial class NpgsqlSubstrateReads
                    s.synset_label,
                    s.confidence::numeric,
                    s.witnesses
-            FROM public.laplace_lexical_senses($1::bytea, $2::text[], 12) s
+            FROM public.laplace_lexical_senses($1::bytea, $2::text[], $3::int4) s
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new MatchupSenseRow(r.GetString(0), r.GetString(1), r.GetString(2), r.GetDecimal(3), r.GetInt64(4)),
@@ -223,6 +225,7 @@ public static partial class NpgsqlSubstrateReads
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text, Value = SenseDefinitionRelations });
+                p.AddWithValue(int.MaxValue);
             }, ct: ct, label: "senses", onError: onError);
     }
 

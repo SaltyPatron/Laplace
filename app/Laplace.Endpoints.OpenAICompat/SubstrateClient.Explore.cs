@@ -262,7 +262,7 @@ internal sealed partial class SubstrateClient
 
     public async Task<Dictionary<string, string?>?> ExploreLabelsAsync(string[] ids, short maxTier, CancellationToken ct)
     {
-        if (ids.Length is < 1 or > 64) return null;
+        if (ids.Length == 0) return null;
         var keys = ids.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var handles = new byte[keys.Length][];
         for (int i = 0; i < keys.Length; i++)
@@ -426,12 +426,16 @@ internal sealed partial class SubstrateClient
         bool full = options.Full;
         int consensusLimit = full ? -1 : (options.ConsensusLimit < 0 ? -1 : options.ConsensusLimit);
         int evidenceLimit = full ? -1 : (options.EvidenceLimit < 0 ? -1 : options.EvidenceLimit);
-        int hops = Math.Max(0, options.Hops);
-        int fanout = Math.Max(1, options.Fanout);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.Hops);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.Fanout);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.MaxNodes ?? 0);
+        int hops = options.Hops;
+        int fanout = options.Fanout;
+        int resolvedMaxNodes = options.MaxNodes ?? ExploreEndpoints.DeriveGraphNodeCapacity(hops, fanout)
+            ?? throw new ArgumentOutOfRangeException(nameof(options), "Specify max_nodes for a graph larger than int4.");
         string? preferredLang = options.PreferredLang;
-        int lexiconRounds = hops > 0 ? Math.Clamp(hops, 1, 8) : 2;
-        int lexiconFanout = full ? Math.Max(fanout, 64) : fanout;
-        int readingsLimit = full ? Math.Max(256, lexiconFanout * 4) : Math.Max(24, lexiconFanout);
+        // With graph traversal disabled, retain the lexicon's direct and related readings.
+        int lexiconRounds = hops > 0 ? hops : 2;
         short evidenceDirection = (full || evidenceLimit < 0) ? (short)0 : (short)1;
 
         try
@@ -460,7 +464,7 @@ internal sealed partial class SubstrateClient
             var consensusOut = await ReadConsensusAsync(conn, id, "out", consensusLimit, ct);
             var consensusIn = await ReadConsensusAsync(conn, id, "in", consensusLimit, ct);
             var senses = await ReadSensesAsync(conn, id, ct);
-            var lexicon = await ReadLexiconEntryAsync(conn, id, preferredLang, lexiconFanout, lexiconRounds, readingsLimit, ct);
+            var lexicon = await ReadLexiconEntryAsync(conn, id, preferredLang, fanout, lexiconRounds, fanout, ct);
             var trajectory = await NpgsqlSubstrateReads.TrajectoryAsync(conn, id, ct);
             var constituents = trajectory.Select(v => new ExploreConstituentRow(
                 v.Ordinal, v.ChildIdHex, v.ChildLabel, v.RunLength, v.Flags)).ToArray();
@@ -561,12 +565,9 @@ internal sealed partial class SubstrateClient
             await transaction.CommitAsync(ct);
 
             ExploreGraphResponse? graph = null;
-            int? resolvedMaxNodes = options.MaxNodes;
             if (hops > 0)
             {
-                int effectiveMaxNodes = resolvedMaxNodes ?? ComputeDefaultWalkCapacity(hops, fanout);
-                resolvedMaxNodes = effectiveMaxNodes;
-                graph = await ExploreConsensusGraphAsync(normHex, hops, fanout, effectiveMaxNodes, options.GraphOptions, ct);
+                graph = await ExploreConsensusGraphAsync(normHex, hops, fanout, resolvedMaxNodes, options.GraphOptions, ct);
             }
 
             var scan = new ExploreScanMetadata(
@@ -617,22 +618,6 @@ internal sealed partial class SubstrateClient
         {
             throw new SubstrateUnavailableException("Explore entity query failed.", ex);
         }
-    }
-
-    private static int ComputeDefaultWalkCapacity(int hops, int fanout)
-    {
-        if (hops <= 0 || fanout <= 0) return 1;
-        long total = 1;
-        long layer = 1;
-        const long Cap = 16384;
-        for (int h = 0; h < hops; h++)
-        {
-            if (layer > Cap / Math.Max(1, fanout)) return (int)Cap;
-            layer *= fanout;
-            total += layer;
-            if (total >= Cap) return (int)Cap;
-        }
-        return (int)total;
     }
 
     public Task<ExploreTrainingExportResponse?> ExploreTrainingExportAsync(
@@ -804,9 +789,9 @@ internal sealed partial class SubstrateClient
     {
         var id = TryParseIdHex(idHex);
         if (id is null) return null;
-        maxHops = Math.Max(0, maxHops);
-        limit = Math.Max(0, limit);
-        offset = Math.Max(0, offset);
+        ArgumentOutOfRangeException.ThrowIfNegative(maxHops);
+        ArgumentOutOfRangeException.ThrowIfNegative(limit);
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
 
         try
         {
@@ -880,7 +865,7 @@ internal sealed partial class SubstrateClient
         try
         {
             await using var conn = await _dataSourceReadOnly.OpenConnectionAsync(ct);
-            var rows = await NpgsqlSubstrateReads.EntityAdjacencyAsync(conn, id, Math.Clamp(limit, 1, 200), ct);
+            var rows = await NpgsqlSubstrateReads.EntityAdjacencyAsync(conn, id, limit, ct);
             var items = rows
                 .Select(static r => new ExploreAdjacencyRow(
                     r.Direction, r.PeerIdHex, r.PeerLabel, r.Occurrences, r.Paths))
@@ -902,7 +887,7 @@ internal sealed partial class SubstrateClient
         try
         {
             await using var conn = await _dataSourceReadOnly.OpenConnectionAsync(ct);
-            var rows = await NpgsqlSubstrateReads.EntityCooccurrenceAsync(conn, id, Math.Clamp(limit, 1, 200), ct);
+            var rows = await NpgsqlSubstrateReads.EntityCooccurrenceAsync(conn, id, limit, ct);
             var items = rows
                 .Select(static r => new ExploreCooccurrenceRow(
                     r.PeerIdHex, r.PeerLabel, r.CoPaths, r.Salience))
@@ -918,14 +903,14 @@ internal sealed partial class SubstrateClient
     public async Task<ExploreHighwayResponse> ExploreHighwayAsync(
         string? division, int limit, int offset, CancellationToken ct)
     {
-        int safeLimit = Math.Clamp(limit, 1, 200);
-        int safeOffset = Math.Max(0, offset);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
         string? trimmedDiv = string.IsNullOrWhiteSpace(division) ? null : division.Trim();
 
         try
         {
             var rows = await NpgsqlBrowseReads.HighwayDivisionsAsync(
-                _dataSourceReadOnly, trimmedDiv, safeLimit, safeOffset, ct, TranslateSubstrateError);
+                _dataSourceReadOnly, trimmedDiv, limit, offset, ct, TranslateSubstrateError);
 
             if (trimmedDiv is null)
             {
@@ -939,8 +924,8 @@ internal sealed partial class SubstrateClient
                     Division: null,
                     Description: null,
                     SlotCount: totalSlots,
-                    Offset: safeOffset,
-                    Limit: safeLimit,
+                    Offset: offset,
+                    Limit: limit,
                     Divisions: divisions,
                     Members: Array.Empty<ExploreHighwayMemberRow>());
             }
@@ -958,8 +943,8 @@ internal sealed partial class SubstrateClient
                 Division: trimmedDiv,
                 Description: desc,
                 SlotCount: slotCount,
-                Offset: safeOffset,
-                Limit: safeLimit,
+                Offset: offset,
+                Limit: limit,
                 Divisions: Array.Empty<ExploreHighwayDivisionSummary>(),
                 Members: members);
         }

@@ -209,7 +209,7 @@ internal sealed partial class SubstrateClient
         var references=candidateRows.SelectMany(row=>new[]{(Id:row.Entity,Label:(string?)row.Label),(Id:row.Anchor,Label:row.AnchorLabel)})
             .Where(item=>item.Id is not null && MayBeLexiconReference(item.Label,item.Id)
                 && !labels.ContainsKey(Convert.ToHexStringLower(item.Id)))
-            .Select(item=>item.Id!).DistinctBy(Convert.ToHexStringLower).Take(24).ToArray();
+            .Select(item=>item.Id!).DistinctBy(Convert.ToHexStringLower).ToArray();
         var descriptions=await NpgsqlSubstrateReads.LexiconDescriptionsAsync(connection,references,ct).ConfigureAwait(false);
         var identifiers=descriptions.Where(row=>row.Identifier).Select(row=>Convert.ToHexStringLower(row.Id)).ToHashSet();
         foreach(var description in descriptions.Where(row=>IsReadableLexiconValue(row.Label,row.Id)))

@@ -5,7 +5,10 @@ namespace Laplace.Endpoints.OpenAICompat;
 
 internal static partial class ExploreEndpoints
 {
-    private static int? DeriveGraphNodeCapacity(int hops, int fanout)
+    // Each visited parent admits at most fanout new vertices. The root plus
+    // the geometric sum bounds even a disjoint tree. This is an output bound,
+    // never a candidate scan limit. PostgreSQL takes a signed int4 node count.
+    internal static int? DeriveGraphNodeCapacity(int hops, int fanout)
     {
         if (hops <= 0 || fanout <= 0) return 1;
         if (fanout == 1) return hops == int.MaxValue ? null : hops + 1;
@@ -115,8 +118,10 @@ internal static partial class ExploreEndpoints
             string idHex, int? depth, int? children,
             ISubstrateClient substrate, CancellationToken ct) =>
         {
+            if (depth < 1 || children is < 0 or int.MaxValue)
+                return EndpointJson.BadRequest("invalid_request_error", "Depth must be positive and children must leave room for the root in an int4 result.");
             var tax = await substrate.TaxonomyAsync(
-                idHex, Math.Max(0, depth ?? 10), Math.Max(0, children ?? 24), ct);
+                idHex, depth ?? 10, children ?? 24, ct);
             return tax is null
                 ? EndpointJson.NotFound("entity_not_found", $"'{idHex}' is not a 32-hex entity id.")
                 : Results.Json(tax);
@@ -182,8 +187,8 @@ internal static partial class ExploreEndpoints
             if (string.IsNullOrWhiteSpace(x) || string.IsNullOrWhiteSpace(y))
                 return EndpointJson.BadRequest("invalid_request_error", "Query parameters 'x' and 'y' are required.");
             int selectedFanout = fanout ?? 512, selectedNearest = nearest ?? 16;
-            if (selectedFanout is < 1 or > 4096 || selectedNearest is < 0 or > 256)
-                return EndpointJson.BadRequest("invalid_request_error", "fanout must be 1–4096; nearest must be 0–256.");
+            if (selectedFanout < 1 || selectedNearest < 0)
+                return EndpointJson.BadRequest("invalid_request_error", "Fanout must be positive and nearest must be nonnegative.");
             var preferredLang = OperatorLanguage.Resolve(request, lang)?.Code;
             return await RunGatedExploreAsync(request, billing, "inspect", ct, async gateQuote =>
             {

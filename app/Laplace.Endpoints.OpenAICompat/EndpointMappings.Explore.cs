@@ -28,6 +28,8 @@ internal static partial class ExploreEndpoints
             if (string.IsNullOrWhiteSpace(q))
                 return EndpointJson.BadRequest("invalid_request_error", "Query parameter 'q' is required.");
 
+            if (offset < 0 || limit < 0 || capacity < 1)
+                return EndpointJson.BadRequest("invalid_request_error", "Offset and limit must be nonnegative and capacity must be positive.");
             var query = q.Trim();
             bool discover = !string.Equals(mode, "direct", StringComparison.OrdinalIgnoreCase);
             DecomposeResponse decomposition;
@@ -59,9 +61,9 @@ internal static partial class ExploreEndpoints
                 memberIds,
                 variantRootIds,
                 discover,
-                Math.Max(0, offset ?? 0),
-                Math.Clamp(limit ?? 50, 0, 200),
-                Math.Clamp(capacity ?? 2048, 0, 32768),
+                offset ?? 0,
+                limit ?? 50,
+                capacity ?? 2048,
                 ct);
             return Results.Json(result);
         })
@@ -91,11 +93,13 @@ internal static partial class ExploreEndpoints
             ISubstrateClient substrate,
             CancellationToken ct) =>
         {
+            if (offset < 0 || limit < 1)
+                return EndpointJson.BadRequest("invalid_request_error", "Offset must be nonnegative and limit must be positive.");
             var normalizedSort = string.IsNullOrWhiteSpace(sort) ? "standing" : sort.Trim().ToLowerInvariant();
             var preferredLang = OperatorLanguage.Resolve(request, lang)?.Code;
             var page = await substrate.ExploreLeaderboardAsync(
-                Math.Max(0, offset ?? 0),
-                Math.Clamp(limit ?? 25, 1, 200),
+                offset ?? 0,
+                limit ?? 25,
                 normalizedSort,
                 tier,
                 preferredLang,
@@ -127,8 +131,8 @@ internal static partial class ExploreEndpoints
             HttpRequest request, string idHex, int? offset, int? limit, ISubstrateClient substrate,
             IBillingOrchestrator billing, CancellationToken ct) =>
         {
-            if (offset < 0 || limit is < 1 or > 64)
-                return EndpointJson.BadRequest("invalid_request_error", "Use a nonnegative offset and a limit from 1 to 64.");
+            if (offset < 0 || limit < 1)
+                return EndpointJson.BadRequest("invalid_request_error", "Use a nonnegative offset and a positive limit.");
             return await RunGatedExploreAsync(request, billing, "visualization.deep_export", ct, async gateQuote =>
             {
                 var page = await substrate.ExploreParentsAsync(idHex, offset ?? 0, limit ?? 24, ct);
@@ -149,8 +153,8 @@ internal static partial class ExploreEndpoints
             HttpRequest request, string idHex, int? offset, int? limit, ISubstrateClient substrate,
             IBillingOrchestrator billing, CancellationToken ct) =>
         {
-            if (offset < 0 || limit is < 1 or > 64)
-                return EndpointJson.BadRequest("invalid_request_error", "Use a nonnegative offset and a limit from 1 to 64.");
+            if (offset < 0 || limit < 1)
+                return EndpointJson.BadRequest("invalid_request_error", "Use a nonnegative offset and a positive limit.");
             return await RunGatedExploreAsync(request, billing, "inspect", ct, async gateQuote =>
             {
                 var page = await substrate.ExploreBranchAsync(idHex, offset ?? 0, limit ?? 24, ct);
@@ -173,7 +177,7 @@ internal static partial class ExploreEndpoints
                 return EndpointJson.BadRequest("invalid_request_error", "The inline text tier must be nonnegative.");
             var labels = await substrate.ExploreLabelsAsync(ids, max_tier ?? 7, ct);
             return labels is null
-                ? EndpointJson.BadRequest("invalid_request_error", "Supply 1 to 64 entity IDs, each 32 hexadecimal characters.")
+                ? EndpointJson.BadRequest("invalid_request_error", "Supply one or more entity IDs, each 32 hexadecimal characters.")
                 : Results.Json(labels);
         })
         .RequireRateLimiting("public-query")
@@ -212,13 +216,16 @@ internal static partial class ExploreEndpoints
             if (string.IsNullOrWhiteSpace(reference))
                 return EndpointJson.BadRequest("invalid_request_error", "Query parameter 'reference' is required.");
 
+            if (geodesic_k < 0 || frechet_k < 0 || suggestion_limit < 0 ||
+                (frechet_max is double distance && (!double.IsFinite(distance) || distance < 0)))
+                return EndpointJson.BadRequest("invalid_request_error", "Neighbor counts and distance must be finite and nonnegative.");
             var surface = reference.Trim();
             var anchor = decompose.ComputeAnchor(surface);
             var neighbors = await substrate.ExploreAnchorNeighborsAsync(
                 anchor,
-                Math.Max(0, geodesic_k ?? 12),
-                Math.Max(0, frechet_k ?? 12),
-                Math.Clamp(frechet_max ?? 0.5, 0.0, 2.0),
+                geodesic_k ?? 12,
+                frechet_k ?? 12,
+                frechet_max ?? 0.5,
                 ct);
 
             // Did-you-mean: the edit-distance-1 surfaces whose content id exists,
@@ -230,7 +237,7 @@ internal static partial class ExploreEndpoints
                 .Select(w => (w, dist: Levenshtein(refLower, w.Surface.ToLowerInvariant(), 3)))
                 .Where(x => x.dist > 0)
                 .OrderBy(x => x.dist).ThenByDescending(x => x.w.Witnesses)
-                .Take(Math.Max(0, suggestion_limit ?? 8))
+                .Take(suggestion_limit ?? 8)
                 .Select(x => new ExploreSuggestion(x.w.Surface, x.w.IdHex, x.dist))
                 .ToList();
 
@@ -268,10 +275,10 @@ internal static partial class ExploreEndpoints
         {
             if (consensus_limit < -1 || evidence_limit < -1)
                 return EndpointJson.BadRequest("invalid_request_error", "Limits must be >= 0 or -1 for unbounded full scan.");
-            if (hops < 0 || fanout < 0 || max_nodes < 0)
-                return EndpointJson.BadRequest("invalid_request_error", "Tree walk bounds (hops, fanout, max_nodes) cannot be negative.");
-            if (hops > 8)
-                return EndpointJson.BadRequest("invalid_request_error", "Tree walk hops must be between 0 and 8.");
+            if (hops < 0 || fanout < 1 || max_nodes < 0)
+                return EndpointJson.BadRequest("invalid_request_error", "Hops and max_nodes must be nonnegative. Lexicon fanout must be positive.");
+            if (max_nodes is null && DeriveGraphNodeCapacity(hops ?? 0, fanout ?? 24) is null)
+                return EndpointJson.BadRequest("invalid_request_error", "Specify max_nodes when the full graph exceeds the int4 node range.");
             if (!TryParseGraphWalkOptions(families, min_tier, max_tier, min_witnesses, out var graphOptions, out var graphError))
                 return EndpointJson.BadRequest("invalid_request_error", graphError!);
 
@@ -423,15 +430,15 @@ internal static partial class ExploreEndpoints
 
             if (payload.ConsensusLimit < -1 || payload.EvidenceLimit < -1 || payload.MembersLimit < -1 || payload.PeersLimit < -1)
                 return EndpointJson.BadRequest("invalid_request_error", "Export limits must be >= 0 or -1 for unbounded full scan.");
-            if (payload.Hops < 0 || payload.Fanout < 0 || payload.MaxNodes < 0)
-                return EndpointJson.BadRequest("invalid_request_error", "Tree walk bounds (hops, fanout, max_nodes) cannot be negative.");
-            if (payload.Hops > 8)
-                return EndpointJson.BadRequest("invalid_request_error", "Tree walk hops must be between 0 and 8.");
+            if (payload.Hops < 0 || payload.Fanout < 1 || payload.MaxNodes < 0)
+                return EndpointJson.BadRequest("invalid_request_error", "Hops and max_nodes must be nonnegative. Lexicon fanout must be positive.");
             if (!TryParseGraphWalkOptions(payload.Families, payload.MinTier, payload.MaxTier, payload.MinWitnesses, out var graphOptions, out var graphError))
                 return EndpointJson.BadRequest("invalid_request_error", graphError!);
 
             bool fullScan = payload.Full;
             int effectiveHops = payload.Hops ?? (payload.IncludeGraph ? 2 : 0);
+            if (payload.MaxNodes is null && DeriveGraphNodeCapacity(effectiveHops, payload.Fanout ?? 24) is null)
+                return EndpointJson.BadRequest("invalid_request_error", "Specify max_nodes when the full graph exceeds the int4 node range.");
             var options = new ExploreEntityReadOptions(
                 ConsensusLimit: fullScan ? -1 : (payload.ConsensusLimit ?? 120),
                 EvidenceLimit: fullScan ? -1 : (payload.EvidenceLimit ?? 80),
@@ -568,10 +575,12 @@ internal static partial class ExploreEndpoints
             IBillingOrchestrator billing,
             CancellationToken ct) =>
         {
+            if (max_hops < 0 || limit < 0 || offset < 0)
+                return EndpointJson.BadRequest("invalid_request_error", "Container walk bounds must be nonnegative.");
             return await RunGatedExploreAsync(request, billing, "visualization.deep_export", ct, async gateQuote =>
             {
                 var containers = await substrate.ExploreContainersAsync(
-                    idHex, max_hops ?? 2, limit ?? 200, Math.Max(0, offset ?? 0), ct);
+                    idHex, max_hops ?? 2, limit ?? 200, offset ?? 0, ct);
                 if (containers is null)
                     return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");
 
@@ -643,7 +652,7 @@ internal static partial class ExploreEndpoints
         {
             return await RunGatedExploreAsync(request, billing, "visualization.deep_export", ct, async gateQuote =>
             {
-                if (hops < 0 || fanout < 0 || max_nodes < 0)
+                if (hops < 0 || fanout < 1 || max_nodes < 0)
                     return EndpointJson.BadRequest("invalid_request_error", "Graph bounds cannot be negative.");
                 if (!TryParseGraphWalkOptions(families, min_tier, max_tier, min_witnesses, out var graphOptions, out var graphError))
                     return EndpointJson.BadRequest("invalid_request_error", graphError!);
@@ -682,7 +691,8 @@ internal static partial class ExploreEndpoints
             ISubstrateClient substrate,
             CancellationToken ct) =>
         {
-            var result = await substrate.ExploreAdjacencyAsync(idHex, Math.Clamp(limit ?? 24, 1, 200), ct);
+            if (limit < 1) return EndpointJson.BadRequest("invalid_request_error", "Limit must be positive.");
+            var result = await substrate.ExploreAdjacencyAsync(idHex, limit ?? 24, ct);
             if (result is null)
                 return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");
             return Results.Json(result);
@@ -699,7 +709,8 @@ internal static partial class ExploreEndpoints
             ISubstrateClient substrate,
             CancellationToken ct) =>
         {
-            var result = await substrate.ExploreCooccurrenceAsync(idHex, Math.Clamp(limit ?? 24, 1, 200), ct);
+            if (limit < 1) return EndpointJson.BadRequest("invalid_request_error", "Limit must be positive.");
+            var result = await substrate.ExploreCooccurrenceAsync(idHex, limit ?? 24, ct);
             if (result is null)
                 return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");
             return Results.Json(result);
@@ -720,7 +731,7 @@ internal static partial class ExploreEndpoints
             try
             {
                 var result = await substrate.ExploreHighwayAsync(
-                    division, Math.Clamp(limit ?? 50, 1, 200), Math.Max(0, offset ?? 0), ct);
+                    division, limit ?? 50, offset ?? 0, ct);
                 return Results.Json(result);
             }
             catch (ArgumentException ex)

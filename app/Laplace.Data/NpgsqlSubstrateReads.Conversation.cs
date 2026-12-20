@@ -160,7 +160,7 @@ public static partial class NpgsqlSubstrateReads
                    w.confidence::numeric,
                    w.cost::numeric,
                    w.witnesses
-            FROM public.laplace_walk_trace($1::text, NULL::text, NULL::text, greatest(1, $2), greatest(1, $3), greatest(1, $3) * 8) w
+            FROM public.laplace_walk_trace($1::text, NULL::text, NULL::text, $2, $3, $4) w
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new WalkBranchStepRow(
@@ -171,6 +171,8 @@ public static partial class NpgsqlSubstrateReads
                 p.AddWithValue(prompt);
                 p.AddWithValue(depth);
                 p.AddWithValue(beam);
+                // Explain returns the complete walk. int4 is the SQL row-count type.
+                p.AddWithValue(int.MaxValue);
             }, ct: ct, label: "explain_trace_steps", onError: onError);
     }
 
@@ -180,7 +182,7 @@ public static partial class NpgsqlSubstrateReads
     public static Task<IReadOnlyList<WalkBranchRow>> WalkBranchesAsync(
         NpgsqlDataSource dataSource, string? prompt, string? entityHex, string? relationType,
         int depth, int breadth, CancellationToken ct,
-        NpgsqlRead.ErrorTranslator? onError = null)
+        NpgsqlRead.ErrorTranslator? onError = null, int limit = 100)
     {
         const string sql = """
             SELECT w.hops,
@@ -188,7 +190,7 @@ public static partial class NpgsqlSubstrateReads
                    w.confidence::numeric,
                    w.cost::numeric,
                    w.witnesses
-            FROM public.laplace_walk_trace($1::text, $2::text, $3::text, greatest(1, $4), greatest(1, $5), 100) w
+            FROM public.laplace_walk_trace($1::text, $2::text, $3::text, $4, $5, $6) w
             """;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new WalkBranchRow(r.GetInt32(0), r.GetString(1), r.GetDecimal(2), r.GetDecimal(3), r.GetInt64(4)),
@@ -199,6 +201,7 @@ public static partial class NpgsqlSubstrateReads
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)relationType ?? DBNull.Value });
                 p.AddWithValue(depth);
                 p.AddWithValue(breadth);
+                p.AddWithValue(limit);
             }, ct: ct, label: "walk_branches", onError: onError);
     }
 

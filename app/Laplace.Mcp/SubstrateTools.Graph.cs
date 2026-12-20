@@ -14,7 +14,7 @@ public sealed partial class SubstrateTools
     private (string, bool) Bubble(JsonObject? args)
     {
         string term = Req(args, "term");
-        int k = Math.Clamp(Int(args, "k", 12), 1, 100);
+        int k = PositiveInt(args, "k", 12);
         var id = NpgsqlSubstrateReads.ResolveRefAsync(_dbReadOnly, term, default).GetAwaiter().GetResult()
             ?? Hash128.Text(term).ToBytes();
 
@@ -30,7 +30,7 @@ public sealed partial class SubstrateTools
                     ["synset"] = r.SynsetLabel,
                     ["eff_mu"] = r.EffMu,
                     ["witnesses"] = r.Witnesses,
-                }), Math.Max(k, DefaultRowCap));
+                }));
             }
         }
 
@@ -44,7 +44,7 @@ public sealed partial class SubstrateTools
             ["relation"] = r.Relation,
             ["eff_mu"] = r.EffMu,
             ["witnesses"] = r.Witnesses,
-        }), Math.Max(k * 2, DefaultRowCap));
+        }));
     }
 
     private (string, bool) Api(JsonObject? args)
@@ -60,7 +60,7 @@ public sealed partial class SubstrateTools
                 .ToArray()),
             ["returns"] = r.Returns,
             ["kind"] = r.Kind,
-        }), rows.Count);
+        }));
     }
 
     private (string, bool) Op(JsonObject? args)
@@ -104,7 +104,7 @@ public sealed partial class SubstrateTools
     private (string, bool) Translate(JsonObject? args)
     {
         string term = Req(args, "term");
-        int limit = Math.Clamp(Int(args, "limit", 24), 1, 100);
+        int limit = PositiveInt(args, "limit", 24);
         var rows = NpgsqlSubstrateReads.TranslationsAsync(_dbReadOnly, term, limit, default).GetAwaiter().GetResult();
         return JsonRows(rows.Select(r => new JsonObject
         {
@@ -123,10 +123,11 @@ public sealed partial class SubstrateTools
             return ("walk requires 'prompt' or 'entity'", true);
 
         string? relation = Opt(args, "relation_type");
-        int depth = Math.Clamp(Int(args, "depth", 3), 1, 8);
-        int breadth = Math.Clamp(Int(args, "breadth", 8), 1, 64);
+        int depth = PositiveInt(args, "depth", 3);
+        int breadth = PositiveInt(args, "breadth", 8);
 
-        var rows = NpgsqlSubstrateReads.WalkBranchesAsync(_dbReadOnly, prompt, entityHex, relation, depth, breadth, default)
+        var rows = NpgsqlSubstrateReads.WalkBranchesAsync(_dbReadOnly, prompt, entityHex, relation, depth, breadth, default,
+            limit: PositiveInt(args, "limit", 100))
             .GetAwaiter().GetResult();
         return JsonRows(rows.Select(r => new JsonObject
         {
@@ -177,17 +178,12 @@ public sealed partial class SubstrateTools
         }));
     }
 
-    private static (string, bool) JsonRows(IEnumerable<JsonObject> rows, int cap = DefaultRowCap)
+    // Each operation owns its result contract. Serialization must preserve every row.
+    private static (string, bool) JsonRows(IEnumerable<JsonObject> rows)
     {
         var arr = new JsonArray();
-        int n = 0;
-        foreach (var row in rows)
-        {
-            if (n >= cap) break;
-            arr.Add(row);
-            n++;
-        }
-        return (new JsonObject { ["rows"] = arr, ["count"] = n }.ToJsonString(), false);
+        foreach (var row in rows) arr.Add(row);
+        return (new JsonObject { ["rows"] = arr, ["count"] = arr.Count }.ToJsonString(), false);
     }
 
     private (string, bool) ChatTurn(JsonObject? args)

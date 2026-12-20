@@ -12,6 +12,16 @@ public sealed class ExploreContractTests : IClassFixture<ExploreFactory>
 
     public ExploreContractTests(ExploreFactory factory) => _client = factory.CreateClient();
 
+    [Theory]
+    [InlineData(0, int.MaxValue, 1)]
+    [InlineData(int.MaxValue, 0, 1)]
+    [InlineData(int.MaxValue, 1, null)]
+    [InlineData(9, 3, 29524)]
+    [InlineData(30, 2, int.MaxValue)]
+    [InlineData(31, 2, null)]
+    public void GraphCapacityCountsEachLayerOrRequiresExplicitSize(int hops, int fanout, int? expected) =>
+        Assert.Equal(expected, ExploreEndpoints.DeriveGraphNodeCapacity(hops, fanout));
+
     [Fact]
     public async Task ExploreCatalog_ReturnsShape()
     {
@@ -185,6 +195,10 @@ public sealed class ExploreContractTests : IClassFixture<ExploreFactory>
         using var badLimit = await _client.GetAsync($"/v1/explore/entities/{hit.IdHex}?consensus_limit=-2");
         Assert.Equal(HttpStatusCode.BadRequest, badLimit.StatusCode);
 
+        using var deep = await _client.GetAsync($"/v1/explore/entities/{hit.IdHex}?hops=9&fanout=3");
+        Assert.Equal(HttpStatusCode.OK, deep.StatusCode);
+        using var explicitSize = await _client.GetAsync($"/v1/explore/entities/{hit.IdHex}?hops=9&max_nodes=96");
+        Assert.Equal(HttpStatusCode.OK, explicitSize.StatusCode);
         using var badHops = await _client.GetAsync($"/v1/explore/entities/{hit.IdHex}?hops=9");
         Assert.Equal(HttpStatusCode.BadRequest, badHops.StatusCode);
 

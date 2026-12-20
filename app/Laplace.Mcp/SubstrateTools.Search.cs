@@ -86,7 +86,7 @@ public sealed partial class SubstrateTools
             return ("ingest is not available to remote sessions.", true);
         string source = Req(args, "source");
         string? path = Opt(args, "path");
-        int timeoutSeconds = Math.Clamp(Int(args, "timeout_seconds", 600), 1, 7200);
+        int timeoutSeconds = PositiveInt(args, "timeout_seconds", 600);
         return IngestProcessCommand.Run(source, path ?? string.Empty, timeoutSeconds, () => IngestProcessRunner.Start(source, path));
     }
 
@@ -191,7 +191,15 @@ public sealed partial class SubstrateTools
     }
 
     private static int Int(JsonObject? args, string name, int fallback) =>
-        OptInt(args, name) ?? fallback;
+        args?.ContainsKey(name) == true
+            ? OptInt(args, name) ?? throw new ArgumentException($"{name} must be an integer.")
+            : fallback;
+
+    private static int PositiveInt(JsonObject? args, string name, int fallback)
+    {
+        int value = Int(args, name, fallback);
+        return value > 0 ? value : throw new ArgumentException($"{name} must be positive.");
+    }
 
     private static int? OptInt(JsonObject? args, string name) =>
         args?[name] is JsonValue val && val.TryGetValue<int>(out var v) ? v : null;
@@ -217,11 +225,9 @@ public sealed partial class SubstrateTools
         }
         if (inputs.Count == 0)
             return ("embeddings requires 'input' or non-empty 'inputs'", true);
-        if (inputs.Count > 128)
-            return ("embeddings supports at most 128 inputs per call", true);
 
         bool includeMeaning = OptBool(args, "include_meaning") == true;
-        int meaningLimit = Math.Clamp(Int(args, "meaning_limit", 8), 1, 32);
+        int meaningLimit = PositiveInt(args, "meaning_limit", 8);
 
         NpgsqlConnection? conn = includeMeaning ? _dbReadOnly.OpenConnection() : null;
         try
@@ -290,7 +296,7 @@ public sealed partial class SubstrateTools
         if (args?["documents"] is not JsonArray docsArray || docsArray.Count == 0)
             return ("rerank requires non-empty 'documents' array", true);
 
-        int topN = Math.Clamp(Int(args, "top_n", docsArray.Count), 1, docsArray.Count);
+        int topN = PositiveInt(args, "top_n", docsArray.Count);
         var qTraj = ExtractTrajectory(query, out var qOrderedIds, out _, out var qSegTraj);
         int qCount = qOrderedIds.Count;
 
@@ -372,7 +378,7 @@ public sealed partial class SubstrateTools
                 ["word_overlap"] = Math.Round(x.Overlap, 6),
                 ["frechet_distance"] = double.IsFinite(x.FrechetDistance) ? Math.Round(x.FrechetDistance, 6) : null,
                 ["document"] = x.Document,
-            }), Math.Max(topN, DefaultRowCap));
+            }));
     }
 
     private (string, bool) CodeSearch(JsonObject? args)
@@ -380,7 +386,7 @@ public sealed partial class SubstrateTools
         string query = Req(args, "query");
         int limit = Int(args, "limit", 16);
         int offset = Int(args, "offset", 0);
-        if (limit is < 1 or > 200 || offset < 0) return ("limit must be 1–200 and offset nonnegative", true);
+        if (limit < 1 || offset < 0) return ("limit must be positive and offset nonnegative", true);
         string? pathFilter = Opt(args, "path");
         bool includePeers = OptBool(args, "include_peers") == true;
         string source = Opt(args, "source") ?? "substrate";

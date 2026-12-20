@@ -69,9 +69,9 @@ internal sealed partial class SubstrateClient
                 .Select(static id => id!)
                 .ToArray();
 
-        offset = Math.Max(0, offset);
-        limit = Math.Clamp(limit, 0, 200);
-        candidateCapacity = Math.Clamp(candidateCapacity, 0, 32768);
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
+        ArgumentOutOfRangeException.ThrowIfNegative(limit);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(candidateCapacity);
 
         var clock = Stopwatch.StartNew();
         try
