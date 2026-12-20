@@ -34,7 +34,9 @@ public static class NpgsqlChessTransitionStandings
         bool whiteToMove)
     {
         var map = new Dictionary<Hash128, Row>(claims.Count);
-        if (claims.Count == 0 || childPositions.Count != claims.Count) return map;
+        if (childPositions.Count != claims.Count)
+            throw new ArgumentException("Each move must have a child position and claim.", nameof(childPositions));
+        if (claims.Count == 0) return map;
         using var conn = dataSource.OpenConnection();
 
         if (parentPos != Hash128.Zero)
@@ -47,7 +49,8 @@ public static class NpgsqlChessTransitionStandings
             {
                 parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = parentPos.ToBytes() });
                 parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = rawChildren });
-                parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = 64 });
+                // Request every rated trajectory. No posting prefix defines a standing.
+                parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = DBNull.Value });
             });
             using var contReader = contCmd.ExecuteReader();
             var byChild = new Dictionary<Hash128, Row>(childPositions.Count);
