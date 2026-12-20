@@ -1,4 +1,3 @@
-using System.Text;
 using Laplace.Api.Contracts;
 using Laplace.Chess.Service;
 using Laplace.Data;
@@ -42,7 +41,7 @@ internal sealed partial class SubstrateClient
     public async Task<(byte[] Id, string Label)?> ResolveTopicAsync(string reference, CancellationToken ct)
         => (await ResolveTopicsAsync([reference], ct).ConfigureAwait(false))[0];
 
-    private async Task<IReadOnlyList<(byte[] Id, string Label)?>> ResolveTopicsAsync(
+    public async Task<IReadOnlyList<(byte[] Id, string Label)?>> ResolveTopicsAsync(
         IReadOnlyList<string> references, CancellationToken ct)
     {
         var result = new (byte[] Id, string Label)?[references.Count];
@@ -65,35 +64,8 @@ internal sealed partial class SubstrateClient
             {
                 result[positions[i]] = (row.Id, row.Label);
             }
-            else
-            {
-                var tokens = ExtractSalientCandidateTokens(stored[i]);
-                if (tokens.Count >= 2)
-                {
-                    var fallback = await NpgsqlSubstrateReads.ResolveSalientWordAsync(
-                        _dataSource, tokens, ct, TranslateReadError).ConfigureAwait(false);
-                    if (fallback is not null)
-                        result[positions[i]] = (fallback.Id, fallback.Label);
-                }
-            }
         }
         return result;
-    }
-
-    private static IReadOnlyList<string> ExtractSalientCandidateTokens(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return [];
-        byte[] utf8 = Encoding.UTF8.GetBytes(text);
-        var list = new List<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var seg in TextDecomposer.SearchSegments(utf8))
-        {
-            if (seg.Length <= 0 || seg.Offset < 0 || seg.Offset + seg.Length > utf8.Length) continue;
-            string tok = Encoding.UTF8.GetString(utf8, seg.Offset, seg.Length);
-            if (!string.IsNullOrWhiteSpace(tok) && seen.Add(tok))
-                list.Add(tok);
-        }
-        return list;
     }
 
     /// <summary>
@@ -104,6 +76,10 @@ internal sealed partial class SubstrateClient
         string shape, byte[] topic, byte[]? topic2, string? relationType, string? lang,
         byte[][]? contextIds, int[]? bands, QueryDials dials, CancellationToken ct)
     {
+        if ((shape is "walk" or "beam" or "path" && dials.Depth == 0) ||
+            (shape is "walk" or "beam" or "generate" && dials.Breadth == 0) ||
+            (shape is "walk" or "beam" or "complete" or "band_facts" or "neighbors" && dials.Limit == 0) ||
+            (shape == "generate" && (dials.Steps == 0 || dials.MaxStride == 0))) return [];
         switch (shape)
         {
             case "band_facts":
@@ -117,16 +93,17 @@ internal sealed partial class SubstrateClient
             case "generate":
                 return await GenerateAsync(topic, dials, ct);
             default:
-                return await RecallIntentAsync(shape, topic, topic2, relationType, lang, contextIds, ct);
+                return await RecallIntentAsync(shape, topic, topic2, relationType, lang, contextIds, dials, ct);
         }
     }
 
     private async Task<IReadOnlyList<QueryRow>> RecallIntentAsync(
         string shape, byte[] topic, byte[]? topic2, string? relationType, string? lang,
-        byte[][]? contextIds, CancellationToken ct)
+        byte[][]? contextIds, QueryDials dials, CancellationToken ct)
     {
         var rows = await NpgsqlSubstrateReads.RecallIntentAsync(
-            _dataSource, shape, topic, topic2, relationType, lang, contextIds, ct, TranslateReadError);
+            _dataSource, shape, topic, topic2, relationType, lang, contextIds, ct, TranslateReadError,
+            depth: dials.Depth, breadth: dials.Breadth, rowLimit: shape is "walk" or "complete" ? dials.Limit : null);
         return MapQueryRows(rows);
     }
 
@@ -149,15 +126,6 @@ internal sealed partial class SubstrateClient
     private async Task<IReadOnlyList<QueryRow>> BeamAsync(
         byte[] topic, string? relationType, int[]? bands, QueryDials dials, CancellationToken ct)
     {
-        // Without a band or relation type the read takes the strongest chain instead.
-        var haveLens = !string.IsNullOrWhiteSpace(relationType) || (bands is { Length: > 0 });
-        if (!haveLens)
-        {
-            var greedy = await NpgsqlSubstrateReads.WalkStrongestAsync(
-                _dataSource, topic, dials.Depth, ct, TranslateReadError);
-            return MapQueryRows(greedy);
-        }
-
         var rows = await NpgsqlSubstrateReads.WalkBranchesBeamAsync(
             _dataSource, topic, relationType, bands, dials.Depth, dials.Breadth, dials.Limit,
             ct, TranslateReadError);
@@ -224,6 +192,32 @@ internal readonly record struct QueryDials(
     int Depth, int Breadth, int Limit, int Steps, double Spread, int MaxStride,
     long? Seed, bool Directed, bool UseGeometry)
 {
+    internal static string? InvalidInput(QueryRequest req, string shape)
+    {
+        if (shape is not ("define" or "describe" or "what_is" or "related" or "is_a" or "reason" or
+            "walk" or "complete" or "beam" or "band_facts" or "path" or "neighbors" or "generate"))
+            return $"Unknown shape '{shape}'. GET /v1/query/shapes lists available operations.";
+        bool pair = shape is "path" or "is_a" or "reason";
+        if (pair == string.IsNullOrWhiteSpace(req.Topic2))
+            return pair ? $"Shape '{shape}' requires topic2." : $"Shape '{shape}' does not accept topic2.";
+        if (shape == "related" && string.IsNullOrWhiteSpace(req.RelationType))
+            return "Shape 'related' requires relation_type.";
+        if (req.RelationType != null && shape is not ("related" or "beam" or "walk")) return $"Shape '{shape}' does not accept relation_type.";
+        if (req.Lang != null && shape is not ("define" or "describe" or "what_is" or "related")) return $"Shape '{shape}' does not accept lang.";
+        if (req.Context is { Length: > 0 } && shape is not ("define" or "describe" or "what_is" or "related" or "complete" or "walk"))
+            return $"Shape '{shape}' does not accept context.";
+        if (req.Bands is { Length: > 0 } && shape is not ("band_facts" or "beam")) return $"Shape '{shape}' does not accept bands.";
+        if (req.Depth != null && shape is not ("beam" or "walk" or "path")) return $"Shape '{shape}' does not accept depth.";
+        if (req.Breadth != null && shape is not ("beam" or "walk" or "generate")) return $"Shape '{shape}' does not accept breadth.";
+        if (req.Limit != null && shape is not ("walk" or "complete" or "beam" or "neighbors" or "band_facts")) return $"Shape '{shape}' does not accept limit.";
+        if (shape != "generate" && (req.Steps != null || req.MaxStride != null || req.Seed != null || req.Spread != null))
+            return $"Shape '{shape}' does not accept generation settings.";
+        if (shape != "path" && (req.Directed != null || req.UseGeometry != null)) return $"Shape '{shape}' does not accept path settings.";
+        if (req.Depth < 0 || req.Breadth < 0 || req.Limit < 0 || req.Steps < 0 || req.MaxStride < 0 || req.Spread is < 0 or > 1)
+            return "Work counts must be nonnegative and spread must be between zero and one.";
+        return null;
+    }
+
     public static QueryDials From(QueryRequest req) => new(
         Depth: Math.Max(0, req.Depth ?? 4),
         Breadth: Math.Max(0, req.Breadth ?? 5),

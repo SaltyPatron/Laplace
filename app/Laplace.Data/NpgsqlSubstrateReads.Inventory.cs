@@ -292,7 +292,7 @@ public static partial class NpgsqlSubstrateReads
                        wn.readings, wn.parts
                 FROM public.laplace_witnesses_named() wn
             ) w
-            WHERE $1 IS NULL OR lower(w.src_name) = lower($1)
+            WHERE $1::text IS NULL OR lower(w.src_name) = lower($1)
             ORDER BY w.readings DESC NULLS LAST, w.src_name
             """;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,

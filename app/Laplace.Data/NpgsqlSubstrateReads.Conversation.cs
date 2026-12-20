@@ -84,7 +84,8 @@ public static partial class NpgsqlSubstrateReads
     public static Task<IReadOnlyList<ConverseReplyRow>> RecallIntentAsync(
         NpgsqlDataSource dataSource, string shape, byte[] topic, byte[]? topic2,
         string? relationType, string? lang, byte[][]? contextIds, CancellationToken ct,
-        NpgsqlRead.ErrorTranslator? onError = null)
+        NpgsqlRead.ErrorTranslator? onError = null,
+        int depth = 3, int breadth = 8, int? rowLimit = null)
     {
         string normalized = (shape ?? string.Empty).Trim().ToLowerInvariant();
         string? rel = string.IsNullOrWhiteSpace(relationType) ? null : relationType.Trim();
@@ -112,9 +113,9 @@ public static partial class NpgsqlSubstrateReads
                 throw new ArgumentException($"unknown shape '{shape}'", nameof(shape));
         }
 
-        int limit = normalized is "is_a" or "reason" ? 20 : 40;
+        int limit = rowLimit ?? (normalized is "is_a" or "reason" ? 20 : 40);
         return NpgsqlRead.ReadRowsAsync(dataSource, ConverseIntentSql, MapConverseReply,
-            p => BindConverseIntent(p, normalized, topic: topic, topic2: topic2, relType: rel, lang: langTrimmed, contextIds: ctx, limit: limit),
+            p => BindConverseIntent(p, normalized, topic: topic, topic2: topic2, relType: rel, lang: langTrimmed, contextIds: ctx, depth: depth, breadth: breadth, limit: limit),
             ct: ct, label: $"recall_intent_{normalized}", onError: onError);
     }
 
@@ -209,20 +210,17 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string probeSql = """
-            SELECT EXISTS (
-                SELECT 1
-                FROM pg_proc p
-                JOIN pg_namespace n ON n.oid = p.pronamespace
-                WHERE n.nspname = 'public' AND p.proname = 'laplace_converse_intent'
-            )
+            SELECT to_regprocedure('public.laplace_converse_intent(text,bytea,bytea,text,integer[],text,bytea[],integer,integer,integer,boolean,boolean,text)') IS NOT NULL,
+                   to_regprocedure('public.laplace_neighbors4d(bytea,double precision,double precision,double precision,double precision,double precision[],integer,integer,double precision,integer)') IS NOT NULL,
+                   to_regprocedure('public.laplace_walk_continuations(bytea,integer,integer,double precision,integer,bigint)') IS NOT NULL
             """;
         var available = await NpgsqlRead.ReadRowsAsync(
-            dataSource, probeSql, static r => r.GetBoolean(0),
+            dataSource, probeSql, static r => (Converse: r.GetBoolean(0), Neighbors: r.GetBoolean(1), Generate: r.GetBoolean(2)),
             ct: ct, label: "query_shapes", onError: onError).ConfigureAwait(false);
-        if (available.Count == 0 || !available[0])
-            return [];
-        return
-        [
+        var installed = available.Single();
+        var shapes = new List<QueryShapeRow>();
+        if (installed.Converse) shapes.AddRange(new QueryShapeRow[]
+        {
             new("define", "Definitional assertions for a topic", false, false, true),
             new("describe", "Definitions and highest-standing assertions for a topic", false, false, true),
             new("what_is", "Taxonomic supertype (hypernym) assertions", false, false, true),
@@ -231,7 +229,13 @@ public static partial class NpgsqlSubstrateReads
             new("reason", "Shortest rated chain between two topics", true, false, false),
             new("walk", "Best-first rated beam walk from a topic", false, false, false),
             new("complete", "Forward trajectory suffix continuation", false, false, false),
-        ];
+            new("path", "Path between two topics", true, false, false),
+            new("beam", "Rated paths with optional relation or band filters", false, false, false),
+            new("band_facts", "Claims in selected relation bands", false, false, false),
+        });
+        if (installed.Neighbors) shapes.Add(new("neighbors", "Neighbors by form", false, false, false));
+        if (installed.Generate) shapes.Add(new("generate", "Ordered continuations from a topic", false, false, false));
+        return shapes;
     }
 
     public readonly record struct RelationBandRow(

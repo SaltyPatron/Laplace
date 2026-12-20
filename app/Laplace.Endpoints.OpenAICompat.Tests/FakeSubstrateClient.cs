@@ -111,6 +111,9 @@ internal sealed class UnreachableSubstrateClient : ISubstrateClient
     public Task<IReadOnlyList<RelationBand>> RelationBandsAsync(CancellationToken ct) =>
         throw new SubstrateUnavailableException("substrate unreachable", new InvalidOperationException());
 
+    public Task<IReadOnlyList<(byte[] Id, string Label)?>> ResolveTopicsAsync(IReadOnlyList<string> references, CancellationToken ct) =>
+        throw new SubstrateUnavailableException("substrate unreachable", new InvalidOperationException());
+
     public Task<(byte[] Id, string Label)?> ResolveTopicAsync(string reference, CancellationToken ct) =>
         throw new SubstrateUnavailableException("substrate unreachable", new InvalidOperationException());
 
@@ -494,6 +497,13 @@ internal sealed class FakeSubstrateClient : ISubstrateClient
             new RelationBand(4, "partitive", 0.73, 26, 9_097),
         ]);
 
+    public IReadOnlyList<string> LastReferences { get; private set; } = [];
+    public Task<IReadOnlyList<(byte[] Id, string Label)?>> ResolveTopicsAsync(IReadOnlyList<string> references, CancellationToken ct)
+    {
+        LastReferences = references.ToArray();
+        return Task.FromResult<IReadOnlyList<(byte[] Id, string Label)?>>(references.Select(
+            r => r == "unknown-word" ? ((byte[] Id, string Label)?)null : (Convert.FromHexString(WhaleIdHex), "whale")).ToArray());
+    }
     public Task<(byte[] Id, string Label)?> ResolveTopicAsync(string reference, CancellationToken ct)
     {
         if (reference is "unknown-word")

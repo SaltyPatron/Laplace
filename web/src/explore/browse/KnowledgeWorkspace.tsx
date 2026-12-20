@@ -3,7 +3,7 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { Button, Checkbox, ErrorText, Field, Input, LoadingText, LookupRow, Muted, Panel, ReadStatus, Stack, Table, Td, Th, useReadResource } from '@ui';
 import { useAppStore } from '../../store';
 import { queryHomeLeaders, queryShapes, relationBands, relationTypes, runQuery } from '../../query/api';
-import { DIAL_DEFAULTS } from '../../query/types';
+import { DIAL_DEFAULTS, SHAPE_DIALS } from '../../query/types';
 import { BandPicker } from '../../query/BandPicker';
 import { DialPanel } from '../../query/DialPanel';
 import { changeWorld, readWorld, selectWorldEntity } from '../../world/context';
@@ -121,7 +121,9 @@ export function KnowledgeWorkspace() {
         if (!DEFAULT_SEARCH_METHODS.has(shape.shape) && !contextual) continue;
       }
       if ((shape.needs_topic2 && !topic2) || (shape.needs_type && !relation)) continue;
-      tasks.push({ method: shape.shape, read: async () => ({ result: await keyedAnswers(await runQuery({ ...dials, seed: dials.seed ? Number(dials.seed) : undefined, topic: query, shape: shape.shape,
+      const controls = Object.fromEntries((SHAPE_DIALS[shape.shape] ?? []).map(key =>
+        [key, key === 'seed' ? (dials.seed ? Number(dials.seed) : undefined) : dials[key]]));
+      tasks.push({ method: shape.shape, read: async () => ({ result: await keyedAnswers(await runQuery({ ...controls, topic: query, shape: shape.shape,
         topic2: shape.needs_topic2 ? topic2 : undefined, relation_type: shape.needs_type ? relation : undefined,
         lang: shape.accepts_lang && lang ? lang : undefined,
         bands: ['band_facts', 'beam'].includes(shape.shape) && selectedBands.length ? selectedBands : undefined }, options)) }) });

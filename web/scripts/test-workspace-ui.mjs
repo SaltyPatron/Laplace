@@ -192,6 +192,7 @@ try {
   await expect(page.getByText('Fixture witnessed result', { exact: true })).toBeVisible();
   assert.equal(bodies.at(-1).topic, ' King ');
   assert.equal(bodies.at(-1).shape, 'describe');
+  assert.deepEqual(Object.keys(bodies.at(-1)).filter(key => !['topic', 'shape', 'lang'].includes(key)), []);
   failQuery = true;
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   // Read failures are summarized; details (with request ids) sit behind a disclosure.
@@ -204,6 +205,8 @@ try {
   await page.getByRole('button', { name: 'Apply search criteria', exact: true }).click();
   await expect.poll(() => bodies.filter(body => body.topic2 === 'second').map(body => body.shape)).toContain('path');
 
+  assert.deepEqual(Object.keys(bodies.findLast(body => body.shape === 'path')).sort(),
+    ['depth', 'directed', 'shape', 'topic', 'topic2', 'use_geometry']);
   billingPlansCalls = 0; billingCatalogCalls = 0;
   await page.goto(`${base}/__workspace_test?view=billing-auth-transition`);
   await expect(page.getByRole('heading', { name: 'Fixture plan', exact: true })).toBeVisible();
@@ -240,6 +243,30 @@ try {
   await page.getByRole('combobox', { name: 'p_optional — input mode', exact: true }).selectOption('null');
   await page.getByRole('button', { name: 'Run operation', exact: true }).click();
   await expect.poll(() => JSON.parse(invocations.at(-1)).args.p_optional).toBe(null);
+  const beforeInvalid = invocations.length;
+  await page.getByRole('checkbox', { name: 'Advanced JSON arguments' }).check();
+  const jsonEditor = page.getByRole('textbox', { name: 'Arguments JSON', exact: true });
+  const runOp = page.getByRole('button', { name: 'Run operation', exact: true });
+  for (const [raw, reason] of [
+    ['{"p_id":1,"p_text":"x","unlisted":true}', 'Unknown argument'],
+    ['{"p_id":1}', 'Missing required argument'],
+    ['{"p_id":1,"p_\\u0069d":2,"p_text":null}', 'Duplicate argument'],
+  ]) {
+    await jsonEditor.fill(raw);
+    await runOp.click();
+    await expect(page.getByRole('alert').filter({ hasText: reason })).toBeVisible();
+  }
+  const validRaw = '{"p_id":9223372036854775807,"p_text":" King ","p_optional":null}';
+  await jsonEditor.fill(validRaw);
+  const rowLimit = page.getByRole('textbox', { name: 'Response row limit', exact: true });
+  await rowLimit.fill('0');
+  await runOp.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Response row limit' })).toBeVisible();
+  assert.equal(invocations.length, beforeInvalid);
+  await rowLimit.fill('1');
+  await runOp.click();
+  await expect.poll(() => invocations.length).toBe(beforeInvalid + 1);
+  assert.ok(invocations.at(-1).includes(validRaw));
   await page.getByRole('button', { name: /^ops\.fixture_write/ }).click();
   const beforeReview = invocations.length;
   await page.getByRole('button', { name: 'Review operation', exact: true }).click();

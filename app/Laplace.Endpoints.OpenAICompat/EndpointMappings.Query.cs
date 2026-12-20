@@ -110,41 +110,35 @@ internal static class QueryEndpoints
 
             try
             {
-                var topic = await substrate.ResolveTopicAsync(payload.Topic.Trim(), ct);
-                if (topic is null)
-                    return EndpointJson.NotFound("topic_not_witnessed",
-                        $"No content is witnessed for '{payload.Topic.Trim()}'.");
-
-                (byte[] Id, string Label)? topic2 = null;
-                if (!string.IsNullOrWhiteSpace(payload.Topic2))
-                {
-                    topic2 = await substrate.ResolveTopicAsync(payload.Topic2.Trim(), ct);
-                    if (topic2 is null)
-                        return EndpointJson.NotFound("topic_not_witnessed",
-                            $"No content is witnessed for '{payload.Topic2.Trim()}'.");
-                }
-
-                // Context terms resolve to content ids that disambiguate a sense.
-                byte[][]? contextIds = null;
+                if (QueryDials.InvalidInput(payload, shape) is { } error)
+                    return EndpointJson.BadRequest("invalid_request_error", error);
+                var references = new List<string> { payload.Topic };
+                bool hasSecond = !string.IsNullOrWhiteSpace(payload.Topic2);
+                if (hasSecond) references.Add(payload.Topic2!);
+                int contextStart = references.Count;
                 if (payload.Context is { Length: > 0 })
                 {
-                    var resolved = new List<byte[]>(payload.Context.Length);
-                    foreach (var term in payload.Context)
-                    {
-                        if (string.IsNullOrWhiteSpace(term)) continue;
-                        var hit = await substrate.ResolveTopicAsync(term.Trim(), ct);
-                        if (hit is not null) resolved.Add(hit.Value.Id);
-                    }
-                    if (resolved.Count > 0) contextIds = [.. resolved];
+                    if (payload.Context.Any(string.IsNullOrWhiteSpace))
+                        return EndpointJson.BadRequest("invalid_request_error", "Each context entry must contain a reference.");
+                    references.AddRange(payload.Context);
                 }
+                var resolved = await substrate.ResolveTopicsAsync(references, ct);
+                for (int i = 0; i < references.Count; i++)
+                    if (resolved[i] is null)
+                        return EndpointJson.NotFound("topic_not_witnessed",
+                            $"No content is witnessed for '{references[i]}'.");
+                var topic = resolved[0]!.Value;
+                var topic2 = hasSecond ? resolved[1] : null;
+                byte[][]? contextIds = references.Count == contextStart ? null :
+                    resolved.Skip(contextStart).Select(row => row!.Value.Id).ToArray();
 
                 var rows = await substrate.QueryAsync(
-                    shape, topic.Value.Id, topic2?.Id, payload.RelationType, payload.Lang,
+                    shape, topic.Id, topic2?.Id, payload.RelationType, payload.Lang,
                     contextIds, payload.Bands, QueryDials.From(payload), ct);
 
                 return Results.Json(new QueryResponse(
                     "query.result", shape,
-                    Convert.ToHexString(topic.Value.Id).ToLowerInvariant(), topic.Value.Label,
+                    Convert.ToHexStringLower(topic.Id), topic.Label,
                     topic2 is null ? null : Convert.ToHexString(topic2.Value.Id).ToLowerInvariant(),
                     topic2?.Label,
                     payload.Bands, rows));

@@ -45,6 +45,7 @@ internal interface ISubstrateClient
         Task.FromException<HighwayPopulationStatus>(
             new NotSupportedException("This substrate client does not expose Highway population state."));
 
+    Task<IReadOnlyList<(byte[] Id, string Label)?>> ResolveTopicsAsync(IReadOnlyList<string> references, CancellationToken ct);
     Task<(byte[] Id, string Label)?> ResolveTopicAsync(string reference, CancellationToken ct);
 
     Task<IReadOnlyList<QueryRow>> QueryAsync(

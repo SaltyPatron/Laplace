@@ -3,7 +3,7 @@ import { Button, Checkbox, ErrorText, Field, Input, Modal, Muted, Panel, ReadSta
 import { OperationFields } from '../ui/composites/OperationFields/OperationFields';
 import { ResultWorkspace } from '../ui/composites/ResultWorkspace/ResultWorkspace';
 import { captureRows, type RowSnapshot } from '../ui/lib/resultRows';
-import { initialOperationDraft, operationArguments, type OperationDraft } from '../ui/lib/operationFields';
+import { initialOperationDraft, operationArguments, validateOperationJson, type OperationDraft } from '../ui/lib/operationFields';
 import { useAppStore } from '../store';
 import type { OpResult } from './api';
 import { apiPostJson } from '../api/client';
@@ -47,12 +47,11 @@ function OperationWorkspace({ tenant }: { tenant: string }) {
   function prepare() {
     if (!selected || executing.current) return;
     try {
-      if (!/^\d+$/.test(maxRows) || Number(maxRows) > 2147483647) throw new Error('Response row limit must be an integer from 0 to 2147483647.');
+      if (!/^\d+$/.test(maxRows) || Number(maxRows) < 1 || Number(maxRows) > 2147483647) throw new Error('Response row limit must be an integer from 1 to 2147483647.');
       if (timeout !== '' && (!/^\d+$/.test(timeout) || Number(timeout) > 2147483647)) throw new Error('Execution timeout must be blank or an integer from 0 to 2147483647.');
       let argsJson: string;
       if (advanced) {
-        const parsed: unknown = JSON.parse(argsText); // Validate shape only; transmit the original JSON text.
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Advanced arguments must be a JSON object.');
+        validateOperationJson(selected.parameters, argsText);
         argsJson = argsText;
       } else argsJson = JSON.stringify(operationArguments(selected.parameters, draft));
       const invocation: Invocation = { name: selected.name, argsJson, maxRows: Number(maxRows), timeoutSeconds: timeout === '' ? undefined : Number(timeout), writable: selected.writable, destructive: selected.destructive };
@@ -110,7 +109,7 @@ function OperationWorkspace({ tenant }: { tenant: string }) {
         {advanced ? <Field label="Arguments JSON" htmlFor="operation-json" help="A JSON object keyed by exact parameter names. Original numeric literals are transmitted unchanged. Each editor retains its own draft; only the selected editor supplies the run.">
           <TextArea id="operation-json" rows={6} value={argsText} onChange={(event) => setArgsText(event.target.value)} />
         </Field> : <OperationFields parameters={selected.parameters} value={draft} onChange={setDraft} />}
-        <Field label="Response row limit" htmlFor="operation-limit" help="Limits returned rows, not execution work. Zero requests no returned rows; omitted results are reported.">
+        <Field label="Response row limit" htmlFor="operation-limit" help="Choose a positive number of rows to return. The result indicates whether more rows were available.">
           <Input id="operation-limit" inputMode="numeric" value={maxRows} onChange={(event) => setMaxRows(event.target.value)} />
         </Field>
         <Field label="Execution timeout (seconds)" htmlFor="operation-timeout" help="Blank uses the server default. Zero requests no command timeout; it is not the same as omission. A timeout or leaving the page does not prove a write was rolled back.">

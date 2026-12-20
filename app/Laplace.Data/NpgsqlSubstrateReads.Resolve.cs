@@ -40,11 +40,15 @@ public static partial class NpgsqlSubstrateReads
             }, ct: ct, onError: onError).ConfigureAwait(false);
         if (rows.Count != references.Count)
             throw new InvalidOperationException("Native reference resolution lost input positions.");
+        var seen = new bool[references.Count];
         var result = new ResolvedRefRow?[references.Count];
         foreach (var row in rows)
         {
             if (row.Ordinal < 1 || row.Ordinal > result.Length)
                 throw new InvalidOperationException("Native reference resolution returned an invalid input position.");
+            if (seen[row.Ordinal - 1])
+                throw new InvalidOperationException("Native reference resolution returned a duplicate input position.");
+            seen[row.Ordinal - 1] = true;
             result[(int)row.Ordinal - 1] = row.Present ? new(row.Id, row.Label) : null;
         }
         return result;

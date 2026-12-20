@@ -155,7 +155,7 @@ internal static class ForwardProofHelper
     {
         var systemParts = new List<string>();
         if (!string.IsNullOrWhiteSpace(explicitSystem))
-            systemParts.Add(explicitSystem.Trim());
+            systemParts.Add(explicitSystem);
 
         var history = new List<EngineChatMessage>(messages.Count);
         string? lastUserPrompt = null;
@@ -164,7 +164,7 @@ internal static class ForwardProofHelper
             if (string.IsNullOrWhiteSpace(m.Content))
                 continue;
             string role = string.IsNullOrWhiteSpace(m.Role) ? "user" : m.Role.Trim().ToLowerInvariant();
-            string content = m.Content.Trim();
+            string content = m.Content;
             if (role == "system" || role == "developer")
             {
                 systemParts.Add(content);

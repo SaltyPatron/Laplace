@@ -9,6 +9,32 @@ export function initialOperationDraft(parameters: readonly OperationParameter[])
   }]));
 }
 
+/** Check the chosen overload before sending or confirming a write. Only
+ * inspect keys. Parsing and re-encoding values would round large integers. */
+export function validateOperationJson(parameters: readonly OperationParameter[], text: string): void {
+  const parsed: unknown = JSON.parse(text);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+    throw new Error('Advanced arguments must be a JSON object.');
+  const declared = new Set(parameters.map(p => p.name));
+  const supplied = new Set<string>();
+  // JSON.parse validates syntax but drops duplicate names. Walk structural
+  // tokens in the validated document to detect duplicates at depth one.
+  let depth = 0;
+  for (const token of text.matchAll(/"(?:\\.|[^"\\])*"\s*:?|[{}\[\]]/g)) {
+    const part = token[0];
+    if (part === '{' || part === '[') depth++;
+    else if (part === '}' || part === ']') depth--;
+    else if (depth === 1 && part.endsWith(':')) {
+      const name = JSON.parse(part.slice(0, -1)) as string;
+      if (!declared.has(name)) throw new Error('Unknown argument for this signature — ' + name);
+      if (supplied.has(name)) throw new Error('Duplicate argument — ' + name);
+      supplied.add(name);
+    }
+  }
+  for (const p of parameters)
+    if (!p.optional && !supplied.has(p.name)) throw new Error('Missing required argument — ' + p.name);
+}
+
 /** Encoding/validation only. The server still owns type casts, overloads and effects. */
 export function operationArguments(parameters: readonly OperationParameter[], draft: OperationDraft): Record<string, unknown> {
   const args: Record<string, unknown> = Object.create(null);

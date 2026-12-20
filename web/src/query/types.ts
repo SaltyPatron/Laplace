@@ -72,8 +72,8 @@ export const SHAPE_DIALS: Record<string, (keyof QueryDials)[]> = {
   path: ['depth', 'directed', 'use_geometry'],
   neighbors: ['limit'],
   generate: ['steps', 'max_stride', 'spread', 'breadth', 'seed'],
-  walk: ['depth'],
-  complete: ['depth', 'breadth'],
+  walk: ['depth', 'breadth', 'limit'],
+  complete: ['limit'],
 };
 
 export interface LeaderRow {
