@@ -800,13 +800,13 @@ internal sealed partial class SubstrateClient
     {
         try
         {
-            await using var conn = await _dataSource.OpenConnectionAsync(ct);
-            var rx = await NpgsqlSubstrateReads.ExploreResolveAsync(conn, xRef, ct);
-            var ry = await NpgsqlSubstrateReads.ExploreResolveAsync(conn, yRef, ct);
-            if (rx is null || ry is null) return null;
-
-            var xr = rx.Value;
-            var yr = ry.Value;
+            var pair = await NpgsqlSubstrateReads.ResolveRefsWithLabelsAsync(
+                _dataSourceReadOnly, [xRef, yRef], ct, includeMissing: true);
+            if (pair[0] is not { } xr || pair[1] is not { } yr) return null;
+            // An opaque handle has no surface from which to compute a missing curve.
+            if ((!xr.Present && TryParseIdHex(xRef) is not null) ||
+                (!yr.Present && TryParseIdHex(yRef) is not null)) return null;
+            await using var conn = await _dataSourceReadOnly.OpenConnectionAsync(ct);
             var labels = await ReadDisplayLabelsAsync(
                 conn, [Convert.ToHexStringLower(xr.Id), Convert.ToHexStringLower(yr.Id)], ct);
             labels.TryGetValue(Convert.ToHexStringLower(xr.Id), out var xInfo);
@@ -815,17 +815,17 @@ internal sealed partial class SubstrateClient
             var curveRows = await NpgsqlSubstrateReads.CompareShapeCurvesAsync(conn, xr.Id, yr.Id, ct);
 
             var xPts = curveRows.Where(static r => r.Side == 1)
-                .Select(static r => new ShapePoint4D(r.Ordinal, r.X, r.Y, r.Z, r.M)).ToList();
+                .Select(static r => new ShapePoint4D(r.Ordinal, r.X, r.Y, r.Z, r.M, r.ChildId, r.ChildLabel)).ToList();
             var yPts = curveRows.Where(static r => r.Side == 2)
-                .Select(static r => new ShapePoint4D(r.Ordinal, r.X, r.Y, r.Z, r.M)).ToList();
+                .Select(static r => new ShapePoint4D(r.Ordinal, r.X, r.Y, r.Z, r.M, r.ChildId, r.ChildLabel)).ToList();
 
             var firstMetric = curveRows.FirstOrDefault();
             return new ExploreShapeComparisonResponse(
                 Id: $"shape-{Guid.NewGuid():N}",
                 Object: "laplace.explore.shape",
                 Created: DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-                X: new ExploreShapeSide(xRef, Convert.ToHexStringLower(xr.Id), xr.Label, xInfo.Tier ?? 0, xr.Exists, xPts),
-                Y: new ExploreShapeSide(yRef, Convert.ToHexStringLower(yr.Id), yr.Label, yInfo.Tier ?? 0, yr.Exists, yPts),
+                X: new ExploreShapeSide(xRef, Convert.ToHexStringLower(xr.Id), xr.Label, xInfo.Tier ?? 0, xr.Present, xPts),
+                Y: new ExploreShapeSide(yRef, Convert.ToHexStringLower(yr.Id), yr.Label, yInfo.Tier ?? 0, yr.Present, yPts),
                 FrechetDistance: firstMetric.Frechet,
                 DtwDistance: firstMetric.Dtw,
                 HausdorffDistance: firstMetric.Hausdorff);

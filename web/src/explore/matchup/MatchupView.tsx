@@ -154,7 +154,7 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
             }}>Swap subjects</Button>
             <RouterLink to={`/explore/shape?x=${data.x.id}&y=${data.y.id}`}>Compare these shapes</RouterLink>
           </div>
-          <Muted>Direct relationships and shared neighbors · One link per subject. Readings also follow lexical references.</Muted>
+          <Muted>One link per subject. Each reading follows its own recorded sense or definition.</Muted>
           {responseError && <ErrorText>{responseError}</ErrorText>}
           <div className={styles.tale}>
             <SideCard side={data.x} align="left" readings={responseField?.readings?.filter(row => row.side === 1)} readingError={responseError} />
@@ -236,9 +236,10 @@ function Readings({ rows, facts, error }: { rows?: LexiconReading[]; facts: Matc
       <>
         <h2>Meanings and usage</h2>
         <ol>{rows.slice(0, count).map(row => <li key={JSON.stringify([row.side, row.claim_id, row.claim_ids])}>
+          <Muted>{row.relation}{row.anchor_id && <> · <RouterLink to={`/explore/entity/${row.anchor_id}`}>{row.via}</RouterLink></>}</Muted>
           <p>{row.target_id ? <RouterLink to={`/explore/entity/${row.target_id}`}>{row.text}</RouterLink> : row.text}</p>
           <details><summary>Source evidence{row.witnesses != null && <> · {row.witnesses} {row.witnesses === 1 ? 'witness' : 'witnesses'}</>}</summary>
-            <p>{row.via} — {row.relation}</p>
+            {row.claim_ids.length > 1 && <Muted>The witness count applies to the reading. Each supporting claim has its own evidence.</Muted>}
             {row.claim_ids.map((id, index) => <p key={id}><RouterLink to={`/explore/entity/${id}`}>{row.claim_id === id ? 'Reading claim' : `Supporting claim ${index + 1}`}</RouterLink></p>)}
           </details>
         </li>)}</ol>
@@ -330,14 +331,17 @@ function Connections({ field, error, tape }: { field: ResponseField | null; erro
     )}
     {sharedTape.length > 0 && (
       <>
-        <Muted>Shared attested claims ({sharedTape.length})</Muted>
-        <ul className={styles.bridgeList}>
-          {sharedTape.slice(0, limit).map((row, idx) => (
-            <li key={`${row.type}:${row.fact}:${idx}`} className={styles.bridgeItem}>
-              <span className={styles.factType}>{row.type}</span> {row.fact}
-            </li>
-          ))}
-        </ul>
+        <details>
+          <summary>Matching properties ({sharedTape.length})</summary>
+          <Muted>Separate claims about each subject have the same predicate and value. This alone establishes no link between them.</Muted>
+          <ul className={styles.bridgeList}>
+            {sharedTape.map((row, idx) => (
+              <li key={`${row.type}:${row.fact}:${idx}`} className={styles.bridgeItem}>
+                <span className={styles.factType}>{row.type}</span> {row.fact}
+              </li>
+            ))}
+          </ul>
+        </details>
       </>
     )}
   </div>;
@@ -402,11 +406,12 @@ function Tape({ tape, xLabel, yLabel }: { tape: TapeRow[]; xLabel: string; yLabe
   const xOnly = tape.filter((t) => t.holder === 'x-only');
   const yOnly = tape.filter((t) => t.holder === 'y-only');
   return (
-    <Panel title="Direct claim overlap">
+    <Panel title="Properties in the returned claims">
+      <Muted>Shared values occur in separate claims. A value shown on one side may also occur outside this selection.</Muted>
       <div className={styles.tapeGrid}>
-        <TapeCol title={`only ${xLabel}`} rows={xOnly} />
+        <TapeCol title={xLabel} rows={xOnly} />
         <TapeCol title="shared" rows={both} accent />
-        <TapeCol title={`only ${yLabel}`} rows={yOnly} />
+        <TapeCol title={yLabel} rows={yOnly} />
       </div>
     </Panel>
   );
@@ -418,7 +423,7 @@ function TapeCol({ title, rows, accent }: { title: string; rows: TapeRow[]; acce
       <div className={`${styles.tapeHead} ${accent ? styles.tapeShared : ''}`}>{title} <span className={styles.tapeCount}>{rows.length}</span></div>
       <ul className={styles.tapeRows}>
         {rows.length === 0 ? <li className={styles.tapeEmpty}>—</li> :
-          rows.slice(0, 12).map((r, i) => (
+          rows.map((r, i) => (
             <li key={i}><span className={styles.tapeType}>{r.type}</span> {r.fact}</li>
           ))}
       </ul>

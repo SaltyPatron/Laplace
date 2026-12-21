@@ -617,10 +617,10 @@ internal static partial class ExploreEndpoints
             if (comparison is null)
                 return EndpointJson.BadRequest("invalid_request_error", "Could not resolve shape targets.");
 
-            // Fill trajectory points from deterministic decomposition when an unrecorded or Tier-0 term lacks a DB curve.
+            // Only a literal, unrecorded surface may be decomposed locally.
             ExploreShapeSide WithFallbackPoints(ExploreShapeSide side)
             {
-                if (side.Points.Count > 0) return side;
+                if (side.Points.Count > 0 || side.Exists) return side;
                 var trace = decompose.ComputeTrace(side.Reference);
                 var pts = new List<ShapePoint4D>(Math.Max(1, trace.Trajectory.Length / 4));
                 for (int i = 0; i + 3 < trace.Trajectory.Length; i += 4)

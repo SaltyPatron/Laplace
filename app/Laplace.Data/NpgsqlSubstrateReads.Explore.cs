@@ -392,7 +392,7 @@ public static partial class NpgsqlSubstrateReads
 
     public readonly record struct ShapeCurvePointRow(
         int Side, int Ordinal, double X, double Y, double Z, double M,
-        double? Frechet, double? Dtw, double? Hausdorff);
+        double? Frechet, double? Dtw, double? Hausdorff, string ChildId, string? ChildLabel);
 
     public static Task<IReadOnlyList<ShapeCurvePointRow>> CompareShapeCurvesAsync(
         NpgsqlConnection conn, byte[] xId, byte[] yId, CancellationToken ct,
@@ -404,8 +404,9 @@ public static partial class NpgsqlSubstrateReads
                    x, y, z, m,
                    frechet,
                    dtw,
-                   hausdorff
-            FROM public.laplace_compare_curves4d($1::bytea, $2::bytea)
+                   hausdorff, child, child_label
+            FROM public.laplace_compare_curves4d($1::bytea, $2::bytea, 160)
+            ORDER BY side, ordinal
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new ShapeCurvePointRow(
@@ -413,7 +414,9 @@ public static partial class NpgsqlSubstrateReads
                 r.GetDouble(2), r.GetDouble(3), r.GetDouble(4), r.GetDouble(5),
                 r.IsDBNull(6) ? null : r.GetDouble(6),
                 r.IsDBNull(7) ? null : r.GetDouble(7),
-                r.IsDBNull(8) ? null : r.GetDouble(8)),
+                r.IsDBNull(8) ? null : r.GetDouble(8),
+                Convert.ToHexStringLower(r.GetFieldValue<byte[]>(9)),
+                r.IsDBNull(10) ? null : r.GetString(10)),
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = xId });

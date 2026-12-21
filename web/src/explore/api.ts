@@ -194,6 +194,8 @@ export function exploreMembers(idHex: string, limit = 100, opts: ApiOptions = {}
 
 export interface ShapePoint4D {
   ordinal: number;
+  child_id?: string | null;
+  child_label?: string | null;
   x: number;
   y: number;
   z: number;

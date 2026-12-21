@@ -6,7 +6,7 @@ namespace Laplace.Data;
 
 public static partial class NpgsqlSubstrateReads
 {
-    public sealed record ResolvedRefRow(byte[] Id, string Label);
+    public sealed record ResolvedRefRow(byte[] Id, string Label, bool Present = true);
 
     private static (byte[] Id, string? Surface) CanonicalReference(string reference)
     {
@@ -27,7 +27,7 @@ public static partial class NpgsqlSubstrateReads
 
     public static async Task<IReadOnlyList<ResolvedRefRow?>> ResolveRefsWithLabelsAsync(
         NpgsqlDataSource dataSource, IReadOnlyList<string> references,
-        CancellationToken ct, NpgsqlRead.ErrorTranslator? onError = null)
+        CancellationToken ct, NpgsqlRead.ErrorTranslator? onError = null, bool includeMissing = false)
     {
         if (references.Count == 0) return [];
         var prepared = references.Select(CanonicalReference).ToArray();
@@ -49,7 +49,7 @@ public static partial class NpgsqlSubstrateReads
             if (seen[row.Ordinal - 1])
                 throw new InvalidOperationException("Native reference resolution returned a duplicate input position.");
             seen[row.Ordinal - 1] = true;
-            result[(int)row.Ordinal - 1] = row.Present ? new(row.Id, row.Label) : null;
+            result[(int)row.Ordinal - 1] = row.Present || includeMissing ? new(row.Id, row.Label, row.Present) : null;
         }
         return result;
     }

@@ -382,7 +382,9 @@ public sealed record ShapePoint4D(
     [property: JsonPropertyName("x")] double X,
     [property: JsonPropertyName("y")] double Y,
     [property: JsonPropertyName("z")] double Z,
-    [property: JsonPropertyName("m")] double M);
+    [property: JsonPropertyName("m")] double M,
+    [property: JsonPropertyName("child_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ChildId = null,
+    [property: JsonPropertyName("child_label"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ChildLabel = null);
 
 public sealed record ExploreShapeSide(
     [property: JsonPropertyName("reference")] string Reference,

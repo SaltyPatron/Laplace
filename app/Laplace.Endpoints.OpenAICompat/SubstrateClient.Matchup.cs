@@ -132,7 +132,7 @@ internal sealed partial class SubstrateClient
         if (lexical)
         {
             directReadings = await NpgsqlSubstrateReads.LexiconReadingsAsync(
-                connection, occurrences, DescriptiveRelations, ct: ct).ConfigureAwait(false);
+                connection, occurrences, DescriptiveRelations, ct: ct, preferredLang: preferredLang).ConfigureAwait(false);
             (rows, unresolved) = await DescribeLexiconReferencesAsync(
                 connection, rows, relations, directReadings, roots.Count == 1, ct).ConfigureAwait(false);
         }
@@ -148,7 +148,7 @@ internal sealed partial class SubstrateClient
         var relations = await NpgsqlSubstrateReads.LexiconRelationsAsync(connection,
             rows.Where(row => row.Relation is not null).Select(row => row.Relation!).DistinctBy(value => Convert.ToHexStringLower(value)).ToArray(),
             DescriptiveRelations, ct).ConfigureAwait(false);
-        var directReadings = await NpgsqlSubstrateReads.LexiconReadingsAsync(connection, [id], DescriptiveRelations, null, ct).ConfigureAwait(false);
+        var directReadings = await NpgsqlSubstrateReads.LexiconReadingsAsync(connection, [id], DescriptiveRelations, null, ct, preferredLang).ConfigureAwait(false);
         var (described, unresolved) = await DescribeLexiconReferencesAsync(connection, rows, relations, directReadings, true, ct).ConfigureAwait(false);
         return ProjectLexiconField(described, relations, true, fanout, 0, true, unresolved, [id], directReadings, rounds);
     }

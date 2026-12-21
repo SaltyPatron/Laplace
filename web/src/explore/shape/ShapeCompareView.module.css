@@ -23,14 +23,47 @@
     gap: var(--space-2);
     align-items: center;
   }
-  .canvas {
-    display: block;
-    width: 100%;
-    height: auto;
+  .plot, .sequence { display: grid; min-width: 0; gap: var(--space-2); grid-template-columns: minmax(0, 1fr); }
+  .plot { gap: var(--space-4); }
+  .steps, .selection { display: flex; align-items: center; gap: var(--space-2); }
+  .steps { overflow-x: auto; padding: 3px; }
+  .steps button {
+    display: grid;
+    padding: var(--space-1) var(--space-2);
+    min-width: 2.6rem;
+    max-width: 12rem;
+    flex: none;
+    color: var(--color-text-primary);
+    cursor: pointer;
+    font: inherit;
+    font-weight: 600;
     border: 1px solid var(--color-border-default);
     border-radius: var(--radius-md);
     background: var(--color-bg-panel-2);
   }
+  .steps button span { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+  .steps button small { color: var(--color-text-muted); font-weight: 400; }
+  .steps button[data-match="true"] { border-color: var(--color-accent); }
+  .steps button[aria-pressed="true"], .steps button:hover { outline: 2px solid var(--color-accent); }
+  .selection {
+    flex-wrap: wrap;
+    background: var(--color-bg-panel-2);
+    padding: var(--space-3);
+    border-radius: var(--radius-md);
+    gap: var(--space-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .charts {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+  .charts > div, .grid > div { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); }
+  .charts svg { width: 100%; max-height: 24rem; display: block; color: var(--color-text-muted); }
+  .charts text { fill: currentColor; font-size: 12px; }
+  .charts circle { cursor: pointer; }
+  .charts select { font: inherit; background: var(--color-bg-panel-2); color: inherit; border: 1px solid var(--color-border-default); }
+  @media (max-width: 54rem) { .charts { grid-template-columns: minmax(0, 1fr); } }
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));

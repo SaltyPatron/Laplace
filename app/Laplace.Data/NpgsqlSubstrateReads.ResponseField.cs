@@ -78,7 +78,7 @@ public static partial class NpgsqlSubstrateReads
 
     public static Task<IReadOnlyList<LexicalReadingRow>> LexiconReadingsAsync(
         NpgsqlConnection connection, IReadOnlyList<byte[]> occurrences, string[] criteria,
-        int? limitPerSide = null, CancellationToken ct = default)
+        int? limitPerSide = null, CancellationToken ct = default, string? preferredLang = null)
     {
         if (limitPerSide is < 0) throw new ArgumentOutOfRangeException(nameof(limitPerSide));
         if (occurrences.Count == 0 || criteria.Length == 0 || limitPerSide == 0)
@@ -99,7 +99,7 @@ public static partial class NpgsqlSubstrateReads
                    r.deviation,
                    r.matches,
                    r.witnesses
-            FROM public.laplace_lexical_resolve_many($1::bytea[], $2::text[], $3::int, 0) r
+            FROM public.laplace_lexical_resolve_many($1::bytea[], $2::text[], $3::int, 0, $4::text) r
             """;
         return NpgsqlRead.ReadRowsAsync(connection, sql,
             static r => new LexicalReadingRow(
@@ -122,6 +122,7 @@ public static partial class NpgsqlSubstrateReads
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = occurrences.ToArray() });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text, Value = criteria });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = (object?)limitPerSide ?? DBNull.Value });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)preferredLang ?? DBNull.Value });
             }, ct: ct, label: "lexicon_readings");
     }
 
