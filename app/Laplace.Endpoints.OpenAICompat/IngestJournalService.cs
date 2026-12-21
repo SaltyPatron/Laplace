@@ -405,12 +405,10 @@ internal sealed class IngestJournalService
                 UpsertFile(state, root, "running", ts, ended: false);
                 break;
             case "source-trunk":
-                run.Status = "running";
-                run.Phase = "source-trunk";
-                break;
             case "source-publication":
+            case "retiring-prior-witness":
                 run.Status = "running";
-                run.Phase = "source-publication";
+                run.Phase = ev;
                 break;
             case "run-complete":
             case "complete":
