@@ -394,9 +394,10 @@ export function GraphTab({
                 {key:'claim_id_hex',label:'Claim',render:row => row.claim_id_hex ? <Link to={graphLink(row.claim_id_hex)}>{row.claim_id_hex}</Link> : '—'},
               ]} />
           </details>
-        </> : reading === 'all' && <Muted className={styles.note}>{starEdges.length} direct links returned</Muted>}
+        </> : reading === 'all' && !busy && !err && !needsGate && starEdges.length > 0 &&
+          <Muted className={styles.note}>{starEdges.length} direct links returned</Muted>}
         {busy && !web ? <LoadingText>Walking the web…</LoadingText> : null}
-        {err ? <ErrorText>{err}</ErrorText> : null}
+        {err ? <ErrorText>{web ? 'Showing the previous graph. ' : ''}{err}</ErrorText> : null}
       </div>
     </Panel>
   );
