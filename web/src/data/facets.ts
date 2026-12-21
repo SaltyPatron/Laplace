@@ -63,10 +63,12 @@ function scope(opts: ApiOptions) {
   return JSON.stringify([state.authorityRevision, opts.tenant ?? state.tenant, opts.quoteId, opts.session]);
 }
 
-export const readEntity = (id: string, opts: ApiOptions = {}, params?: ExploreEntityQuery) => entity(id, opts, params);
+export const readEntity = (id: string, opts: ApiOptions = {}, params?: ExploreEntityQuery) => entity(id, opts, params ?? {});
 type EntityRead = { controller: AbortController; pending: Promise<ExploreEntityResponse>; readers: number };
 const pendingEntities = new Map<string, EntityRead>();
-async function entity(id: string, opts: ApiOptions, params?: ExploreEntityQuery) {
+// The lenses share one subject snapshot. A second field expansion is a
+// separate selection and must not block identity, direct claims or readings.
+async function entity(id: string, opts: ApiOptions, params: ExploreEntityQuery = { lexicon_rounds: 1 }) {
   const { signal } = opts;
   signal?.throwIfAborted();
   const key = JSON.stringify([scope(opts), id.toLowerCase(), params ?? null]);
@@ -170,7 +172,10 @@ function envelope(e: EntityRef, facet: FacetName, items: Strand[], truncated = f
   return { entity: e, facet, items, total: truncated ? null : total, cursor: null, truncated, sources: [...sources.values()] };
 }
 
-async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptions): Promise<Facet> {
+export const readExtendedMeanings = (id: string, opts: ApiOptions) =>
+  adapt(id, 'means', {}, opts, { lexicon_rounds: 2 });
+
+async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptions, expansion?: ExploreEntityQuery): Promise<Facet> {
   switch (facet) {
     case 'made-of': {
       const e = await entity(id, opts);
@@ -215,7 +220,7 @@ async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptio
       };
     }
     case 'means': {
-      const e = await entity(id, opts);
+      const e = await entity(id, opts, expansion);
       const from = ref(e.id_hex, e.label, e.tier ?? 0, e.type);
       const readings = e.lexicon?.readings ?? [];
       const glossByKey = new Map<string, string>();
@@ -299,7 +304,8 @@ async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptio
         });
       }
       consensusItems.sort((a, b) => (b.strength ?? -Infinity) - (a.strength ?? -Infinity));
-      return envelope(from, facet, [...readingItems, ...consensusItems]);
+      return envelope(from, facet, [...readingItems, ...consensusItems], Boolean(
+        e.scan?.consensus_out_truncated || e.scan?.consensus_in_truncated || e.scan?.evidence_truncated));
     }
     case 'shape': {
       const [e, read] = await Promise.all([entity(id, opts), exploreNeighbors(id, q.limit ?? 12, opts)]);

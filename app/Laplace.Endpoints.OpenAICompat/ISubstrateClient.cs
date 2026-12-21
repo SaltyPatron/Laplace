@@ -29,7 +29,8 @@ internal sealed record ExploreEntityReadOptions(
     int Hops = 0,
     int Fanout = 24,
     int? MaxNodes = null,
-    ExploreGraphWalkOptions? GraphOptions = null);
+    ExploreGraphWalkOptions? GraphOptions = null,
+    int? LexiconRounds = null);
 
 internal interface ISubstrateClient
 {

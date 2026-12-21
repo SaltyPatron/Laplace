@@ -81,6 +81,7 @@ export interface ExploreGraphWalkFilter {
 }
 
 export interface ExploreEntityQuery extends ExploreGraphWalkFilter {
+  lexicon_rounds?: number;
   full?: boolean;
   consensus_limit?: number;
   evidence_limit?: number;
@@ -91,6 +92,7 @@ export interface ExploreEntityQuery extends ExploreGraphWalkFilter {
 
 export function buildExploreEntityPath(idHex: string, params?: ExploreEntityQuery): string {
   const qs = new URLSearchParams();
+  if (params?.lexicon_rounds != null) qs.set('lexicon_rounds', String(params.lexicon_rounds));
   if (params?.full) qs.set('full', 'true');
   if (!params?.full && params?.consensus_limit != null) qs.set('consensus_limit', String(params.consensus_limit));
   if (!params?.full && params?.evidence_limit != null) qs.set('evidence_limit', String(params.evidence_limit));

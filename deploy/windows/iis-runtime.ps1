@@ -316,6 +316,23 @@ function Get-IisWebConfig([string]$Revision,[string]$StateDirectory,[string]$Run
     $log=[Security.SecurityElement]::Escape((Join-Path $StateDirectory 'logs/iis'))
     $policy=[Security.SecurityElement]::Escape((Join-Path $StateDirectory 'workloads.json'))
     $selection=if($RuntimeConfig){'<environmentVariable name="LAPLACE_CONFIG" value="'+[Security.SecurityElement]::Escape($RuntimeConfig)+'" />'}else{''}
+    # A browser may still be running the preceding entry point. Only successful
+    # publications with retained assets are eligible to serve its lazy imports.
+    $root=Split-Path $StateDirectory -Parent
+    $receipts=Join-Path $root 'receipts'
+    if(Test-Path -LiteralPath $receipts -PathType Container){
+        $retained=@(Get-ChildItem -LiteralPath $receipts -Filter 'publication-*.json' -File |
+            Sort-Object Name -Descending | ForEach-Object {
+                $prior=(Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json).revision
+                if($prior -cmatch '^[a-f0-9]{7,64}$' -and $prior -ne $Revision -and
+                   (Test-Path -LiteralPath (Join-Path $root "web/releases/$prior/wwwroot/assets") -PathType Container)){
+                    $prior
+                }
+            } | Select-Object -Unique)
+        if($retained.Count){
+            $selection+='<environmentVariable name="LAPLACE_IIS_ASSET_RELEASES" value="'+($retained -join ',')+'" />'
+        }
+    }
     return '<configuration><system.webServer><handlers><add name="aspNetCore" path="*" verb="*" modules="AspNetCoreModuleV2" resourceType="Unspecified" /></handlers><aspNetCore processPath=".\releases\'+$Revision+'\Laplace.Endpoints.OpenAICompat.exe" hostingModel="inprocess" stdoutLogEnabled="true" stdoutLogFile="'+$log+'"><environmentVariables><environmentVariable name="LAPLACE_WORKLOAD_POLICY_FILE" value="'+$policy+'" />'+$selection+'</environmentVariables></aspNetCore></system.webServer></configuration>'
 }
 function Get-IisVerificationBearer($c) {

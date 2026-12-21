@@ -260,6 +260,7 @@ internal static partial class ExploreEndpoints
             string idHex,
             int? consensus_limit,
             int? evidence_limit,
+            int? lexicon_rounds,
             bool? full,
             int? hops,
             int? fanout,
@@ -275,6 +276,8 @@ internal static partial class ExploreEndpoints
         {
             if (consensus_limit < -1 || evidence_limit < -1)
                 return EndpointJson.BadRequest("invalid_request_error", "Limits must be >= 0 or -1 for unbounded full scan.");
+            if (lexicon_rounds is < 1)
+                return EndpointJson.BadRequest("invalid_request_error", "Lexicon rounds must be positive.");
             if (hops < 0 || fanout < 1 || max_nodes < 0)
                 return EndpointJson.BadRequest("invalid_request_error", "Hops and max_nodes must be nonnegative. Lexicon fanout must be positive.");
             if (max_nodes is null && DeriveGraphNodeCapacity(hops ?? 0, fanout ?? 24) is null)
@@ -288,6 +291,7 @@ internal static partial class ExploreEndpoints
                 EvidenceLimit: fullScan ? -1 : (evidence_limit ?? 40),
                 PreferredLang: OperatorLanguage.Resolve(request, lang)?.Code,
                 Full: fullScan,
+                LexiconRounds: lexicon_rounds,
                 Hops: hops ?? 0,
                 Fanout: fanout ?? 24,
                 MaxNodes: max_nodes,

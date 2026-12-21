@@ -1,6 +1,4 @@
 import { useParams, useSearchParams, Link as RouterLink } from 'react-router-dom';
-import { plainMessage, requestIdOf } from '../api/client';
-import { ErrorText } from '../ui/primitives/Text';
 import { UnstyledButton } from '../ui/primitives/UnstyledButton';
 import { useExploreStore } from '../explore/store';
 import { readIdentity } from '../data/facets';
@@ -44,7 +42,6 @@ export function EntityPage() {
         {surfaceText && <RouterLink to={`/proof?q=${encodeURIComponent(surfaceText)}`}>Demonstrate label text</RouterLink>}
       </nav>
     </header>
-    {identity.error && !label && <ErrorText requestId={requestIdOf(identity.error)}>{plainMessage(identity.error)}</ErrorText>}
     <SubjectView id={id} lens={lens} onLensChange={(next) => {
       const nextParams = new URLSearchParams(params);
       nextParams.delete('detail'); nextParams.delete('inspect');

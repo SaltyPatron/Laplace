@@ -142,13 +142,13 @@ internal sealed partial class SubstrateClient
 
     private static async Task<ResponseFieldResponse> ReadLexiconEntryAsync(
         global::Npgsql.NpgsqlConnection connection, byte[] id, string? preferredLang,
-        int fanout, int rounds, int readingsLimit, CancellationToken ct)
+        int fanout, int rounds, CancellationToken ct)
     {
         var rows = await NpgsqlSubstrateReads.LexiconFieldAsync(connection, [id], ct, preferredLang, fanout, rounds).ConfigureAwait(false);
         var relations = await NpgsqlSubstrateReads.LexiconRelationsAsync(connection,
             rows.Where(row => row.Relation is not null).Select(row => row.Relation!).DistinctBy(value => Convert.ToHexStringLower(value)).ToArray(),
             DescriptiveRelations, ct).ConfigureAwait(false);
-        var directReadings = await NpgsqlSubstrateReads.LexiconReadingsAsync(connection, [id], DescriptiveRelations, readingsLimit, ct).ConfigureAwait(false);
+        var directReadings = await NpgsqlSubstrateReads.LexiconReadingsAsync(connection, [id], DescriptiveRelations, null, ct).ConfigureAwait(false);
         var (described, unresolved) = await DescribeLexiconReferencesAsync(connection, rows, relations, directReadings, true, ct).ConfigureAwait(false);
         return ProjectLexiconField(described, relations, true, fanout, 0, true, unresolved, [id], directReadings, rounds);
     }

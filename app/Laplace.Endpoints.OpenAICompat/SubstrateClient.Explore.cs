@@ -434,8 +434,10 @@ internal sealed partial class SubstrateClient
         int resolvedMaxNodes = options.MaxNodes ?? ExploreEndpoints.DeriveGraphNodeCapacity(hops, fanout)
             ?? throw new ArgumentOutOfRangeException(nameof(options), "Specify max_nodes for a graph larger than int4.");
         string? preferredLang = options.PreferredLang;
-        // With graph traversal disabled, retain the lexicon's direct and related readings.
-        int lexiconRounds = hops > 0 ? hops : 2;
+        // Explicit field expansion is independent of graph depth. Lexical
+        // reference resolution still follows witnessed senses in either case.
+        int lexiconRounds = options.LexiconRounds ?? (hops > 0 ? hops : 2);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(lexiconRounds);
         short evidenceDirection = (full || evidenceLimit < 0) ? (short)0 : (short)1;
 
         try
@@ -464,7 +466,7 @@ internal sealed partial class SubstrateClient
             var consensusOut = await ReadConsensusAsync(conn, id, "out", consensusLimit, ct);
             var consensusIn = await ReadConsensusAsync(conn, id, "in", consensusLimit, ct);
             var senses = await ReadSensesAsync(conn, id, ct);
-            var lexicon = await ReadLexiconEntryAsync(conn, id, preferredLang, fanout, lexiconRounds, fanout, ct);
+            var lexicon = await ReadLexiconEntryAsync(conn, id, preferredLang, fanout, lexiconRounds, ct);
             var trajectory = await NpgsqlSubstrateReads.TrajectoryAsync(conn, id, ct);
             var constituents = trajectory.Select(v => new ExploreConstituentRow(
                 v.Ordinal, v.ChildIdHex, v.ChildLabel, v.RunLength, v.Flags)).ToArray();

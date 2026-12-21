@@ -5,7 +5,7 @@ import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-d
 import { PaymentRequiredError, plainMessage, requestIdOf } from '../api/client';
 import { GatePrompt } from '../explore/components/GatePrompt';
 import { useExploreStore } from '../explore/store';
-import { readFacet, readIdentity, FacetUnavailable } from '../data/facets';
+import { readExtendedMeanings, readFacet, readIdentity, FacetUnavailable } from '../data/facets';
 import { StrandList } from '../domain/Strand/StrandList';
 import { useAppStore } from '../store';
 import { useReadResource } from '../ui/hooks/useReadResource';
@@ -25,7 +25,29 @@ function useQuote() {
   return exploreQuote || appQuote;
 }
 
-function FacetBody({ id, lens }: { id: string; lens: FacetLens }) {
+function ExtendedMeanings({ id, lens }: { id: string; lens: FacetLens }) {
+  const { tenant } = useAppStore();
+  const quoteId = useQuote();
+  const [open, setOpen] = useState(false);
+  const read = useReadResource({
+    enabled: open, key: JSON.stringify(['expanded-meanings', id, tenant, quoteId]),
+    read: signal => readExtendedMeanings(id, { tenant, quoteId, signal }),
+  });
+  return <details onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>Compare readings with a second round of relationships</summary>
+    {open && (read.error instanceof PaymentRequiredError
+      ? <GatePrompt serviceId="inspect" label="Reading this view uses the inspection service." onReady={() => void read.reload()} />
+      : read.error
+        ? <ErrorText requestId={requestIdOf(read.error)}>{plainMessage(read.error)} <Button onClick={() => void read.reload()}>Try again</Button></ErrorText>
+        : read.data
+          ? <StrandList subjectId={id} subjectLabel={read.data.entity.label} strands={read.data.items} groupByKind={lens.groupByKind} empty={lens.empty} />
+          : <LoadingText>Reading relationships…</LoadingText>)}
+  </details>;
+}
+
+function FacetBody({ id, lens, identityError }: {
+  id: string; lens: FacetLens; identityError: unknown;
+}) {
   const { tenant } = useAppStore();
   const quoteId = useQuote();
   const [params, setParams] = useSearchParams();
@@ -54,7 +76,11 @@ function FacetBody({ id, lens }: { id: string; lens: FacetLens }) {
   });
   if (read.error instanceof FacetUnavailable) return <p className={styles.note}>This view needs a backend read that is not deployed yet.</p>;
   if (read.error instanceof PaymentRequiredError) return <GatePrompt serviceId="inspect" label="Reading this view uses the inspection service." onReady={() => void read.reload()} />;
-  if (read.error) return <ErrorText requestId={requestIdOf(read.error)}>{plainMessage(read.error)} <UnstyledButton className={styles.link} onClick={() => void read.reload()}>Try again</UnstyledButton></ErrorText>;
+  if (read.error) {
+    const request = requestIdOf(read.error);
+    if (read.error === identityError || (request && request === requestIdOf(identityError))) return null;
+    return <ErrorText requestId={request}>{plainMessage(read.error)} <UnstyledButton className={styles.link} onClick={() => void read.reload()}>Try again</UnstyledButton></ErrorText>;
+  }
   if (!read.data) {
     if (read.status === 'cancelled') return <p className={styles.note}>Read stopped. <UnstyledButton className={styles.link} onClick={() => void read.reload()}>Read again</UnstyledButton></p>;
     return <LoadingText>Reading…</LoadingText>;
@@ -69,6 +95,7 @@ function FacetBody({ id, lens }: { id: string; lens: FacetLens }) {
     {lens.facet === 'appears-in' && <p className={styles.note}>Direct parents · one hop · {limit} per page</p>}
     {facet.truncated && <p className={styles.note}>{facet.cursor ? 'Additional results are available.' : 'Partial results. This read has no next page.'}</p>}
     <StrandList subjectId={id} subjectLabel={facet.entity.label} strands={facet.items} groupByKind={lens.groupByKind} empty={lens.empty} />
+    {lens.facet === 'means' && <ExtendedMeanings id={id} lens={lens} />}
     {hasPaging && <div className={styles.pager}>
       <Button variant="ghost" disabled={!page && prevCursors.length === 0} onClick={() => {
         if (!localCursor && page) return goToOffset(Number(page) - limit);
@@ -116,6 +143,7 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
   const navigate = useNavigate();
   const remember = useEntityLabels((s) => s.remember);
   const [own, setOwn] = useState(initialLens);
+  const [retry, setRetry] = useState(0);
   const active = controlled ?? own;
   const identity = useReadResource({ enabled: active !== 'graph', key: JSON.stringify(['identity', id, tenant, quoteId]),
     read: async (signal) => { const value = await readIdentity(id, { tenant, quoteId, signal }); signal.throwIfAborted(); remember(id, value.ref.label); return value; } });
@@ -192,7 +220,10 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
         <RouterLink to={`/proof?q=${encodeURIComponent(unwitnessedQuery)}`}>Demonstrate label text</RouterLink>
       </p>
     </div>}
-    {identity.error && !(identity.error instanceof PaymentRequiredError) && <ErrorText requestId={requestIdOf(identity.error)}>{plainMessage(identity.error)}</ErrorText>}
+    {identity.error && !(identity.error instanceof PaymentRequiredError) && <ErrorText requestId={requestIdOf(identity.error)}>{plainMessage(identity.error)} <UnstyledButton className={styles.link} onClick={() => {
+      void identity.reload();
+      setRetry(value => value + 1);
+    }}>Try again</UnstyledButton></ErrorText>}
     {(!identity.data || identity.data.exists) && <>
       <TabList aria-label="Views of this subject" className={styles.tabs}>
         {lenses.map((l) => <Tab key={l.id} id={`${tabsId}-${l.id}`} selected={l.id === current.id}
@@ -203,7 +234,7 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
         {current.id === 'made-of' && <StoredBranch key={id} id={id} />}
         {current.id === 'appears-in' && <StoredBranch key={id} id={id} initial="parents" />}
         {current.kind === 'facet'
-          ? <FacetBody key={`${id}-${current.id}`} id={id} lens={current} />
+          ? <FacetBody key={`${id}-${current.id}-${retry}`} id={id} lens={current} identityError={identity.error} />
           : <VisualBody key={`${id}-${current.id}`} id={id} lens={current} />}
       </section>
     </>}

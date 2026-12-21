@@ -30,6 +30,7 @@ return await LaplaceHost.RunAsync("api", args, async remainingArgs =>
 
     var app = builder.Build();
     app.InitializeLaplaceLogging();
+    app.UsePublishedAssets();
 
     var laplaceAuth = app.Services.GetRequiredService<IOptions<LaplaceAuthOptions>>().Value;
     if (laplaceAuth.DevPrincipalActive)
@@ -84,7 +85,10 @@ return await LaplaceHost.RunAsync("api", args, async remainingArgs =>
         new Laplace.Api.Contracts.ErrorResponse(
             new Laplace.Api.Contracts.ErrorBody("not_found", "unknown_route", "No such API route.")),
         statusCode: StatusCodes.Status404NotFound));
-    app.MapFallbackToFile("index.html");
+    app.MapFallbackToFile("index.html", new StaticFileOptions
+    {
+        OnPrepareResponse = static file => file.Context.Response.Headers.CacheControl = "no-cache"
+    });
 
     await app.RunAsync();
     return 0;
