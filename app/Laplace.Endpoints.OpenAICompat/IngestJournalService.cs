@@ -96,14 +96,6 @@ internal sealed class IngestJournalService
         _logger = logger;
     }
 
-    private static string? OperatorRuns => Environment.GetEnvironmentVariable("LAPLACE_OPERATOR_INGEST_RUNS");
-
-    private static bool IsOperatorDirectory(string? directory) =>
-        !string.IsNullOrWhiteSpace(directory) && OperatorRuns is { Length: > 0 } external &&
-        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory)),
-                      Path.TrimEndingDirectorySeparator(Path.GetFullPath(external)),
-                      OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
-
     public static IReadOnlyList<string> ResolveRunsDirectories()
     {
         var dirs = new List<string>();
@@ -115,7 +107,6 @@ internal sealed class IngestJournalService
         var work = LaplaceInstall.TryResolveWorkDir();
         if (!string.IsNullOrWhiteSpace(work))
             dirs.Add(Path.Combine(work.Trim(), "logs", "ingest", "runs"));
-        if (OperatorRuns is { Length: > 0 } external) dirs.Add(external);
 
         return dirs.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
@@ -198,7 +189,6 @@ internal sealed class IngestJournalService
             foreach (var runsDir in runsDirs)
             {
                 if (!Directory.Exists(runsDir)) continue;
-                bool external = IsOperatorDirectory(runsDir);
                 try
                 {
                     foreach (var path in Directory.GetFiles(runsDir, "*.jsonl", SearchOption.TopDirectoryOnly))
@@ -211,7 +201,7 @@ internal sealed class IngestJournalService
                                 // cleared database never resurrects stale runs from disk.
                                 if (File.GetLastWriteTimeUtc(path) < ep)
                                 {
-                                    if (!external) TryDeleteFile(path);
+                                    TryDeleteFile(path);
                                     continue;
                                 }
                             }
@@ -483,8 +473,7 @@ internal sealed class IngestJournalService
             List<JournalFileState> dirty;
             lock (_scanGate)
             {
-                dirty = _cache.Values.Where(s => (s.Dirty || (IsTerminalStatus(s.Run.Status) &&
-                    !IsOperatorDirectory(Path.GetDirectoryName(s.Path)))) && s.Run.RunId != Guid.Empty).ToList();
+                dirty = _cache.Values.Where(s => (s.Dirty || IsTerminalStatus(s.Run.Status)) && s.Run.RunId != Guid.Empty).ToList();
             }
             if (dirty.Count == 0) return;
 
@@ -586,8 +575,7 @@ internal sealed class IngestJournalService
                             state.Pending.Remove(file.FileLabel);
                     state.Acknowledge(revision);
                     if (state.Dirty || state.Pending.Count != 0) continue;
-                    if (terminal && !IsOperatorDirectory(Path.GetDirectoryName(state.Path)) &&
-                        new FileInfo(state.Path) is { Exists: true } stream && stream.Length == state.Offset)
+                    if (terminal && new FileInfo(state.Path) is { Exists: true } stream && stream.Length == state.Offset)
                     {
                         _cache.TryRemove(state.Path, out _);
                         TryDeleteFile(state.Path);

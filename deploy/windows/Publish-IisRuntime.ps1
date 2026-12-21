@@ -94,7 +94,7 @@ try {
     $config=Join-Path $web 'web.config';$previous=Get-Content -LiteralPath $config -Raw
     $state=Join-Path $c.directory 'state'
     $runtime=New-IisRuntimeConfig $target $state $readers
-    $desired=Get-IisWebConfig $manifest.revision $state $runtime $c
+    $desired=Get-IisWebConfig $manifest.revision $state $runtime
     $changed=$previous -cne $desired
     try {
         if ($changed) { Write-IisPublicAtomic $config $desired $readers }

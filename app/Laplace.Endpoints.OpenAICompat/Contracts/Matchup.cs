@@ -95,7 +95,8 @@ public sealed record ResponseFieldResponse(
     [property: JsonPropertyName("nearest")] int Nearest,
     [property: JsonPropertyName("rows")] IReadOnlyList<ResponseFieldEntry> Rows,
     [property: JsonPropertyName("readings")] IReadOnlyList<LexiconReading>? Readings = null,
-    [property: JsonPropertyName("connections")] IReadOnlyList<LexiconConnection>? Connections = null);
+    [property: JsonPropertyName("connections")] IReadOnlyList<LexiconConnection>? Connections = null,
+    [property: JsonPropertyName("shared_references")] IReadOnlyList<LexiconConnection>? SharedReferences = null);
 
 public sealed record ExploreSpiderRow(
     [property: JsonPropertyName("witness_id_hex")] string WitnessIdHex,

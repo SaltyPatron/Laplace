@@ -270,12 +270,13 @@ function Connections({ field, error, tape }: { field: ResponseField | null; erro
   if (error) return null;
   if (!field) return <LoadingText>Reading their relationship…</LoadingText>;
   const connections = field.connections ?? [];
+  const shared = field.shared_references ?? [];
   const relations = [...new Set(connections.map(row => row.relation))];
   const sharedTape = tape.filter((t) => t.holder === 'both');
   return <div className={styles.verdict}>
     {connections.length > 0 ? (
       <>
-        <Muted>Witnessed relationships ({connections.length})</Muted>
+        <Muted>Direct claims between the subjects ({connections.length})</Muted>
         <div className={styles.verdictPills}>{relations.map(relation =>
           <span key={relation} className={styles.verdictText}>{relation}</span>)}</div>
         <ul className={styles.bridgeList}>
@@ -298,7 +299,29 @@ function Connections({ field, error, tape }: { field: ResponseField | null; erro
           <Button variant="ghost" onClick={() => setLimit(limit + 8)}>More relationships ({connections.length - limit})</Button>
         )}
       </>
-    ) : sharedTape.length > 0 ? (
+    ) : <Muted>No direct claim between these subjects was found.</Muted>}
+    {shared.length > 0 && (
+      <details>
+        <summary>Claims reaching shared references ({shared.length})</summary>
+        <Muted>These claims can share a value or a label without establishing a relationship between the subjects.</Muted>
+        <ul className={styles.bridgeList}>
+          {shared.slice(0, limit).map(row => (
+            <li key={row.claim_id} className={styles.bridgeItem}>
+              <div className={styles.bridgeLine}>
+                {row.from_id ? <RouterLink to={`/explore/entity/${row.from_id}`}>{row.from}</RouterLink> : row.from}
+                {` — ${row.relation} — `}
+                {row.to_id ? <RouterLink to={`/explore/entity/${row.to_id}`}>{row.to}</RouterLink> : row.to}
+              </div>
+              <RouterLink to={`/explore/entity/${row.claim_id}`}>
+                Recorded claim{row.witnesses != null && ` · ${row.witnesses} ${row.witnesses === 1 ? 'witness' : 'witnesses'}`}
+              </RouterLink>
+            </li>
+          ))}
+        </ul>
+        {shared.length > limit && <Button variant="ghost" onClick={() => setLimit(n => n + 8)}>More references ({shared.length - limit})</Button>}
+      </details>
+    )}
+    {sharedTape.length > 0 && (
       <>
         <Muted>Shared attested claims ({sharedTape.length})</Muted>
         <ul className={styles.bridgeList}>
@@ -309,8 +332,6 @@ function Connections({ field, error, tape }: { field: ResponseField | null; erro
           ))}
         </ul>
       </>
-    ) : (
-      <Muted>No relationship was realized from the evidence read.</Muted>
     )}
   </div>;
 }

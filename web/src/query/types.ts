@@ -165,6 +165,7 @@ export interface ResponseField {
   rows: ResponseFieldEntry[];
   readings?: LexiconReading[];
   connections?: { relation: string; claim_id: string; from: string; to: string; witnesses: number | null; from_id?: string | null; to_id?: string | null }[];
+  shared_references?: ResponseField['connections'];
 }
 
 export interface ExploreSpiderRow {

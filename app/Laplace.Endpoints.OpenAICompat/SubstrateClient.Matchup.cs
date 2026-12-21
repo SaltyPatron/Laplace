@@ -253,8 +253,15 @@ internal sealed partial class SubstrateClient
                       && !(unresolved?.Contains(Hex(row.Entity)!)??false)
                       && !(unresolved?.Contains(Hex(row.Anchor)!)??false)
                     : row.Anchors.Any(side => row.Targets.Any(target => target != side)))).ToArray();
-        var comparedClaims = compared.SelectMany(row => row.BindingClaims).Select(id => Hex(id)!).ToHashSet();
-        var comparedEntities = compared.SelectMany(row => new[] { Hex(row.Anchor),Hex(row.Entity) }).ToHashSet();
+        // The native target origins include every other origin reaching the
+        // same handle. Only a claim whose two endpoints are the two requested
+        // identities directly relates them. Keep the other proofs separately.
+        bool Direct(NpgsqlSubstrateReads.ResponseFieldRow row) => singleEntity ||
+            (row.Anchor is not null && rootIds?.Contains(Hex(row.Anchor)!) == true &&
+             rootIds.Contains(Hex(row.Entity)!) && !row.Anchor.AsSpan().SequenceEqual(row.Entity));
+        var direct = compared.Where(Direct).ToArray();
+        var comparedClaims = direct.SelectMany(row => row.BindingClaims).Select(id => Hex(id)!).ToHashSet();
+        var comparedEntities = direct.SelectMany(row => new[] { Hex(row.Anchor),Hex(row.Entity) }).ToHashSet();
 
         var fieldReadings = rows.Where(row => row.Route == 0 && row.Outbound == true && row.Via is not null && row.Textual
                 && row.Matches>0 && row.Relation is not null && row.Label != Hex(row.Entity) && row.Label.Any(char.IsLetter)
@@ -303,7 +310,7 @@ internal sealed partial class SubstrateClient
             .DistinctBy(row => (row.Side, NormalizeReadingDedupKey(row.Text)))
             .ToArray();
 
-        var connections = compared
+        LexiconConnection[] Evidence(IEnumerable<NpgsqlSubstrateReads.ResponseFieldRow> evidence) => evidence
             .OrderByDescending(row=>rootIds?.Contains(Hex(row.Anchor)!)??false)
             .ThenByDescending(row=>row.Rating-2*row.Deviation)
             .ThenBy(row=>row.RelationLabel,StringComparer.Ordinal).ThenBy(row=>row.Label,StringComparer.Ordinal)
@@ -328,7 +335,7 @@ internal sealed partial class SubstrateClient
                 row.Route switch { 0 => "relation", 1 => "containment", 2 => "shape", _ => throw new InvalidDataException("Unknown Native coupling route.") },
                 Hex(row.Via), dualMember ? null : Hex(row.Relation), dualMember ? "member" : row.RelationLabel, row.Rating, row.Deviation, row.Volatility,
                 row.Matches, row.Witnesses, row.Distance, row.Outbound);
-        }).ToArray(),readings,connections);
+        }).ToArray(),readings,Evidence(direct),Evidence(compared.Where(row => !Direct(row))));
     }
 
     private async Task<MatchupSide> SideAsync(
