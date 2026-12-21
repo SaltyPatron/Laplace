@@ -46,7 +46,11 @@ function RunProgress({ run }: { run: IngestRun }) {
     : run.input_units_done == null ? null : `${formatBytes(run.input_units_done)} read`;
   return (
     <div className={styles.runProgress}>
-      {active && current && current.done === current.total && <strong>Input read · awaiting publication</strong>}
+      {active && run.phase === 'retiring-prior-witness' ? (
+        <strong>Published · removing earlier witness</strong>
+      ) : active && current && current.done === current.total && (
+        <strong>{run.phase === 'source-publication' ? 'Publishing claims and standings' : 'Input read'}</strong>
+      )}
       <div className={styles.progressHeading}>
         <strong>{bytes ? byteText : files ? `Files ${fileText}` : byteText ?? (active ? 'Waiting for counts' : 'No byte count')}</strong>
         {current && <span>{current.percentage}</span>}
@@ -168,7 +172,7 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
       render: (run) => (
         <div className={styles.runState}>
           <Status value={run.status} />
-          {run.phase && <strong>{run.phase}</strong>}
+          {run.phase && run.phase !== run.status && <strong>{run.phase}</strong>}
           {run.error && <IngestRunFailure run={run} tenant={tenant} />}
         </div>
       ),

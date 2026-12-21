@@ -419,12 +419,10 @@ internal sealed class IngestJournalService
             case "run-failed":
             case "failed":
                 run.Status = "failed";
-                run.Phase = "failed";
                 run.EndedAt = ts;
                 break;
             case "cancelled":
                 run.Status = "cancelled";
-                run.Phase = "cancelled";
                 run.EndedAt = ts;
                 break;
         }

@@ -61,7 +61,8 @@ export function describeRunFailure(error: string, phase: string | null, runStatu
   const body = (status ? rest : [first, ...rest]).map((line) => line.trimEnd()).filter((line) => line.trim().length > 0);
   const excerpt = silent || body.length === 0 ? null : body.slice(-EXCERPT_LINES).join('\n');
   const file = excerpt ? fileFrom(excerpt) : null;
-  const stage = phase?.trim() || null;
+  const recorded = phase?.trim();
+  const stage = recorded && recorded.toLowerCase() !== runStatus.toLowerCase() ? recorded : null;
   let summary: string;
   if (excerpt && status) {
     summary = `The runner stopped with status ${exitStatus}${stage ? ` during ${stage}` : ''}${file ? ` while reading ${file}` : ''}. Its last output is below.`;
