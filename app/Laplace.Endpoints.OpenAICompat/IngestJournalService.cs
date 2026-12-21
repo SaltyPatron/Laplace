@@ -399,6 +399,9 @@ internal sealed class IngestJournalService
                 run.Phase ??= "deduplicating";
                 UpsertFile(state, root, "known", ts, ended: true);
                 break;
+            case "file-failed":
+                UpsertFile(state, root, "failed", ts, ended: true);
+                break;
             case "progress":
                 run.Status = "running";
                 run.Phase = "streaming";
