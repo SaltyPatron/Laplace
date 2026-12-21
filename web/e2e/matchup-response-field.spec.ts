@@ -28,6 +28,17 @@ test('comparison leads with meanings and witnessed relationships, with inspectio
   await expect(page.getByText('is antonym of', { exact: true })).toBeVisible();
   await expect(page.getByText('No direct witnessed claim connects these entities.', { exact: true })).not.toBeVisible();
   await expect(page.getByRole('heading', { name: 'Response field', exact: true })).not.toBeVisible();
+  const extended = page.getByText('Explore relationships up to two links per subject', { exact: true });
+  await expect(extended).toHaveCount(1);
+  const twoLinks = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname === '/v1/explore/lexicon' && url.searchParams.get('rounds') === '2';
+  });
+  await extended.click();
+  await twoLinks;
+  await expect(page.getByRole('heading', { name: 'Meanings and usage', exact: true })).toHaveCount(4);
+  await expect(page.getByText('Reading extended relationships…')).toHaveCount(0);
+  await extended.click();
   expect(inspectionRequests).toHaveLength(0);
   await page.locator('summary').filter({ hasText: 'Inspect supporting records' }).click();
   await expect(page.getByRole('heading', { name: 'Response field', exact: true })).toBeVisible();

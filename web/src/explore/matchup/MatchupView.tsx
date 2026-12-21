@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { WorldLink as RouterLink } from '../../world/WorldLink';
 import { changeWorld } from '../../world/context';
@@ -15,6 +15,13 @@ import styles from './MatchupView.module.css';
 
 const HEX_ID_RE = /^[a-f0-9]{32}$/i;
 
+function useComparisonScope() {
+  const tenant = useAppStore(s => s.tenant);
+  const appQuote = useAppStore(s => s.quoteId);
+  const exploreQuote = useExploreStore(s => s.quoteId);
+  return { tenant, quoteId: exploreQuote || appQuote };
+}
+
 /**
  * Head-to-head of two entities: their meanings and usage, and the verdict path between them.
  */
@@ -28,7 +35,7 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
   const x = selectedId ?? (routeX || queryX);
   const y = embedded ? params.get('other') ?? '' : (routeY || queryY);
   const nav = useNavigate();
-  const { tenant, quoteId } = useAppStore();
+  const { tenant, quoteId } = useComparisonScope();
   const knownSelectedLabel = useEntityLabels((s) => (selectedId ? s.labels[selectedId.toLowerCase()] : undefined));
 
   const [xInput, setXInput] = useState(x);
@@ -57,7 +64,7 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
     setResponseError(null);
     setGated(false);
 
-    const opts = { tenant, quoteId: useExploreStore.getState().quoteId || quoteId, signal: controller.signal };
+    const opts = { tenant, quoteId, signal: controller.signal };
     exploreMatchup(x, y, opts)
       .then((m) => {
         if (stale) return;
@@ -129,7 +136,7 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
       ) : loading && !data ? (
         <LoadingText>Reading the evidence…</LoadingText>
       ) : data ? (
-        <>
+        <Fragment key={JSON.stringify([data.x.id, data.y.id, tenant, quoteId])}>
           <div className={styles.picker}>
             <Button variant="ghost" onClick={() => {
               if (embedded) {
@@ -157,17 +164,17 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
             </div>
             <SideCard side={data.y} align="right" readings={responseField?.readings?.filter(row => row.side === 2)} readingError={responseError} />
           </div>
-          <ExtendedComparison key={JSON.stringify([data.x.id, data.y.id, tenant, quoteId])} data={data} />
-          <SupportingRecords key={JSON.stringify([data.x.id, data.y.id, tenant, quoteId])} x={data.x.id} y={data.y.id} />
+          <ExtendedComparison data={data} />
+          <SupportingRecords x={data.x.id} y={data.y.id} />
           <details><summary>Direct claim overlap</summary><Tape tape={data.tape} xLabel={data.x.label} yLabel={data.y.label} /></details>
-        </>
+        </Fragment>
       ) : null}
     </div>
   );
 }
 
 function ExtendedComparison({ data }: { data: Matchup }) {
-  const { tenant, quoteId } = useAppStore();
+  const { tenant, quoteId } = useComparisonScope();
   const [open, setOpen] = useState(false);
   const full = useReadResource({
     key: JSON.stringify(['extended-comparison', data.x.id, data.y.id, tenant, quoteId]),
@@ -187,7 +194,7 @@ function ExtendedComparison({ data }: { data: Matchup }) {
 }
 
 function SupportingRecords({ x, y }: { x: string; y: string }) {
-  const { tenant, quoteId } = useAppStore();
+  const { tenant, quoteId } = useComparisonScope();
   const [open, setOpen] = useState(false);
   const inspection = useReadResource({
     key: JSON.stringify(['comparison-inspection', x, y, tenant, quoteId]),
