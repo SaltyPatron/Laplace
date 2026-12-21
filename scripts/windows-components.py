@@ -279,6 +279,20 @@ def run(root: Path, build: Path, native: Path, store: Path, components: list[str
         results.append(selection)
     elif package_native or "native" in selected:
         results.append({"component": "native", "action": "inspect" if plan else "external", "directory": str(native)})
+    if sdk and not package_native:
+        # An explicit Engine build already selected its Native package. Use
+        # that package's bindings even if another build tree also exists.
+        cache = native / "CMakeCache.txt"
+        if cache.is_file():
+            selected_native = re.search(r"(?m)^LaplaceNative_DIR:[^=]+=([^\r\n]+)", cache.read_text())
+            if selected_native:
+                prefix = Path(selected_native[1]).parents[2]
+                for filename in ("LaplaceNative.g.cs", "Abi.g.cs"):
+                    binding = prefix / "csharp" / filename
+                    if not binding.is_file():
+                        raise ValueError("Missing binding for selected Engine build: " + str(binding))
+                os.environ.update(LAPLACE_NATIVE_PACKAGE=str(prefix),
+                                  LaplaceNativeGenerated=str(prefix / "csharp"))
     for name in PROJECTS:
         if name in selected:
             result = managed(root, name, build, native, store, sdk, plan=plan, force=force)
