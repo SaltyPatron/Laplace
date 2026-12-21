@@ -51,10 +51,13 @@ internal static class OpEndpoints
             if (PlatformPolicy.ForOperation(name) is { } permission && !await authorization.AllowsAsync(http, permission, ct))
                 return Results.Json(new ErrorResponse(new ErrorBody("authorization_error", "platform_permission_required",
                     "Your account does not have permission for this platform operation. Ask a platform administrator to review your access.")), statusCode: 403);
-            var timeout = payload.TimeoutSeconds
-                ?? (InstalledOpInvoker.IsWritable(name)
-                    ? 0
-                    : InstalledOpInvoker.DefaultCommandTimeoutSeconds);
+            var timeout = payload.TimeoutSeconds ?? (name switch
+            {
+                // The four-row inventory measures testimony across every attestation partition.
+                "ops.substrate_counts" => LaplaceDataSource.ServingCommandTimeoutSeconds,
+                _ when InstalledOpInvoker.IsWritable(name) => 0,
+                _ => InstalledOpInvoker.DefaultCommandTimeoutSeconds,
+            });
             if (timeout < 0)
                 return EndpointJson.BadRequest(
                     "invalid_request_error",

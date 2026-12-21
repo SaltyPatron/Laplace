@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Laplace.Data;
 using Xunit;
 
 namespace Laplace.Endpoints.OpenAICompat.Tests;
@@ -10,6 +11,24 @@ public sealed class OpContractTests : IClassFixture<GoldenFactory>
     private readonly HttpClient _client;
 
     public OpContractTests(GoldenFactory factory) => _client = factory.CreateClient();
+
+    [Theory]
+    [InlineData("ops.substrate_counts", null, LaplaceDataSource.ServingCommandTimeoutSeconds)]
+    [InlineData("ops.substrate_counts", 5, 5)]
+    [InlineData("ops.substrate_counts", 0, 0)]
+    [InlineData("source_status", null, InstalledOpInvoker.DefaultCommandTimeoutSeconds)]
+    public async Task ReadTimeoutHonorsTheOperationAndCaller(string name, int? requested, int expected)
+    {
+        using var response = await _client.PostAsJsonAsync("/v1/op", new
+        {
+            name,
+            max_rows = 20,
+            timeout_seconds = requested,
+        });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(expected, json.RootElement.GetProperty("rows")[0].GetProperty("timeout_seconds").GetInt32());
+    }
 
     [Fact]
     public async Task Op_PropagatesExactCallerTimeout()

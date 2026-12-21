@@ -467,6 +467,16 @@ internal sealed class FakeSubstrateClient : ISubstrateClient
     {
         if (name is "ops.ingest_runs" or "ops.ingest_run_close" or "ops.source_status")
             return Task.FromResult(new InstalledOpInvoker.OpResult([], null, null));
+        if (name == "ops.substrate_counts")
+        {
+            var row = new Dictionary<string, object?>
+            {
+                ["metric"] = "attestations(MEASURED)",
+                ["value"] = 1L,
+                ["timeout_seconds"] = timeoutSeconds,
+            };
+            return Task.FromResult(new InstalledOpInvoker.OpResult([row], null, null));
+        }
         if (name is "source_status" or "ops.analyze_substrate")
         {
             var row = new Dictionary<string, object?>
