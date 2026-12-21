@@ -141,7 +141,7 @@ if(Test-Path -LiteralPath $release){$null=Test-IisPackage $release}else{
 $webConfig=Join-Path $web 'web.config'
 $oldConfig=if(Test-Path $webConfig){Get-Content $webConfig -Raw}else{$null}
 $runtime=New-IisRuntimeConfig $release $state $runtimeReaders
-Write-IisPublicAtomic $webConfig (Get-IisWebConfig $c.revision $state $runtime) $runtimeReaders
+Write-IisPublicAtomic $webConfig (Get-IisWebConfig $c.revision $state $runtime $c) $runtimeReaders
 foreach($file in 'Install-IisRuntime.ps1','iis-runtime.ps1','iis-access.ps1','iis-owner-lifecycle.ps1','database-connection.ps1','Publish-IisRuntime.ps1'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination (Join-Path $private $file) -Force}
 foreach($file in 'iis-access.ps1','iis-runtime.ps1','database-connection.ps1','Publish-IisRuntime.ps1'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination (Join-Path $root $file) -Force}
 $c.publish=$release

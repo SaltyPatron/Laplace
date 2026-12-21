@@ -395,6 +395,18 @@
 
   .processReceipt > .progressPct { grid-column: 1 / -1; }
 
+  .cartridge {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+  }
+
+  .cartridge > :is(p, .toolbar, .ingestFormGrid) {
+    margin: 0;
+    min-width: 0;
+  }
+
+  .cartridge > .ingestFormGrid { grid-template-columns: minmax(0, 1fr); }
+
   .categoryList {
     display: grid;
     gap: var(--space-3);

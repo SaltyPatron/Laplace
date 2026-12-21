@@ -312,10 +312,32 @@ function New-IisRuntimeConfig([string]$Release,[string]$StateDirectory,[string[]
     }
     return $file
 }
-function Get-IisWebConfig([string]$Revision,[string]$StateDirectory,[string]$RuntimeConfig) {
+function Get-IisWebConfig([string]$Revision,[string]$StateDirectory,[string]$RuntimeConfig,$Installation) {
     $log=[Security.SecurityElement]::Escape((Join-Path $StateDirectory 'logs/iis'))
     $policy=[Security.SecurityElement]::Escape((Join-Path $StateDirectory 'workloads.json'))
     $selection=if($RuntimeConfig){'<environmentVariable name="LAPLACE_CONFIG" value="'+[Security.SecurityElement]::Escape($RuntimeConfig)+'" />'}else{''}
+    # The installed operator CLI owns a separate work directory. Select only
+    # the registered local client targeting this installation's substrate.
+    if ($Installation -and $env:LAPLACE_SRC) {
+        $ops=Join-Path $env:LAPLACE_SRC 'Laplace-Operations/installation'
+        $declaration=Join-Path $ops ($env:COMPUTERNAME.ToLowerInvariant()+'-modular-client.json')
+        if (Test-Path -LiteralPath $declaration -PathType Leaf) {
+            . (Join-Path $ops 'desktop-clients.ps1')
+            $declared=Get-DesktopClientDeclaration $declaration
+            $config=$declared.operator_client.configuration
+            if ($declared.socket -ieq $Installation.database.host -and
+                $declared.database -ceq $Installation.database.substrate_database -and
+                $declared.port -eq $Installation.database.port -and (Test-Path -LiteralPath $config -PathType Leaf)) {
+                $client=Get-Content -LiteralPath $config -Raw | ConvertFrom-Json
+                if ([IO.Path]::GetFullPath($client.installation) -ine [IO.Path]::GetFullPath($declared.installed_config) -or
+                    [IO.Path]::GetFullPath($client.work) -ine [IO.Path]::GetFullPath($declared.operator_client.work)) {
+                    throw 'The installed operator profile differs from the declared desktop work directory or installation.'
+                }
+                $runs=Join-Path $client.work 'logs/ingest/runs'
+                $selection+='<environmentVariable name="LAPLACE_OPERATOR_INGEST_RUNS" value="'+[Security.SecurityElement]::Escape($runs)+'" />'
+            }
+        }
+    }
     return '<configuration><system.webServer><handlers><add name="aspNetCore" path="*" verb="*" modules="AspNetCoreModuleV2" resourceType="Unspecified" /></handlers><aspNetCore processPath=".\releases\'+$Revision+'\Laplace.Endpoints.OpenAICompat.exe" hostingModel="inprocess" stdoutLogEnabled="true" stdoutLogFile="'+$log+'"><environmentVariables><environmentVariable name="LAPLACE_WORKLOAD_POLICY_FILE" value="'+$policy+'" />'+$selection+'</environmentVariables></aspNetCore></system.webServer></configuration>'
 }
 function Get-IisVerificationBearer($c) {

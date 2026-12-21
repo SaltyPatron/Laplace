@@ -459,7 +459,7 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
             : 'No local Wikidata dump detected — extraction queries Wikidata API online by Q/P ID.'}
         </Muted>
         {cartridgesRead.data.cartridges.map((cart) => (
-          <section key={cart.id} className={styles.processReceipt} aria-label={`Wikidata cartridge ${cart.id}`}>
+          <section key={cart.id} className={`${styles.processReceipt} ${styles.cartridge}`} aria-label={`Wikidata cartridge ${cart.id}`}>
             <div>
               <strong>{cart.id}</strong>{' '}
               <Badge>{cart.staged_on_disk ? `staged (${cart.staged_files} files)` : 'not staged'}</Badge>{' '}
@@ -492,7 +492,7 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
             </div>
           </section>
         ))}
-        <section className={styles.processReceipt} aria-label="Custom Wikidata IDs">
+        <section className={`${styles.processReceipt} ${styles.cartridge}`} aria-label="Custom Wikidata IDs">
           <strong>Extract custom Wikidata Q / P identifiers</strong>
           <div className={styles.ingestFormGrid}>
             <label className={styles.field}>
