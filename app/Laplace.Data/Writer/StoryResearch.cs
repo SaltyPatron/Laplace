@@ -26,7 +26,7 @@ public sealed class StoryResearch(WriterRuntime runtime)
             FROM laplace_witnesses_named() w
             CROSS JOIN LATERAL laplace_named_predications(@passage,w.witness,@names) r
             LEFT JOIN physicality p ON p.entity=r.context
-            WHERE w.name='Universal Dependencies' AND w.trust>0
+            WHERE w.name='Universal Dependencies treebanks' AND w.trust>0
             ORDER BY r.sentence, w.witness
             """;
         await using var cmd = new NpgsqlCommand(sql, db);
