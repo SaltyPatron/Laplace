@@ -802,3 +802,8 @@ CREATE TABLE IF NOT EXISTS app.ingest_run_files (
 );
 CREATE INDEX IF NOT EXISTS ingest_run_files_status_idx
     ON app.ingest_run_files (run_id, status);
+-- Match the operator page order so polling a large run reads only the
+-- requested page. File labels break ties by exact UTF-8 byte order.
+CREATE INDEX IF NOT EXISTS ingest_run_files_page_idx
+    ON app.ingest_run_files (run_id, (status IN ('running', 'failed')) DESC,
+                             started_at DESC NULLS LAST, file_label COLLATE "C");

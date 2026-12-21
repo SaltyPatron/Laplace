@@ -45,7 +45,6 @@ internal sealed class IngestJournalService
         public void Acknowledge(long revision) { if (revision == Revision) Dirty = false; }
         public Dictionary<string, FileState> Pending { get; } = new(StringComparer.Ordinal);
         public RunState Run { get; } = new();
-        public Dictionary<string, FileState> Files { get; } = new(StringComparer.Ordinal);
     }
 
     internal sealed class RunState
@@ -168,6 +167,13 @@ internal sealed class IngestJournalService
             else if (oidChanged)
                 _recreateCutoffUtc = DateTime.UtcNow.AddSeconds(-2);
         }
+    }
+
+    internal Guid[] PendingRunIds()
+    {
+        lock (_scanGate)
+            return _cache.Values.Where(s => s.Dirty && !s.DirectInput && s.Run.RunId != Guid.Empty)
+                .Select(s => s.Run.RunId).ToArray();
     }
 
     public void ScanDiskJournals()
@@ -430,7 +436,7 @@ internal sealed class IngestJournalService
     {
         if (!TryGetString(root, "file", out var label) || string.IsNullOrWhiteSpace(label)) return;
         // Keep in-flight versions immutable until their transaction commits.
-        var fs = state.Files.TryGetValue(label, out var prior) ? CloneFile(prior) : new FileState
+        var fs = state.Pending.TryGetValue(label, out var prior) ? CloneFile(prior) : new FileState
         {
             RunId = state.Run.RunId,
             FileLabel = label,
@@ -444,7 +450,7 @@ internal sealed class IngestJournalService
         if (TryGetLong(root, "file_bytes", out var fb)) fs.Bytes = fb;
         if (TryGetLong(root, "records", out var rec)) fs.Records = rec;
         if (TryGetString(root, "error", out var err) && !string.IsNullOrWhiteSpace(err)) fs.Error = err;
-        state.Files[label] = state.Pending[label] = fs;
+        state.Pending[label] = fs;
     }
 
     public async Task SyncDirtyToAppDbAsync(CancellationToken ct)
@@ -582,7 +588,7 @@ internal sealed class IngestJournalService
             if (!_appTablesWarned)
             {
                 _appTablesWarned = true;
-                _logger.LogWarning("app.ingest_runs is not migrated yet; serving live ingest runs directly from JSONL files.");
+                _logger.LogWarning("Application journal schema missing. Retaining pending streams until migration.");
             }
         }
         catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or TimeoutException)
@@ -594,7 +600,7 @@ internal sealed class IngestJournalService
     // Same identifiers as LP_SQL_INGEST_GENERATION. Re-read after each reset
     // even when the web process and the application database stay up.
     private static async Task<(string? Generation, string[] Witnesses)> CurrentGenerationAsync(
-        ISubstrateClient? substrate, CancellationToken ct)
+        ISubstrateClient? substrate, CancellationToken ct, bool includeWitnesses = false)
     {
         // Only internal raw journal inspection omits a substrate. Product
         // reads always supply a client and never widen on a resolution error.
@@ -603,11 +609,12 @@ internal sealed class IngestJournalService
             throw new IngestJournalUnavailableException(new InvalidOperationException("No substrate connection."));
         await using var cmd = client.DataSource.CreateCommand("""
             SELECT d.oid::text || '/' || e.oid::text || '/' || a.oid::text,
-                   ARRAY(SELECT w.witness::text FROM public.laplace_witness_trust() w)
+                   CASE WHEN $1 THEN ARRAY(SELECT w.witness::text FROM public.laplace_witness_trust() w) ELSE ARRAY[]::text[] END
             FROM pg_catalog.pg_database d, pg_catalog.pg_extension e
             JOIN pg_catalog.pg_class a ON a.relnamespace=e.extnamespace AND a.relname='attestation'
             WHERE d.datname=current_database() AND e.extname='laplace'
             """);
+        cmd.Parameters.AddWithValue(includeWitnesses);
         try
         {
             await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -645,212 +652,118 @@ internal sealed class IngestJournalService
         string? sourceId = null, string[]? linkedRecipes = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
-        var (generation, witnesses) = await CurrentGenerationAsync(substrate, ct);
-        var byRunId = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
-
-        // 1. Read database epoch and persisted runs from app.ingest_runs (authoritative store).
-        var appDs = _services.GetKeyedService<NpgsqlDataSource>(AppComposition.ApplicationDatabaseKey);
-        bool dbAvailable = false;
-        if (appDs is not null)
+        var (generation, witnesses) = await CurrentGenerationAsync(substrate, ct, linkedRecipes is { Length: > 0 });
+        var rows = new JsonArray();
+        // Only the background writer consumes native progress streams. Reads
+        // see a committed page with exactly the database ordering and scope.
+        try
         {
-            try
+            await using var cmd = JournalDatabase.CreateCommand();
+            cmd.CommandText = """
+                SELECT run_id::text, source_name, source_id, status, phase,
+                       started_at, ended_at, files_done, files_total,
+                       bytes_done, bytes_total, entities, physicalities,
+                       attestations, attestations_measured, elapsed_ms, error, substrate_generation
+                FROM app.ingest_runs
+                WHERE ($2::text IS NULL OR substrate_generation = $2 OR
+                       (substrate_generation IS NULL AND status <> 'running'
+                        AND source_id = ANY($4) AND source_name = ANY($5)))
+                  AND ($3::text IS NULL OR source_id = $3)
+                ORDER BY (status = 'running') DESC, started_at DESC NULLS LAST, run_id
+                LIMIT $1;
+                """;
+            cmd.Parameters.AddWithValue(limit);
+            cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, (object?)generation ?? DBNull.Value);
+            cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, (object?)sourceId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue(witnesses);
+            cmd.Parameters.AddWithValue(linkedRecipes ?? Array.Empty<string>());
+            await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await r.ReadAsync(ct).ConfigureAwait(false))
             {
-                await using var conn = await appDs.OpenConnectionAsync(ct).ConfigureAwait(false);
-                await CheckDatabaseRecreationAsync(conn, ct).ConfigureAwait(false);
-                await using var cmd = conn.CreateCommand();
-                cmd.CommandText = """
-                    SELECT run_id::text, source_name, source_id, status, phase,
-                           started_at, ended_at, files_done, files_total,
-                           bytes_done, bytes_total, entities, physicalities,
-                           attestations, attestations_measured, elapsed_ms, error, substrate_generation
-                    FROM app.ingest_runs
-                    WHERE ($2::text IS NULL OR substrate_generation = $2 OR
-                           (substrate_generation IS NULL AND status <> 'running'
-                            AND source_id = ANY($4) AND source_name = ANY($5)))
-                      AND ($3::text IS NULL OR source_id = $3)
-                    ORDER BY (status = 'running') DESC, started_at DESC NULLS LAST, run_id
-                    LIMIT $1;
-                    """;
-                cmd.Parameters.AddWithValue(limit);
-                cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, (object?)generation ?? DBNull.Value);
-                cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, (object?)sourceId ?? DBNull.Value);
-                cmd.Parameters.AddWithValue(witnesses);
-                cmd.Parameters.AddWithValue(linkedRecipes ?? Array.Empty<string>());
-                await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-                while (await r.ReadAsync(ct).ConfigureAwait(false))
-                {
-                    var runId = r.GetString(0);
-                    var witnessId = r.IsDBNull(2) ? null : r.GetString(2);
-                    byRunId[runId] = BuildRunJson(
-                        runId: runId,
-                        sourceName: r.GetString(1),
-                        sourceId: witnessId,
-                        status: r.GetString(3),
-                        phase: r.IsDBNull(4) ? null : r.GetString(4),
-                        startedAt: r.IsDBNull(5) ? null : r.GetFieldValue<DateTimeOffset>(5),
-                        endedAt: r.IsDBNull(6) ? null : r.GetFieldValue<DateTimeOffset>(6),
-                        filesDone: r.GetInt64(7),
-                        filesTotal: r.GetInt64(8),
-                        bytesDone: r.GetInt64(9),
-                        bytesTotal: r.GetInt64(10),
-                        entities: r.GetInt64(11),
-                        physicalities: r.GetInt64(12),
-                        attestations: r.GetInt64(13),
-                        attestationsMeasured: r.GetBoolean(14),
-                        elapsedMs: r.GetInt64(15),
-                        error: r.IsDBNull(16) ? null : r.GetString(16));
-                    byRunId[runId]["substrate_generation"] = r.IsDBNull(17) ? null : r.GetString(17);
-                }
-                dbAvailable = true;
+                var runId = r.GetString(0);
+                var witnessId = r.IsDBNull(2) ? null : r.GetString(2);
+                var row = BuildRunJson(
+                    runId: runId,
+                    sourceName: r.GetString(1),
+                    sourceId: witnessId,
+                    status: r.GetString(3),
+                    phase: r.IsDBNull(4) ? null : r.GetString(4),
+                    startedAt: r.IsDBNull(5) ? null : r.GetFieldValue<DateTimeOffset>(5),
+                    endedAt: r.IsDBNull(6) ? null : r.GetFieldValue<DateTimeOffset>(6),
+                    filesDone: r.GetInt64(7),
+                    filesTotal: r.GetInt64(8),
+                    bytesDone: r.GetInt64(9),
+                    bytesTotal: r.GetInt64(10),
+                    entities: r.GetInt64(11),
+                    physicalities: r.GetInt64(12),
+                    attestations: r.GetInt64(13),
+                    attestationsMeasured: r.GetBoolean(14),
+                    elapsedMs: r.GetInt64(15),
+                    error: r.IsDBNull(16) ? null : r.GetString(16));
+                row["substrate_generation"] = r.IsDBNull(17) ? null : r.GetString(17);
+                rows.Add(row);
             }
-            catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or TimeoutException)
-            {
-                _logger.LogWarning(ex, "Could not read app.ingest_runs");
-                throw new IngestJournalUnavailableException(ex);
-            }
+            return rows;
         }
-
-        // 2. Scan active live streams (auto-purging any pre-epoch files) and overlay only
-        //    in-flight runs (or all cached streams in a disk-only configuration).
-        ScanDiskJournals();
-        lock (_scanGate)
+        catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or TimeoutException)
         {
-            foreach (var state in _cache.Values)
-            {
-                var run = state.Run;
-                if (run.RunId == Guid.Empty) continue;
-                if (generation is not null && run.Generation != generation) continue;
-                if (sourceId is not null && run.SourceId != sourceId) continue;
-                if (dbAvailable && IsTerminalStatus(run.Status) && !state.Dirty) continue;
-                var id = run.RunId.ToString("D");
-                // Preserve cancelled state if DB already closed it.
-                var status = byRunId.TryGetValue(id, out var existing)
-                    && string.Equals(existing["status"]?.GetValue<string>(), "cancelled", StringComparison.OrdinalIgnoreCase)
-                    ? "cancelled"
-                    : run.Status;
-                byRunId[id] = BuildRunJson(
-                    runId: id,
-                    sourceName: string.IsNullOrWhiteSpace(run.SourceName) ? "ingest" : run.SourceName,
-                    sourceId: run.SourceId,
-                    status: status,
-                    phase: run.Phase,
-                    startedAt: run.StartedAt,
-                    endedAt: run.EndedAt,
-                    filesDone: run.FilesDone,
-                    filesTotal: run.FilesTotal,
-                    bytesDone: run.BytesDone,
-                    bytesTotal: run.BytesTotal,
-                    entities: run.Entities,
-                    physicalities: run.Physicalities,
-                    attestations: run.Attestations,
-                    attestationsMeasured: run.AttestationsMeasured,
-                    elapsedMs: run.ElapsedMs,
-                    error: run.Error);
-                byRunId[id]["substrate_generation"] = run.Generation;
-            }
+            _logger.LogWarning(ex, "Could not read app.ingest_runs");
+            throw new IngestJournalUnavailableException(ex);
         }
-
-        var ordered = byRunId.Values
-            .OrderByDescending(o => string.Equals(o["status"]?.GetValue<string>(), "running", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
-            .ThenByDescending(o => o["started_at"]?.GetValue<string>(), StringComparer.Ordinal)
-            .ThenBy(o => o["run_id"]?.GetValue<string>(), StringComparer.Ordinal)
-            .Take(limit)
-            .ToArray();
-
-        return new JsonArray(ordered);
     }
+
+    private NpgsqlDataSource JournalDatabase =>
+        _services.GetRequiredKeyedService<NpgsqlDataSource>(AppComposition.ApplicationDatabaseKey);
 
     public async Task<JsonArray> ListFilesAsync(string runId, int limit, ISubstrateClient? substrate,
         CancellationToken ct, string[]? linkedRecipes = null, bool failuresOnly = false)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
-        var (generation, witnesses) = await CurrentGenerationAsync(substrate, ct);
-        var rows = new List<JsonObject>();
-
-        if (Guid.TryParse(runId, out var guid))
+        var (generation, witnesses) = await CurrentGenerationAsync(substrate, ct, linkedRecipes is { Length: > 0 });
+        var rows = new JsonArray();
+        if (!Guid.TryParse(runId, out var guid)) return rows;
+        try
         {
-            var byLabel = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-            var appDs = _services.GetKeyedService<NpgsqlDataSource>(AppComposition.ApplicationDatabaseKey);
-            if (appDs is not null)
+            await using var cmd = JournalDatabase.CreateCommand();
+            cmd.CommandText = """
+                SELECT run_id::text, file_label, source_name, file_id, status,
+                       started_at, ended_at, bytes, records, entities, physicalities, attestations, error
+                FROM app.ingest_run_files
+                WHERE run_id = $1
+                  AND (NOT $6::boolean OR status = 'failed' OR nullif(error, '') IS NOT NULL)
+                  AND ($3::text IS NULL OR EXISTS (SELECT FROM app.ingest_runs r
+                       WHERE r.run_id = $1 AND (r.substrate_generation = $3 OR
+                         (r.substrate_generation IS NULL AND r.status <> 'running'
+                          AND r.source_id = ANY($4) AND r.source_name = ANY($5)))))
+                ORDER BY (status IN ('running', 'failed')) DESC, started_at DESC NULLS LAST, file_label COLLATE "C"
+                LIMIT $2;
+                """;
+            cmd.Parameters.AddWithValue(guid);
+            cmd.Parameters.AddWithValue(limit);
+            cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, (object?)generation ?? DBNull.Value);
+            cmd.Parameters.AddWithValue(witnesses);
+            cmd.Parameters.AddWithValue(linkedRecipes ?? Array.Empty<string>());
+            cmd.Parameters.AddWithValue(failuresOnly);
+            await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await r.ReadAsync(ct).ConfigureAwait(false))
             {
-                try
-                {
-                    await using var conn = await appDs.OpenConnectionAsync(ct).ConfigureAwait(false);
-                    await CheckDatabaseRecreationAsync(conn, ct).ConfigureAwait(false);
-                    await using var cmd = conn.CreateCommand();
-                    cmd.CommandText = """
-                        SELECT run_id::text, file_label, source_name, file_id, status,
-                               started_at, ended_at, bytes, records, entities, physicalities, attestations, error
-                        FROM app.ingest_run_files
-                        WHERE run_id = $1
-                          AND (NOT $6::boolean OR status = 'failed' OR nullif(error, '') IS NOT NULL)
-                          AND ($3::text IS NULL OR EXISTS (SELECT FROM app.ingest_runs r
-                               WHERE r.run_id = $1 AND (r.substrate_generation = $3 OR
-                                 (r.substrate_generation IS NULL AND r.status <> 'running'
-                                  AND r.source_id = ANY($4) AND r.source_name = ANY($5)))))
-                        ORDER BY (status IN ('running', 'failed')) DESC, started_at DESC NULLS LAST, file_label COLLATE "C"
-                        LIMIT $2;
-                        """;
-                    cmd.Parameters.AddWithValue(guid);
-                    cmd.Parameters.AddWithValue(limit);
-                    cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, (object?)generation ?? DBNull.Value);
-                    cmd.Parameters.AddWithValue(witnesses);
-                    cmd.Parameters.AddWithValue(linkedRecipes ?? Array.Empty<string>());
-                    cmd.Parameters.AddWithValue(failuresOnly);
-                    await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-                    while (await r.ReadAsync(ct).ConfigureAwait(false))
-                    {
-                        var label = r.GetString(1);
-                        byLabel[label] = BuildFileJson(
-                            r.GetString(0), label, r.GetString(2),
-                            r.IsDBNull(3) ? null : r.GetString(3),
-                            r.GetString(4),
-                            r.IsDBNull(5) ? null : r.GetFieldValue<DateTimeOffset>(5),
-                            r.IsDBNull(6) ? null : r.GetFieldValue<DateTimeOffset>(6),
-                            r.GetInt64(7), r.GetInt64(8), r.GetInt64(9), r.GetInt64(10), r.GetInt64(11),
-                            r.IsDBNull(12) ? null : r.GetString(12));
-                    }
-                }
-                catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or TimeoutException)
-                {
-                    _logger.LogWarning(ex, "Could not read app.ingest_run_files");
-                    throw new IngestJournalUnavailableException(ex);
-                }
+                var label = r.GetString(1);
+                rows.Add(BuildFileJson(
+                    r.GetString(0), label, r.GetString(2),
+                    r.IsDBNull(3) ? null : r.GetString(3),
+                    r.GetString(4),
+                    r.IsDBNull(5) ? null : r.GetFieldValue<DateTimeOffset>(5),
+                    r.IsDBNull(6) ? null : r.GetFieldValue<DateTimeOffset>(6),
+                    r.GetInt64(7), r.GetInt64(8), r.GetInt64(9), r.GetInt64(10), r.GetInt64(11),
+                    r.IsDBNull(12) ? null : r.GetString(12)));
             }
-
-            ScanDiskJournals();
-            lock (_scanGate)
-            {
-                var cached = _cache.Values.FirstOrDefault(s => s.Run.RunId == guid);
-                if (cached is not null && (generation is null || cached.Run.Generation == generation))
-                {
-                    foreach (var fs in cached.Files.Values)
-                    {
-                        if (failuresOnly && fs.Status != "failed" && string.IsNullOrEmpty(fs.Error))
-                        {
-                            byLabel.Remove(fs.FileLabel);
-                            continue;
-                        }
-                        byLabel[fs.FileLabel] = BuildFileJson(
-                            guid.ToString("D"), fs.FileLabel, fs.SourceName, fs.FileId, fs.Status,
-                            fs.StartedAt, fs.EndedAt, fs.Bytes, fs.Records, fs.Entities, fs.Physicalities, fs.Attestations, fs.Error);
-                    }
-                }
-            }
-
-            rows.AddRange(byLabel.Values
-                .OrderByDescending(o =>
-                {
-                    var s = o["status"]?.GetValue<string>() ?? "";
-                    return s is "running" or "failed" ? 1 : 0;
-                })
-                .ThenByDescending(o => o["started_at"]?.GetValue<string>(), StringComparer.Ordinal)
-                .ThenBy(o => o["file_label"]?.GetValue<string>(), StringComparer.Ordinal)
-                .Take(limit));
-            return new JsonArray(rows.ToArray());
+            return rows;
         }
-
-        return new JsonArray(rows.ToArray());
+        catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or TimeoutException)
+        {
+            _logger.LogWarning(ex, "Could not read app.ingest_run_files");
+            throw new IngestJournalUnavailableException(ex);
+        }
     }
 
     public async Task<JsonObject> CloseRunAsync(Guid runId, string status, CancellationToken ct, SubstrateClient substrate)

@@ -55,7 +55,8 @@ internal static class IngestJournalFiles
             ON CONFLICT (run_id, file_label) DO UPDATE SET
                 source_name = EXCLUDED.source_name,
                 file_id = COALESCE(EXCLUDED.file_id, stored.file_id),
-                status = EXCLUDED.status,
+                status = CASE WHEN stored.ended_at IS NOT NULL AND EXCLUDED.ended_at IS NULL
+                              THEN stored.status ELSE EXCLUDED.status END,
                 started_at = LEAST(stored.started_at, EXCLUDED.started_at),
                 ended_at = COALESCE(EXCLUDED.ended_at, stored.ended_at),
                 bytes = GREATEST(stored.bytes, EXCLUDED.bytes),

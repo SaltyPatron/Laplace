@@ -159,10 +159,14 @@ public sealed class IngestJournalServiceTests : IDisposable
         Assert.False(File.Exists(stalePath));
         Assert.True(File.Exists(freshPath));
 
-        var runs = await svc.ListRunsAsync(50, substrate: null, CancellationToken.None);
-        var ids = runs.Select(static node => node?["run_id"]?.GetValue<string>()).ToArray();
-        Assert.DoesNotContain(staleRunId.ToString("D"), ids);
-        Assert.Contains(freshRunId.ToString("D"), ids);
+        var ids = svc.PendingRunIds();
+        Assert.DoesNotContain(staleRunId, ids);
+        Assert.Contains(freshRunId, ids);
+        // A pending frame cannot stand in for a committed receipt.
+        await Assert.ThrowsAsync<IngestJournalUnavailableException>(
+            () => svc.ListRunsAsync(50, substrate: null, CancellationToken.None));
+        await Assert.ThrowsAsync<IngestJournalUnavailableException>(
+            () => svc.ListFilesAsync(freshRunId.ToString("D"), 50, null, CancellationToken.None));
     }
 
     [Fact]
@@ -184,14 +188,12 @@ public sealed class IngestJournalServiceTests : IDisposable
         var svc = new IngestJournalService(provider, NullLogger<IngestJournalService>.Instance);
 
         svc.ScanDiskJournals();
-        var before = await svc.ListRunsAsync(50, substrate: null, CancellationToken.None);
-        Assert.Single(before);
+        Assert.Equal(completedId, Assert.Single(svc.PendingRunIds()));
 
         var receipt = await svc.ClearHistoryAsync(CancellationToken.None);
         Assert.True((receipt["cleared_files"]?.GetValue<int>() ?? 0) >= 1);
         Assert.False(File.Exists(path));
 
-        var after = await svc.ListRunsAsync(50, substrate: null, CancellationToken.None);
-        Assert.Empty(after);
+        Assert.Empty(svc.PendingRunIds());
     }
 }

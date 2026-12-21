@@ -120,7 +120,7 @@ export function listOps(like?: string, opts: ApiOptions = {}) {
   return callOp<OpSignature>('ops.api', like ? { p_like: like } : undefined, 2000, undefined, opts);
 }
 
-/** Recent rows of the live ingest run journal (`app.ingest_runs` + native JSONL streams). */
+/** Committed recipe runs from the application journal for the selected substrate. */
 export function ingestRuns(limit: number | 'all' = 25, opts: ApiOptions = {}, sourceId = '', linked = false) {
   const query = journalPage(limit, linked);
   if (sourceId) query.set('source_id', sourceId);
