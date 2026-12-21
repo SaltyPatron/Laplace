@@ -153,8 +153,12 @@ internal sealed partial class SubstrateClient
         return ProjectLexiconField(described, relations, true, fanout, 0, true, unresolved, [id], directReadings, rounds);
     }
 
-    // A source address is useful for inspection, but is not a description.
-    // Resolve it through witnessed definitions without changing its identity.
+    // A native reading has already been qualified by its relation and path.
+    // A colon in the content can be punctuation in a dictionary gloss.
+    private static bool HasReadingContent(NpgsqlSubstrateReads.LexicalReadingRow row)
+        => row.Matches > 0 && row.TargetLabel.Length > 0
+           && !row.TargetLabel.Equals(Convert.ToHexStringLower(row.Target), StringComparison.OrdinalIgnoreCase);
+
     private static bool IsEncodedLexiconReference(string? label,byte[]? id)
         => !string.IsNullOrWhiteSpace(label) && (
             Uri.TryCreate(label,UriKind.Absolute,out _)
@@ -187,7 +191,7 @@ internal sealed partial class SubstrateClient
         if (directReadings is not null)
         {
             foreach (var reading in directReadings
-                .Where(r => IsReadableLexiconValue(r.TargetLabel, r.Target) && !r.RelationLabel.Contains("example", StringComparison.OrdinalIgnoreCase))
+                .Where(r => HasReadingContent(r) && !r.RelationLabel.Contains("example", StringComparison.OrdinalIgnoreCase))
                 .OrderBy(r => r.TargetLabel.StartsWith('[') ? 1 : 0)
                 .ThenByDescending(r => r.Rating - 2 * r.Deviation))
             {
@@ -275,7 +279,7 @@ internal sealed partial class SubstrateClient
             });
 
         var resolvedReadings = (directReadings ?? Array.Empty<NpgsqlSubstrateReads.LexicalReadingRow>())
-            .Where(row => row.Matches > 0 && IsReadableLexiconValue(row.TargetLabel, row.Target)
+            .Where(row => HasReadingContent(row)
                 && !(rootIds?.Contains(Hex(row.Target)!) ?? false))
             .Select(row =>
             {
