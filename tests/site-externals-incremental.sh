@@ -1,52 +1,59 @@
 #!/usr/bin/env bash
-# Run the production externals phase against fixture dependency headers.
+# Exercise the delivery configure command with a moving toolchain and linked headers.
 set -euo pipefail
 umask 0002
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 scratch=$(mktemp -d "${TMPDIR:?Declare CI scratch}/site-externals.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 LAPLACE_EXTERNAL="$scratch/external"
-SITE_WORK="$scratch/work"
 LAPLACE_DEPSRC="$scratch/dependencies"
 LAPLACE_DATA="$scratch/data"
-LAPLACE_POSTGIS_BUILD="$scratch/postgis-build"
-LAPLACE_GEOS_PROJ_PREFIX="$scratch/geo"
-LAPLACE_NATIVE="$LAPLACE_DEPSRC/laplace-native"
 LAPLACE_EIGEN="$LAPLACE_DEPSRC/eigen"
-for name in blake3 laplace-native tree-sitter Fathom spectra postgis eigen; do mkdir -p "$LAPLACE_DEPSRC/$name"; done
-mkdir -p "$LAPLACE_DATA/TreeSitter" "$LAPLACE_GEOS_PROJ_PREFIX" "$LAPLACE_POSTGIS_BUILD/liblwgeom/.libs"
-printf '#include "../postgis_config.h"\n' > "$LAPLACE_POSTGIS_BUILD/liblwgeom/liblwgeom.h"
-printf '#define HEADER_VALUE 11\n' > "$LAPLACE_POSTGIS_BUILD/postgis_config.h"
-printf '#define POSTGIS_REVISION fixture\n' > "$LAPLACE_POSTGIS_BUILD/postgis_revision.h"
-touch "$LAPLACE_POSTGIS_BUILD/liblwgeom/.libs/liblwgeom.a"
-mkdir -p "$LAPLACE_DEPSRC/postgis/liblwgeom"
-touch "$LAPLACE_DEPSRC/postgis/liblwgeom/lwinline.h"
+for name in blake3 Laplace-Native tree-sitter Fathom spectra eigen; do mkdir -p "$LAPLACE_DEPSRC/$name"; done
+mkdir -p "$LAPLACE_DATA/TreeSitter" "$LAPLACE_EIGEN/Eigen"
+printf '#define HEADER_VALUE 11\n' > "$LAPLACE_EIGEN/Eigen/Core"
 say() { :; }
 fail() { echo "$*" >&2; exit 1; }
-definition=$(sed -n '/^phase_externals() {/,/^}/p' "$root/deploy/linux/site.sh")
-[[ $definition == 'phase_externals() {'* ]] || fail 'Externals phase was not found'
-eval "$definition"
-phase_externals > "$scratch/externals-first.log"
-headers="$SITE_WORK/deps/pgsql-18/include"
-mkdir "$scratch/project"
-cat > "$scratch/project/CMakeLists.txt" <<'CMAKE'
+# shellcheck source=/dev/null
+source <(sed -n '/^phase_externals() {/,/^}/p; /^configure_site_build() {/,/^}/p' "$root/deploy/linux/site.sh")
+
+ROOT="$scratch/project"
+SITE_BUILD="$scratch/build"
+mkdir -p "$ROOT" "$scratch/old" "$scratch/new" "$scratch/mkl"
+printf '#define MKL_VALUE 1\n' > "$scratch/old/mkl_version.h"
+printf '#define MKL_VALUE 2\n' > "$scratch/new/mkl_version.h"
+ln -s "$scratch/old" "$scratch/mkl/latest"
+cat > "$ROOT/CMakeLists.txt" <<'CMAKE'
 cmake_minimum_required(VERSION 3.24)
 project(HeaderFixture C)
+# Like oneMKL, find_file caches an absolute path to the versioned header.
+file(REAL_PATH "${LATEST}" version_dir)
+find_file(MKL_VERSION_H mkl_version.h PATHS "${version_dir}" NO_DEFAULT_PATH REQUIRED)
+get_filename_component(mkl_include "${MKL_VERSION_H}" DIRECTORY)
 add_executable(headers main.c)
-target_include_directories(headers PRIVATE "${HEADERS}")
+target_include_directories(headers PRIVATE "${HEADERS}" "${mkl_include}")
 CMAKE
-printf '#include <stdio.h>\n#include <liblwgeom.h>\nint main(void) { printf("%%d\\n", HEADER_VALUE); return 0; }\n' > "$scratch/project/main.c"
-cmake -S "$scratch/project" -B "$scratch/build" -G Ninja "-DHEADERS=$headers" > "$scratch/configure.log"
-cmake --build "$scratch/build" > "$scratch/first.log"
-[[ $("$scratch/build/headers") == 11 ]]
-before=$(stat -c '%i %y %a' "$headers/liblwgeom.h" "$headers/postgis_config.h" "$headers/postgis_revision.h")
-phase_externals > "$scratch/externals-second.log"
-[[ $(stat -c '%i %y %a' "$headers/liblwgeom.h" "$headers/postgis_config.h" "$headers/postgis_revision.h") == "$before" ]]
-cmake --build "$scratch/build" | tee "$scratch/second.log"
+cat > "$ROOT/main.c" <<'C'
+#include <stdio.h>
+#include <Eigen/Core>
+#include <mkl_version.h>
+int main(void) { printf("%d %d\n", HEADER_VALUE, MKL_VALUE); return 0; }
+C
+build_fixture() {
+  phase_externals
+  configure_site_build "$scratch" "-DHEADERS=$LAPLACE_EXTERNAL/eigen" "-DLATEST=$scratch/mkl/latest"
+  cmake --build "$SITE_BUILD"
+  local actual
+  actual=$("$SITE_BUILD/headers")
+  [[ $actual == "$1" ]] || fail "Expected $1, got $actual"
+}
+build_fixture '11 1'
+build_fixture '11 1' | tee "$scratch/second.log"
 grep -Fq 'ninja: no work to do.' "$scratch/second.log"
-echo 'PASS the real externals phase preserves unchanged prepared headers and a no-work build'
-printf '#define HEADER_VALUE 23\n' > "$LAPLACE_POSTGIS_BUILD/postgis_config.h"
-phase_externals > "$scratch/externals-changed.log"
-cmake --build "$scratch/build" > "$scratch/changed.log"
-[[ $("$scratch/build/headers") == 23 ]]
+echo 'PASS unchanged headers and toolchain preserve a no-work build'
+printf '#define HEADER_VALUE 23\n' > "$LAPLACE_EIGEN/Eigen/Core"
+build_fixture '23 1'
 echo 'PASS changed dependency headers rebuild and execute the new code'
+ln -sfnT "$scratch/new" "$scratch/mkl/latest"
+build_fixture '23 2'
+echo 'PASS moving latest selects the new toolchain even while the old header still exists'

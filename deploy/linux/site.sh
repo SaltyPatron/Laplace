@@ -182,8 +182,7 @@ oneapi() {
 
 # ------------------------------------------------------------------------------------------------ externals
 # The pinned sources the build reads under one root (LAPLACE_EXTERNAL), as links to what the machine already has:
-# the Operations dependency sources, the distribution's Eigen, the grammars under the data. liblwgeom and GEOS/PROJ
-# are found under one deps prefix the way laplace_geom looks for them (<prefix>/{geos,proj,pgsql-18}).
+# the Operations dependency sources, the distribution's Eigen, the grammars under the data.
 phase_externals() {
   say externals
   local e="$LAPLACE_EXTERNAL" name target
@@ -209,6 +208,21 @@ EOF
 }
 
 # ------------------------------------------------------------------------------------------------ build
+configure_site_build() {
+  # oneAPI's latest symlink can move while CMake still has versioned MKL and
+  # OpenMP paths cached. Keep incremental builds when the toolchain is stable.
+  local oneapi_root=$1 paths stamp="$SITE_BUILD/.oneapi-paths"
+  shift
+  paths=$(realpath -m "$oneapi_root"/{compiler,mkl,tbb}/latest)
+  local -a refresh=(-U 'ICU_*')
+  if [[ ! -f "$stamp" || $(<"$stamp") != "$paths" ]]; then
+    refresh=(--fresh)
+    rm -f -- "$stamp"  # A failed configure must not leave a valid stamp.
+  fi
+  cmake "${refresh[@]}" -S "$ROOT" -B "$SITE_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release "$@" || return
+  printf '%s\n' "$paths" > "$stamp"
+}
+
 # configure_native_build_tree's configuration (scripts/pipeline.sh), against the Operations cluster, staged install.
 phase_build() {
   need_pg
@@ -353,7 +367,7 @@ phase_build() {
     fi
   fi
 
-  cmake -U 'ICU_*' -S "$ROOT" -B "$SITE_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  configure_site_build /opt/intel/oneapi \
     -DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/toolchains/intel-oneapi.cmake" \
     -DLAPLACE_REQUIRE_MKL=ON -DBUILD_TESTING="${LAPLACE_SITE_BUILD_TESTING:-OFF}" \
     -DCMAKE_INSTALL_PREFIX="$LAPLACE_INSTALL_PREFIX" \
