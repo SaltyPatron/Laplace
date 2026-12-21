@@ -172,8 +172,8 @@ function envelope(e: EntityRef, facet: FacetName, items: Strand[], truncated = f
   return { entity: e, facet, items, total: truncated ? null : total, cursor: null, truncated, sources: [...sources.values()] };
 }
 
-export const readExtendedMeanings = (id: string, opts: ApiOptions) =>
-  adapt(id, 'means', {}, opts, { lexicon_rounds: 2 });
+export const readCompleteMeanings = (id: string, opts: ApiOptions, rounds: 1 | 2) =>
+  adapt(id, 'means', {}, opts, { lexicon_rounds: rounds, consensus_limit: -1, evidence_limit: -1 });
 
 async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptions, expansion?: ExploreEntityQuery): Promise<Facet> {
   switch (facet) {
@@ -223,43 +223,16 @@ async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptio
       const e = await entity(id, opts, expansion);
       const from = ref(e.id_hex, e.label, e.tier ?? 0, e.type);
       const readings = e.lexicon?.readings ?? [];
-      const glossByKey = new Map<string, string>();
-      const coveredSynsets = new Set<string>();
-
-      const extractIli = (label: string): string | null => {
-        const direct = label.trim();
-        if (/^i\d+$/i.test(direct)) return direct.toLowerCase();
-        const m = direct.match(/\b(i\d+)\b/i);
-        return m ? m[1].toLowerCase() : null;
-      };
-
-      for (const reading of readings) {
-        const isDef = /definition|gloss/i.test(reading.relation);
-        const viaIli = extractIli(reading.via);
-        if (viaIli) {
-          coveredSynsets.add(viaIli);
-          if (isDef || !glossByKey.has(viaIli)) glossByKey.set(viaIli, reading.text);
-        }
-        if (reading.anchor_id) {
-          const vid = reading.anchor_id.toLowerCase();
-          coveredSynsets.add(vid);
-          if (isDef || !glossByKey.has(vid)) glossByKey.set(vid, reading.text);
-        }
-      }
-      for (const sense of e.senses ?? []) {
-        const sid = sense.synset_id_hex.toLowerCase();
-        if (sense.synset_label && !/^i\d+$/i.test(sense.synset_label.trim()) && !glossByKey.has(sid)) {
-          glossByKey.set(sid, sense.synset_label);
-        }
-      }
-
       const readingItems: Strand[] = readings.map((reading) => {
-        const targetId = (reading.anchor_id ?? reading.claim_ids[0] ?? e.id_hex).toLowerCase();
-        const relationKind = /example/i.test(reading.relation) ? 'example' : 'definition';
+        if (!reading.target_id || !reading.claim_id)
+          throw new Error('This reading did not include the target and claim identities.');
         return {
           from,
-          to: ref(targetId, reading.text),
-          kind: `attested:${relationKind}`,
+          to: ref(reading.target_id, reading.text),
+          kind: `attested:${reading.relation}`,
+          via: reading.anchor_id && reading.anchor_id !== from.id ? ref(reading.anchor_id, reading.via) : undefined,
+          claimId: reading.claim_id,
+          bindings: reading.claim_ids.filter(id => id !== reading.claim_id),
           strength: toConfidence(reading.standing),
           uncertainty: null,
           state: stateOf(reading.standing, reading.witnesses),
@@ -270,28 +243,10 @@ async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptio
       const rows = [...e.consensus_out.map((r) => ({ r, out: true })), ...e.consensus_in.map((r) => ({ r, out: false }))];
       const consensusItems: Strand[] = [];
       for (const { r, out } of rows) {
-        const otherId = r.entity_id_hex.toLowerCase();
-        const rawLabel = r.entity_label.trim();
-        const ili = extractIli(rawLabel);
-        const isOpaqueIli = /^i\d+$/i.test(rawLabel);
-        // If this bare ILI pointer (e.g. "synset containing lemma -> i4798" or "eng -> i4455")
-        // already has its human-readable definition rendered above, skip the raw code duplicate.
-        if (out && isOpaqueIli && (coveredSynsets.has(otherId) || (ili !== null && coveredSynsets.has(ili)))) {
-          continue;
-        }
-        const gloss = glossByKey.get(otherId) ?? (ili ? glossByKey.get(ili) : undefined);
-        let displayLabel = rawLabel;
-        if (gloss) {
-          if (isOpaqueIli) {
-            displayLabel = gloss;
-          } else {
-            const senseMatch = rawLabel.match(/^\[([^·\]]+)\s*·\s*([^·\]]+)\s*·\s*i\d+\]$/i);
-            displayLabel = senseMatch ? `${senseMatch[1].trim()} — ${gloss}` : `${rawLabel} — ${gloss}`;
-          }
-        }
-        const other = ref(r.entity_id_hex, displayLabel);
+        const other = ref(r.entity_id_hex, r.entity_label);
         const directSpiders = spidersFromApi(r.spiders);
         consensusItems.push({
+          claimId: r.claim_id_hex ?? undefined,
           from: out ? from : other,
           to: out ? other : from,
           kind: `attested:${r.type}`,
@@ -304,8 +259,8 @@ async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptio
         });
       }
       consensusItems.sort((a, b) => (b.strength ?? -Infinity) - (a.strength ?? -Infinity));
-      return envelope(from, facet, [...readingItems, ...consensusItems], Boolean(
-        e.scan?.consensus_out_truncated || e.scan?.consensus_in_truncated || e.scan?.evidence_truncated));
+      const truncated = Boolean(e.scan?.consensus_out_truncated || e.scan?.consensus_in_truncated || e.scan?.evidence_truncated);
+      return { ...envelope(from, facet, [...readingItems, ...consensusItems], truncated), canReadAll: truncated && !expansion };
     }
     case 'shape': {
       const [e, read] = await Promise.all([entity(id, opts), exploreNeighbors(id, q.limit ?? 12, opts)]);

@@ -179,6 +179,8 @@ export interface ExploreSpiderRow {
 }
 
 export interface LexiconReading {
+  target_id?: string | null;
+  claim_id?: string | null;
   side: number;
   text: string;
   relation: string;

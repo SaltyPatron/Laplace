@@ -5,7 +5,7 @@ import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-d
 import { PaymentRequiredError, plainMessage, requestIdOf } from '../api/client';
 import { GatePrompt } from '../explore/components/GatePrompt';
 import { useExploreStore } from '../explore/store';
-import { readExtendedMeanings, readFacet, readIdentity, FacetUnavailable } from '../data/facets';
+import { readCompleteMeanings, readFacet, readIdentity, FacetUnavailable } from '../data/facets';
 import { StrandList } from '../domain/Strand/StrandList';
 import { useAppStore } from '../store';
 import { useReadResource } from '../ui/hooks/useReadResource';
@@ -31,7 +31,7 @@ function ExtendedMeanings({ id, lens }: { id: string; lens: FacetLens }) {
   const [open, setOpen] = useState(false);
   const read = useReadResource({
     enabled: open, key: JSON.stringify(['expanded-meanings', id, tenant, quoteId]),
-    read: signal => readExtendedMeanings(id, { tenant, quoteId, signal }),
+    read: signal => readCompleteMeanings(id, { tenant, quoteId, signal }, 2),
   });
   return <details onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>Compare readings with a second round of relationships</summary>
@@ -52,6 +52,7 @@ function FacetBody({ id, lens, identityError }: {
   const quoteId = useQuote();
   const [params, setParams] = useSearchParams();
   const [localCursor, setLocalCursor] = useState<string | null>(null);
+  const [complete, setComplete] = useState(false);
   // Only direct parent offsets are shareable. Opaque cursors stay in this view.
   const isParent = lens.facet === 'appears-in';
   const offset = params.get('parentOffset');
@@ -71,8 +72,9 @@ function FacetBody({ id, lens, identityError }: {
   const [prevCursors, setPrevCursors] = useState<(string | null)[]>([]);
   const limit = lens.facet === 'appears-in' ? 50 : 100;
   const read = useReadResource({
-    key: JSON.stringify(['facet', id, lens.facet, cursor, tenant, quoteId]),
-    read: (signal) => readFacet(id, lens.facet, { limit, ...(cursor ? { cursor } : {}) }, { tenant, quoteId, signal }),
+    key: JSON.stringify(['facet', id, lens.facet, cursor, tenant, quoteId, complete]),
+    read: (signal) => complete ? readCompleteMeanings(id, { tenant, quoteId, signal }, 1)
+      : readFacet(id, lens.facet, { limit, ...(cursor ? { cursor } : {}) }, { tenant, quoteId, signal }),
   });
   if (read.error instanceof FacetUnavailable) return <p className={styles.note}>This view needs a backend read that is not deployed yet.</p>;
   if (read.error instanceof PaymentRequiredError) return <GatePrompt serviceId="inspect" label="Reading this view uses the inspection service." onReady={() => void read.reload()} />;
@@ -93,7 +95,9 @@ function FacetBody({ id, lens, identityError }: {
       {facet.sources.length > 0 && ` · from ${facet.sources.length} ${facet.sources.length === 1 ? 'source' : 'sources'}`}
     </p>
     {lens.facet === 'appears-in' && <p className={styles.note}>Direct parents · one hop · {limit} per page</p>}
-    {facet.truncated && <p className={styles.note}>{facet.cursor ? 'Additional results are available.' : 'Partial results. This read has no next page.'}</p>}
+    {facet.canReadAll
+      ? <Button variant="ghost" onClick={() => setComplete(true)}>Load all incoming and outgoing claims and evidence</Button>
+      : facet.truncated && <p className={styles.note}>{facet.cursor ? 'Additional results are available.' : 'Partial results. This read has no next page.'}</p>}
     <StrandList subjectId={id} subjectLabel={facet.entity.label} strands={facet.items} groupByKind={lens.groupByKind} empty={lens.empty} />
     {lens.facet === 'means' && <ExtendedMeanings id={id} lens={lens} />}
     {hasPaging && <div className={styles.pager}>

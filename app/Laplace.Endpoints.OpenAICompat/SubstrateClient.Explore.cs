@@ -498,9 +498,8 @@ internal sealed partial class SubstrateClient
             if (lexicon?.Readings is { Count: > 0 } lexReadings)
             {
                 foreach (var r in lexReadings)
-                    foreach (var cid in r.ClaimIds)
-                        if (LooksLikeEntityHex(cid))
-                            claimHexSet.Add(cid);
+                    if (r.ClaimId is { } cid && LooksLikeEntityHex(cid))
+                        claimHexSet.Add(cid);
             }
 
             if (claimHexSet.Count > 0)
@@ -508,7 +507,7 @@ internal sealed partial class SubstrateClient
                 var allClaimBytes = claimHexSet.Select(Convert.FromHexString).ToArray();
                 var spiderRows = new List<NpgsqlSubstrateReads.ClaimSpiderRow>(allClaimBytes.Length * 2);
                 const int SpiderChunkSize = 512;
-                int spiderLimit = full ? -1 : 32;
+                int spiderLimit = full || evidenceLimit < 0 ? -1 : 32;
                 for (int offset = 0; offset < allClaimBytes.Length; offset += SpiderChunkSize)
                 {
                     var chunk = allClaimBytes.Skip(offset).Take(SpiderChunkSize).ToArray();
@@ -540,24 +539,10 @@ internal sealed partial class SubstrateClient
                 {
                     var enrichedReadings = rdList.Select(rd =>
                     {
-                        var merged = new Dictionary<string, ExploreSpiderRow>(StringComparer.OrdinalIgnoreCase);
-                        foreach (var cid in rd.ClaimIds)
-                        {
-                            if (!spidersByClaim.TryGetValue(cid, out var list)) continue;
-                            foreach (var sp in list)
-                            {
-                                if (merged.TryGetValue(sp.WitnessIdHex, out var prev))
-                                    merged[sp.WitnessIdHex] = prev with
-                                    {
-                                        Games = prev.Games + sp.Games,
-                                        Score = prev.Score + sp.Score,
-                                    };
-                                else
-                                    merged[sp.WitnessIdHex] = sp;
-                            }
-                        }
-                        return merged.Count > 0
-                            ? rd with { Witnesses = Math.Max(rd.Witnesses ?? 0L, (long)merged.Count), Spiders = merged.Values.ToArray() }
+                        // A witness to a lexical binding need not have supplied
+                        // the definition. Its own claim stays in the path.
+                        return rd.ClaimId is { } cid && spidersByClaim.TryGetValue(cid, out var testimony)
+                            ? rd with { Spiders = testimony }
                             : rd;
                     }).ToArray();
                     lexicon = lexicon with { Readings = enrichedReadings };

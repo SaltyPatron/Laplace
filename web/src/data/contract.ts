@@ -54,6 +54,8 @@ export interface Spider {
 }
 
 export interface Strand {
+  claimId?: EntityId;
+  bindings?: EntityId[];
   from: EntityRef;
   to: EntityRef;
   kind: StrandKind;
@@ -77,6 +79,7 @@ export interface Strand {
 export type FacetName = 'made-of' | 'appears-in' | 'next-to' | 'occurs-with' | 'means' | 'shape';
 
 export interface Facet<T = Strand> {
+  canReadAll?: boolean;
   entity: EntityRef;
   facet: FacetName;
   items: T[];

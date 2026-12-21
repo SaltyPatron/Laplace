@@ -228,11 +228,11 @@ function Readings({ rows, facts, error }: { rows?: LexiconReading[]; facts: Matc
     {rows.length > 0 ? (
       <>
         <h2>Meanings and usage</h2>
-        <ol>{rows.slice(0, count).map(row => <li key={`${row.side}:${row.text}`}>
-          <p>{row.text}</p>
+        <ol>{rows.slice(0, count).map(row => <li key={JSON.stringify([row.side, row.claim_id, row.claim_ids])}>
+          <p>{row.target_id ? <RouterLink to={`/explore/entity/${row.target_id}`}>{row.text}</RouterLink> : row.text}</p>
           <details><summary>Source evidence{row.witnesses != null && <> · {row.witnesses} {row.witnesses === 1 ? 'witness' : 'witnesses'}</>}</summary>
             <p>{row.via} — {row.relation}</p>
-            {row.claim_ids.map((id, index) => <p key={id}><RouterLink to={`/explore/entity/${id}`}>Recorded claim {index + 1}</RouterLink></p>)}
+            {row.claim_ids.map((id, index) => <p key={id}><RouterLink to={`/explore/entity/${id}`}>{row.claim_id === id ? 'Reading claim' : `Supporting claim ${index + 1}`}</RouterLink></p>)}
           </details>
         </li>)}</ol>
         {rows.length > count && <Button variant="ghost" onClick={() => setCount(count + 6)}>More meanings and usage ({rows.length - count})</Button>}

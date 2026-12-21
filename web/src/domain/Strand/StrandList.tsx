@@ -1,4 +1,5 @@
 import { ParentOccurrences } from './ParentOccurrences';
+import { Link } from 'react-router-dom';
 import { useMemo, useState } from 'react';
 import type { Strand, StrandState } from '../../data/contract';
 import { relationOf } from '../../data/contract';
@@ -47,7 +48,9 @@ function StrandRow({ strand, side, highlight }: { strand: Strand; side: 'to' | '
       {strand.distances && <span className={styles.muted}>Derived distances · Geodesic {strand.distances.geodesic ?? 'unavailable'} · Fréchet {strand.distances.frechet ?? 'unavailable'}</span>}
       {strand.kind.startsWith('attested:') && !strand.spiders.length && <span className={styles.muted}>Source details unavailable</span>}
       {strand.run && strand.run > 1 && <span className={styles.muted}>× {strand.run}</span>}
-      {strand.via && <span className={styles.muted}>in <EntityChip id={strand.via.id} label={strand.via.label} /></span>}
+      {strand.via && <span className={styles.muted}>{strand.claimId ? 'via' : 'in'} <EntityChip id={strand.via.id} label={strand.via.label} /></span>}
+      {strand.claimId && <Link to={`/explore/entity/${strand.claimId}`}>Claim</Link>}
+      {strand.bindings?.map((id, index) => <Link key={id} to={`/explore/entity/${id}`}>Binding {index + 1}</Link>)}
     </div>
     <div className={styles.side}>
       {strand.kind === 'contained-in' && strand.spiders[0] && (

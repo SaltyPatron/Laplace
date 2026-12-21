@@ -171,18 +171,6 @@ internal sealed partial class SubstrateClient
         => !string.IsNullOrWhiteSpace(label) && label.Any(char.IsLetter)
            && !IsEncodedLexiconReference(label,id);
 
-    private static string NormalizeReadingDedupKey(string text)
-    {
-        var trimmed = text.Trim();
-        if (trimmed.Length > 8 && trimmed[0] == '[' && trimmed[^1] == ']')
-        {
-            var sep = trimmed.LastIndexOf(" · ", StringComparison.Ordinal);
-            if (sep > 1 && trimmed.Length - sep - 4 <= 8)
-                trimmed = trimmed[1..sep].Trim();
-        }
-        return trimmed;
-    }
-
     private static async Task<(IReadOnlyList<NpgsqlSubstrateReads.ResponseFieldRow> Rows,HashSet<string> Unresolved)> DescribeLexiconReferencesAsync(
         global::Npgsql.NpgsqlConnection connection,IReadOnlyList<NpgsqlSubstrateReads.ResponseFieldRow> rows,
         IReadOnlyList<NpgsqlSubstrateReads.LexiconRelationRow> relations,
@@ -279,7 +267,8 @@ internal sealed partial class SubstrateClient
                     Bracketed: row.Label.StartsWith('['),
                     Matches: row.Matches ?? 0,
                     Reading: new LexiconReading(side, row.Label, row.RelationLabel!, row.AnchorLabel!,
-                        claimIds, row.Witnesses, standing, anchorHex)));
+                        claimIds, row.Witnesses, standing, anchorHex,
+                        TargetId: Hex(row.Entity), ClaimId: Hex(row.Via))));
             });
 
         var resolvedReadings = (directReadings ?? Array.Empty<NpgsqlSubstrateReads.LexicalReadingRow>())
@@ -298,7 +287,8 @@ internal sealed partial class SubstrateClient
                     Bracketed: row.TargetLabel.StartsWith('['),
                     Matches: row.Matches,
                     Reading: new LexiconReading(row.Side, row.TargetLabel, row.RelationLabel, row.SubjectLabel,
-                        claimIds, row.Witnesses, standing, anchorHex));
+                        claimIds, row.Witnesses, standing, anchorHex,
+                        TargetId: Hex(row.Target), ClaimId: Hex(row.Claim)));
             });
 
         var readings = fieldReadings.Concat(resolvedReadings)
@@ -307,7 +297,8 @@ internal sealed partial class SubstrateClient
             .ThenByDescending(item => item.Reading.Standing)
             .ThenByDescending(item => item.Matches)
             .Select(item => item.Reading)
-            .DistinctBy(row => (row.Side, NormalizeReadingDedupKey(row.Text)))
+            // Equal renderings can be grounded by different claims or paths.
+            .DistinctBy(row => (row.Side, row.ClaimId, string.Join(",", row.ClaimIds)))
             .ToArray();
 
         LexiconConnection[] Evidence(IEnumerable<NpgsqlSubstrateReads.ResponseFieldRow> evidence) => evidence

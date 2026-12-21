@@ -116,7 +116,9 @@ public sealed record LexiconReading(
     [property: JsonPropertyName("witnesses")] long? Witnesses,
     [property: JsonPropertyName("standing")] double Standing,
     [property: JsonPropertyName("anchor_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AnchorId = null,
-    [property: JsonPropertyName("spiders"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ExploreSpiderRow>? Spiders = null);
+    [property: JsonPropertyName("spiders"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ExploreSpiderRow>? Spiders = null,
+    [property: JsonPropertyName("target_id")] string? TargetId = null,
+    [property: JsonPropertyName("claim_id")] string? ClaimId = null);
 
 public sealed record LexiconConnection(
     [property: JsonPropertyName("relation")] string Relation,
