@@ -73,7 +73,7 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
         if (HEX_ID_RE.test(y) && m.y.label && m.y.label.length <= 120) {
           setYInput((prev) => (prev.toLowerCase() === m.y.id.toLowerCase() ? m.y.label : prev));
         }
-        exploreLexicon(m.x.id, m.y.id, opts)
+        exploreLexicon(m.x.id, m.y.id, opts, 1)
           .then((field) => { if (!stale) setResponseField(field); })
           .catch((e) => { if (!stale) setResponseError(e instanceof Error ? e.message : String(e)); });
       })
@@ -147,6 +147,8 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
             }}>Swap subjects</Button>
             <RouterLink to={`/explore/shape?x=${data.x.id}&y=${data.y.id}`}>Compare these shapes</RouterLink>
           </div>
+          <Muted>Direct relationships and shared neighbors · One link per subject. Readings also follow lexical references.</Muted>
+          {responseError && <ErrorText>{responseError}</ErrorText>}
           <div className={styles.tale}>
             <SideCard side={data.x} align="left" readings={responseField?.readings?.filter(row => row.side === 1)} readingError={responseError} />
             <div className={styles.center}>
@@ -155,12 +157,33 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
             </div>
             <SideCard side={data.y} align="right" readings={responseField?.readings?.filter(row => row.side === 2)} readingError={responseError} />
           </div>
+          <ExtendedComparison key={JSON.stringify([data.x.id, data.y.id, tenant, quoteId])} data={data} />
           <SupportingRecords key={JSON.stringify([data.x.id, data.y.id, tenant, quoteId])} x={data.x.id} y={data.y.id} />
           <details><summary>Direct claim overlap</summary><Tape tape={data.tape} xLabel={data.x.label} yLabel={data.y.label} /></details>
         </>
       ) : null}
     </div>
   );
+}
+
+function ExtendedComparison({ data }: { data: Matchup }) {
+  const { tenant, quoteId } = useAppStore();
+  const [open, setOpen] = useState(false);
+  const full = useReadResource({
+    key: JSON.stringify(['extended-comparison', data.x.id, data.y.id, tenant, quoteId]),
+    enabled: open,
+    read: (signal) => exploreLexicon(data.x.id, data.y.id, { tenant, quoteId, signal }, 2),
+  });
+  return <details onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>Explore relationships up to two links per subject</summary>
+    {full.error ? <ErrorText>{full.error.message}</ErrorText> : full.data ? (
+      <div className={styles.tale}>
+        <SideCard side={data.x} align="left" readings={full.data.readings?.filter(r => r.side === 1)} readingError={null} />
+        <Connections field={full.data} error={null} tape={data.tape} />
+        <SideCard side={data.y} align="right" readings={full.data.readings?.filter(r => r.side === 2)} readingError={null} />
+      </div>
+    ) : <LoadingText>Reading extended relationships…</LoadingText>}
+  </details>;
 }
 
 function SupportingRecords({ x, y }: { x: string; y: string }) {
@@ -199,7 +222,7 @@ function SideCard({ side, align, readings, readingError }: { side: MatchupSide; 
 
 function Readings({ rows, facts, error }: { rows?: LexiconReading[]; facts: MatchupSide['top_facts']; error: string | null }) {
   const [count, setCount] = useState(6);
-  if (error) return <ErrorText>{error}</ErrorText>;
+  if (error) return null;
   if (!rows) return <LoadingText>Reading meanings and usage…</LoadingText>;
   return <div className={styles.readings}>
     {rows.length > 0 ? (
@@ -244,7 +267,7 @@ function Readings({ rows, facts, error }: { rows?: LexiconReading[]; facts: Matc
 
 function Connections({ field, error, tape }: { field: ResponseField | null; error: string | null; tape: TapeRow[] }) {
   const [limit, setLimit] = useState(6);
-  if (error) return <ErrorText>{error}</ErrorText>;
+  if (error) return null;
   if (!field) return <LoadingText>Reading their relationship…</LoadingText>;
   const connections = field.connections ?? [];
   const relations = [...new Set(connections.map(row => row.relation))];

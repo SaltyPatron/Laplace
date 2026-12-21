@@ -100,6 +100,9 @@ internal sealed partial class SubstrateClient
     public Task<ResponseFieldResponse?> LexiconAsync(string xRef, string? yRef, string? preferredLang, CancellationToken ct)
         => ReadComparisonAsync(xRef, yRef, 0, 0, true, preferredLang, ct);
 
+    public Task<ResponseFieldResponse?> LexiconAsync(string xRef, string? yRef, string? preferredLang, int rounds, CancellationToken ct)
+        => ReadComparisonAsync(xRef, yRef, 0, 0, true, preferredLang, ct, rounds);
+
     private static readonly string[] DescriptiveRelations =
     [
         "definition", "definitions", "definition of the synset", "synset gloss",
@@ -108,7 +111,7 @@ internal sealed partial class SubstrateClient
     ];
 
     private async Task<ResponseFieldResponse?> ReadComparisonAsync(
-        string xRef, string? yRef, int? fanout, int nearest, bool lexical, string? preferredLang, CancellationToken ct)
+        string xRef, string? yRef, int? fanout, int nearest, bool lexical, string? preferredLang, CancellationToken ct, int rounds = 2)
     {
         var roots = await ResolveTopicsAsync(yRef is null ? [xRef] : [xRef,yRef], ct).ConfigureAwait(false);
         if (roots.Any(root => root is null)) return null;
@@ -116,7 +119,7 @@ internal sealed partial class SubstrateClient
         await using var snapshot = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct).ConfigureAwait(false);
         var occurrences = roots.Select(root => root!.Value.Id).ToArray();
         var rows = lexical
-            ? await NpgsqlSubstrateReads.LexiconFieldAsync(connection, occurrences, ct, preferredLang).ConfigureAwait(false)
+            ? await NpgsqlSubstrateReads.LexiconFieldAsync(connection, occurrences, ct, preferredLang, rounds: rounds).ConfigureAwait(false)
             : await NpgsqlSubstrateReads.ResponseFieldAsync(connection, occurrences, fanout, nearest, ct, preferredLang).ConfigureAwait(false);
         // These are query criteria over recorded predicate content. No corpus
         // name, corpus identity, or corpus-specific traversal is selected here.
@@ -134,7 +137,7 @@ internal sealed partial class SubstrateClient
                 connection, rows, relations, directReadings, roots.Count == 1, ct).ConfigureAwait(false);
         }
         await snapshot.CommitAsync(ct).ConfigureAwait(false);
-        return ProjectLexiconField(rows, relations, lexical, fanout ?? 0, nearest, roots.Count == 1, unresolved, occurrences, directReadings);
+        return ProjectLexiconField(rows, relations, lexical, fanout ?? 0, nearest, roots.Count == 1, unresolved, occurrences, directReadings, rounds);
     }
 
     private static async Task<ResponseFieldResponse> ReadLexiconEntryAsync(

@@ -78,6 +78,8 @@ internal interface ISubstrateClient
     Task<ResponseFieldResponse?> LexiconAsync(string xRef, string? yRef, CancellationToken ct);
     Task<ResponseFieldResponse?> LexiconAsync(string xRef, string? yRef, string? preferredLang, CancellationToken ct) =>
         LexiconAsync(xRef, yRef, ct);
+    Task<ResponseFieldResponse?> LexiconAsync(string xRef, string? yRef, string? preferredLang, int rounds, CancellationToken ct) =>
+        rounds == 2 ? LexiconAsync(xRef, yRef, preferredLang, ct) : throw new NotSupportedException("Explicit lexical depth is unavailable.");
 
     Task<IReadOnlyList<CompletionRow>> CompletionsAsync(string prompt, int limit, CancellationToken ct);
 

@@ -163,7 +163,7 @@ internal static partial class ExploreEndpoints
         .Produces<ErrorResponse>(StatusCodes.Status404NotFound)
         .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
 
-        app.MapGet("/v1/explore/lexicon", async (string? x, string? y, string? lang,
+        app.MapGet("/v1/explore/lexicon", async (string? x, string? y, string? lang, int? rounds,
             HttpRequest request, ISubstrateClient substrate, IBillingOrchestrator billing, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(x))
@@ -171,7 +171,9 @@ internal static partial class ExploreEndpoints
             var preferredLang = OperatorLanguage.Resolve(request, lang)?.Code;
             return await RunGatedExploreAsync(request, billing, "inspect", ct, async gateQuote =>
             {
-                var response = await substrate.LexiconAsync(x.Trim(), string.IsNullOrWhiteSpace(y) ? null : y.Trim(), preferredLang, ct);
+                if (rounds is not (null or 1 or 2))
+                    return EndpointJson.BadRequest("invalid_request_error", "Lexicon rounds must be 1 or 2.");
+                var response = await substrate.LexiconAsync(x.Trim(), string.IsNullOrWhiteSpace(y) ? null : y.Trim(), preferredLang, rounds ?? 2, ct);
                 if (response is null)
                     return EndpointJson.NotFound("topic_not_witnessed", "One of the topics resolves to nothing witnessed.");
                 if (gateQuote is not null) await billing.MarkConsumedAndRecordAsync(gateQuote, ct);
