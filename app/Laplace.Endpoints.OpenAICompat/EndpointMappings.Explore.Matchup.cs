@@ -186,13 +186,14 @@ internal static partial class ExploreEndpoints
         {
             if (string.IsNullOrWhiteSpace(x) || string.IsNullOrWhiteSpace(y))
                 return EndpointJson.BadRequest("invalid_request_error", "Query parameters 'x' and 'y' are required.");
-            int selectedFanout = fanout ?? 512, selectedNearest = nearest ?? 16;
-            if (selectedFanout < 1 || selectedNearest < 0)
+            // Omitted breadth requests the complete field. A shape query has
+            // its own explicit nomination count, independent of evidence.
+            if (fanout is < 1 || nearest is < 0)
                 return EndpointJson.BadRequest("invalid_request_error", "Fanout must be positive and nearest must be nonnegative.");
             var preferredLang = OperatorLanguage.Resolve(request, lang)?.Code;
             return await RunGatedExploreAsync(request, billing, "inspect", ct, async gateQuote =>
             {
-                var response = await substrate.ResponseFieldAsync(x.Trim(), y.Trim(), selectedFanout, selectedNearest, preferredLang, ct);
+                var response = await substrate.ResponseFieldAsync(x.Trim(), y.Trim(), fanout, nearest ?? 0, preferredLang, ct);
                 if (response is null)
                     return EndpointJson.NotFound("topic_not_witnessed", "One of the topics resolves to nothing witnessed.");
                 if (gateQuote is not null) await billing.MarkConsumedAndRecordAsync(gateQuote, ct);

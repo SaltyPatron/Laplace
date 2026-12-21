@@ -149,7 +149,7 @@ internal sealed class UnreachableSubstrateClient : ISubstrateClient
     public Task<MatchupVerdictResponse?> MatchupVerdictAsync(string xRef, string yRef, CancellationToken ct) =>
         throw new SubstrateUnavailableException("substrate unreachable", new InvalidOperationException());
 
-    public Task<ResponseFieldResponse?> ResponseFieldAsync(string xRef, string yRef, int fanout, int nearest, CancellationToken ct) =>
+    public Task<ResponseFieldResponse?> ResponseFieldAsync(string xRef, string yRef, int? fanout, int nearest, CancellationToken ct) =>
         throw new SubstrateUnavailableException("substrate unreachable", new InvalidOperationException());
 
     public Task<ResponseFieldResponse?> LexiconAsync(string xRef, string? yRef, CancellationToken ct) =>
@@ -162,8 +162,8 @@ internal sealed class FakeSubstrateClient : ISubstrateClient
     public Task<IReadOnlyList<NpgsqlSubstrateReads.ApiCatalogRow>> OperationCatalogAsync(string filter, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<NpgsqlSubstrateReads.ApiCatalogRow>>([]);
 
-    public Task<ResponseFieldResponse?> ResponseFieldAsync(string xRef, string yRef, int fanout, int nearest, CancellationToken ct) =>
-        Task.FromResult<ResponseFieldResponse?>(new("response.field", 2, fanout, nearest, []));
+    public Task<ResponseFieldResponse?> ResponseFieldAsync(string xRef, string yRef, int? fanout, int nearest, CancellationToken ct) =>
+        Task.FromResult<ResponseFieldResponse?>(new("response.field", 2, fanout ?? 0, nearest, []));
     public Task<ResponseFieldResponse?> LexiconAsync(string xRef, string? yRef, CancellationToken ct) =>
         Task.FromResult<ResponseFieldResponse?>(new("lexicon", 2, 0, 0, []));
     private const string WhaleIdHex = "00112233445566778899aabbccddeeff";

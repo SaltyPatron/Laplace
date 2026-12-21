@@ -87,11 +87,11 @@ internal sealed partial class SubstrateClient
     }
 
     public Task<ResponseFieldResponse?> ResponseFieldAsync(
-        string xRef, string yRef, int fanout, int nearest, CancellationToken ct)
+        string xRef, string yRef, int? fanout, int nearest, CancellationToken ct)
         => ReadComparisonAsync(xRef, yRef, fanout, nearest, false, null, ct);
 
     public Task<ResponseFieldResponse?> ResponseFieldAsync(
-        string xRef, string yRef, int fanout, int nearest, string? preferredLang, CancellationToken ct)
+        string xRef, string yRef, int? fanout, int nearest, string? preferredLang, CancellationToken ct)
         => ReadComparisonAsync(xRef, yRef, fanout, nearest, false, preferredLang, ct);
 
     public Task<ResponseFieldResponse?> LexiconAsync(string xRef, string? yRef, CancellationToken ct)
@@ -108,7 +108,7 @@ internal sealed partial class SubstrateClient
     ];
 
     private async Task<ResponseFieldResponse?> ReadComparisonAsync(
-        string xRef, string? yRef, int fanout, int nearest, bool lexical, string? preferredLang, CancellationToken ct)
+        string xRef, string? yRef, int? fanout, int nearest, bool lexical, string? preferredLang, CancellationToken ct)
     {
         var roots = await ResolveTopicsAsync(yRef is null ? [xRef] : [xRef,yRef], ct).ConfigureAwait(false);
         if (roots.Any(root => root is null)) return null;
@@ -129,17 +129,17 @@ internal sealed partial class SubstrateClient
         if (lexical)
         {
             directReadings = await NpgsqlSubstrateReads.LexiconReadingsAsync(
-                connection, occurrences, DescriptiveRelations, 24, ct).ConfigureAwait(false);
+                connection, occurrences, DescriptiveRelations, ct: ct).ConfigureAwait(false);
             (rows, unresolved) = await DescribeLexiconReferencesAsync(
                 connection, rows, relations, directReadings, roots.Count == 1, ct).ConfigureAwait(false);
         }
         await snapshot.CommitAsync(ct).ConfigureAwait(false);
-        return ProjectLexiconField(rows, relations, lexical, fanout, nearest, roots.Count == 1, unresolved, occurrences, directReadings);
+        return ProjectLexiconField(rows, relations, lexical, fanout ?? 0, nearest, roots.Count == 1, unresolved, occurrences, directReadings);
     }
 
     private static async Task<ResponseFieldResponse> ReadLexiconEntryAsync(
         global::Npgsql.NpgsqlConnection connection, byte[] id, string? preferredLang,
-        int fanout = 24, int rounds = 2, int readingsLimit = 24, CancellationToken ct = default)
+        int fanout, int rounds, int readingsLimit, CancellationToken ct)
     {
         var rows = await NpgsqlSubstrateReads.LexiconFieldAsync(connection, [id], ct, preferredLang, fanout, rounds).ConfigureAwait(false);
         var relations = await NpgsqlSubstrateReads.LexiconRelationsAsync(connection,
@@ -147,7 +147,7 @@ internal sealed partial class SubstrateClient
             DescriptiveRelations, ct).ConfigureAwait(false);
         var directReadings = await NpgsqlSubstrateReads.LexiconReadingsAsync(connection, [id], DescriptiveRelations, readingsLimit, ct).ConfigureAwait(false);
         var (described, unresolved) = await DescribeLexiconReferencesAsync(connection, rows, relations, directReadings, true, ct).ConfigureAwait(false);
-        return ProjectLexiconField(described, relations, true, 0, 0, true, unresolved, [id], directReadings);
+        return ProjectLexiconField(described, relations, true, fanout, 0, true, unresolved, [id], directReadings, rounds);
     }
 
     // A source address is useful for inspection, but is not a description.
@@ -237,7 +237,7 @@ internal sealed partial class SubstrateClient
         IReadOnlyList<NpgsqlSubstrateReads.ResponseFieldRow> rows,
         IReadOnlyList<NpgsqlSubstrateReads.LexiconRelationRow> relations,
         bool lexical,int fanout,int nearest,bool singleEntity,HashSet<string>? unresolved=null,IReadOnlyList<byte[]>? roots=null,
-        IReadOnlyList<NpgsqlSubstrateReads.LexicalReadingRow>? directReadings=null)
+        IReadOnlyList<NpgsqlSubstrateReads.LexicalReadingRow>? directReadings=null, int rounds=2)
     {
         var byRelation = relations.ToDictionary(row => Convert.ToHexStringLower(row.Id));
         static string? Hex(byte[]? id) => id is null ? null : Convert.ToHexStringLower(id);
@@ -315,7 +315,7 @@ internal sealed partial class SubstrateClient
                 return new LexiconConnection(dualMember ? "member" : ReadableRelation(metadata.Canonical??row.RelationLabel!),
                     Hex(row.Via)!,from.Item1,to.Item1,row.Witnesses,from.Item2,to.Item2);
             }).ToArray();
-        return new(lexical ? "lexicon" : "response.field", 2, fanout, nearest, rows.Select(row =>
+        return new(lexical ? "lexicon" : "response.field", rounds, fanout, nearest, rows.Select(row =>
         {
             if (row.Route == 0 && row.Via is null)
                 throw new InvalidDataException("A Native relation response has no bound claim identity.");

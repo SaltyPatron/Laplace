@@ -72,8 +72,8 @@ internal interface ISubstrateClient
 
     Task<MatchupVerdictResponse?> MatchupVerdictAsync(string xRef, string yRef, CancellationToken ct);
 
-    Task<ResponseFieldResponse?> ResponseFieldAsync(string xRef, string yRef, int fanout, int nearest, CancellationToken ct);
-    Task<ResponseFieldResponse?> ResponseFieldAsync(string xRef, string yRef, int fanout, int nearest, string? preferredLang, CancellationToken ct) =>
+    Task<ResponseFieldResponse?> ResponseFieldAsync(string xRef, string yRef, int? fanout, int nearest, CancellationToken ct);
+    Task<ResponseFieldResponse?> ResponseFieldAsync(string xRef, string yRef, int? fanout, int nearest, string? preferredLang, CancellationToken ct) =>
         ResponseFieldAsync(xRef, yRef, fanout, nearest, ct);
     Task<ResponseFieldResponse?> LexiconAsync(string xRef, string? yRef, CancellationToken ct);
     Task<ResponseFieldResponse?> LexiconAsync(string xRef, string? yRef, string? preferredLang, CancellationToken ct) =>

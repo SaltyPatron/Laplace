@@ -51,6 +51,15 @@ internal sealed class ExceptionEnvelopeMiddleware
             _logger.LogError(ex, "HTTP request failed after the response started; the response cannot be replaced.");
             throw;
         }
+        catch (Microsoft.AspNetCore.Http.BadHttpRequestException ex)
+        {
+            // Parameter binding can reject malformed or out-of-range values
+            // before the handler runs. Preserve its HTTP status without
+            // copying the raw request into the response.
+            await Results.Json(
+                new ErrorResponse(new ErrorBody("invalid_request_error", "invalid_request", "Check the request parameters and body.")),
+                statusCode: ex.StatusCode).ExecuteAsync(context);
+        }
         catch (Auth.ApiKeyTenantNotFoundException ex)
         {
             await Results.Json(

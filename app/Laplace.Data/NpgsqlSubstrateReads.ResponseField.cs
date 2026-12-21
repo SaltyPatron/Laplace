@@ -43,12 +43,14 @@ public static partial class NpgsqlSubstrateReads
         if (ids.Length == 0)
             return Task.FromResult<IReadOnlyList<LexiconDescriptionRow>>(Array.Empty<LexiconDescriptionRow>());
 
+        // Keep every outgoing claim until the relation and label are known.
+        // DISTINCT ON selects one display label, with claim identity breaking ties.
         const string sql = """
             SELECT DISTINCT ON (c.subject_id)
                    c.subject_id,
                    c.object_label,
                    false
-            FROM public.laplace_entity_claims($1::bytea[], 1::smallint, 32, false, false, 240) c
+            FROM public.laplace_entity_claims($1::bytea[], 1::smallint, -1, false, false, 0) c
             WHERE c.object_label IS NOT NULL
               AND lower(c.relation_label) = ANY(ARRAY[
                   'label', 'rdfs:label', 'name',
@@ -59,7 +61,8 @@ public static partial class NpgsqlSubstrateReads
                      (lower(c.relation_label) = ANY(ARRAY['label', 'rdfs:label', 'name'])) DESC,
                      (left(c.object_label, 1) = '[') ASC,
                      c.confidence DESC,
-                     c.matches DESC
+                     c.matches DESC,
+                     c.claim_id
             """;
         return NpgsqlRead.ReadRowsAsync(connection, sql,
             static r => new LexiconDescriptionRow(r.GetFieldValue<byte[]>(0), r.IsDBNull(1) ? null : r.GetString(1), r.GetBoolean(2)),
@@ -75,13 +78,14 @@ public static partial class NpgsqlSubstrateReads
 
     public static Task<IReadOnlyList<LexicalReadingRow>> LexiconReadingsAsync(
         NpgsqlConnection connection, IReadOnlyList<byte[]> occurrences, string[] criteria,
-        int limitPerSide = 24, CancellationToken ct = default)
+        int? limitPerSide = null, CancellationToken ct = default)
     {
-        if (occurrences.Count == 0 || criteria.Length == 0 || limitPerSide <= 0)
+        if (limitPerSide is < 0) throw new ArgumentOutOfRangeException(nameof(limitPerSide));
+        if (occurrences.Count == 0 || criteria.Length == 0 || limitPerSide == 0)
             return Task.FromResult<IReadOnlyList<LexicalReadingRow>>(Array.Empty<LexicalReadingRow>());
 
         const string sql = """
-            SELECT u.side::int,
+            SELECT r.ordinal,
                    r.hop,
                    r.subject,
                    coalesce(r.subject_label, encode(r.subject, 'hex')),
@@ -95,8 +99,7 @@ public static partial class NpgsqlSubstrateReads
                    r.deviation,
                    r.matches,
                    r.witnesses
-            FROM unnest($1::bytea[]) WITH ORDINALITY AS u(id, side)
-            CROSS JOIN LATERAL public.laplace_lexical_resolve(u.id, $2::text[], $3::int, 0) r
+            FROM public.laplace_lexical_resolve_many($1::bytea[], $2::text[], $3::int, 0) r
             """;
         return NpgsqlRead.ReadRowsAsync(connection, sql,
             static r => new LexicalReadingRow(
@@ -118,7 +121,7 @@ public static partial class NpgsqlSubstrateReads
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = occurrences.ToArray() });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text, Value = criteria });
-                p.AddWithValue(limitPerSide);
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = (object?)limitPerSide ?? DBNull.Value });
             }, ct: ct, label: "lexicon_readings");
     }
 
@@ -130,18 +133,18 @@ public static partial class NpgsqlSubstrateReads
         byte[][] BindingClaims, int[] Anchors, bool Textual, int[] ReadingOrigins);
 
     public static Task<IReadOnlyList<ResponseFieldRow>> ResponseFieldAsync(
-        NpgsqlConnection connection, IReadOnlyList<byte[]> occurrences, int fanout, int nearest,
+        NpgsqlConnection connection, IReadOnlyList<byte[]> occurrences, int? fanout, int nearest,
         CancellationToken ct = default, string? preferredLang = null) =>
         ReadFieldAsync(connection, occurrences, fanout, nearest, false, preferredLang, ct);
 
     public static Task<IReadOnlyList<ResponseFieldRow>> LexiconFieldAsync(
         NpgsqlConnection connection, IReadOnlyList<byte[]> occurrences,
         CancellationToken ct = default, string? preferredLang = null,
-        int fanout = 24, int rounds = 2) =>
+        int? fanout = null, int rounds = 2) =>
         ReadFieldAsync(connection, occurrences, fanout, 0, true, preferredLang, ct, rounds);
 
     private static Task<IReadOnlyList<ResponseFieldRow>> ReadFieldAsync(
-        NpgsqlConnection connection, IReadOnlyList<byte[]> occurrences, int fanout, int nearest,
+        NpgsqlConnection connection, IReadOnlyList<byte[]> occurrences, int? fanout, int nearest,
         bool lexical, string? preferredLang, CancellationToken ct, int rounds = 2)
     {
         if (occurrences.Count == 0)
@@ -202,7 +205,7 @@ public static partial class NpgsqlSubstrateReads
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = occurrences.ToArray() });
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = fanout });
+                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = (object?)fanout ?? DBNull.Value });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = rounds });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = lexical ? 0 : nearest });
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = 0 });

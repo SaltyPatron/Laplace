@@ -34,25 +34,30 @@ public sealed class ResponseFieldContractTests
         });
     }
 
-    [Fact]
-    public async Task ReturnsTheSelectedNativeReadBounds()
+    [Theory]
+    [InlineData("&fanout=64&nearest=8",64,8)]
+    [InlineData("&fanout=4097",4097,0)]
+    [InlineData("&nearest=257",0,257)]
+    [InlineData("",0,0)]
+    public async Task ReturnsTheSelectedNativeReadBounds(string options,int expectedFanout,int expectedNearest)
     {
         await using var factory = new Factory();
         using var client = factory.CreateClient();
-        using var response = await client.GetAsync("/v1/explore/response-field?x=love&y=hate&fanout=64&nearest=8");
+        using var response = await client.GetAsync("/v1/explore/response-field?x=love&y=hate" + options);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var field = await response.Content.ReadFromJsonAsync<ResponseFieldResponse>();
         Assert.NotNull(field);
         Assert.Equal("response.field", field.Object);
-        Assert.Equal(2, field.Rounds); Assert.Equal(64, field.Fanout); Assert.Equal(8, field.Nearest);
+        Assert.Equal(2, field.Rounds); Assert.Equal(expectedFanout, field.Fanout); Assert.Equal(expectedNearest, field.Nearest);
     }
 
     [Theory]
     [InlineData("x=love")]
     [InlineData("x=love&y=hate&fanout=0")]
-    [InlineData("x=love&y=hate&fanout=4097")]
+    [InlineData("x=love&y=hate&fanout=-1")]
+    [InlineData("x=love&y=hate&fanout=2147483648")]
     [InlineData("x=love&y=hate&nearest=-1")]
-    [InlineData("x=love&y=hate&nearest=257")]
+    [InlineData("x=love&y=hate&nearest=2147483648")]
     public async Task RejectsMissingOperandsAndInvalidBounds(string query)
     {
         await using var factory = new Factory();
