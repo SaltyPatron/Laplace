@@ -203,6 +203,7 @@ export interface ShapePoint4D {
 }
 
 export interface ExploreShapeSide {
+  location?: { x: number; y: number; z: number; m: number; radius: number; hilbert?: string | null } | null;
   reference: string;
   entity_id_hex: string;
   label: string;

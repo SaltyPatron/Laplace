@@ -807,25 +807,23 @@ internal sealed partial class SubstrateClient
             if ((!xr.Present && TryParseIdHex(xRef) is not null) ||
                 (!yr.Present && TryParseIdHex(yRef) is not null)) return null;
             await using var conn = await _dataSourceReadOnly.OpenConnectionAsync(ct);
-            var labels = await ReadDisplayLabelsAsync(
-                conn, [Convert.ToHexStringLower(xr.Id), Convert.ToHexStringLower(yr.Id)], ct);
-            labels.TryGetValue(Convert.ToHexStringLower(xr.Id), out var xInfo);
-            labels.TryGetValue(Convert.ToHexStringLower(yr.Id), out var yInfo);
-
             var curveRows = await NpgsqlSubstrateReads.CompareShapeCurvesAsync(conn, xr.Id, yr.Id, ct);
-
-            var xPts = curveRows.Where(static r => r.Side == 1)
-                .Select(static r => new ShapePoint4D(r.Ordinal, r.X, r.Y, r.Z, r.M, r.ChildId, r.ChildLabel)).ToList();
-            var yPts = curveRows.Where(static r => r.Side == 2)
-                .Select(static r => new ShapePoint4D(r.Ordinal, r.X, r.Y, r.Z, r.M, r.ChildId, r.ChildLabel)).ToList();
+            ExploreShapeSide Project(int side, string reference, NpgsqlSubstrateReads.ResolvedRefRow root)
+            {
+                var rows = curveRows.Where(r => r.Side == side);
+                var p = rows.FirstOrDefault().Placement;
+                var pts = rows.Select(static r => new ShapePoint4D(r.Ordinal, r.X, r.Y, r.Z, r.M, r.ChildId, r.ChildLabel)).ToList();
+                return new ExploreShapeSide(reference, Convert.ToHexStringLower(root.Id), root.Label, p?.Tier ?? 0, root.Present, pts,
+                    p is null ? null : new ShapeLocation(p.X, p.Y, p.Z, p.M, p.Radius, p.Hilbert));
+            }
 
             var firstMetric = curveRows.FirstOrDefault();
             return new ExploreShapeComparisonResponse(
                 Id: $"shape-{Guid.NewGuid():N}",
                 Object: "laplace.explore.shape",
                 Created: DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-                X: new ExploreShapeSide(xRef, Convert.ToHexStringLower(xr.Id), xr.Label, xInfo.Tier ?? 0, xr.Present, xPts),
-                Y: new ExploreShapeSide(yRef, Convert.ToHexStringLower(yr.Id), yr.Label, yInfo.Tier ?? 0, yr.Present, yPts),
+                X: Project(1, xRef, xr),
+                Y: Project(2, yRef, yr),
                 FrechetDistance: firstMetric.Frechet,
                 DtwDistance: firstMetric.Dtw,
                 HausdorffDistance: firstMetric.Hausdorff);

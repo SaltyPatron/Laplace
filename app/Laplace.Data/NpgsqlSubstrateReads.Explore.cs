@@ -390,23 +390,23 @@ public static partial class NpgsqlSubstrateReads
             : null;
     }
 
+    public sealed record ShapePlacement(short? Tier, double X, double Y, double Z, double M, double Radius, string? Hilbert);
     public readonly record struct ShapeCurvePointRow(
         int Side, int Ordinal, double X, double Y, double Z, double M,
-        double? Frechet, double? Dtw, double? Hausdorff, string ChildId, string? ChildLabel);
+        double? Frechet, double? Dtw, double? Hausdorff, string ChildId, string? ChildLabel, ShapePlacement? Placement);
 
     public static Task<IReadOnlyList<ShapeCurvePointRow>> CompareShapeCurvesAsync(
         NpgsqlConnection conn, byte[] xId, byte[] yId, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         const string sql = """
-            SELECT side,
-                   ordinal,
-                   x, y, z, m,
-                   frechet,
-                   dtw,
-                   hausdorff, child, child_label
-            FROM public.laplace_compare_curves4d($1::bytea, $2::bytea, 160)
-            ORDER BY side, ordinal
+            SELECT p.side, p.ordinal, p.x, p.y, p.z, p.m,
+                   p.frechet, p.dtw, p.hausdorff, p.child, p.child_label,
+                   f.tier, f.x, f.y, f.z, f.m, f.radius, f.hilbert::text
+            FROM public.laplace_compare_curves4d($1::bytea, $2::bytea, 160) p
+            LEFT JOIN public.laplace_entity_facets(ARRAY[$1::bytea,$2::bytea],0) f
+              ON p.ordinal=1 AND f.ordinal=p.side
+            ORDER BY p.side, p.ordinal
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new ShapeCurvePointRow(
@@ -416,7 +416,10 @@ public static partial class NpgsqlSubstrateReads
                 r.IsDBNull(7) ? null : r.GetDouble(7),
                 r.IsDBNull(8) ? null : r.GetDouble(8),
                 Convert.ToHexStringLower(r.GetFieldValue<byte[]>(9)),
-                r.IsDBNull(10) ? null : r.GetString(10)),
+                r.IsDBNull(10) ? null : r.GetString(10),
+                r.IsDBNull(12) ? null : new ShapePlacement(r.IsDBNull(11) ? null : r.GetInt16(11),
+                    r.GetDouble(12), r.GetDouble(13), r.GetDouble(14), r.GetDouble(15), r.GetDouble(16),
+                    r.IsDBNull(17) ? null : r.GetString(17))),
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = xId });

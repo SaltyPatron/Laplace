@@ -110,6 +110,8 @@ export function ShapeCompareView() {
                     <code>{side.entity_id_hex}</code> · {side.exists ? 'Recorded' : 'Computed only'} · reported tier {side.tier ?? 'unknown'} · {side.points.length} realized vertices ·{' '}
                     <WorldLink to={`/explore/entity/${side.entity_id_hex}`}>Open entity</WorldLink>
                   </Muted>
+                  {side.location && <div>Entity coordinates [{[side.location.x,side.location.y,side.location.z,side.location.m].map(v => v.toFixed(6)).join(', ')}]
+                    {side.location.hilbert != null && <Muted>Hilbert index key <code>{side.location.hilbert}</code></Muted>}</div>}
                   <details><summary>All coordinates ({side.points.length})</summary>
                   <ol className={styles.list}>
                     {side.points.map((pt) => (

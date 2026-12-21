@@ -386,13 +386,22 @@ public sealed record ShapePoint4D(
     [property: JsonPropertyName("child_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ChildId = null,
     [property: JsonPropertyName("child_label"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ChildLabel = null);
 
+public sealed record ShapeLocation(
+    [property: JsonPropertyName("x")] double X,
+    [property: JsonPropertyName("y")] double Y,
+    [property: JsonPropertyName("z")] double Z,
+    [property: JsonPropertyName("m")] double M,
+    [property: JsonPropertyName("radius")] double Radius,
+    [property: JsonPropertyName("hilbert")] string? Hilbert);
+
 public sealed record ExploreShapeSide(
     [property: JsonPropertyName("reference")] string Reference,
     [property: JsonPropertyName("entity_id_hex")] string EntityIdHex,
     [property: JsonPropertyName("label")] string Label,
     [property: JsonPropertyName("tier")] short Tier,
     [property: JsonPropertyName("exists")] bool Exists,
-    [property: JsonPropertyName("points")] IReadOnlyList<ShapePoint4D> Points);
+    [property: JsonPropertyName("points")] IReadOnlyList<ShapePoint4D> Points,
+    [property: JsonPropertyName("location"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ShapeLocation? Location = null);
 
 public sealed record ExploreShapeComparisonResponse(
     [property: JsonPropertyName("id")] string Id,

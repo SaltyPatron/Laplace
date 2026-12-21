@@ -14,6 +14,7 @@ export function TrajectoryPlot({ data }: { data: ExploreShapeComparisonResponse 
   const sides = [data.x, data.y];
   const [cursor, select] = useState<Cursor>({ side: 0, index: 0 });
   const [plane, setPlane] = useState('xy');
+  const [zoom, setZoom] = useState(false);
   const focus = sides[cursor.side].points[cursor.index];
   const n = Math.max(...sides.map(s => s.points.length));
   if (!n) return <Muted>No trajectory is available.</Muted>;
@@ -28,16 +29,18 @@ export function TrajectoryPlot({ data }: { data: ExploreShapeComparisonResponse 
     lowX = Math.min(lowX, p[axisX]); highX = Math.max(highX, p[axisX]);
     lowY = Math.min(lowY, p[axisY]); highY = Math.max(highY, p[axisY]);
   }
-  const span = Math.max(highX - lowX, highY - lowY) || 2;
-  const midX = (lowX + highX) / 2, midY = (lowY + highY) / 2;
-  const px = (p: ShapePoint4D) => 160 + 248 * (p[axisX] - midX) / span;
-  const py = (p: ShapePoint4D) => 150 - 248 * (p[axisY] - midY) / span;
+  const span = zoom ? Math.max(highX - lowX, highY - lowY) || 2 : 2;
+  const midX = zoom ? (lowX + highX) / 2 : 0, midY = zoom ? (lowY + highY) / 2 : 0;
+  type Position = Pick<ShapePoint4D, Axis>;
+  const px = (p: Position) => 160 + 248 * (p[axisX] - midX) / span;
+  const py = (p: Position) => 150 - 248 * (p[axisY] - midY) / span;
   const pos = (index: number) => 44 + index * 340 / Math.max(1, n - 1);
   const pointTitle = (side: number, i: number) =>
     `${sides[side].label} · ${i + 1} · ${symbol(paths[side][i])}`;
   return <div className={styles.plot}>
     {sides.map((side, s) => <div className={styles.sequence} key={s}>
-      <strong style={{ color: colors[s] }}>{s ? 'B' : 'A'} · {side.label}</strong>
+      <strong style={{ color: colors[s] }}>{s ? 'B' : 'A'} · {side.label}
+        {side.location && <> · radius {side.location.radius.toFixed(6)}</>}</strong>
       <div className={styles.steps} role="group" aria-label={`${side.label} ordered vertices`}>
         {side.points.map((p, i) => <button type="button" key={p.ordinal}
           aria-label={pointTitle(s, i)} title={pointTitle(s, i)}
@@ -80,11 +83,17 @@ export function TrajectoryPlot({ data }: { data: ExploreShapeComparisonResponse 
         <Muted>Each axis runs from −1 to 1. A is solid and B is dashed. Select a position above to inspect its coordinates.</Muted>
       </div>
       <div>
-        <label>Projection <select value={plane} onChange={e => setPlane(e.target.value)}>
+        <div className={styles.metrics}><label>Projection <select value={plane} onChange={e => setPlane(e.target.value)}>
           {['xy','zm','xz','xm','yz','ym'].map(pair => <option value={pair} key={pair}>{pair.toUpperCase()}</option>)}
         </select></label>
+        <label><input type="checkbox" checked={zoom} onChange={e => setZoom(e.target.checked)} /> Zoom to paths</label></div>
         <svg viewBox="0 0 314 314" role="img" aria-label={`Equal-scale ${plane.toUpperCase()} projection`}>
-          <path d="M32 22V278H288" stroke="currentColor" fill="none" opacity={.55}/>
+          <rect x={36} y={26} width={248} height={248} stroke="currentColor" fill="none" opacity={.35}/>
+          {!zoom && <g>
+            <circle cx={160} cy={150} r={124} fill="currentColor" fillOpacity={.04} stroke="currentColor" strokeOpacity={.65}/>
+            <path d="M36 150H284M160 26V274" stroke="currentColor" strokeDasharray="3 3" opacity={.38}/>
+            <circle cx={160} cy={150} r={2.5} fill="currentColor"/><text x={166} y={166}>0</text>
+          </g>}
           <text x={160} y={306} textAnchor="middle">{axisX.toUpperCase()}</text>
           <text x={12} y={152}>{axisY.toUpperCase()}</text>
           <text x={32} y={297}>{value(midX - span/2)}</text>
@@ -98,8 +107,13 @@ export function TrajectoryPlot({ data }: { data: ExploreShapeComparisonResponse 
               onClick={() => select({side:s,index:i})}><title>{pointTitle(s,i)}</title></circle>)}
           </g>)}
           {focus && <circle cx={px(focus)} cy={py(focus)} r={8} stroke="currentColor" strokeWidth={2} fill="none"/>}
+          {sides.map(({location:p,label},s) => p && <g key={s} transform={`translate(${px(p)},${py(p)})`}>
+            <path d="M0 -6L6 0L0 6L-6 0Z" fill={colors[s]} stroke="currentColor"/>
+            <text x={s ? 8 : -8} y={s ? 14 : -8} textAnchor={s ? 'start' : 'end'}>{s ? 'B' : 'A'}</text>
+            <title>{label} · radius {p.radius.toFixed(6)}</title>
+          </g>)}
         </svg>
-        <Muted>Both axes use the same scale. Repeated vertices can overlap in this view.</Muted>
+        <Muted>{zoom ? 'Equal scale on both axes. Turn off zoom to see the unit ball.' : 'The disk projects B⁴ inside the unit box. Points on S³ can project inside this circle.'} Diamonds mark the two entities. Dots follow their parts.</Muted>
       </div>
     </div>
   </div>;
