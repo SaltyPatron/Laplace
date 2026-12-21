@@ -95,7 +95,7 @@ public static partial class NpgsqlSubstrateReads
                    score,
                    CASE WHEN dependence_root IS NULL THEN NULL ELSE encode(dependence_root, 'hex') END,
                    position_val
-            FROM public.laplace_claim_testimony_labeled($1::bytea[], 0::smallint, $2, true, 160)
+            FROM public.laplace_claim_testimony_labeled($1::bytea[], 0::smallint, $2, true, 0)
             """;
 
         return NpgsqlRead.ReadRowsAsync(conn, sql,
@@ -111,7 +111,8 @@ public static partial class NpgsqlSubstrateReads
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = claimIds });
-                p.AddWithValue(Math.Max(1, perClaimLimit));
+                // A negative limit requests every witness. Zero requests none.
+                p.AddWithValue(perClaimLimit);
             }, ct: ct, label: "claim_spiders_by_claims", onError: onError);
     }
 

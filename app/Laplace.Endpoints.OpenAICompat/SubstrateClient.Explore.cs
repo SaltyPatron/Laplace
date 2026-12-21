@@ -505,14 +505,7 @@ internal sealed partial class SubstrateClient
             if (claimHexSet.Count > 0)
             {
                 var allClaimBytes = claimHexSet.Select(Convert.FromHexString).ToArray();
-                var spiderRows = new List<NpgsqlSubstrateReads.ClaimSpiderRow>(allClaimBytes.Length * 2);
-                const int SpiderChunkSize = 512;
-                int spiderLimit = full || evidenceLimit < 0 ? -1 : 32;
-                for (int offset = 0; offset < allClaimBytes.Length; offset += SpiderChunkSize)
-                {
-                    var chunk = allClaimBytes.Skip(offset).Take(SpiderChunkSize).ToArray();
-                    spiderRows.AddRange(await NpgsqlSubstrateReads.ClaimSpidersByClaimsAsync(conn, chunk, spiderLimit, ct));
-                }
+                var spiderRows = await NpgsqlSubstrateReads.ClaimSpidersByClaimsAsync(conn, allClaimBytes, -1, ct);
 
                 var spidersByClaim = spiderRows
                     .GroupBy(static s => s.ClaimIdHex.ToLowerInvariant(), StringComparer.OrdinalIgnoreCase)
