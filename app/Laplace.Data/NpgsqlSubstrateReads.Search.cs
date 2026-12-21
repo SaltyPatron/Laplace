@@ -21,7 +21,7 @@ public static partial class NpgsqlSubstrateReads
     public const int MaxFileSearchKeys = sizeof(long) * 8;
 
     public static Hash128[] FileSearchKeys(string query) =>
-        TextDecomposer.SearchSegments(System.Text.Encoding.UTF8.GetBytes(query))
+        TextDecomposer.CodeSearchKeys(System.Text.Encoding.UTF8.GetBytes(query))
             .Select(static word => word.Id).Where(static id => id != default).Distinct().ToArray();
 
     public static double FileSearchCoverage(int matched, int requested) =>

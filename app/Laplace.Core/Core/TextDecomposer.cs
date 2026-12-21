@@ -306,7 +306,11 @@ public static unsafe class TextDecomposer
     }
 
     /// <summary>Native UAX word segments, including punctuation and excluding whitespace; tier does not select them.</summary>
-    public static WordSegment[] WordSegments(ReadOnlySpan<byte> utf8)
+    public static WordSegment[] WordSegments(ReadOnlySpan<byte> utf8) => CollectSegments(utf8, false);
+
+    public static WordSegment[] CodeSearchKeys(ReadOnlySpan<byte> utf8) => CollectSegments(utf8, true);
+
+    private static WordSegment[] CollectSegments(ReadOnlySpan<byte> utf8, bool code)
     {
         if (utf8.IsEmpty) return [];
         ValidateCanonicalUtf8(utf8);
@@ -317,7 +321,14 @@ public static unsafe class TextDecomposer
             var gc = GCHandle.Alloc(collector);
             try
             {
-                LaplaceNative.lp_text_segments(ctx, input, (nuint)utf8.Length, &CollectSegment, (void*)GCHandle.ToIntPtr(gc));
+                void* sink = (void*)GCHandle.ToIntPtr(gc);
+                if (code)
+                {
+                    if (!LaplaceNative.lp_text_code_keys(ctx, input, (nuint)utf8.Length, &CollectSegment, sink))
+                        throw new InvalidOperationException("Native source key decomposition failed.");
+                }
+                else
+                    LaplaceNative.lp_text_segments(ctx, input, (nuint)utf8.Length, &CollectSegment, sink);
                 if (collector.Error is not null)
                     throw new InvalidOperationException("Native text segmentation failed.", collector.Error);
                 return collector.Segments.ToArray();
