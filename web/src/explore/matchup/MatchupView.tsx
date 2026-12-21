@@ -222,12 +222,12 @@ function SideCard({ side, align, readings, readingError }: { side: MatchupSide; 
           {side.record.thin > 0 && <div className={styles.rec}><span className={styles.recN}>{side.record.thin.toLocaleString()}</span><span className={styles.recLabel}>thin</span></div>}
         </div>
       )}
-      <Readings rows={readings} facts={facts} error={readingError} />
+      <Readings subject={side.label} rows={readings} facts={facts} error={readingError} />
     </div>
   );
 }
 
-function Readings({ rows, facts, error }: { rows?: LexiconReading[]; facts: MatchupSide['top_facts']; error: string | null }) {
+function Readings({ subject, rows, facts, error }: { subject: string; rows?: LexiconReading[]; facts: MatchupSide['top_facts']; error: string | null }) {
   const [count, setCount] = useState(6);
   if (error) return null;
   if (!rows) return <LoadingText>Reading meanings and usage…</LoadingText>;
@@ -236,9 +236,10 @@ function Readings({ rows, facts, error }: { rows?: LexiconReading[]; facts: Matc
       <>
         <h2>Meanings and usage</h2>
         <ol>{rows.slice(0, count).map(row => <li key={JSON.stringify([row.side, row.claim_id, row.claim_ids])}>
-          <Muted>{row.relation}{row.anchor_id && <> · <RouterLink to={`/explore/entity/${row.anchor_id}`}>{row.via}</RouterLink></>}</Muted>
+          <Muted>{subject}{!!row.subject_upos?.length && <> · {row.subject_upos.join(' / ')}</>} · {row.relation}</Muted>
           <p>{row.target_id ? <RouterLink to={`/explore/entity/${row.target_id}`}>{row.text}</RouterLink> : row.text}</p>
           <details><summary>Source evidence{row.witnesses != null && <> · {row.witnesses} {row.witnesses === 1 ? 'witness' : 'witnesses'}</>}</summary>
+            {row.anchor_id && <p>Reading subject · <RouterLink to={`/explore/entity/${row.anchor_id}`}>{row.via}</RouterLink></p>}
             {row.claim_ids.length > 1 && <Muted>The witness count applies to the reading. Each supporting claim has its own evidence.</Muted>}
             {row.claim_ids.map((id, index) => <p key={id}><RouterLink to={`/explore/entity/${id}`}>{row.claim_id === id ? 'Reading claim' : `Supporting claim ${index + 1}`}</RouterLink></p>)}
           </details>

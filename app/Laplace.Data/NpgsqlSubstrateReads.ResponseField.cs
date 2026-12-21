@@ -74,7 +74,7 @@ public static partial class NpgsqlSubstrateReads
         int Side, int Hop, byte[] Subject, string SubjectLabel,
         byte[] Relation, string RelationLabel, byte[] Target, string TargetLabel,
         byte[] Claim, byte[]? ViaClaim, double Rating, double Deviation,
-        long Matches, long Witnesses);
+        long Matches, long Witnesses, string[]? SubjectUpos = null);
 
     public static Task<IReadOnlyList<LexicalReadingRow>> LexiconReadingsAsync(
         NpgsqlConnection connection, IReadOnlyList<byte[]> occurrences, string[] criteria,
@@ -98,8 +98,9 @@ public static partial class NpgsqlSubstrateReads
                    r.rating,
                    r.deviation,
                    r.matches,
-                   r.witnesses
-            FROM public.laplace_lexical_resolve_many($1::bytea[], $2::text[], $3::int, 0, $4::text) r
+                   r.witnesses,
+                   r.subject_upos
+            FROM public.laplace_lexical_readings($1::bytea[], $2::text[], $3::int, 0, $4::text) r
             """;
         return NpgsqlRead.ReadRowsAsync(connection, sql,
             static r => new LexicalReadingRow(
@@ -116,7 +117,8 @@ public static partial class NpgsqlSubstrateReads
                 r.GetDouble(10),
                 r.GetDouble(11),
                 r.GetInt64(12),
-                r.GetInt64(13)),
+                r.GetInt64(13),
+                r.GetFieldValue<string[]>(14)),
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = occurrences.ToArray() });

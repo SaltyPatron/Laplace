@@ -251,6 +251,8 @@ internal sealed partial class SubstrateClient
         var comparedClaims = direct.SelectMany(row => row.BindingClaims).Select(id => Hex(id)!).ToHashSet();
         var comparedEntities = direct.SelectMany(row => new[] { Hex(row.Anchor),Hex(row.Entity) }).ToHashSet();
 
+        var roles = (directReadings ?? []).Where(row => row.SubjectUpos is { Length: > 0 })
+            .DistinctBy(row => Hex(row.Subject)).ToDictionary(row => Hex(row.Subject)!, row => row.SubjectUpos);
         var fieldReadings = rows.Where(row => row.Route == 0 && row.Outbound == true && row.Via is not null && row.Textual
                 && row.Matches>0 && row.Relation is not null && row.Label != Hex(row.Entity) && row.Label.Any(char.IsLetter)
                 && !(rootIds?.Contains(Hex(row.Entity)!) ?? false)
@@ -268,7 +270,8 @@ internal sealed partial class SubstrateClient
                     Matches: row.Matches ?? 0,
                     Reading: new LexiconReading(side, row.Label, row.RelationLabel!, row.AnchorLabel!,
                         claimIds, row.Witnesses, standing, anchorHex,
-                        TargetId: Hex(row.Entity), ClaimId: Hex(row.Via))));
+                        TargetId: Hex(row.Entity), ClaimId: Hex(row.Via),
+                        SubjectUpos: anchorHex is null ? null : roles.GetValueOrDefault(anchorHex))));
             });
 
         var resolvedReadings = (directReadings ?? Array.Empty<NpgsqlSubstrateReads.LexicalReadingRow>())
@@ -288,7 +291,7 @@ internal sealed partial class SubstrateClient
                     Matches: row.Matches,
                     Reading: new LexiconReading(row.Side, row.TargetLabel, row.RelationLabel, row.SubjectLabel,
                         claimIds, row.Witnesses, standing, anchorHex,
-                        TargetId: Hex(row.Target), ClaimId: Hex(row.Claim)));
+                        TargetId: Hex(row.Target), ClaimId: Hex(row.Claim), SubjectUpos: row.SubjectUpos));
             });
 
         var readings = fieldReadings.Concat(resolvedReadings)
