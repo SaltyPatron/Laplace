@@ -36,14 +36,14 @@ internal static partial class IngestAdminEndpoints
         new Dictionary<string, (string Label, string Description)>(StringComparer.OrdinalIgnoreCase)
         {
             ["foundation"] = (
-                "Foundation (Lexical + Social)",
-                "Complete deduplication-ordered bootstrap ladder: 21 lexical & linguistic standards followed by 10 social & safety corpora (smallest to largest)."),
+                "Foundation",
+                "Minimum required for inference and conversation: Unicode, ISO 639, CILI, the WordNets, frame and role lexicons, and Universal Dependencies."),
             ["lexical"] = (
-                "Lexical & Linguistic Standards",
-                "Unicode codepoint atoms, ISO-639 languages, UD schema vocabulary, CILI concept anchors, WordNets, frames, VerbNet, PropBank, and commonsense lexicons (included in Foundation)."),
+                "Lexical & Linguistic Foundation",
+                "Unicode codepoint atoms, ISO 639 languages, CILI concept anchors, WordNets, frame and role lexicons, and Universal Dependencies (Foundation)."),
             ["social"] = (
-                "Social & Safety Corpora",
-                "Normative, hate-speech, bias, toxicity, and prosocial dialogue corpora ordered smallest to largest for lexical deduplication (included in Foundation)."),
+                "Social & Harm Sets",
+                "Separate category of normative, hate-speech, bias, toxicity, and prosocial dialogue corpora (never included in Foundation)."),
             ["geography"] = (
                 "Geography & Cartography",
                 "Natural Earth boundaries followed by the GeoNames global gazetteer — ordered smallest to largest to reuse country/language entities."),

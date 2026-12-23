@@ -627,7 +627,7 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
 }
 
 const SOURCE_NAMES: Record<string, string> = {
-  foundation: 'Foundation (Lexical + Social)',
+  foundation: 'Foundation',
   document: 'Documents', repo: 'Code repository', code: 'Source code', tabular: 'Tables', parquet: 'Parquet data',
   unicode: 'Unicode (UCD)', 'iso-639': 'ISO 639 Languages', cili: 'CILI Concepts',
   'universal-dependencies-tools': 'UD Schema & Tools', 'roget-thesaurus': "Roget's Thesaurus",

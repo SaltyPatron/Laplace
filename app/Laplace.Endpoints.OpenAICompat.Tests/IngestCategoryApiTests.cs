@@ -26,7 +26,8 @@ public sealed class IngestCategoryApiTests
         {
             Assert.Equal("geography", byName["natural-earth"].Category);
             Assert.Equal("geography", byName["geonames"].Category);
-            Assert.True(byName["hatecheck"].Foundation);
+            Assert.True(byName["universal-dependencies"].Foundation);
+            Assert.False(byName["hatecheck"].Foundation);
             Assert.Equal("social", byName["hatecheck"].Category);
             Assert.True(byName["agent-transcripts"].OptIn);
             Assert.False(byName["agent-transcripts"].Foundation);

@@ -261,7 +261,7 @@ jobs:
               echo "- Verify source gate: $RUN_GATE"
               echo "- Verify idempotency: $RUN_IDEMPOTENCY"
             elif [[ "$MODE" == foundation-ladder ]]; then
-              echo "- Campaign: ordered foundation ladder (lexical + social)"
+              echo "- Campaign: ordered foundation ladder (Unicode, ISO 639, CILI, WordNets, frames/roles, Universal Dependencies)"
               echo "- Force every rung: $FORCE_INPUT"
             elif [[ "$MODE" == category ]]; then
               echo "- Category: $SOURCE_KEY"
