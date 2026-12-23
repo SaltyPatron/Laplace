@@ -18,7 +18,7 @@ namespace Laplace.Chess.Service;
 /// as derived provider state so interactive reads never have to rebuild the publication
 /// merely because the API process restarted.
 /// </summary>
-internal static class FideRatingList
+public static class FideRatingList
 {
     internal const string XmlArchiveUrl = "https://ratings.fide.com/download/players_list_xml.zip";
     private const long MaxArchiveBytes = 128L * 1024 * 1024;

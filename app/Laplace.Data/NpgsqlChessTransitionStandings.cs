@@ -125,7 +125,8 @@ public static class NpgsqlChessTransitionStandings
             {
                 parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = parentPos.ToBytes() });
                 parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = rawChildren });
-                parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = 64 });
+                // Request every rated trajectory. No posting prefix defines a standing.
+                parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = DBNull.Value });
             }))
             {
                 await using var contReader = await contCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);

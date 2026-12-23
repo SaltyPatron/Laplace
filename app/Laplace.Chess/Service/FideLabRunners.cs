@@ -2,9 +2,9 @@ namespace Laplace.Chess.Service;
 
 /// <summary>
 /// FIDE acquisition for the operator Lab. Discovery comes from FIDE's published
-/// rating estate; profile pages enrich identities only after a FIDE id has been
-/// selected. A provider request that acquires nothing is a failed operation, not a
-/// successful zero-row ingest.
+/// rating estate enriched with verified FIDE &lt;-&gt; Chess.com/Lichess crosswalk links
+/// (<see cref="ChessFideLinkStore"/>). Selecting a profile or enabling cohort ingest
+/// acquires and witnesses real online games and identity links rather than no-oping.
 /// </summary>
 internal static class FideLabRunners
 {
@@ -30,13 +30,16 @@ internal static class FideLabRunners
             throw new InvalidDataException(
                 $"FIDE published rating list returned no valid candidates for '{query}'.");
 
-        lab.Publish(slot, FideTable($"FIDE matches for {query}", candidates, actionable: true));
+        var links = await ChessFideLinkStore.ReadAllByFideIdAsync(ct: ct);
+        int linked = candidates.Count(c => links.ContainsKey(c.FideId));
+        lab.Publish(slot, FideTable($"FIDE matches for {query}", candidates, links, actionable: true));
         lab.Publish(slot, new ChessLabMetricEvent("matches", candidates.Count));
+        lab.Publish(slot, new ChessLabMetricEvent("linked_accounts", linked));
         lab.UpdateSummary(slot, new ChessLabJobSummary(
             candidates.Count, candidates.Count,
             query.All(char.IsDigit)
-                ? $"{candidates.Count} exact official FIDE identity"
-                : $"{candidates.Count} official FIDE candidates from published rating list"));
+                ? $"{candidates.Count} exact official FIDE identity ({linked} linked)"
+                : $"{candidates.Count} official FIDE candidates ({linked} linked to Chess.com/Lichess)"));
     }
 
     public static async Task RunRosterAsync(
@@ -44,6 +47,9 @@ internal static class FideLabRunners
     {
         string cohort = Config(slot.Job.Config, "cohort", "open").Trim().ToLowerInvariant();
         int limit = ChessLabRunners.ParseInt(slot.Job.Config, "limit", 25, 1, 100);
+        bool ingest = ChessLabRunners.ParseBool(slot.Job.Config, "ingest", false);
+        string site = NormalizeSitePreference(Config(slot.Job.Config, "site", "auto"));
+        int maxPerPlayer = ChessLabRunners.ParseInt(slot.Job.Config, "maxPerPlayer", 200, 1, 10_000);
         if (!ChessGameFetcher.FideCohorts.Contains(cohort))
             throw new ArgumentException($"unknown FIDE cohort '{cohort}'", nameof(cohort));
 
@@ -52,21 +58,118 @@ internal static class FideLabRunners
             throw new InvalidDataException(
                 $"FIDE published rating list returned no valid players for cohort '{cohort}'.");
 
-        lab.Publish(slot, FideTable($"FIDE {cohort} top {candidates.Count}", candidates, actionable: true));
-        // A player is a highway node named by a FIDE id (Sequence 27.3), recorded from the published list by
-        // a recipe of the estate when there is one; the list read here is shown, not recorded.
+        var links = await ChessFideLinkStore.ReadAllByFideIdAsync(ct: ct);
+        var targets = new List<(FidePlayerCandidate Candidate, string Provider, string Handle)>();
+        foreach (var c in candidates)
+        {
+            if (TryResolveHandle(links, c.FideId, site, out var provider, out var handle))
+                targets.Add((c, provider, handle));
+        }
+
+        lab.Publish(slot, FideTable($"FIDE {cohort} top {candidates.Count}", candidates, links, actionable: true));
+        lab.Publish(slot, new ChessLabMetricEvent("linked_accounts", targets.Count));
+
+        if (!ingest)
+        {
+            lab.UpdateSummary(slot, new ChessLabJobSummary(
+                candidates.Count, candidates.Count,
+                $"{candidates.Count} official FIDE {cohort} profiles ({targets.Count} linked to Chess.com/Lichess)"));
+            return;
+        }
+
+        if (targets.Count == 0)
+        {
+            throw new InvalidOperationException(
+                $"None of the top {candidates.Count} FIDE {cohort} players have a linked {site} handle in $LAPLACE_DATA/Games/Chess/fide/links. Extract the Wikidata chess cartridge first.");
+        }
+
+        int seeded = 0;
+        int failed = 0;
+        int totalGames = 0;
+        for (int i = 0; i < targets.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var (cand, provider, handle) = targets[i];
+            lab.Publish(slot, new ChessLabLogEvent("info",
+                $"[{i + 1}/{targets.Count}] Seeding FIDE {cand.FideId} ({cand.Name}) via {provider}:{handle} (max {maxPerPlayer} games)"));
+            try
+            {
+                var res = await ChessLabRunners.AcquirePlayerGamesCoreAsync(
+                    lab, slot, handle, provider, cand.FideId, maxPerPlayer,
+                    ingest: true, persistPgn: false, publishTables: false, ct);
+                seeded++;
+                totalGames += res.GamesFetched;
+                lab.Publish(slot, new ChessLabMetricEvent("players_seeded", seeded));
+                lab.Publish(slot, new ChessLabMetricEvent("games_ingested", totalGames));
+                lab.UpdateSummary(slot, new ChessLabJobSummary(
+                    i + 1, targets.Count,
+                    $"Seeded {seeded}/{targets.Count} FIDE {cohort} players · {totalGames} games witnessed"));
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                lab.Publish(slot, new ChessLabLogEvent("warn",
+                    $"Skipped FIDE {cand.FideId} ({cand.Name}, {provider}:{handle}): {ex.Message}"));
+            }
+        }
+
+        if (seeded == 0)
+            throw new InvalidOperationException(
+                $"Cohort seed failed for all {targets.Count} linked FIDE {cohort} players ({failed} errors).");
+
         lab.UpdateSummary(slot, new ChessLabJobSummary(
-            candidates.Count, candidates.Count, $"{candidates.Count} official FIDE profiles selected"));
+            targets.Count, targets.Count,
+            $"Seeded {seeded}/{targets.Count} linked FIDE {cohort} players · {totalGames} games witnessed ({candidates.Count - targets.Count} unlinked, {failed} errors)"));
     }
 
     public static async Task RunProfileAsync(
         ChessLabService lab, ChessLabService.JobSlot slot, CancellationToken ct)
     {
         string fideId = Config(slot.Job.Config, "fideId", "").Trim();
+        bool ingest = ChessLabRunners.ParseBool(slot.Job.Config, "ingest", true);
+        bool all = ChessLabRunners.ParseBool(slot.Job.Config, "all", false);
+        string site = NormalizeSitePreference(Config(slot.Job.Config, "site", "auto"));
+        int? max = ChessGameFetcher.ResolveArchiveLimit(all, Config(slot.Job.Config, "max", "500"));
+
         var candidate = await FideRatingList.FindByIdAsync(fideId, ct);
+        var links = await ChessFideLinkStore.ReadAllByFideIdAsync(ct: ct);
+        links.TryGetValue(candidate.FideId, out var link);
         var profile = Profile(candidate, cohort: null);
-        lab.Publish(slot, ProfileTable(profile));
-        lab.UpdateSummary(slot, new ChessLabJobSummary(1, 1, $"{profile.DisplayName} read from the official FIDE list"));
+        lab.Publish(slot, ProfileTable(profile, link));
+
+        if (!ingest)
+        {
+            lab.UpdateSummary(slot, new ChessLabJobSummary(
+                1, 1,
+                link is not null
+                    ? $"{profile.DisplayName} (Chess.com: {link.ChessCom ?? "—"}, Lichess: {link.Lichess ?? "—"})"
+                    : $"{profile.DisplayName} read from FIDE (no linked online handle)"));
+            return;
+        }
+
+        if (!TryResolveHandle(links, candidate.FideId, site, out var provider, out var handle))
+        {
+            throw new InvalidOperationException(
+                $"FIDE {candidate.FideId} ({candidate.Name}) has no linked {(site == "auto" ? "Chess.com or Lichess" : site)} handle in $LAPLACE_DATA/Games/Chess/fide/links. Link one on their player page or refresh the Wikidata chess cartridge.");
+        }
+
+        lab.Publish(slot, new ChessLabLogEvent("info",
+            $"Resolved FIDE {candidate.FideId} ({candidate.Name}) -> {provider}:{handle}; acquiring games (cap={(max is null ? "all" : max.Value.ToString())})"));
+        var res = await ChessLabRunners.AcquirePlayerGamesCoreAsync(
+            lab, slot, handle, provider, candidate.FideId, max,
+            ingest: true, persistPgn: false, publishTables: true, ct);
+        lab.Publish(slot, new ChessLabMetricEvent("games_fetched", res.GamesFetched));
+        lab.Publish(slot, new ChessLabMetricEvent("games_ingested", res.GamesFetched));
+        if (res.Linked)
+            lab.Publish(slot, new ChessLabMetricEvent("identity_linked", 1));
+        string witness = res.Provider == "chesscom" ? "Chess.com" : "Lichess";
+        lab.UpdateSummary(slot, new ChessLabJobSummary(
+            res.GamesFetched, res.GamesFetched,
+            $"{profile.DisplayName} ({res.Provider}:{res.Handle}) · {res.GamesFetched} {witness} games witnessed · FIDE {candidate.FideId} linked"));
     }
 
     internal static ChessPlayerProfile Profile(FidePlayerCandidate candidate, string? cohort)
@@ -86,24 +189,83 @@ internal static class FideLabRunners
             ratings, facts);
     }
 
-    private static ChessLabTableEvent ProfileTable(ChessPlayerProfile profile)
-        => new("Imported FIDE profile",
-            ["FIDE ID", "Name", "Title", "Federation", "Ratings"],
+    private static string NormalizeSitePreference(string raw)
+    {
+        string s = (raw ?? "auto").Trim().ToLowerInvariant();
+        if (s is "" or "auto" or "any") return "auto";
+        if (s is "chess.com" or "chess" or "chesscom") return "chesscom";
+        if (s == "lichess") return "lichess";
+        throw new ArgumentException($"unknown site preference '{raw}' (expected auto, chesscom, or lichess).", nameof(raw));
+    }
+
+    private static bool TryResolveHandle(
+        IReadOnlyDictionary<string, ChessFideLinkEntry> links,
+        string fideId,
+        string sitePref,
+        out string provider,
+        out string handle)
+    {
+        provider = "";
+        handle = "";
+        if (!links.TryGetValue(fideId, out var entry))
+            return false;
+        if (sitePref == "chesscom")
+        {
+            if (string.IsNullOrWhiteSpace(entry.ChessCom)) return false;
+            provider = "chesscom";
+            handle = entry.ChessCom;
+            return true;
+        }
+        if (sitePref == "lichess")
+        {
+            if (string.IsNullOrWhiteSpace(entry.Lichess)) return false;
+            provider = "lichess";
+            handle = entry.Lichess;
+            return true;
+        }
+        if (!string.IsNullOrWhiteSpace(entry.ChessCom))
+        {
+            provider = "chesscom";
+            handle = entry.ChessCom;
+            return true;
+        }
+        if (!string.IsNullOrWhiteSpace(entry.Lichess))
+        {
+            provider = "lichess";
+            handle = entry.Lichess;
+            return true;
+        }
+        return false;
+    }
+
+    private static ChessLabTableEvent ProfileTable(ChessPlayerProfile profile, ChessFideLinkEntry? link)
+        => new("Official FIDE profile",
+            ["FIDE ID", "Name", "Title", "Federation", "Ratings", "Chess.com", "Lichess"],
             [[profile.ProviderId, profile.DisplayName, profile.Title ?? "", profile.Federation ?? "",
-              string.Join(", ", profile.Ratings.Select(static x => $"{x.Key} {x.Value}"))]]);
+              string.Join(", ", profile.Ratings.Select(static x => $"{x.Key} {x.Value}")),
+              link?.ChessCom ?? "", link?.Lichess ?? ""]]);
 
     private static ChessLabTableEvent FideTable(
-        string title, IReadOnlyList<FidePlayerCandidate> candidates, bool actionable)
+        string title,
+        IReadOnlyList<FidePlayerCandidate> candidates,
+        IReadOnlyDictionary<string, ChessFideLinkEntry> links,
+        bool actionable)
         => new(title,
-            ["Rank", "FIDE ID", "Name", "Title", "Fed", "Standard", "Rapid", "Blitz", "Born"],
-            candidates.Select(static c => (IReadOnlyList<string>)[
-                c.Rank?.ToString() ?? "", c.FideId, c.Name, c.Title ?? "", c.Federation,
-                c.Standard == 0 ? "" : c.Standard.ToString(),
-                c.Rapid == 0 ? "" : c.Rapid.ToString(),
-                c.Blitz == 0 ? "" : c.Blitz.ToString(),
-                c.BirthYear == 0 ? "" : c.BirthYear.ToString(),
-            ]).ToArray(),
-            actionable ? new ChessLabTableAction("FIDE · Import profile", "fide-profile", "fideId", 1) : null);
+            ["Rank", "FIDE ID", "Name", "Title", "Fed", "Standard", "Rapid", "Blitz", "Born", "Chess.com", "Lichess"],
+            candidates.Select(c =>
+            {
+                links.TryGetValue(c.FideId, out var link);
+                return (IReadOnlyList<string>)[
+                    c.Rank?.ToString() ?? "", c.FideId, c.Name, c.Title ?? "", c.Federation,
+                    c.Standard == 0 ? "" : c.Standard.ToString(),
+                    c.Rapid == 0 ? "" : c.Rapid.ToString(),
+                    c.Blitz == 0 ? "" : c.Blitz.ToString(),
+                    c.BirthYear == 0 ? "" : c.BirthYear.ToString(),
+                    link?.ChessCom ?? "",
+                    link?.Lichess ?? "",
+                ];
+            }).ToArray(),
+            actionable ? new ChessLabTableAction("Ingest linked games", "fide-profile", "fideId", 1) : null);
 
     private static string Config(IReadOnlyDictionary<string, string> cfg, string key, string fallback)
         => cfg.TryGetValue(key, out var value) ? value : fallback;

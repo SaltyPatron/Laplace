@@ -145,10 +145,12 @@ export interface WikidataCartridge {
   id: string;
   description: string;
   emit_formulas: boolean;
+  emit_fide_links?: boolean;
   include_all_properties: boolean;
   closure_hops: number;
   property_selectors: string[];
   class_selectors: string[];
+  sparql_selectors?: string[];
   seed_ids: string[];
   staged_on_disk: boolean;
   staged_path: string | null;

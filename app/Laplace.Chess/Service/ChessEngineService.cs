@@ -174,16 +174,47 @@ public sealed partial class ChessEngineService : IChessEngineService
 
     public async Task<ChessLegalResponse> LegalAsync(string fen, string? variant, CancellationToken ct = default)
     {
-        var engine = await EngineAsync(ct);
+        await EngineAsync(ct);
         var state = ParseValidatedState(fen, ChessVariants.Resolve(variant), nameof(fen));
         var terminal = _modality!.Terminal(state);
         var status = terminal is { } t ? Describe(t) : "ongoing";
         var inCheck = MoveGen.InCheck(state.Board, state.Board.WhiteToMove);
-        var cands = await engine.ScoreMovesAsync(state, ct);
-        var moves = cands
-            .OrderByDescending(c => c.EffMu)
-            .Select(c => new ChessMoveScore(c.Action.ToUci(), c.EffMu / 1e9, c.Rated))
-            .ToList();
+        var legal = _modality.LegalActions(state);
+        if (legal.Count == 0)
+            return new ChessLegalResponse([], inCheck, status);
+
+        var parentId = ChessEngineIdentity.TryPositionId(state.Board, out var pid) ? pid : Hash128.Zero;
+        var childPositions = new Hash128[legal.Count];
+        var claims = new Hash128[legal.Count];
+        for (int i = 0; i < legal.Count; i++)
+        {
+            var next = _modality.Apply(state, legal[i]);
+            childPositions[i] = ChessEngineIdentity.TryPositionId(next.Board, out var cid) ? cid : Hash128.Zero;
+            claims[i] = ChessNativeRatings.Claim(state, legal[i], next);
+        }
+        var standings = await NpgsqlChessTransitionStandings.ReadAsync(
+            _ds!, parentId, childPositions, claims, state.Board.WhiteToMove, ct);
+
+        var moves = new List<ChessMoveScore>(legal.Count);
+        for (int i = 0; i < legal.Count; i++)
+        {
+            if (claims[i] != Hash128.Zero && standings.TryGetValue(claims[i], out var row))
+            {
+                double effMu = ChessShrink.Apply(row.Confidence * 1e9, row.Matches) / 1e9;
+                moves.Add(new ChessMoveScore(legal[i].ToUci(), effMu, Rated: true));
+            }
+            else
+            {
+                moves.Add(new ChessMoveScore(legal[i].ToUci(), GlickoPriors.UnratedEffMu / 1e9, Rated: false));
+            }
+        }
+        moves.Sort(static (a, b) =>
+        {
+            int c = b.Rated.CompareTo(a.Rated);
+            if (c != 0) return c;
+            c = b.EffMu.CompareTo(a.EffMu);
+            return c != 0 ? c : StringComparer.Ordinal.Compare(a.Uci, b.Uci);
+        });
         return new ChessLegalResponse(moves, inCheck, status);
     }
 

@@ -1,11 +1,14 @@
 import { apiGet, apiPost, type ApiOptions } from '../../api/client';
 import type {
   ChessFideLinkReceipt,
+  ChessGameAuditResponse,
   ChessGameResponse,
   ChessGamesResponse,
+  ChessPlayerAuditResponse,
   ChessPlayerResponse,
   ChessPlayersResponse,
   ChessTag,
+  FideSearchResponse,
 } from './types';
 
 /** The witness whose games are the ones Laplace itself played. */
@@ -63,6 +66,23 @@ export function linkChessPlayerFide(
   opts: ApiOptions = {},
 ) {
   return apiPost<ChessFideLinkReceipt>('/v1/admin/chess/fide-link', payload, opts);
+}
+
+/** Multi-plane audit of one recorded game (Planes 1-4: masks, salience, 4D GM twins, Syzygy, cross-corpus). */
+export function chessGameAudit(id: string, opts: ApiOptions = {}) {
+  return apiGet<ChessGameAuditResponse>(`/chess/db/game/audit?id=${encodeURIComponent(id)}`, opts);
+}
+
+/** Multi-plane career Pareto & signature-game audit for one player. */
+export function chessPlayerAudit(name: string, limit = 25, opts: ApiOptions = {}) {
+  const q = new URLSearchParams({ name, limit: String(limit) });
+  return apiGet<ChessPlayerAuditResponse>(`/chess/db/player/audit?${q}`, opts);
+}
+
+/** Official FIDE player search enriched with verified Chess.com & Lichess crosswalk handles. */
+export function searchFidePlayers(query: string, limit = 15, opts: ApiOptions = {}) {
+  const q = new URLSearchParams({ q: query, limit: String(limit) });
+  return apiGet<FideSearchResponse>(`/chess/db/fide/search?${q}`, opts);
 }
 
 /** The value of one PGN tag, or null when the source did not write it. */

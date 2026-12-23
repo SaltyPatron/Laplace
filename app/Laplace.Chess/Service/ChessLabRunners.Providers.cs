@@ -35,15 +35,29 @@ public static partial class ChessLabRunners
         Finish(lab, slot, ChessLabJobState.Cancelled, "stopped");
     }
 
-    public static async Task RunPlayerGamesFetchAsync(ChessLabService lab, ChessLabService.JobSlot slot, CancellationToken ct)
+    internal readonly record struct PlayerGamesAcquisitionResult(
+        IReadOnlyList<ChessPlayerProfile> Profiles,
+        int GamesFetched,
+        bool Ingested,
+        bool Linked,
+        string Provider,
+        string Handle,
+        string? FideId);
+
+    internal static async Task<PlayerGamesAcquisitionResult> AcquirePlayerGamesCoreAsync(
+        ChessLabService lab,
+        ChessLabService.JobSlot slot,
+        string user,
+        string site,
+        string fideId,
+        int? max,
+        bool ingest,
+        bool persistPgn,
+        bool publishTables,
+        CancellationToken ct)
     {
-        string user = Config(slot.Job.Config, "user", "").Trim();
-        string site = Config(slot.Job.Config, "site", "lichess");
-        bool all = ParseBool(slot.Job.Config, "all", true);
-        bool ingest = ParseBool(slot.Job.Config, "ingest", true);
-        bool persistPgn = ChessLabStorage.PersistPgn(slot.Job.Config, defaultValue: !ingest);
-        int? max = ChessGameFetcher.ResolveArchiveLimit(all, Config(slot.Job.Config, "max", ""));
-        string fideId = Config(slot.Job.Config, "fideId", "").Trim();
+        user = user.Trim();
+        fideId = fideId.Trim();
         if (user.Length == 0) throw new ArgumentException("A provider username is required.");
         string provider = ChessFideLinkStore.ValidateProvider(site, allowAliases: true);
         if (provider == "fide")
@@ -52,16 +66,36 @@ public static partial class ChessLabRunners
             fideId = ChessFideLinkStore.ValidateFideId(fideId);
 
         var online = await ChessGameFetcher.FetchProfileAsync(user, provider, ct);
+        if (fideId.Length == 0)
+        {
+            string? resolved = await ChessFideLinkStore.FindFideIdByHandleAsync(provider, online.ProviderId, ct: ct)
+                ?? (!string.IsNullOrWhiteSpace(online.DisplayName)
+                    ? await ChessFideLinkStore.FindFideIdByHandleAsync(provider, online.DisplayName, ct: ct)
+                    : null);
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                fideId = resolved;
+                lab.Publish(slot, new ChessLabLogEvent("info",
+                    $"auto-resolved official FIDE ID {fideId} from crosswalk for {provider}:{online.ProviderId}"));
+            }
+        }
+
         var profiles = new List<ChessPlayerProfile> { online };
         if (fideId.Length > 0)
             profiles.Add(await ChessGameFetcher.FetchProfileAsync(fideId, "fide", ct));
-        lab.Publish(slot, ProfileTable(profiles));
-        await AddProfileArtifactsAsync(lab, slot, profiles, ct);
+        if (publishTables)
+        {
+            lab.Publish(slot, ProfileTable(profiles));
+            await AddProfileArtifactsAsync(lab, slot, profiles, ct);
+        }
 
         string? spoolDir = null;
         string? outPath = null;
         bool completed = false;
         ChessLabIngestRun? journal = null;
+        string displayHandle = provider == "chesscom" && !string.IsNullOrWhiteSpace(online.DisplayName)
+            ? online.DisplayName
+            : online.ProviderId;
         try
         {
             string fileName = $"{ChessGameFetcher.Sanitize(online.ProviderId)}_{ChessGameFetcher.Sanitize(provider)}.pgn";
@@ -78,8 +112,8 @@ public static partial class ChessLabRunners
 
             int games = await ChessGameFetcher.FetchAsync(online.ProviderId, provider, max, 0, outPath,
                 msg => lab.Publish(slot, new ChessLabLogEvent("info", msg)), ct, null);
-            lab.Publish(slot, new ChessLabMetricEvent("games_fetched", games));
 
+            bool linked = false;
             if (ingest)
             {
                 string witness = provider == "chesscom" ? "Chess.com" : "Lichess";
@@ -90,42 +124,28 @@ public static partial class ChessLabRunners
                 lab.Publish(slot, new ChessLabLogEvent("info",
                     $"ingest run {journal.RunId} ({journal.SourceName} @ {ChessGameRecorder.CuratedCorpusTrustClass}) journaled"));
                 await journal.IngestUnitAsync(fileName, outPath, ct);
-                lab.Publish(slot, new ChessLabMetricEvent("games_ingested", games));
 
-                bool linked = false;
                 if (fideId.Length > 0)
                 {
-                    string linkHandle = provider == "chesscom" && !string.IsNullOrWhiteSpace(online.DisplayName)
-                        ? online.DisplayName
-                        : online.ProviderId;
                     var link = await ChessFideLinkStore.UpsertAsync(
-                        fideId, provider, linkHandle, ct: ct);
+                        fideId, provider, displayHandle, ct: ct);
                     await liveHost.IngestSourceFileAsync(
                         ChessGameRecorder.CuratedFideLinksSource,
                         link.FilePath,
                         ct);
                     linked = true;
-                    lab.Publish(slot, new ChessLabMetricEvent("identity_linked", 1));
                     lab.Publish(slot, new ChessLabLogEvent("info",
                         $"linked FIDE {link.FideId} <-> {link.Provider}:{link.Username} admitted via source {ChessGameRecorder.CuratedFideLinksSource} ({ChessGameRecorder.CuratedFideLinkWitness} @ {ChessGameRecorder.CuratedFideLinkTrustClass})"));
                 }
-
-                lab.UpdateSummary(slot, new ChessLabJobSummary(
-                    games, games,
-                    linked
-                        ? $"{profiles.Count} profiles acquired · {games} {witness} games witnessed · FIDE {fideId} linked"
-                        : $"{profiles.Count} profiles acquired · {games} {witness} games witnessed"));
-            }
-            else
-            {
-                lab.UpdateSummary(slot, new ChessLabJobSummary(
-                    games, games, $"{profiles.Count} profiles acquired · {games} fetched oldest-to-newest · not ingested"));
             }
 
             if (persistPgn)
-                lab.AddArtifact(slot, "games.pgn", outPath);
+                lab.AddArtifact(slot, fileName, outPath);
             journal?.Complete();
             completed = true;
+            return new PlayerGamesAcquisitionResult(
+                profiles, games, ingest, linked, provider, displayHandle,
+                fideId.Length > 0 ? fideId : null);
         }
         catch (OperationCanceledException)
         {
@@ -135,7 +155,6 @@ public static partial class ChessLabRunners
         catch (Exception ex)
         {
             journal?.Fail(ex);
-            // Keep the exact downloaded input reachable from the failed job.
             if (outPath is not null && File.Exists(outPath))
             {
                 if (!persistPgn)
@@ -151,6 +170,39 @@ public static partial class ChessLabRunners
                 ChessLabStorage.DeleteFile(outPath);
             if (spoolDir is not null)
                 ChessLabStorage.DeleteDirectoryIfEmpty(spoolDir);
+        }
+    }
+
+    public static async Task RunPlayerGamesFetchAsync(ChessLabService lab, ChessLabService.JobSlot slot, CancellationToken ct)
+    {
+        string user = Config(slot.Job.Config, "user", "").Trim();
+        string site = Config(slot.Job.Config, "site", "lichess");
+        bool all = ParseBool(slot.Job.Config, "all", true);
+        bool ingest = ParseBool(slot.Job.Config, "ingest", true);
+        bool persistPgn = ChessLabStorage.PersistPgn(slot.Job.Config, defaultValue: !ingest);
+        int? max = ChessGameFetcher.ResolveArchiveLimit(all, Config(slot.Job.Config, "max", ""));
+        string fideId = Config(slot.Job.Config, "fideId", "").Trim();
+
+        var result = await AcquirePlayerGamesCoreAsync(
+            lab, slot, user, site, fideId, max, ingest, persistPgn, publishTables: true, ct);
+        lab.Publish(slot, new ChessLabMetricEvent("games_fetched", result.GamesFetched));
+        if (result.Ingested)
+        {
+            string witness = result.Provider == "chesscom" ? "Chess.com" : "Lichess";
+            lab.Publish(slot, new ChessLabMetricEvent("games_ingested", result.GamesFetched));
+            if (result.Linked)
+                lab.Publish(slot, new ChessLabMetricEvent("identity_linked", 1));
+            lab.UpdateSummary(slot, new ChessLabJobSummary(
+                result.GamesFetched, result.GamesFetched,
+                result.Linked && result.FideId is not null
+                    ? $"{result.Profiles.Count} profiles acquired · {result.GamesFetched} {witness} games witnessed · FIDE {result.FideId} linked"
+                    : $"{result.Profiles.Count} profiles acquired · {result.GamesFetched} {witness} games witnessed"));
+        }
+        else
+        {
+            lab.UpdateSummary(slot, new ChessLabJobSummary(
+                result.GamesFetched, result.GamesFetched,
+                $"{result.Profiles.Count} profiles acquired · {result.GamesFetched} fetched oldest-to-newest · not ingested"));
         }
         Finish(lab, slot, ChessLabJobState.Completed);
     }
@@ -170,6 +222,19 @@ public static partial class ChessLabRunners
             fideId = ChessFideLinkStore.ValidateFideId(fideId);
 
         var online = await ChessGameFetcher.FetchProfileAsync(user, provider, ct);
+        if (fideId.Length == 0)
+        {
+            string? resolved = await ChessFideLinkStore.FindFideIdByHandleAsync(provider, online.ProviderId, ct: ct)
+                ?? (!string.IsNullOrWhiteSpace(online.DisplayName)
+                    ? await ChessFideLinkStore.FindFideIdByHandleAsync(provider, online.DisplayName, ct: ct)
+                    : null);
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                fideId = resolved;
+                lab.Publish(slot, new ChessLabLogEvent("info",
+                    $"auto-resolved official FIDE ID {fideId} from crosswalk for {provider}:{online.ProviderId}"));
+            }
+        }
         var profiles = new List<ChessPlayerProfile> { online };
         if (fideId.Length > 0)
             profiles.Add(await ChessGameFetcher.FetchProfileAsync(fideId, "fide", ct));
@@ -298,8 +363,19 @@ public static partial class ChessLabRunners
                     _ = ChessFideLinkStore.ValidateFideId(profileFide);
                 break;
             case ChessLabJobKind.FideSearch:
+                _ = ParseInt(config, "limit", 25, 1, 100);
+                break;
+            case ChessLabJobKind.FideProfile:
+                _ = ParseBool(config, "ingest", true);
+                _ = ParseBool(config, "all", false);
+                if (config.TryGetValue("max", out var profMax) && !string.IsNullOrWhiteSpace(profMax))
+                    _ = ParseInt(config, "max", 500, 1, 50_000);
+                break;
             case ChessLabJobKind.FideRoster:
                 _ = ParseInt(config, "limit", 25, 1, 100);
+                _ = ParseBool(config, "ingest", false);
+                if (config.TryGetValue("maxPerPlayer", out var maxPer) && !string.IsNullOrWhiteSpace(maxPer))
+                    _ = ParseInt(config, "maxPerPlayer", 200, 1, 10_000);
                 break;
         }
     }

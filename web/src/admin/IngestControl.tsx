@@ -286,14 +286,16 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
     </div>
     {selectedEntry && (
       <div className={styles.processReceipt}>
-        <Badge>{selectedEntry.stage_status}</Badge>
-        {selectedEntry.category && <Badge>{selectedEntry.category}</Badge>}
-        {selectedEntry.foundation && <Badge>foundation</Badge>}
-        {selectedEntry.opt_in && <Badge>opt-in</Badge>}
-        {selectedEntry.fetchable && <Badge>{`fetchable (${selectedEntry.data_set ?? selectedEntry.fetch_kind})`}</Badge>}
-        {selectedEntry.trust_class && <Badge>{selectedEntry.trust_class}</Badge>}
-        {selectedEntry.registered_witness_ids?.map(id =>
-          <Link key={id} to={'/operator?section=ingest&source_id=' + id + '&linked=true'}>Receipts for {id}</Link>)}
+        <div className={styles.processBadgeStrip}>
+          <Badge>{selectedEntry.stage_status}</Badge>
+          {selectedEntry.category && <Badge>{selectedEntry.category}</Badge>}
+          {selectedEntry.foundation && <Badge>foundation</Badge>}
+          {selectedEntry.opt_in && <Badge>opt-in</Badge>}
+          {selectedEntry.fetchable && <Badge>{`fetchable (${selectedEntry.data_set ?? selectedEntry.fetch_kind})`}</Badge>}
+          {selectedEntry.trust_class && <Badge>{selectedEntry.trust_class}</Badge>}
+          {selectedEntry.registered_witness_ids?.map(id =>
+            <Link key={id} to={'/operator?section=ingest&source_id=' + id + '&linked=true'}>Receipts for {id}</Link>)}
+        </div>
         {selectedEntry.matched_path && <code>{selectedEntry.matched_path}</code>}
         {selectedEntry.after.length > 0 && <Muted>{`After: ${selectedEntry.after.join(', ')}`}</Muted>}
       </div>
@@ -464,9 +466,11 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
               <strong>{cart.id}</strong>{' '}
               <Badge>{cart.staged_on_disk ? `staged (${cart.staged_files} files)` : 'not staged'}</Badge>{' '}
               {cart.emit_formulas && <Badge>formulas</Badge>}{' '}
+              {cart.emit_fide_links && <Badge>fide-links</Badge>}{' '}
               {cart.include_all_properties && <Badge>all P-properties</Badge>}{' '}
               {cart.property_selectors.length > 0 && <Badge>{cart.property_selectors.length} props</Badge>}{' '}
               {cart.class_selectors.length > 0 && <Badge>{cart.class_selectors.length} classes</Badge>}{' '}
+              {(cart.sparql_selectors?.length ?? 0) > 0 && <Badge>{cart.sparql_selectors!.length} queries</Badge>}{' '}
               {cart.seed_ids.length > 0 && <Badge>{cart.seed_ids.length} seeds</Badge>}
             </div>
             <p>{cart.description}</p>
@@ -554,19 +558,19 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
       ? <Muted>No active jobs started by this server. Earlier and externally started runs appear below.</Muted>
       : <div className={styles.processList}>
         {processesRead.data.data.map((process) => <section key={process.pid} className={styles.processReceipt} aria-label={`${process.source} process ${process.pid}`}>
-          <div>
+          <div className={styles.processReceiptHeader}>
             <strong>{sourceName(process.source)}</strong>
             <span className={styles.progressPct}>Started {new Date(process.started_at).toLocaleString()}</span>
+            <Button variant="ghost" loading={stoppingPid === process.pid} disabled={stoppingPid != null} onClick={() => setStopTarget(process)}>
+              Stop job…
+            </Button>
           </div>
-          <details open><summary>Job details & live output</summary>
+          <details open><summary>Job details &amp; live output</summary>
             <p>Process {process.pid}</p>
             <code className={styles.processCommand}>{[process.cli, ...process.arguments].join(' ')}</code>
             {process.stdout && <pre className={styles.processCommand}>{process.stdout}</pre>}
             {process.stderr && <pre className={styles.processCommand}>{process.stderr}</pre>}
           </details>
-          <Button variant="ghost" loading={stoppingPid === process.pid} disabled={stoppingPid != null} onClick={() => setStopTarget(process)}>
-            Stop job…
-          </Button>
         </section>)}
       </div>)}
     {(processesRead.data?.completed?.length ?? 0) > 0 && (
@@ -574,7 +578,7 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
         <strong>Completed / failed runs</strong>
         {processesRead.data!.completed!.map((done) => (
           <section key={`${done.pid}:${done.ended_at}`} className={styles.processReceipt}>
-            <div>
+            <div className={styles.processReceiptHeader}>
               <strong>{`${sourceName(done.source)} — ${done.status}${done.exit_code != null ? ` (exit ${done.exit_code})` : ''}`}</strong>
               <span className={styles.progressPct}>{`Ended ${new Date(done.ended_at).toLocaleString()}`}</span>
             </div>

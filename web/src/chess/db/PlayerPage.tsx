@@ -3,8 +3,9 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Button, ErrorText, Input, LoadingText, Muted, Panel, Select, Stack, Table, Td, Th } from '@ui';
 import { useAccess } from '../../auth/access';
 import { StatCard } from '../../explore/components/StatCard';
-import { chessGame, chessPlayer, linkChessPlayerFide, playerPath } from './api';
+import { chessGame, chessPlayer, linkChessPlayerFide, playerPath, searchFidePlayers } from './api';
 import { GameBoard } from './GameBoard';
+import { PlayerAuditPanel } from './PlayerAuditPanel';
 import { OutcomeChip, RecordCell, recordText, scoreText } from './RecordBar';
 import type {
   ChessFideLinkReceipt,
@@ -13,6 +14,7 @@ import type {
   ChessPlayerAlias,
   ChessPlayerResponse,
   ChessRecord,
+  FideSearchCandidate,
 } from './types';
 import { DeepestOpeningCell, useDeepestOpenings } from '../openings/Openings';
 import styles from './ChessDb.module.css';
@@ -171,6 +173,8 @@ export function PlayerPage() {
               </tbody>
             </Table>
           </Panel>
+
+          <PlayerAuditPanel playerName={player.name} />
 
           {latestGame ? (
             <Panel title="Latest recorded game">
@@ -385,9 +389,31 @@ function AdminFideLinkPanel({
   const [fideId, setFideId] = useState(initialFideId);
   const [provider, setProvider] = useState<'chesscom' | 'lichess' | 'fide'>('chesscom');
   const [username, setUsername] = useState(playerName);
+  const [fideQuery, setFideQuery] = useState(playerName.replace(/[_-]+/g, ' '));
+  const [fideMatches, setFideMatches] = useState<FideSearchCandidate[]>([]);
+  const [searchingFide, setSearchingFide] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<ChessFideLinkReceipt | null>(null);
+
+  async function handleFideSearch() {
+    const q = fideQuery.trim();
+    if (q.length < 2) {
+      setError('Enter at least 2 characters to search official FIDE records.');
+      return;
+    }
+    setError(null);
+    setSearchingFide(true);
+    try {
+      const res = await searchFidePlayers(q, 12);
+      setFideMatches(res.items);
+      if (res.items.length === 0) setError(`No official FIDE players matched "${q}".`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSearchingFide(false);
+    }
+  }
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -424,7 +450,52 @@ function AdminFideLinkPanel({
       <form className={styles.fideLinkForm} onSubmit={(e) => void handleSubmit(e)}>
         <Muted className={styles.lede}>
           Admin curated corpus operation (<code>AcademicCurated</code>, witness <code>Laplace Curated Chess</code>).
+          Search the official FIDE database below to auto-fill FIDE ID and linked handles.
         </Muted>
+        <div className={styles.fideSearchRow}>
+          <label className={styles.filterField}>
+            <span>Search official FIDE roster</span>
+            <Input
+              value={fideQuery}
+              onChange={(e) => setFideQuery(e.target.value)}
+              placeholder="Carlsen, Magnus or 1503014"
+              disabled={searchingFide || busy}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void handleFideSearch(); } }}
+            />
+          </label>
+          <Button type="button" variant="ghost" loading={searchingFide} disabled={searchingFide || busy} onClick={() => void handleFideSearch()}>
+            Search FIDE
+          </Button>
+        </div>
+        {fideMatches.length > 0 ? (
+          <div className={styles.fideCandidates}>
+            {fideMatches.map((cand) => (
+              <button
+                key={cand.fide_id}
+                type="button"
+                className={styles.fideCandidateBtn}
+                onClick={() => {
+                  setFideId(cand.fide_id);
+                  if (provider === 'chesscom' && cand.chesscom && !username) setUsername(cand.chesscom);
+                  if (provider === 'lichess' && cand.lichess && !username) setUsername(cand.lichess);
+                  setFideMatches([]);
+                }}
+              >
+                <span>
+                  {cand.title ? <strong>{cand.title} </strong> : null}
+                  <strong>{cand.name}</strong> ({cand.federation ?? '—'}) · ID {cand.fide_id}
+                </span>
+                <Muted>
+                  {[
+                    cand.standard ? `Std ${cand.standard}` : null,
+                    cand.chesscom ? `Chess.com: ${cand.chesscom}` : null,
+                    cand.lichess ? `Lichess: ${cand.lichess}` : null,
+                  ].filter(Boolean).join(' · ') || 'select'}
+                </Muted>
+              </button>
+            ))}
+          </div>
+        ) : null}
         <div className={styles.fideLinkFields}>
           <label className={styles.filterField}>
             <span>FIDE ID</span>

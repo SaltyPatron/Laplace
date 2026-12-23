@@ -157,8 +157,8 @@ internal static class ChessEndpoints
                     new { kind = "player-games-fetch", label = "Ingest player games", @default = new { site = "chesscom", all = "true", max = "1000", ingest = "true" } },
                     new { kind = "player-profile", label = "Acquire and associate player profiles", @default = new { site = "chesscom", ingest = "true" } },
                     new { kind = "fide-search", label = "Search FIDE players", @default = new { limit = "25" } },
-                    new { kind = "fide-profile", label = "Import one FIDE profile", @default = new { } },
-                    new { kind = "fide-roster", label = "Ingest FIDE top players", @default = new { cohort = "open", limit = "25", ingest = "true" } },
+                    new { kind = "fide-profile", label = "Ingest FIDE player's linked games", @default = new { site = "auto", all = "false", max = "500", ingest = "true" } },
+                    new { kind = "fide-roster", label = "Browse or seed FIDE top players", @default = new { cohort = "open", limit = "25", site = "auto", maxPerPlayer = "200", ingest = "false" } },
                 },
                 engines,
                 connections = ReadConnections(out var connectionError),
@@ -677,11 +677,67 @@ internal static class ChessEndpoints
                 new { witness = witness.Trim(), limit = Math.Max(1, ClampPage(limit, 25, 200)), offset = ClampPage(offset, 0, 1 << 30) }, ct));
         }).WithTags("chess");
 
+        app.MapGet("/chess/db/fide/search", async (string? q, int? limit, CancellationToken ct) =>
+        {
+            string query = (q ?? "").Trim();
+            if (query.Length < 2 || query.Length > 120)
+                return Results.BadRequest(new { error = "q: player name or FIDE ID (2-120 chars)" });
+            int lim = Math.Clamp(limit ?? 15, 1, 50);
+            IReadOnlyList<FidePlayerCandidate> candidates;
+            try
+            {
+                candidates = query.Length is >= 4 and <= 12 && query.All(char.IsAsciiDigit)
+                    ? [await FideRatingList.FindByIdAsync(query, ct)]
+                    : await FideRatingList.SearchAsync(query, lim, ct);
+            }
+            catch (InvalidDataException)
+            {
+                candidates = [];
+            }
+            var links = await ChessFideLinkStore.ReadAllByFideIdAsync(ct: ct);
+            return Results.Json(new
+            {
+                query,
+                items = candidates.Select(c =>
+                {
+                    links.TryGetValue(c.FideId, out var link);
+                    return new
+                    {
+                        fide_id = c.FideId,
+                        name = c.Name,
+                        title = c.Title,
+                        federation = c.Federation,
+                        standard = c.Standard > 0 ? (int?)c.Standard : null,
+                        rapid = c.Rapid > 0 ? (int?)c.Rapid : null,
+                        blitz = c.Blitz > 0 ? (int?)c.Blitz : null,
+                        birth_year = c.BirthYear > 0 ? (int?)c.BirthYear : null,
+                        chesscom = link?.ChessCom,
+                        lichess = link?.Lichess,
+                    };
+                }).ToArray(),
+            });
+        }).WithTags("chess");
+
         app.MapGet("/chess/db/game", async (string? id, NativeChessReaderService native, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(id) || !IsId(id))
                 return Results.BadRequest(new { error = "id: a record's 32-digit ID" });
             return NativeAnswer(await native.ReadAsync("/v1/chess_game", new { id = id.ToLowerInvariant() }, ct));
+        }).WithTags("chess");
+
+        app.MapGet("/chess/db/game/audit", async (string? id, NativeChessReaderService native, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(id) || !IsId(id))
+                return Results.BadRequest(new { error = "id: a record's 32-digit ID" });
+            return NativeAnswer(await native.ReadAsync("/v1/chess_game_audit", new { id = id.ToLowerInvariant() }, ct));
+        }).WithTags("chess");
+
+        app.MapGet("/chess/db/player/audit", async (string? name, int? limit, NativeChessReaderService native, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(name) || name.Length > 400)
+                return Results.BadRequest(new { error = "name: player handle or FIDE ID, up to 400 characters" });
+            return NativeAnswer(await native.ReadAsync("/v1/chess_player_audit",
+                new { name = name.Trim(), limit = Math.Clamp(limit ?? 25, 1, 100) }, ct));
         }).WithTags("chess");
     }
 

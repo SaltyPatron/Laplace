@@ -3,6 +3,7 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import { WorldLink as Link } from '../../world/WorldLink';
 import { ErrorText, LoadingText, Muted, Panel, ReadStatus, Stack, useReadResource } from '@ui';
 import { chessGame, playerPath, tagValue } from './api';
+import { GameAuditPanel } from './GameAuditPanel';
 import { GameBoard } from './GameBoard';
 import { gameOpenings, gameOpeningsByLine } from '../openings/api';
 import { OpeningName } from '../openings/Openings';
@@ -17,10 +18,15 @@ import styles from './ChessDb.module.css';
 export function GamePage({ selectedId, embedded = false }: { selectedId?: string; embedded?: boolean } = {}) {
   const { idHex: routeId } = useParams();
   const idHex = selectedId ?? routeId;
-  const [search]=useSearchParams();
+  const [search, setSearch]=useSearchParams();
   const requested=embedded ? '0' : search.get('ply') ?? '0';
+  const [jumpPly, setJumpPly] = useState<number | null>(null);
   const [game, setGame] = useState<ChessGameResponse | null>(null);
   const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    setJumpPly(null);
+  }, [idHex]);
 
   useEffect(() => {
     if (!idHex) return;
@@ -110,8 +116,25 @@ export function GamePage({ selectedId, embedded = false }: { selectedId?: string
 
       <Panel title="Replay">
         {!validPly && <Muted>Requested ply unavailable. Showing the starting position.</Muted>}
-        <GameBoard key={game.id+':'+requested} initialPly={validPly?Number(requested):0} game={game} openingsAt={openings.data ? (ply) => byPly.get(ply) : undefined} />
+        <GameBoard
+          key={`${game.id}:${jumpPly ?? requested}`}
+          initialPly={jumpPly != null ? jumpPly : (validPly ? Number(requested) : 0)}
+          game={game}
+          openingsAt={openings.data ? (ply) => byPly.get(ply) : undefined}
+        />
       </Panel>
+
+      <GameAuditPanel
+        gameId={game.id}
+        onSelectPly={(ply) => {
+          setJumpPly(ply);
+          if (!embedded) {
+            const next = new URLSearchParams(search);
+            next.set('ply', String(ply));
+            setSearch(next, { replace: true });
+          }
+        }}
+      />
 
       <Panel title="Movetext">
         <Muted className={styles.lede}>

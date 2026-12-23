@@ -11,42 +11,121 @@ using Laplace.Engine.Core;
 namespace Laplace.Endpoints.OpenAICompat;
 
 /// <summary>
-/// Thin proxy to the native C <c>lpm</c> HTTP reader for chess database, opening,
-/// and tablebase queries. Uses an external loopback service when configured
-/// (<c>LAPLACE_MODULAR_HTTP_ENDPOINT</c>) or manages a local <c>lpm serve</c> child
-/// wired to this host's verified database connection and bundled <c>share/laplace</c>
-/// perf-caches (including <c>tier0.chess</c>).
+/// Thin pooled proxy to the native C <c>lpm</c> HTTP reader for chess database, opening,
+/// tablebase, and multi-plane audit queries. Uses an external loopback service when configured
+/// (<c>LAPLACE_MODULAR_HTTP_ENDPOINT</c>) or manages a lazy pool of up to 4 local <c>lpm serve</c>
+/// workers wired to this host's verified database connection and shared mmapped ROM caches
+/// (<c>tier0.bin</c>, <c>tier0.flags</c>, <c>tier0.highway</c>, <c>tier0.chess</c>, Syzygy).
 /// </summary>
 internal sealed class NativeChessReaderService : IDisposable
 {
+    private const int MaxWorkers = 4;
     private static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-    private readonly SemaphoreSlim _gate = new(1, 1);
+
+    private sealed class WorkerSlot : IDisposable
+    {
+        public readonly SemaphoreSlim Gate = new(1, 1);
+        public Process? Process;
+        public Uri? Origin;
+        public string Token = "";
+
+        public bool IsWarm => Process is { HasExited: false } && Origin is not null;
+
+        public void Stop()
+        {
+            Origin = null;
+            Token = "";
+            if (Process is null) return;
+            try { if (!Process.HasExited) Process.Kill(entireProcessTree: true); } catch { }
+            try { Process.Dispose(); } catch { }
+            Process = null;
+        }
+
+        public void Dispose()
+        {
+            Stop();
+            Gate.Dispose();
+        }
+    }
+
+    private readonly WorkerSlot[] _workers = Enumerable.Range(0, MaxWorkers).Select(_ => new WorkerSlot()).ToArray();
     private readonly HttpClient _http = new() { Timeout = Timeout.InfiniteTimeSpan };
     private readonly ILogger<NativeChessReaderService> _logger;
-    private Process? _process;
-    private Uri? _origin;
-    private string _token = "";
+    private int _nextOverflowSlot;
     private bool _disposed;
 
     public NativeChessReaderService(ILogger<NativeChessReaderService> logger) => _logger = logger;
 
     public async Task<JsonElement> ReadAsync(string path, object? body, CancellationToken ct)
     {
-        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        budget.CancelAfter(TimeSpan.FromSeconds(45));
-        var token = budget.Token;
+        ObjectDisposedException.ThrowIf(_disposed, this);
 
-        await _gate.WaitAsync(token).ConfigureAwait(false);
+        if (TryGetExternalEndpoint() is { } external)
+        {
+            var extToken = ReadExternalToken()
+                ?? throw new SubstrateUnavailableException("The external native reader token is unavailable.");
+            using var extBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            extBudget.CancelAfter(TimeSpan.FromSeconds(60));
+            return await SendRequestAsync(external, extToken, path, body, null, extBudget.Token, ct).ConfigureAwait(false);
+        }
+
+        // Prefer an idle warm worker (already holding the opening-book cache), then an unstarted slot,
+        // and only wait on a busy worker if all MaxWorkers are simultaneously active.
+        WorkerSlot? slot = null;
+        for (int i = 0; i < _workers.Length; i++)
+        {
+            if (_workers[i].IsWarm && _workers[i].Gate.Wait(0))
+            {
+                slot = _workers[i];
+                break;
+            }
+        }
+        if (slot is null)
+        {
+            for (int i = 0; i < _workers.Length; i++)
+            {
+                if (_workers[i].Gate.Wait(0))
+                {
+                    slot = _workers[i];
+                    break;
+                }
+            }
+        }
+        if (slot is null)
+        {
+            int idx = (Interlocked.Increment(ref _nextOverflowSlot) & int.MaxValue) % _workers.Length;
+            slot = _workers[idx];
+            await slot.Gate.WaitAsync(ct).ConfigureAwait(false);
+        }
+
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            await EnsureStartedAsync(token).ConfigureAwait(false);
-            using var req = new HttpRequestMessage(body is null ? HttpMethod.Get : HttpMethod.Post, new Uri(_origin!, path));
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            budget.CancelAfter(TimeSpan.FromSeconds(60));
+            var token = budget.Token;
+
+            await EnsureWorkerStartedAsync(slot, token).ConfigureAwait(false);
+            return await SendRequestAsync(slot.Origin!, slot.Token, path, body, slot, token, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            slot.Gate.Release();
+        }
+    }
+
+    private async Task<JsonElement> SendRequestAsync(
+        Uri origin, string bearerToken, string path, object? body,
+        WorkerSlot? localSlot, CancellationToken budgetToken, CancellationToken callerToken)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(body is null ? HttpMethod.Get : HttpMethod.Post, new Uri(origin, path));
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
             if (body is not null)
                 req.Content = new StringContent(JsonSerializer.Serialize(body, Json), Encoding.UTF8, "application/json");
-            using var resp = await _http.SendAsync(req, token).ConfigureAwait(false);
-            var text = await resp.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+            using var resp = await _http.SendAsync(req, budgetToken).ConfigureAwait(false);
+            var text = await resp.Content.ReadAsStringAsync(budgetToken).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
                 _logger.LogWarning("Native chess reader {Path} returned HTTP {Status}", path, (int)resp.StatusCode);
@@ -55,21 +134,17 @@ internal sealed class NativeChessReaderService : IDisposable
             using var doc = JsonDocument.Parse(text);
             return doc.RootElement.Clone();
         }
-        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (!callerToken.IsCancellationRequested)
         {
-            _logger.LogWarning(ex, "Native chess reader timed out on {Path} after 45s", path);
-            if (TryGetExternalEndpoint() is null) StopChild();
+            _logger.LogWarning(ex, "Native chess reader timed out on {Path} after 60s", path);
+            localSlot?.Stop();
             throw new SubstrateUnavailableException("The native chess reader timed out on this query.", ex);
         }
         catch (HttpRequestException ex)
         {
             _logger.LogWarning(ex, "Native chess reader transport failed on {Path}", path);
-            if (TryGetExternalEndpoint() is null) StopChild();
+            localSlot?.Stop();
             throw new SubstrateUnavailableException("The native chess reader is reconnecting. Retry the request.", ex);
-        }
-        finally
-        {
-            _gate.Release();
         }
     }
 
@@ -104,21 +179,10 @@ internal sealed class NativeChessReaderService : IDisposable
         return null;
     }
 
-    private async Task EnsureStartedAsync(CancellationToken ct)
+    private async Task EnsureWorkerStartedAsync(WorkerSlot slot, CancellationToken ct)
     {
-        if (TryGetExternalEndpoint() is { } external)
-        {
-            if (_origin is not null) return;
-            _token = ReadExternalToken()
-                ?? throw new SubstrateUnavailableException("The external native reader token is unavailable.");
-            _origin = external;
-            return;
-        }
-
-        if (_process is { HasExited: false } && _origin is not null)
-            return;
-
-        StopChild();
+        if (slot.IsWarm) return;
+        slot.Stop();
 
         var lpmExe = ResolveLpmBinary()
             ?? throw new SubstrateUnavailableException("The installed native reader (lpm) is unavailable.");
@@ -185,6 +249,18 @@ internal sealed class NativeChessReaderService : IDisposable
             psi.Environment["LAPLACE_FIRMWARE"] = firmware;
         if (ResolveDir("LAPLACE_GRAMMARS", "grammars", releaseRoot) is { } grammars)
             psi.Environment["LAPLACE_GRAMMARS"] = grammars;
+        if (LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_DATA") is { Length: > 0 } dataDir
+            && Directory.Exists(dataDir.Trim()))
+        {
+            var fullData = Path.GetFullPath(dataDir.Trim());
+            psi.Environment["LAPLACE_DATA"] = fullData;
+            var defaultSyzygy = Path.Combine(fullData, "Games", "Chess", "syzygy");
+            if (Directory.Exists(defaultSyzygy))
+                psi.Environment["LAPLACE_SYZYGY"] = defaultSyzygy;
+        }
+        if (LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_SYZYGY") is { Length: > 0 } syzygyDir
+            && Directory.Exists(syzygyDir.Trim()))
+            psi.Environment["LAPLACE_SYZYGY"] = Path.GetFullPath(syzygyDir.Trim());
 
         var proc = Process.Start(psi)
             ?? throw new SubstrateUnavailableException("The installed native reader (lpm) could not be started.");
@@ -208,9 +284,9 @@ internal sealed class NativeChessReaderService : IDisposable
                 using var check = await _http.GetAsync(new Uri(origin, "/health"), ct).ConfigureAwait(false);
                 if (check.IsSuccessStatusCode)
                 {
-                    _process = proc;
-                    _origin = origin;
-                    _token = secret;
+                    slot.Process = proc;
+                    slot.Origin = origin;
+                    slot.Token = secret;
                     return;
                 }
             }
@@ -285,21 +361,10 @@ internal sealed class NativeChessReaderService : IDisposable
         return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
-    private void StopChild()
-    {
-        _origin = null;
-        _token = "";
-        if (_process is null) return;
-        try { if (!_process.HasExited) _process.Kill(entireProcessTree: true); } catch { }
-        try { _process.Dispose(); } catch { }
-        _process = null;
-    }
-
     public void Dispose()
     {
         _disposed = true;
-        StopChild();
+        foreach (var slot in _workers) slot.Dispose();
         _http.Dispose();
-        _gate.Dispose();
     }
 }

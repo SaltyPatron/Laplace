@@ -60,7 +60,11 @@ export const JOB_FIELDS: Record<string, FieldDef[]> = {
     { key: 'limit', label: 'Candidate limit', type: 'number', min: 1, max: 100 },
   ],
   'fide-profile': [
-    { key: 'fideId', label: 'FIDE ID', type: 'text', help: 'Fetch one official profile.', placeholder: '1503014' },
+    { key: 'fideId', label: 'FIDE ID', type: 'text', help: 'Official FIDE ID to look up and ingest via its linked Chess.com / Lichess account.', placeholder: '1503014' },
+    { key: 'site', label: 'Preferred site', type: 'select', options: ['auto', 'chesscom', 'lichess'], optionLabels: { auto: 'Auto (Chess.com, else Lichess)', chesscom: 'Chess.com', lichess: 'Lichess' } },
+    { key: 'all', label: 'Ingest full archive', type: 'bool', help: 'Omit game limit and ingest every available game.' },
+    { key: 'max', label: 'Game limit', type: 'number', min: 1, max: 50000, step: 100, help: 'Used when full archive is off.', placeholder: '500' },
+    { key: 'ingest', label: 'Acquire & witness games', type: 'bool', help: 'Fetch and witness linked online games + FIDE link into Laplace.' },
   ],
   'fide-roster': [
     {
@@ -73,6 +77,9 @@ export const JOB_FIELDS: Record<string, FieldDef[]> = {
       },
     },
     { key: 'limit', label: 'Top players', type: 'number', min: 1, max: 100 },
+    { key: 'site', label: 'Preferred site', type: 'select', options: ['auto', 'chesscom', 'lichess'], optionLabels: { auto: 'Auto (Chess.com, else Lichess)', chesscom: 'Chess.com', lichess: 'Lichess' } },
+    { key: 'maxPerPlayer', label: 'Games per player', type: 'number', min: 1, max: 10000, step: 50, help: 'Cap per linked player when seeding the cohort.', placeholder: '200' },
+    { key: 'ingest', label: 'Seed linked players now', type: 'bool', help: 'Off = inspect ranked table with linked handles and per-row ingest buttons. On = batch-ingest every linked player in the top N.' },
   ],
 };
 
