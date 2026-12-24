@@ -28,7 +28,7 @@ export function EntityChip({ id, label, tier, showTier = false, highlight, class
   const active = current === id.toLowerCase();
   return (
     <ToggleButton className={cn(styles.chip, active && styles.active, className)} data-entity-id={id}
-      pressed={active} title={`Open “${label}” in the inspector`} onClick={() => open(id, label)}>
+      pressed={active} title={label ? `Open “${label}” in the inspector` : `Open ${id} in the inspector`} onClick={() => open(id, label)}>
       <span className={styles.label}>{label ? marked(label, highlight) : id.slice(0, 8)}</span>
       {showTier && tier != null && <span className={styles.tier} aria-label={`tier ${tier}`}>T{tier}</span>}
     </ToggleButton>

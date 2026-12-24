@@ -56,7 +56,7 @@ function StrandRow({ strand, side, highlight }: { strand: Strand; side: 'to' | '
       {strand.kind === 'contained-in' && strand.spiders[0] && (
         /^[0-9a-f]{32}$/i.test(strand.spiders[0].witness.id)
           ? <EntityChip id={strand.spiders[0].witness.id} label={strand.spiders[0].witness.label} />
-          : <span className={styles.muted} data-source={strand.spiders[0].witness.id}>{strand.spiders[0].witness.label}</span>
+          : <span className={styles.muted} data-source={strand.spiders[0].witness.id}>{strand.spiders[0].witness.label || strand.spiders[0].witness.id}</span>
       )}
       {STATE_LABEL[strand.state] && <span className={styles.state} data-state={strand.state}>{STATE_LABEL[strand.state]}</span>}
       <StandingMeter strength={strand.strength} state={strand.state} />

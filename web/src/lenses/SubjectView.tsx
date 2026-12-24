@@ -150,7 +150,7 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
   const [retry, setRetry] = useState(0);
   const active = controlled ?? own;
   const identity = useReadResource({ enabled: active !== 'graph', key: JSON.stringify(['identity', id, tenant, quoteId]),
-    read: async (signal) => { const value = await readIdentity(id, { tenant, quoteId, signal }); signal.throwIfAborted(); remember(id, value.ref.label); return value; } });
+    read: async (signal) => { const value = await readIdentity(id, { tenant, quoteId, signal }); signal.throwIfAborted(); if (value.ref.label) remember(id, value.ref.label); return value; } });
   const lenses: LensDef[] = lensesFor(identity.data?.ref ?? null, active).filter((l) => !exclude.includes(l.id));
   const current = lenses.find((l) => l.id === active) ?? lenses[0];
   const choose = (next: string) => { if (onLensChange) onLensChange(next); else setOwn(next); };
@@ -170,7 +170,9 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
     {identity.data && <div className={styles.pager}>
       <Button data-return-key={`ask-${id}`} variant="ghost" size="sm" onClick={() => {
         if (!identity.data) return;
-        useAppStore.getState().setExploreSeedPrompt(`What is "${identity.data.ref.label}" (entity ${id})?`);
+        useAppStore.getState().setExploreSeedPrompt(
+          identity.data.ref.label ? `What is "${identity.data.ref.label}" (entity ${id})?` : `What is entity ${id}?`,
+        );
         navigate('/chat', { state: { subject: id, revision: useAppStore.getState().authorityRevision } });
       }}>Ask about it</Button>
       <RouterLink data-return-key={`api-${id}`} state={{subject:id,revision:useAppStore.getState().authorityRevision}} to={`/developers?id=${id}`}>API read &amp; JSON</RouterLink>

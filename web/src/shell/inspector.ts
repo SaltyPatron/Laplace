@@ -12,7 +12,10 @@ const ID = /^[0-9a-f]{32}$/i;
 /** Labels learned from wherever an entity was shown, so the drawer can title itself before its read returns. */
 export const useEntityLabels = create<{ labels: Record<string, string>; remember: (id: string, label: string) => void }>((set) => ({
   labels: {},
-  remember: (id, label) => set((state) => (state.labels[id] === label ? state : { labels: { ...state.labels, [id]: label } })),
+  remember: (id, label) => set((state) => {
+    const key = id.toLowerCase();
+    return !label || state.labels[key] === label ? state : { labels: { ...state.labels, [key]: label } };
+  }),
 }));
 
 export function useInspector() {

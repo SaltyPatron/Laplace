@@ -19,7 +19,7 @@ export class FacetUnavailable extends Error {
 
 const NEUTRAL_RATING = 1500;
 const NEUTRAL_CONFIDENCE = 0.5;
-const ref = (id: string, label: string, tier = 0, kind?: string | null): EntityRef => ({ id: id.toLowerCase(), label: label || id.slice(0, 8), tier, kind: kind ?? undefined });
+const ref = (id: string, label: string | null | undefined, tier = 0, kind?: string | null): EntityRef => ({ id: id.toLowerCase(), label: label ?? '', tier, kind: kind ?? undefined });
 
 /** Normalize either Glicko conservative rating (1500 neutral) or lp_confidence probability (0.5 neutral) to (0, 1). */
 function toConfidence(value: number | null | undefined): number | null {
@@ -197,7 +197,7 @@ async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptio
       const from = ref(e.id_hex, e.label, e.tier ?? 0, e.type);
       const items = read.containers.containers.map<Strand>((c) => {
         const spiders: Spider[] = c.source_id_hex
-          ? [{ witness: ref(c.source_id_hex, c.source_label || c.source_id_hex.slice(0, 8)), trust: '—', count: 1 }]
+          ? [{ witness: ref(c.source_id_hex, c.source_label), trust: '—', count: 1 }]
           : [];
         return {
           from,

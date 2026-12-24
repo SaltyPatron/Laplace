@@ -80,8 +80,8 @@ try {
       const id = path.split('/').at(-2), index = ids.indexOf(id);
       return route.fulfill({ json: { id_hex: id, label: index < 0 ? id : `Entity ${index + 1}`, tier: 2, type: 'noun', exists: id !== unresolvedId, evidence_count: 2, preview_facts: [] } });
     }
-    if (/^\/v1\/explore\/entities\/[a-f0-9]{32}$/.test(path)) { entityReads++; return route.fulfill({ json: { entity: {
-      id_hex: path.split('/').at(-1), label: 'Fixture entity detail', type: 'noun', exists: path.split('/').at(-1) !== unresolvedId, tier: 2,
+    if (/^\/v1\/explore\/entities\/[a-f0-9]{32}$/.test(path)) { entityReads++; const id = path.split('/').at(-1); return route.fulfill({ json: { entity: {
+      id_hex: id, label: id === ids[2] ? null : 'Fixture entity detail', type: 'noun', exists: id !== unresolvedId, tier: 2,
       physicalities: [], salient_facts: [], senses: [], constituents: [], packed_vertices: [], realized_vertices: [],
       consensus_out: [{ direction: 'out', type: 'IsA', entity_id_hex: ids[1], entity_label: 'Entity 2', eff_mu: 1600, witnesses: 2 }], consensus_in: [],
       evidence: [{ type_id: null, type_label: 'IsA', object_id: ids[1], object_label: 'Entity 2', source_id: ids[3], source_label: 'Fixture source', outcome: 1, observation_count: 1, games: 2, trust: 0.9, score: 1 }],
@@ -260,7 +260,7 @@ try {
   mark('Band and execution controls reach native query bodies; peer coordinates, classification pivots and the selected lens survive reload');
 
   await page.goto(base + scopeAddress + `&selected=${ids[0]}&presentation=comparison&other=second`);
-  await expect(page.getByRole('textbox', { name: 'first entity', exact: true })).toHaveValue(ids[0]);
+  await expect(page.getByRole('textbox', { name: 'first entity', exact: true })).toHaveValue('Comparison entity A');
   await page.getByRole('textbox', { name: 'second entity', exact: true }).fill('another subject');
   await page.getByRole('button', { name: 'Compare', exact: true }).click();
   await expect.poll(() => comparisonReads.some(([x, y]) => x === ids[0] && y === 'another subject')).toBe(true);
