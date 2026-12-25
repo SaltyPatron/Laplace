@@ -25,7 +25,11 @@ public sealed record ExploreSourceRow(
     [property: JsonPropertyName("record_id_hex")] string? RecordIdHex = null,
     [property: JsonPropertyName("registration_count")] long? RegistrationCount = null,
     [property: JsonPropertyName("trunk_parts")] long? TrunkParts = null,
-    [property: JsonPropertyName("trust")] double? Trust = null);
+    [property: JsonPropertyName("trust")] double? Trust = null,
+    [property: JsonPropertyName("witness_kind")] string? WitnessKind = null,
+    [property: JsonPropertyName("parent_witness_hex")] string? ParentWitnessHex = null,
+    [property: JsonPropertyName("sub_witness_count")] int? SubWitnessCount = null,
+    [property: JsonPropertyName("source_slug")] string? SourceSlug = null);
 
 /// <summary>One sampled assertion the source attested, with its observation count.</summary>
 public sealed record SourceRosterRow(

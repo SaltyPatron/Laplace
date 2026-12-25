@@ -82,6 +82,7 @@ public static class IngestProcessRunner
         DateTimeOffset StartedAt)
     {
         public Guid ProcessRunId { get; init; } = Guid.NewGuid();
+        public string? TraceId { get; init; }
     }
 
     public sealed record CompletionReceipt(StartReceipt Start, DateTimeOffset EndedAt,
@@ -146,20 +147,26 @@ public static class IngestProcessRunner
         var runId = Guid.NewGuid();
         if (!start.Environment.ContainsKey("LAPLACE_INGEST_RUN_ID"))
             start.Environment["LAPLACE_INGEST_RUN_ID"] = runId.ToString("D");
-        // An explicit progress path also captures private direct inputs. Give the
-        // engine a directory and let its resolved recipe decide whether to journal.
-        if (!start.Environment.ContainsKey("LAPLACE_INGEST_RUNS") &&
-            !start.Environment.ContainsKey("LAPLACE_INGEST_RUNS_DIR"))
+
+        var appConn = LaplaceInstall.AppConnectionString();
+        if (!string.IsNullOrWhiteSpace(appConn))
         {
-            var runs = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_INGEST_RUNS")
-                ?? LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_INGEST_RUNS_DIR");
-            if (string.IsNullOrWhiteSpace(runs) && LaplaceInstall.TryResolveWorkDir() is { Length: > 0 } work)
-                runs = Path.Combine(work, "logs", "ingest", "runs");
-            if (!string.IsNullOrWhiteSpace(runs)) start.Environment["LAPLACE_INGEST_RUNS"] = runs;
+            if (!start.Environment.ContainsKey("LAPLACE_APP_DB"))
+                start.Environment["LAPLACE_APP_DB"] = appConn;
+            if (!start.Environment.ContainsKey("LAPLACE_INGEST_JOURNAL"))
+                start.Environment["LAPLACE_INGEST_JOURNAL"] = "require";
         }
+
+        var activity = Activity.Current;
+        string? traceId = activity?.TraceId.ToHexString();
+        if (activity?.Id is { Length: > 0 } traceParent && !start.Environment.ContainsKey("TRACEPARENT"))
+            start.Environment["TRACEPARENT"] = traceParent;
+        if (!string.IsNullOrWhiteSpace(traceId) && !start.Environment.ContainsKey("LAPLACE_INGEST_TRACE_ID"))
+            start.Environment["LAPLACE_INGEST_TRACE_ID"] = traceId;
+
         // The run's identity is fixed now; completion and stop can run after the request ends.
         var log = new RunLog(LaplaceLogging.For(typeof(IngestProcessRunner)),
-            new Dictionary<string, object?> { ["ProcessRunId"] = runId, ["Source"] = source });
+            new Dictionary<string, object?> { ["ProcessRunId"] = runId, ["Source"] = source, ["TraceId"] = traceId });
         var outputBuf = new LiveOutputBuffer();
         CapturedProcess process;
         try
@@ -177,7 +184,7 @@ public static class IngestProcessRunner
             throw;
         }
         var receipt = new StartReceipt(process.Id, source, path, start.FileName,
-            arguments?.ToArray() ?? start.ArgumentList.ToArray(), DateTimeOffset.UtcNow) { ProcessRunId = runId };
+            arguments?.ToArray() ?? start.ArgumentList.ToArray(), DateTimeOffset.UtcNow) { ProcessRunId = runId, TraceId = traceId };
         var owned = new OwnedProcess(process, receipt, outputBuf, log.With("ChildProcessId", process.Id));
         if (!OwnedProcesses.TryAdd(process.Id, owned))
         {

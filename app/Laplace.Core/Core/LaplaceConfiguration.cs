@@ -665,8 +665,6 @@ public sealed class LaplaceConfiguration
                 MapInt(mcp, "http_port", "LAPLACE_MCP_HTTP_PORT", settings);
                 MapStr(mcp, "token_file", "LAPLACE_MCP_TOKEN_FILE", settings);
                 MapStr(mcp, "endpoint", "LAPLACE_MODULAR_HTTP_ENDPOINT", settings);
-                MapStr(mcp, "ingest_logs", "LAPLACE_INGEST_LOGS", settings);
-                MapStr(mcp, "ingest_runs", "LAPLACE_INGEST_RUNS", settings);
             }
             if (obj.TryGetProperty("service", out var svc))
             {

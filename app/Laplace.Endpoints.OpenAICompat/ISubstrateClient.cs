@@ -110,7 +110,7 @@ internal interface ISubstrateClient
 
     Task<EmbeddingResult> EmbeddingAsync(string input, bool includeMeaning, int meaningLimit, CancellationToken ct);
 
-    Task<ExploreCatalogResponse> ExploreCatalogAsync(CancellationToken ct, bool fresh = false);
+    Task<ExploreCatalogResponse> ExploreCatalogAsync(CancellationToken ct, bool fresh = false, bool includeRelations = true);
 
     Task<ExploreResolveResponse?> ExploreResolveAsync(string reference, CancellationToken ct);
 

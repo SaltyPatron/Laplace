@@ -1,46 +1,49 @@
 kind	audience	address	destination or candidate client	declaration	scope or disposition
 host	integration	DELETE /mcp	Laplace.Endpoints.OpenAICompat	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Mcp.cs#16	Check enabled host and transport policy
-host	integration	DELETE /mcp	Laplace.Mcp	app/Laplace.Mcp/McpHttpHost.cs#79	Check enabled host and transport policy
+host	integration	DELETE /mcp	Laplace.Mcp	app/Laplace.Mcp/McpHttpHost.cs#82	Check enabled host and transport policy
 host	integration	DELETE /v1/mcp	Laplace.Endpoints.OpenAICompat	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Mcp.cs#18	Check enabled host and transport policy
 host	integration	GET /engines	Laplace.Endpoints.Engines	app/Laplace.Endpoints.Engines/EnginesHost.cs#185	Check enabled host and transport policy
-host	integration	GET /games/{gameId}/chat	Laplace.Endpoints.Lichess	app/Laplace.Endpoints.Lichess/LichessServiceHost.cs#73	Check enabled host and transport policy
+host	integration	GET /games/{gameId}/chat	Laplace.Endpoints.Lichess	app/Laplace.Endpoints.Lichess/LichessServiceHost.cs#74	Check enabled host and transport policy
 host	integration	GET /health	Laplace.Endpoints.Engines	app/Laplace.Endpoints.Engines/EnginesHost.cs#184	Check enabled host and transport policy
-host	integration	GET /health	Laplace.Hosting	app/Laplace.Hosting/LaplaceHost.cs#207	Check enabled host and transport policy
-host	integration	GET /health/live	Laplace.Endpoints.Lichess	app/Laplace.Endpoints.Lichess/LichessServiceHost.cs#57	Check enabled host and transport policy
-host	integration	GET /health/live	Laplace.Mcp	app/Laplace.Mcp/McpHttpHost.cs#63	Check enabled host and transport policy
-host	integration	GET /health/ready	Laplace.Endpoints.Lichess	app/Laplace.Endpoints.Lichess/LichessServiceHost.cs#58	Check enabled host and transport policy
-host	integration	GET /health/ready	Laplace.Mcp	app/Laplace.Mcp/McpHttpHost.cs#64	Check enabled host and transport policy
-host	integration	GET /healthz	Laplace.Hosting	app/Laplace.Hosting/LaplaceHost.cs#213	Check enabled host and transport policy
+host	integration	GET /health	Laplace.Hosting	app/Laplace.Hosting/LaplaceHost.cs#217	Check enabled host and transport policy
+host	integration	GET /health/live	Laplace.Endpoints.Lichess	app/Laplace.Endpoints.Lichess/LichessServiceHost.cs#58	Check enabled host and transport policy
+host	integration	GET /health/live	Laplace.Mcp	app/Laplace.Mcp/McpHttpHost.cs#66	Check enabled host and transport policy
+host	integration	GET /health/ready	Laplace.Endpoints.Lichess	app/Laplace.Endpoints.Lichess/LichessServiceHost.cs#59	Check enabled host and transport policy
+host	integration	GET /health/ready	Laplace.Mcp	app/Laplace.Mcp/McpHttpHost.cs#67	Check enabled host and transport policy
+host	integration	GET /healthz	Laplace.Hosting	app/Laplace.Hosting/LaplaceHost.cs#223	Check enabled host and transport policy
 host	integration	GET /mcp	Laplace.Endpoints.OpenAICompat	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Mcp.cs#16	Check enabled host and transport policy
-host	integration	GET /mcp	Laplace.Mcp	app/Laplace.Mcp/McpHttpHost.cs#79	Check enabled host and transport policy
+host	integration	GET /mcp	Laplace.Mcp	app/Laplace.Mcp/McpHttpHost.cs#82	Check enabled host and transport policy
 host	integration	GET /status	Laplace.Endpoints.Lichess	app/Laplace.Endpoints.Lichess/ControlledLichessHost.cs#40	Check enabled host and transport policy
-host	integration	GET /status	Laplace.Endpoints.Lichess	app/Laplace.Endpoints.Lichess/LichessServiceHost.cs#72	Check enabled host and transport policy
+host	integration	GET /status	Laplace.Endpoints.Lichess	app/Laplace.Endpoints.Lichess/LichessServiceHost.cs#73	Check enabled host and transport policy
 host	integration	GET /v1/mcp	Laplace.Endpoints.OpenAICompat	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Mcp.cs#18	Check enabled host and transport policy
 host	integration	OPTIONS /mcp	Laplace.Endpoints.OpenAICompat	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Mcp.cs#16	Check enabled host and transport policy
-host	integration	OPTIONS /mcp	Laplace.Mcp	app/Laplace.Mcp/McpHttpHost.cs#79	Check enabled host and transport policy
+host	integration	OPTIONS /mcp	Laplace.Mcp	app/Laplace.Mcp/McpHttpHost.cs#82	Check enabled host and transport policy
 host	integration	OPTIONS /v1/mcp	Laplace.Endpoints.OpenAICompat	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Mcp.cs#18	Check enabled host and transport policy
 host	integration	POST /analyse	Laplace.Endpoints.Engines	app/Laplace.Endpoints.Engines/EnginesHost.cs#191	Check enabled host and transport policy
 host	integration	POST /bestmove	Laplace.Endpoints.Engines	app/Laplace.Endpoints.Engines/EnginesHost.cs#193	Check enabled host and transport policy
 host	integration	POST /mcp	Laplace.Endpoints.OpenAICompat	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Mcp.cs#16	Check enabled host and transport policy
-host	integration	POST /mcp	Laplace.Mcp	app/Laplace.Mcp/McpHttpHost.cs#79	Check enabled host and transport policy
+host	integration	POST /mcp	Laplace.Mcp	app/Laplace.Mcp/McpHttpHost.cs#82	Check enabled host and transport policy
 host	integration	POST /selection	Laplace.Endpoints.Lichess	app/Laplace.Endpoints.Lichess/ControlledLichessHost.cs#41	Check enabled host and transport policy
 host	integration	POST /v1/mcp	Laplace.Endpoints.OpenAICompat	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Mcp.cs#18	Check enabled host and transport policy
 http	contextual	DELETE /v1/account/invitations/{invitationId:guid}	web/src/auth/SettingsView.tsx#131	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Account.cs#183	Check principal, membership and endpoint guards
 http	contextual	DELETE /v1/account/members/{userId:guid}	web/src/auth/SettingsView.tsx#121	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Account.cs#236	Check principal, membership and endpoint guards
-http	contextual	DELETE /v1/auth/sessions/{sessionId}	web/src/auth/SettingsView.tsx#134	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#105	Check principal, membership and endpoint guards
+http	contextual	DELETE /v1/auth/sessions/{sessionId}	web/src/auth/SettingsView.tsx#134	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#107	Check principal, membership and endpoint guards
 http	contextual	DELETE /v1/competitions/{id:guid}	web/src/compete/api.ts#32	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Competitions.cs#190	Check method and server authority
 http	contextual	DELETE /v1/competitions/{id:guid}/entrants/{entrant:guid}	web/src/compete/api.ts#51	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Competitions.cs#275	Check method and server authority
-http	contextual	GET /chess/db/game	web/src/chess/db/api.ts#55	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#671	Check method and server authority
-http	contextual	GET /chess/db/games	web/src/chess/db/api.ts#50	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#663	Check method and server authority
-http	contextual	GET /chess/db/player	web/src/chess/db/api.ts#39	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#655	Check method and server authority
-http	contextual	GET /chess/db/players	web/src/chess/db/api.ts#26	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#646	Check method and server authority
-http	contextual	GET /chess/db/position	web/src/chess/openings/api.ts#43	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#609	Check method and server authority
-http	contextual	GET /chess/db/tablebase	web/src/chess/openings/api.ts#73	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#616	Check method and server authority
+http	contextual	GET /chess/db/fide/search	web/src/chess/db/api.ts#85	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#680	Check method and server authority
+http	contextual	GET /chess/db/game	web/src/chess/db/api.ts#58	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#721	Check method and server authority
+http	contextual	GET /chess/db/game/audit	web/src/chess/db/api.ts#73	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#728	Check method and server authority
+http	contextual	GET /chess/db/games	web/src/chess/db/api.ts#53	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#672	Check method and server authority
+http	contextual	GET /chess/db/player	web/src/chess/db/api.ts#42	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#664	Check method and server authority
+http	contextual	GET /chess/db/player/audit	web/src/chess/db/api.ts#79	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#735	Check method and server authority
+http	contextual	GET /chess/db/players	web/src/chess/db/api.ts#29	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#655	Check method and server authority
+http	contextual	GET /chess/db/position	web/src/chess/openings/api.ts#43	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#610	Check method and server authority
+http	contextual	GET /chess/db/tablebase	web/src/chess/openings/api.ts#79	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#617	Check method and server authority
 http	contextual	GET /chess/lab/calibration	web/src/chess/lab/gauntlet/CalibrationPanel.tsx#72	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#140	Check method and server authority
-http	contextual	GET /chess/lab/catalog	web/src/chess/lab/ExperimentRunner.tsx#56	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#143	Check method and server authority
+http	contextual	GET /chess/lab/catalog	web/src/chess/lab/ExperimentRunner.tsx#58	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#143	Check method and server authority
 http	contextual	GET /chess/lab/cutechess/preview	web/src/chess/lab/gauntlet/GauntletView.tsx#102	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#171	Check method and server authority
-http	contextual	GET /chess/lab/jobs	web/src/chess/lab/ExperimentRunner.tsx#57	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#316	Check method and server authority
-http	contextual	GET /chess/lab/jobs/{jobId}/events	web/src/chess/lab/sse.ts#88	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#329	Check method and server authority
+http	contextual	GET /chess/lab/jobs	web/src/chess/lab/ExperimentRunner.tsx#59	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#316	Check method and server authority
+http	contextual	GET /chess/lab/jobs/{jobId}/events	web/src/chess/lab/sse.ts#90	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#329	Check method and server authority
 http	contextual	GET /chess/lab/jobs/{jobId}/terminal	web/src/chess/lab/terminal-model.ts#83	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#361	Check method and server authority
 http	contextual	GET /chess/lab/jobs/{jobId}/terminal.txt	web/src/chess/lab/Terminal.tsx#131	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#378	Check method and server authority
 http	contextual	GET /chess/lichess/control	web/src/chess/lab/LichessRoutingPanel.tsx#30	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#22	Check method and server authority
@@ -54,12 +57,12 @@ http	contextual	GET /v1/account/members	web/src/auth/SettingsView.tsx#90	app/Lap
 http	contextual	GET /v1/account/role-events	web/src/auth/SettingsView.tsx#92	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Account.cs#157	Check principal, membership and endpoint guards
 http	contextual	GET /v1/arena/challenge	web/src/arena/api.ts#217	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Arena.cs#66	Check method and server authority
 http	contextual	GET /v1/auth/config	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#13	Check principal, membership and endpoint guards
-http	contextual	GET /v1/auth/conversations	web/src/chat/ChatView.tsx#103	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#138	Check principal, membership and endpoint guards
-http	contextual	GET /v1/auth/conversations/receipts	web/src/explore/walk/ReceiptComparison.tsx#50	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#121	Check principal, membership and endpoint guards
-http	contextual	GET /v1/auth/conversations/receipts/{turn}/{response}	web/src/explore/walk (dynamic receipt address)	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#130	Check principal, membership and endpoint guards
-http	contextual	GET /v1/auth/login/{provider}	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#50	Check principal, membership and endpoint guards
-http	contextual	GET /v1/auth/me	web/src/App.tsx#79	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#19	Check principal, membership and endpoint guards
-http	contextual	GET /v1/auth/sessions	web/src/auth/SettingsView.tsx#94	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#87	Check principal, membership and endpoint guards
+http	contextual	GET /v1/auth/conversations	web/src/chat/ChatView.tsx#103	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#140	Check principal, membership and endpoint guards
+http	contextual	GET /v1/auth/conversations/receipts	web/src/explore/walk/ReceiptComparison.tsx#56	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#123	Check principal, membership and endpoint guards
+http	contextual	GET /v1/auth/conversations/receipts/{turn}/{response}	web/src/explore/walk (dynamic receipt address)	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#132	Check principal, membership and endpoint guards
+http	contextual	GET /v1/auth/login/{provider}	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#52	Check principal, membership and endpoint guards
+http	contextual	GET /v1/auth/me	web/src/App.tsx#80	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#19	Check principal, membership and endpoint guards
+http	contextual	GET /v1/auth/sessions	web/src/auth/SettingsView.tsx#94	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#89	Check principal, membership and endpoint guards
 http	contextual	GET /v1/authority/packages	web/src/data/AuthorityPackages.tsx#17	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#693	Check method and server authority
 http	contextual	GET /v1/billing/catalog	web/src/billing/BillingView.tsx#48	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#12	Check principal, membership and endpoint guards
 http	contextual	GET /v1/billing/entitlements	web/src/billing/BillingView.tsx#63	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#106	Check principal, membership and endpoint guards
@@ -78,38 +81,39 @@ http	contextual	GET /v1/competitions	web/src/compete/api.ts#29	app/Laplace.Endpo
 http	contextual	GET /v1/competitions/formats	web/src/compete/api.ts#28	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Competitions.cs#37	Check method and server authority
 http	contextual	GET /v1/competitions/sessions	web/src/compete/api.ts#37	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Competitions.cs#65	Check method and server authority
 http	contextual	GET /v1/competitions/{id:guid}	web/src/compete/api.ts#32	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Competitions.cs#112	Check method and server authority
-http	contextual	GET /v1/content	web/src/data/api.ts#24	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.UserContent.cs#41	Check principal, membership and endpoint guards
-http	contextual	GET /v1/content/{idHex}	web/src/data/api.ts#4	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.UserContent.cs#64	Check principal, membership and endpoint guards
-http	contextual	GET /v1/content/{idHex}/raw	web/src/data/api.ts#27	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.UserContent.cs#54	Check principal, membership and endpoint guards
+http	contextual	GET /v1/content	web/src/data/api.ts#24	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.UserContent.cs#42	Check principal, membership and endpoint guards
+http	contextual	GET /v1/content/{idHex}	web/src/data/api.ts#4	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.UserContent.cs#65	Check principal, membership and endpoint guards
+http	contextual	GET /v1/content/{idHex}/raw	web/src/data/api.ts#27	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.UserContent.cs#55	Check principal, membership and endpoint guards
 http	contextual	GET /v1/evidence/{target}	web/src/chat/ReceiptPanel.tsx#83	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Reports.cs#10	Check method and server authority
 http	contextual	GET /v1/explore/browse	web/src/explore/browse/api.ts#24	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#18	Check method and server authority
-http	contextual	GET /v1/explore/catalog	web/src/explore/api.ts#27	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#74	Check method and server authority
-http	contextual	GET /v1/explore/entities/{idHex}	web/src/explore/api.ts#49	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#192	Check method and server authority
-http	contextual	GET /v1/explore/entities/{idHex}/containers	web/src/explore/api.ts#166	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#458	Check method and server authority
-http	contextual	GET /v1/explore/entities/{idHex}/graph	web/src/explore/api.ts#208	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#527	Check method and server authority
-http	contextual	GET /v1/explore/entities/{idHex}/members	web/src/explore/api.ts#111	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#400	Check method and server authority
-http	contextual	GET /v1/explore/entities/{idHex}/mesh	web/src/explore/api.ts#220	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.Matchup.cs#85	Check method and server authority
-http	contextual	GET /v1/explore/entities/{idHex}/neighbors	web/src/explore/api.ts#91	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#371	Check method and server authority
-http	contextual	GET /v1/explore/entities/{idHex}/next-to	web/src/explore/api.ts#239	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#568	Check method and server authority
-http	contextual	GET /v1/explore/entities/{idHex}/occurs-with	web/src/explore/api.ts#243	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#585	Check method and server authority
-http	contextual	GET /v1/explore/entities/{idHex}/peers	web/src/explore/api.ts#101	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#429	Check method and server authority
-http	contextual	GET /v1/explore/entities/{idHex}/preview	web/src/explore/api.ts#38	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#126	Check method and server authority
-http	contextual	GET /v1/explore/entities/{idHex}/record	web/src/query/api.ts#53	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.Matchup.cs#129	Check method and server authority
-http	contextual	GET /v1/explore/entities/{idHex}/taxonomy	web/src/query/api.ts#82	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.Matchup.cs#114	Check method and server authority
-http	contextual	GET /v1/explore/highway	web/src/explore/api.ts#251	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#602	Check method and server authority
-http	contextual	GET /v1/explore/leaderboard	web/src/explore/browse/api.ts#44	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#84	Check method and server authority
-http	contextual	GET /v1/explore/lexicon	web/src/query/api.ts#73	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.Matchup.cs#161	Check method and server authority
-http	contextual	GET /v1/explore/matchup	web/src/query/api.ts#58	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.Matchup.cs#142	Check method and server authority
-http	contextual	GET /v1/explore/matchup/verdict	web/src/query/api.ts#63	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.Matchup.cs#199	Check method and server authority
-http	contextual	GET /v1/explore/modalities	web/src/explore/api.ts#225	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Core.cs#48	Check method and server authority
-http	contextual	GET /v1/explore/notfound	web/src/explore/api.ts#43	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#143	Check method and server authority
-http	contextual	GET /v1/explore/resolve	web/src/explore/api.ts#32	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#110	Check method and server authority
-http	contextual	GET /v1/explore/response-field	web/src/query/api.ts#68	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.Matchup.cs#179	Check method and server authority
-http	contextual	GET /v1/explore/shape	web/src/explore/api.ts#144	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#490	Check method and server authority
-http	contextual	GET /v1/explore/sources/{idHex}/roster	web/src/explore/api.ts#230	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.Matchup.cs#100	Check method and server authority
-http	contextual	GET /v1/explore/unicode/cloud	web/src/explore/api.ts#233	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#250	Check method and server authority
-http	contextual	GET /v1/explore/unicode/positions/{receipt}.bin	web/src/explore/api.ts#236	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#256	Check method and server authority
-http	contextual	GET /v1/explore/unicode/{codepoint:min(0):max(1114111)}	web/src/explore/api.ts#234	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#276	Check method and server authority
+http	contextual	GET /v1/explore/catalog	web/src/explore/api.ts#33	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#76	Check method and server authority
+http	contextual	GET /v1/explore/entities/{idHex}/branch	web/src/explore/api.ts#70	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#152	Check method and server authority
+http	contextual	GET /v1/explore/entities/{idHex}/containers	web/src/explore/api.ts#254	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#572	Check method and server authority
+http	contextual	GET /v1/explore/entities/{idHex}/graph	web/src/explore/api.ts#278	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#643	Check method and server authority
+http	contextual	GET /v1/explore/entities/{idHex}/members	web/src/explore/api.ts#196	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#514	Check method and server authority
+http	contextual	GET /v1/explore/entities/{idHex}/mesh	web/src/explore/api.ts#290	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.Matchup.cs#88	Check method and server authority
+http	contextual	GET /v1/explore/entities/{idHex}/neighbors	web/src/explore/api.ts#176	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#485	Check method and server authority
+http	contextual	GET /v1/explore/entities/{idHex}/next-to	web/src/explore/api.ts#309	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#692	Check method and server authority
+http	contextual	GET /v1/explore/entities/{idHex}/occurs-with	web/src/explore/api.ts#313	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#710	Check method and server authority
+http	contextual	GET /v1/explore/entities/{idHex}/parents	web/src/explore/api.ts#66	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#130	Check method and server authority
+http	contextual	GET /v1/explore/entities/{idHex}/peers	web/src/explore/api.ts#186	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#543	Check method and server authority
+http	contextual	GET /v1/explore/entities/{idHex}/preview	web/src/explore/api.ts#44	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#189	Check method and server authority
+http	contextual	GET /v1/explore/entities/{idHex}/record	web/src/query/api.ts#53	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.Matchup.cs#134	Check method and server authority
+http	contextual	GET /v1/explore/entities/{idHex}/taxonomy	web/src/query/api.ts#82	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.Matchup.cs#117	Check method and server authority
+http	contextual	GET /v1/explore/highway	web/src/explore/api.ts#321	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#728	Check method and server authority
+http	contextual	GET /v1/explore/leaderboard	web/src/explore/browse/api.ts#44	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#86	Check method and server authority
+http	contextual	GET /v1/explore/lexicon	web/src/query/api.ts#73	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.Matchup.cs#166	Check method and server authority
+http	contextual	GET /v1/explore/matchup	web/src/query/api.ts#58	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.Matchup.cs#147	Check method and server authority
+http	contextual	GET /v1/explore/matchup/verdict	web/src/query/api.ts#63	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.Matchup.cs#207	Check method and server authority
+http	contextual	GET /v1/explore/modalities	web/src/explore/api.ts#295	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Core.cs#48	Check method and server authority
+http	contextual	GET /v1/explore/notfound	web/src/explore/api.ts#75	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#206	Check method and server authority
+http	contextual	GET /v1/explore/resolve	web/src/explore/api.ts#38	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#114	Check method and server authority
+http	contextual	GET /v1/explore/response-field	web/src/query/api.ts#68	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.Matchup.cs#186	Check method and server authority
+http	contextual	GET /v1/explore/shape	web/src/explore/api.ts#232	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#606	Check method and server authority
+http	contextual	GET /v1/explore/sources/{idHex}/roster	web/src/explore/api.ts#300	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.Matchup.cs#103	Check method and server authority
+http	contextual	GET /v1/explore/unicode/cloud	web/src/explore/api.ts#303	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#342	Check method and server authority
+http	contextual	GET /v1/explore/unicode/positions/{receipt}.bin	web/src/explore/api.ts#306	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#348	Check method and server authority
+http	contextual	GET /v1/explore/unicode/{codepoint:min(0):max(1114111)}	web/src/explore/api.ts#304	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#368	Check method and server authority
 http	contextual	GET /v1/firmwares	web/src/chat/ChatView.tsx#118	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Core.cs#38	Check method and server authority
 http	contextual	GET /v1/ops/catalog	web/src/admin/operationCatalog.ts#17	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Op.cs#13	Check method and server authority
 http	contextual	GET /v1/query/bands	web/src/explore/highway/HighwayLanding.tsx#13	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Query.cs#33	Check method and server authority
@@ -118,12 +122,12 @@ http	contextual	GET /v1/query/leaders	web/src/explore/highway/LayerPage.tsx#30	a
 http	contextual	GET /v1/query/leaders/home	web/src/query/api.ts#44	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Query.cs#64	Check method and server authority
 http	contextual	GET /v1/query/relations	web/src/query/api.ts#14	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Query.cs#44	Check method and server authority
 http	contextual	GET /v1/query/shapes	web/src/query/api.ts#5	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Query.cs#17	Check method and server authority
-http	contextual	POST /chess/db/game-openings	web/src/chess/openings/api.ts#46	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#623	Check method and server authority
+http	contextual	POST /chess/db/game-openings	web/src/chess/openings/api.ts#46	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#624	Check method and server authority
 http	contextual	POST /chess/eval	web/src/chess/ChessView.tsx#122	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#35	Check method and server authority
 http	contextual	POST /chess/explore	web/src/chess/play/ExplorePanel.tsx#31	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#42	Check method and server authority
-http	contextual	POST /chess/lab/jobs/{jobId}/ingest	web/src/chess/lab/ExperimentRunner.tsx#357	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#412	Check method and server authority
-http	contextual	POST /chess/lab/start	web/src/chess/lab/ExperimentRunner.tsx#164	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#263	Check method and server authority
-http	contextual	POST /chess/lab/stop/{jobId}	web/src/chess/lab/ExperimentRunner.tsx#192	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#311	Check method and server authority
+http	contextual	POST /chess/lab/jobs/{jobId}/ingest	web/src/chess/lab/ExperimentRunner.tsx#204	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#412	Check method and server authority
+http	contextual	POST /chess/lab/start	web/src/chess/lab/ExperimentRunner.tsx#166	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#263	Check method and server authority
+http	contextual	POST /chess/lab/stop/{jobId}	web/src/chess/lab/ExperimentRunner.tsx#194	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#311	Check method and server authority
 http	contextual	POST /chess/legal	web/src/chess/play/usePlayGame.ts#95	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#29	Check method and server authority
 http	contextual	POST /chess/lichess/selection	web/src/chess/lab/LichessRoutingPanel.tsx#54	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#24	Check method and server authority
 http	contextual	POST /chess/play/bestmove	web/src/chess/play/usePlayGame.ts#256	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#95	Check method and server authority
@@ -142,7 +146,7 @@ http	contextual	POST /v1/arena/combine	web/src/arena/api.ts#207	app/Laplace.Endp
 http	contextual	POST /v1/arena/highway-step	web/src/arena/api.ts#224	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Arena.cs#91	Check method and server authority
 http	contextual	POST /v1/arena/verify	web/src/arena/api.ts#231	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Arena.cs#129	Check method and server authority
 http	contextual	POST /v1/audit/report	web/src/explore/catalog/AuditPanel.tsx#28	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Reports.cs#29	Check method and server authority
-http	contextual	POST /v1/auth/logout	web/src/auth/AccountControls.tsx#69	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#79	Check principal, membership and endpoint guards
+http	contextual	POST /v1/auth/logout	web/src/auth/AccountControls.tsx#69	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Identity.cs#81	Check principal, membership and endpoint guards
 http	contextual	POST /v1/authority/packages	web/src/data/AuthorityPackages.tsx#17	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#725	Check method and server authority
 http	contextual	POST /v1/billing/audit/quote	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#322	Check principal, membership and endpoint guards
 http	contextual	POST /v1/billing/catalog/sync	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#177	Check principal, membership and endpoint guards
@@ -163,22 +167,23 @@ http	contextual	POST /v1/billing/webhooks/patreon	Direct API or dynamic client	a
 http	contextual	POST /v1/billing/webhooks/stripe	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#154	Check principal, membership and endpoint guards
 http	contextual	POST /v1/chat/completions	web/src/chat/useChatTurns.ts#112	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Inference.cs#20	Check method and server authority
 http	contextual	POST /v1/code/completions	web/src/code/api.ts#20	app/Laplace.Endpoints.OpenAICompat/CodeEndpoints.cs#11	Check method and server authority
-http	contextual	POST /v1/code/search	web/src/code/api.ts#54	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Inference.EmbeddingsAndRerank.cs#183	Check method and server authority
+http	contextual	POST /v1/code/search	web/src/code/api.ts#55	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Inference.EmbeddingsAndRerank.cs#184	Check method and server authority
 http	contextual	POST /v1/competitions	web/src/compete/api.ts#29	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Competitions.cs#93	Check method and server authority
 http	contextual	POST /v1/competitions/sessions	web/src/compete/api.ts#37	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Competitions.cs#81	Check method and server authority
 http	contextual	POST /v1/competitions/{id:guid}/entrants	web/src/compete/api.ts#43	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Competitions.cs#198	Check method and server authority
 http	contextual	POST /v1/competitions/{id:guid}/entrants/batch	web/src/compete/api.ts#46	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Competitions.cs#214	Check method and server authority
 http	contextual	POST /v1/competitions/{id:guid}/start	web/src/compete/api.ts#88	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Competitions.cs#285	Check method and server authority
-http	contextual	POST /v1/content/code	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.UserContent.cs#27	Check principal, membership and endpoint guards
-http	contextual	POST /v1/content/code/raw	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.UserContent.cs#35	Check principal, membership and endpoint guards
-http	contextual	POST /v1/content/media/raw	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.UserContent.cs#38	Check principal, membership and endpoint guards
-http	contextual	POST /v1/content/text	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.UserContent.cs#22	Check principal, membership and endpoint guards
-http	contextual	POST /v1/content/text/raw	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.UserContent.cs#32	Check principal, membership and endpoint guards
+http	contextual	POST /v1/content/code	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.UserContent.cs#28	Check principal, membership and endpoint guards
+http	contextual	POST /v1/content/code/raw	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.UserContent.cs#36	Check principal, membership and endpoint guards
+http	contextual	POST /v1/content/media/raw	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.UserContent.cs#39	Check principal, membership and endpoint guards
+http	contextual	POST /v1/content/text	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.UserContent.cs#23	Check principal, membership and endpoint guards
+http	contextual	POST /v1/content/text/raw	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.UserContent.cs#33	Check principal, membership and endpoint guards
 http	contextual	POST /v1/explain/report	web/src/explore/walk/WalkPanel.tsx#57	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Reports.cs#155	Check method and server authority
-http	contextual	POST /v1/explore/decompose	web/src/explore/api.ts#65	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#229	Check method and server authority
-http	contextual	POST /v1/explore/entities/{idHex}/export	web/src/explore/api.ts#58	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#332	Check method and server authority
-http	contextual	POST /v1/explore/storage-proof	web/src/explore/api.ts#69	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#283	Check method and server authority
-http	contextual	POST /v1/feedback	web/src/lenses/ClaimFeedback.tsx#31	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Feedback.cs#24	Check method and server authority
+http	contextual	POST /v1/explore/decompose	web/src/explore/api.ts#150	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#321	Check method and server authority
+http	contextual	POST /v1/explore/entities/labels	web/src/explore/api.ts#55	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#173	Check method and server authority
+http	contextual	POST /v1/explore/entities/{idHex}/export	web/src/explore/api.ts#143	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#424	Check method and server authority
+http	contextual	POST /v1/explore/storage-proof	web/src/explore/api.ts#154	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#375	Check method and server authority
+http	contextual	POST /v1/feedback	web/src/lenses/ClaimFeedback.tsx#31	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Feedback.cs#25	Check method and server authority
 http	contextual	POST /v1/query	web/src/explore/highway/layers.ts#49	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Query.cs#104	Check method and server authority
 http	contextual	POST /v1/recipe/compile	web/src/foundry/api.ts#21	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Foundry.cs#11	Check method and server authority
 http	contextual	POST /v1/synthesis/download	web/src/foundry/ArtifactDownload.tsx#19	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Foundry.cs#66	Check method and server authority
@@ -190,9 +195,9 @@ http	contextual	PUT /v1/competitions/{id:guid}/draw	web/src/compete/api.ts#49	ap
 http	contextual	PUT /v1/competitions/{id:guid}/matches/{match}/result	web/src/compete/api.ts#53	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Competitions.cs#342	Check method and server authority
 http	developer	GET /v1/models	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Core.cs#35	Check method and server authority
 http	developer	POST /v1/completions	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Inference.cs#223	Check method and server authority
-http	developer	POST /v1/embeddings	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Inference.EmbeddingsAndRerank.cs#14	Check method and server authority
-http	developer	POST /v1/op	web/src/admin/OpConsole.tsx#68	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Op.cs#43	Dynamic installed operation. Check operation policy and signature
-http	developer	POST /v1/rerank	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Inference.EmbeddingsAndRerank.cs#96	Check method and server authority
+http	developer	POST /v1/embeddings	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Inference.EmbeddingsAndRerank.cs#15	Check method and server authority
+http	developer	POST /v1/op	web/src/admin/OpConsole.tsx#67	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Op.cs#40	Dynamic installed operation. Check operation policy and signature
+http	developer	POST /v1/rerank	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Inference.EmbeddingsAndRerank.cs#97	Check method and server authority
 http	integration	GET /chess/lab/jobs/{jobId}	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#322	Check method and server authority
 http	integration	GET /chess/lab/jobs/{jobId}/artifact/{name}	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#394	Check method and server authority
 http	integration	GET /chess/lichess/games/{gameId}/chat	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#128	Check method and server authority
@@ -201,6 +206,7 @@ http	integration	GET /chess/play/{sessionId:guid}	Direct API or dynamic client	a
 http	integration	GET /health	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Core.cs#10	Check method and server authority
 http	integration	GET /health/live	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Core.cs#13	Check method and server authority
 http	integration	GET /health/ready	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Core.cs#18	Check method and server authority
+http	integration	GET /v1/explore/entities/{idHex}	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Explore.cs#258	Check method and server authority
 http	integration	GET /v1/pulse	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Core.cs#41	Check method and server authority
 http	integration	POST /chess/bestmove	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#38	Check method and server authority
 http	integration	POST /chess/move	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#32	Check method and server authority
@@ -210,46 +216,79 @@ http	integration	POST /chess/train/stop	Direct API or dynamic client	app/Laplace
 http	integration	POST /diagnostics/client	web/src/diagnostics/client.ts#3	app/Laplace.Endpoints.OpenAICompat/ClientDiagnostics.cs#14	Intentionally excluded from OpenAPI. Rate limited client diagnostic
 http	integration	POST /v1/analyze/machine-cost	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Reports.cs#94	Check method and server authority
 http	integration	POST /v1/authority/packages/{packageId}/grant	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Billing.cs#764	Check method and server authority
-http	operator	GET /v1/admin/access/capabilities	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Access.cs#32	Check PlatformPolicy or billing operator rules
-http	operator	GET /v1/admin/access/clients	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Access.cs#67	Check PlatformPolicy or billing operator rules
-http	operator	GET /v1/admin/access/events	web/src/admin/AccessManagement.tsx#28	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Access.cs#40	Check PlatformPolicy or billing operator rules
-http	operator	GET /v1/admin/access/people	web/src/admin/AccessManagement.tsx#26	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Access.cs#34	Check PlatformPolicy or billing operator rules
-http	operator	GET /v1/admin/access/workspaces	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Access.cs#58	Check PlatformPolicy or billing operator rules
-http	operator	GET /v1/admin/agents	web/src/admin/api.ts#316	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Admin.cs#30	Check PlatformPolicy or billing operator rules
-http	operator	GET /v1/admin/agents/config	web/src/admin/api.ts#328	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Admin.cs#67	Check PlatformPolicy or billing operator rules
-http	operator	GET /v1/admin/ingest/estate	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#312	Check PlatformPolicy or billing operator rules
-http	operator	GET /v1/admin/ingest/processes	web/src/admin/ingestControlApi.ts#105	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#139	Check PlatformPolicy or billing operator rules
-http	operator	GET /v1/admin/ingest/runs	web/src/admin/api.ts#124	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#254	Check PlatformPolicy or billing operator rules
-http	operator	GET /v1/admin/ingest/runs/{runId}/files	web/src/admin/api.ts#130	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#269	Check PlatformPolicy or billing operator rules
-http	operator	GET /v1/admin/ingest/sources	web/src/admin/ingestControlApi.ts#97	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#53	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/access/capabilities	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Access.cs#33	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/access/clients	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Access.cs#68	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/access/events	web/src/admin/AccessManagement.tsx#28	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Access.cs#41	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/access/people	web/src/admin/AccessManagement.tsx#26	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Access.cs#35	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/access/workspaces	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Access.cs#59	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/agents	web/src/admin/api.ts#393	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Admin.cs#30	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/agents/config	web/src/admin/api.ts#405	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Admin.cs#67	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/ingest/estate	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#246	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/ingest/processes	web/src/admin/ingestControlApi.ts#134	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#361	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/ingest/runs	web/src/admin/api.ts#171	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#543	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/ingest/runs/{runId}/events	web/src/admin/api.ts#179	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#586	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/ingest/runs/{runId}/files	web/src/admin/api.ts#202	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#629	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/ingest/sources	web/src/admin/ingestControlApi.ts#126	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#155	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/ingest/wikidata/cartridges	web/src/admin/ingestControlApi.ts#227	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#22	Check PlatformPolicy or billing operator rules
 http	operator	GET /v1/admin/ops/policy	web/src/admin/api.ts#27	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Admin.cs#222	Check PlatformPolicy or billing operator rules
 http	operator	GET /v1/admin/pools	web/src/admin/Activity.tsx#122	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Admin.cs#26	Check PlatformPolicy or billing operator rules
 http	operator	GET /v1/admin/services/{service}	web/src/admin/Services.tsx#17	app/Laplace.Endpoints.OpenAICompat/ServiceControl.cs#321	Check PlatformPolicy or billing operator rules
 http	operator	GET /v1/billing/operator/keys	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.BillingIdentity.cs#139	Check PlatformPolicy or billing operator rules
-http	operator	GET /v1/recipe-studio/catalog	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#423	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/admin/agents/ask	web/src/admin/api.ts#364	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Admin.cs#147	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/admin/chess/fide-link	web/src/chess/db/api.ts#65	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#426	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/admin/ingest/forget	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#356	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/admin/ingest/plan	web/src/admin/ingestControlApi.ts#101	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#319	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/admin/ingest/runs/{runId}/close	web/src/admin/IngestJournal.tsx#278	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#285	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/admin/ingest/start	web/src/admin/ingestControlApi.ts#109	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#184	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/admin/ingest/stop	web/src/admin/ingestControlApi.ts#113	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#222	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/admin/ingest/sweep	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#393	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/admin/maintenance/vacuum	web/src/admin/api.ts#245	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Admin.cs#235	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/recipe-studio/catalog	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#446	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/agents/ask	web/src/admin/api.ts#441	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Admin.cs#147	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/chess/fide-link	web/src/chess/db/api.ts#68	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#426	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/category	web/src/admin/ingestControlApi.ts#147	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#406	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/fetch	web/src/admin/ingestControlApi.ts#219	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#253	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/forget	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#379	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/plan	web/src/admin/ingestControlApi.ts#130	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#342	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/runs/clear	web/src/admin/api.ts#218	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#684	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/runs/prune-unmapped	web/src/admin/api.ts#186	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#610	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/runs/{runId}/close	web/src/admin/IngestJournal.tsx#375	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#658	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/start	web/src/admin/ingestControlApi.ts#138	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#467	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/stop	web/src/admin/ingestControlApi.ts#223	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#505	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/sweep	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#416	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/wikidata/extract	web/src/admin/ingestControlApi.ts#231	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#90	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/maintenance/vacuum	web/src/admin/api.ts#322	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Admin.cs#235	Check PlatformPolicy or billing operator rules
 http	operator	POST /v1/admin/services/{service}/{action}	web/src/admin/Services.tsx#27	app/Laplace.Endpoints.OpenAICompat/ServiceControl.cs#331	Check PlatformPolicy or billing operator rules
 http	operator	POST /v1/billing/operator/bootstrap	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.BillingIdentity.cs#164	Check PlatformPolicy or billing operator rules
 http	operator	POST /v1/billing/operator/keys	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.BillingIdentity.cs#114	Check PlatformPolicy or billing operator rules
 http	operator	POST /v1/billing/operator/keys/revoke	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.BillingIdentity.cs#150	Check PlatformPolicy or billing operator rules
 http	operator	POST /v1/billing/operator/quotes/{quoteId}/approve	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.BillingIdentity.cs#97	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/recipe-studio/admit	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#489	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/recipe-studio/draft	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#469	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/recipe-studio/inspect	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#444	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/recipe-studio/lint	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#431	Check PlatformPolicy or billing operator rules
-http	operator	PUT /v1/admin/access/people/{userId:guid}/role	web/src/admin/AccessManagement.tsx#34	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Access.cs#42	Check PlatformPolicy or billing operator rules
-http	operator	PUT /v1/admin/agents/config	web/src/admin/api.ts#328	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Admin.cs#84	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/recipe-studio/admit	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#512	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/recipe-studio/draft	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#492	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/recipe-studio/inspect	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#467	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/recipe-studio/lint	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#454	Check PlatformPolicy or billing operator rules
+http	operator	PUT /v1/admin/access/people/{userId:guid}/role	web/src/admin/AccessManagement.tsx#34	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Access.cs#43	Check PlatformPolicy or billing operator rules
+http	operator	PUT /v1/admin/agents/config	web/src/admin/api.ts#405	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Admin.cs#84	Check PlatformPolicy or billing operator rules
 http	retired	POST /chess/lichess/start	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#137	410 retained for compatibility. Use /chess/lichess/selection
 http	retired	POST /chess/lichess/stop	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#137	410 retained for compatibility. Use /chess/lichess/selection
-route	contextual	/	Navigate	web/src/App.tsx#139	Preserve URL and verify effective access
+http	unresolved	GET /choices/{list}	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/Writer/WriterRoutes.cs#34	#2112 reconcile generated spec and host before cleanup
+http	unresolved	GET /conversations/{project:guid}/{witness}	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/Writer/WriterRoutes.cs#75	#2112 reconcile generated spec and host before cleanup
+http	unresolved	GET /library	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/Writer/WriterRoutes.cs#46	#2112 reconcile generated spec and host before cleanup
+http	unresolved	GET /library/{project:guid}/{witness}	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/Writer/WriterRoutes.cs#51	#2112 reconcile generated spec and host before cleanup
+http	unresolved	GET /perceptions/{project:guid}/{witness}	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/Writer/WriterRoutes.cs#61	#2112 reconcile generated spec and host before cleanup
+http	unresolved	GET /readings/{project:guid}/{witness}	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/Writer/WriterRoutes.cs#68	#2112 reconcile generated spec and host before cleanup
+http	unresolved	GET /v1/writer/choices/{list}	Direct API or dynamic client	unresolved	#2112 reconcile generated spec and host before cleanup
+http	unresolved	GET /v1/writer/conversations/{project}/{witness}	Direct API or dynamic client	unresolved	#2112 reconcile generated spec and host before cleanup
+http	unresolved	GET /v1/writer/library	Direct API or dynamic client	unresolved	#2112 reconcile generated spec and host before cleanup
+http	unresolved	GET /v1/writer/library/{project}/{witness}	Direct API or dynamic client	unresolved	#2112 reconcile generated spec and host before cleanup
+http	unresolved	GET /v1/writer/perceptions/{project}/{witness}	Direct API or dynamic client	unresolved	#2112 reconcile generated spec and host before cleanup
+http	unresolved	GET /v1/writer/readings/{project}/{witness}	Direct API or dynamic client	unresolved	#2112 reconcile generated spec and host before cleanup
+http	unresolved	POST /editions/{action}	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/Writer/WriterRoutes.cs#86	#2112 reconcile generated spec and host before cleanup
+http	unresolved	POST /languages	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/Writer/WriterRoutes.cs#41	#2112 reconcile generated spec and host before cleanup
+http	unresolved	POST /predications	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/Writer/WriterRoutes.cs#104	#2112 reconcile generated spec and host before cleanup
+http	unresolved	POST /proof	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/Writer/WriterRoutes.cs#131	#2112 reconcile generated spec and host before cleanup
+http	unresolved	POST /recall	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/Writer/WriterRoutes.cs#116	#2112 reconcile generated spec and host before cleanup
+http	unresolved	POST /research	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/Writer/WriterRoutes.cs#121	#2112 reconcile generated spec and host before cleanup
+http	unresolved	POST /tree	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/Writer/WriterRoutes.cs#126	#2112 reconcile generated spec and host before cleanup
+http	unresolved	POST /v1/writer/editions/{action}	Direct API or dynamic client	unresolved	#2112 reconcile generated spec and host before cleanup
+http	unresolved	POST /v1/writer/languages	Direct API or dynamic client	unresolved	#2112 reconcile generated spec and host before cleanup
+http	unresolved	POST /v1/writer/predications	Direct API or dynamic client	unresolved	#2112 reconcile generated spec and host before cleanup
+http	unresolved	POST /v1/writer/proof	Direct API or dynamic client	unresolved	#2112 reconcile generated spec and host before cleanup
+http	unresolved	POST /v1/writer/recall	Direct API or dynamic client	unresolved	#2112 reconcile generated spec and host before cleanup
+http	unresolved	POST /v1/writer/research	Direct API or dynamic client	unresolved	#2112 reconcile generated spec and host before cleanup
+http	unresolved	POST /v1/writer/tree	Direct API or dynamic client	unresolved	#2112 reconcile generated spec and host before cleanup
+route	contextual	/	Navigate	web/src/App.tsx#140	Preserve URL and verify effective access
 route	contextual	/chess/*	Navigate	web/src/chess/db/ChessDbView.tsx#24	Preserve URL and verify effective access
 route	contextual	/chess/games/:idHex	GamePage	web/src/chess/db/ChessDbView.tsx#23	Preserve URL and verify effective access
 route	contextual	/chess/players/:name	PlayerPage	web/src/chess/db/ChessDbView.tsx#22	Preserve URL and verify effective access
@@ -263,25 +302,25 @@ route	contextual	/explore/notfound/:ref	NotFoundExplorer	web/src/explore/Explore
 route	contextual	/explore/resolve/:ref	ResolveBrowseRedirect	web/src/explore/ExploreView.tsx#122	Preserve URL and verify effective access
 route	contextual	/explore/source/:sourceKey	SourceBrowse	web/src/explore/ExploreView.tsx#119	Preserve URL and verify effective access
 route	contextual	/explore/stage/:stageId	StageBrowse	web/src/explore/ExploreView.tsx#118	Preserve URL and verify effective access
-route	contextual	/forward-proof	ForwardProofRedirect	web/src/App.tsx#153	Preserve URL and verify effective access
-route	contextual	/topic/:ref	ExploreView	web/src/App.tsx#150	Preserve URL and verify effective access
-route	developer	/developers	DeveloperRead	web/src/App.tsx#142	Preserve URL and verify effective access
-route	operator	/operator	AdminView	web/src/App.tsx#161	Preserve URL and verify effective access
-route	user-facing	*	Panel	web/src/App.tsx#162	Preserve URL and verify effective access
-route	user-facing	/arena/*	ArenaView	web/src/App.tsx#147	Preserve URL and verify effective access
-route	user-facing	/billing	BillingView	web/src/App.tsx#157	Preserve URL and verify effective access
-route	user-facing	/billing/cancel	BillingReturnView	web/src/App.tsx#159	Preserve URL and verify effective access
-route	user-facing	/billing/success	BillingReturnView	web/src/App.tsx#158	Preserve URL and verify effective access
-route	user-facing	/chat	ChatView	web/src/App.tsx#140	Preserve URL and verify effective access
+route	contextual	/forward-proof	ForwardProofRedirect	web/src/App.tsx#155	Preserve URL and verify effective access
+route	contextual	/topic/:ref	ExploreView	web/src/App.tsx#152	Preserve URL and verify effective access
+route	developer	/developers	DeveloperRead	web/src/App.tsx#143	Preserve URL and verify effective access
+route	operator	/operator	AdminView	web/src/App.tsx#163	Preserve URL and verify effective access
+route	user-facing	*	Panel	web/src/App.tsx#164	Preserve URL and verify effective access
+route	user-facing	/arena/*	ArenaView	web/src/App.tsx#149	Preserve URL and verify effective access
+route	user-facing	/billing	BillingView	web/src/App.tsx#159	Preserve URL and verify effective access
+route	user-facing	/billing/cancel	BillingReturnView	web/src/App.tsx#161	Preserve URL and verify effective access
+route	user-facing	/billing/success	BillingReturnView	web/src/App.tsx#160	Preserve URL and verify effective access
+route	user-facing	/chat	ChatView	web/src/App.tsx#141	Preserve URL and verify effective access
 route	user-facing	/chess	PlayersIndex	web/src/chess/db/ChessDbView.tsx#20	Preserve URL and verify effective access
-route	user-facing	/chess/*	ChessSection	web/src/App.tsx#154	Preserve URL and verify effective access
+route	user-facing	/chess/*	ChessSection	web/src/App.tsx#156	Preserve URL and verify effective access
 route	user-facing	/chess/laplace	LaplaceGames	web/src/chess/db/ChessDbView.tsx#21	Preserve URL and verify effective access
-route	user-facing	/code	CodeView	web/src/App.tsx#145	Preserve URL and verify effective access
-route	user-facing	/data	DataView	web/src/App.tsx#143	Preserve URL and verify effective access
+route	user-facing	/code	CodeView	web/src/App.tsx#147	Preserve URL and verify effective access
+route	user-facing	/data	DataView	web/src/App.tsx#145	Preserve URL and verify effective access
 route	user-facing	/events	EventList	web/src/compete/EventsView.tsx#14	Preserve URL and verify effective access
-route	user-facing	/events/*	EventsView	web/src/App.tsx#146	Preserve URL and verify effective access
+route	user-facing	/events/*	EventsView	web/src/App.tsx#148	Preserve URL and verify effective access
 route	user-facing	/explore	BrowseHome	web/src/explore/ExploreView.tsx#114	Preserve URL and verify effective access
-route	user-facing	/explore/*	ExploreView	web/src/App.tsx#148	Preserve URL and verify effective access
+route	user-facing	/explore/*	ExploreView	web/src/App.tsx#150	Preserve URL and verify effective access
 route	user-facing	/explore/architecture	ArchitectureView	web/src/explore/ExploreView.tsx#132	Preserve URL and verify effective access
 route	user-facing	/explore/audit	AuditPanel	web/src/explore/ExploreView.tsx#131	Preserve URL and verify effective access
 route	user-facing	/explore/constellation	ConstellationView	web/src/explore/ExploreView.tsx#117	Preserve URL and verify effective access
@@ -292,19 +331,20 @@ route	user-facing	/explore/shape	ShapeCompareView	web/src/explore/ExploreView.ts
 route	user-facing	/explore/sources	WarehouseHome	web/src/explore/ExploreView.tsx#116	Preserve URL and verify effective access
 route	user-facing	/explore/walk	WalkPanel	web/src/explore/ExploreView.tsx#123	Preserve URL and verify effective access
 route	user-facing	/explore/warehouse	WarehouseWorkspace	web/src/explore/ExploreView.tsx#115	Preserve URL and verify effective access
-route	user-facing	/foundry	FoundryView	web/src/App.tsx#144	Preserve URL and verify effective access
+route	user-facing	/foundry	FoundryView	web/src/App.tsx#146	Preserve URL and verify effective access
 route	user-facing	/lab	ExperimentRunner	web/src/chess/lab/LabView.tsx#85	Preserve URL and verify effective access
-route	user-facing	/lab/*	ChessSection	web/src/App.tsx#156	Preserve URL and verify effective access
+route	user-facing	/lab/*	ChessSection	web/src/App.tsx#158	Preserve URL and verify effective access
 route	user-facing	/lab/calibration	CalibrationPanel	web/src/chess/lab/LabView.tsx#90	Preserve URL and verify effective access
 route	user-facing	/lab/gauntlet	GauntletView	web/src/chess/lab/LabView.tsx#89	Preserve URL and verify effective access
 route	user-facing	/lab/import	div	web/src/chess/lab/LabView.tsx#91	Preserve URL and verify effective access
 route	user-facing	/lab/lichess	LichessPanel	web/src/chess/lab/LabView.tsx#99	Preserve URL and verify effective access
-route	user-facing	/play	ChessSection	web/src/App.tsx#155	Preserve URL and verify effective access
-route	user-facing	/proof	ExploreView	web/src/App.tsx#151	Preserve URL and verify effective access
-route	user-facing	/query	ExploreView	web/src/App.tsx#141	Preserve URL and verify effective access
-route	user-facing	/settings	SettingsView	web/src/App.tsx#160	Preserve URL and verify effective access
-route	user-facing	/topic	ExploreView	web/src/App.tsx#149	Preserve URL and verify effective access
-route	user-facing	/unicode	ExploreView	web/src/App.tsx#152	Preserve URL and verify effective access
+route	user-facing	/play	ChessSection	web/src/App.tsx#157	Preserve URL and verify effective access
+route	user-facing	/proof	ExploreView	web/src/App.tsx#153	Preserve URL and verify effective access
+route	user-facing	/query	ExploreView	web/src/App.tsx#142	Preserve URL and verify effective access
+route	user-facing	/settings	SettingsView	web/src/App.tsx#162	Preserve URL and verify effective access
+route	user-facing	/topic	ExploreView	web/src/App.tsx#151	Preserve URL and verify effective access
+route	user-facing	/unicode	ExploreView	web/src/App.tsx#154	Preserve URL and verify effective access
+route	user-facing	/writer/*	WriterView	web/src/App.tsx#144	Preserve URL and verify effective access
 section	contextual	/explore/entity/:idHex?inspect=1&detail=export	export	web/src/explore/entity/EntityTabPanel.tsx#36	Check principal and workspace
 section	contextual	/explore/entity/:idHex?inspect=1&detail=glome	glome	web/src/explore/entity/EntityTabPanel.tsx#36	Check principal and workspace
 section	contextual	/explore/entity/:idHex?inspect=1&detail=graph	graph	web/src/explore/entity/EntityTabPanel.tsx#36	Check principal and workspace
@@ -333,31 +373,31 @@ section	user-facing	/arena/combine	Craft (COMBINE)	web/src/arena/ArenaView.tsx#1
 section	user-facing	/arena/graphle	Graphle	web/src/arena/ArenaView.tsx#16	Explicit start
 section	user-facing	/arena/highway-race	Highway Race	web/src/arena/ArenaView.tsx#15	Explicit start
 section	user-facing	/arena/provenance-detective	Provenance Detective	web/src/arena/ArenaView.tsx#17	Explicit start
-tool	integration	agents	Which external models are routable from here, and which have credentials.	app/Laplace.Mcp/SubstrateTools.cs#211	Check tools/list for this principal
-tool	integration	api	Search the installed SQL function catalog by substring.	app/Laplace.Mcp/SubstrateTools.cs#75	Check tools/list for this principal
-tool	integration	ask	Put one turn to an external model (OpenAI, Anthropic, xAI, Google, local).	app/Laplace.Mcp/SubstrateTools.cs#202	Check tools/list for this principal. API host checks external provider credentials. Calling this tool may send content externally (see EndpointMappings.Mcp.Chat.cs and tool implementation)
-tool	integration	bubble	Bubble a surface term to its sense/synset frontier.	app/Laplace.Mcp/SubstrateTools.cs#158	Check tools/list for this principal
-tool	integration	chat	One turn of a session, answered by the forward program and witnessed.	app/Laplace.Mcp/SubstrateTools.cs#115	Check tools/list for this principal. API host checks HTTP conversation authority, quote and firmware (see EndpointMappings.Mcp.Chat.cs and tool implementation)
-tool	integration	code_search	Search workspace source code and named substrate entities with 4-D Fréchet ranking.	app/Laplace.Mcp/SubstrateTools.cs#230	Check tools/list for this principal
-tool	integration	embeddings	Deterministic 4-D S^3 coordinate and Merkle content id for text or code.	app/Laplace.Mcp/SubstrateTools.cs#215	Check tools/list for this principal
-tool	integration	facts	Salient rated facts about a word or entity.	app/Laplace.Mcp/SubstrateTools.cs#164	Check tools/list for this principal
-tool	integration	feedback	Confirm or refute one claim (a statement this agent witnesses).	app/Laplace.Mcp/SubstrateTools.cs#127	Check tools/list for this principal. API host checks attestation capability for observation (see EndpointMappings.Mcp.Chat.cs and tool implementation)
-tool	integration	health	Substrate health and row-count inventory.	app/Laplace.Mcp/SubstrateTools.cs#171	Check tools/list for this principal
-tool	integration	help	List every tool (one-line each), or full detail for one name.	app/Laplace.Mcp/SubstrateTools.cs#241	Check tools/list for this principal
-tool	integration	infer	One forward pass: the topic's distribution reweighted by the prompt's bias tokens.	app/Laplace.Mcp/SubstrateTools.cs#144	Check tools/list for this principal
-tool	integration	leaders	Per-band leaderboards of the strongest consensus edges.	app/Laplace.Mcp/SubstrateTools.cs#109	Check tools/list for this principal
-tool	integration	mcp_runtime	Identity of the deployed MCP process.	app/Laplace.Mcp/SubstrateTools.cs#175	Check tools/list for this principal
-tool	integration	op	Call an installed SQL operation by name, with bound arguments.	app/Laplace.Mcp/SubstrateTools.cs#190	Check tools/list for this principal. API host checks dynamic PlatformPolicy.ForOperation and installed signature (see EndpointMappings.Mcp.Chat.cs and tool implementation)
-tool	integration	prompt_language	Which language a prompt is written in, as a ranked tally.	app/Laplace.Mcp/SubstrateTools.cs#154	Check tools/list for this principal
-tool	integration	query	A structural read naming an explicit shape (define, is_a, walk, ...).	app/Laplace.Mcp/SubstrateTools.cs#85	Check tools/list for this principal
-tool	integration	recall	Ask the substrate about a topic (default read, session-carried).	app/Laplace.Mcp/SubstrateTools.cs#79	Check tools/list for this principal
-tool	integration	rerank	Deterministic 4-D Fréchet trajectory and Merkle constituent overlap reranker.	app/Laplace.Mcp/SubstrateTools.cs#223	Check tools/list for this principal
-tool	integration	sense_audit	Why lexical senses returned what they returned — type, relation, strength.	app/Laplace.Mcp/SubstrateTools.cs#150	Check tools/list for this principal
-tool	integration	taxonomy	The IS_A tree around a topic (up to root, or child kinds).	app/Laplace.Mcp/SubstrateTools.cs#94	Check tools/list for this principal
-tool	integration	translate	Cross-lingual surfaces for a topic via the ILI hub.	app/Laplace.Mcp/SubstrateTools.cs#103	Check tools/list for this principal
-tool	integration	walk	Beam-walk the consensus graph from a prompt or entity.	app/Laplace.Mcp/SubstrateTools.cs#135	Check tools/list for this principal
-tool	integration	witness	Record a note as content this agent gives (the write lane).	app/Laplace.Mcp/SubstrateTools.cs#123	Check tools/list for this principal. API host checks attestation capability for observation (see EndpointMappings.Mcp.Chat.cs and tool implementation)
-tool	operator	ingest	Run a corpus ingest through the CLI's tested pipeline.	app/Laplace.Mcp/SubstrateTools.cs#183	Check tools/list for this principal. API host checks ingestion.manage (see EndpointMappings.Mcp.Chat.cs and tool implementation)
-tool	operator	pipeline	Inspect Laplace pipeline build stamps and deployment status.	app/Laplace.Mcp/SubstrateTools.cs#198	Check tools/list for this principal. API host checks platform.read (see EndpointMappings.Mcp.Chat.cs and tool implementation)
-tool	operator	reindex	Refresh the workspace declaration index for code_search.	app/Laplace.Mcp/SubstrateTools.cs#237	Check tools/list for this principal. API host checks ingestion.manage (see EndpointMappings.Mcp.Chat.cs and tool implementation)
-tool	operator	source_status	Is a source ingested, and how do we know.	app/Laplace.Mcp/SubstrateTools.cs#179	Check tools/list for this principal. API host checks platform.read (see EndpointMappings.Mcp.Chat.cs and tool implementation)
+tool	integration	agents	Which external models are routable from here, and which have credentials.	app/Laplace.Mcp/SubstrateTools.cs#217	Check tools/list for this principal
+tool	integration	api	Search the installed SQL function catalog by substring.	app/Laplace.Mcp/SubstrateTools.cs#79	Check tools/list for this principal
+tool	integration	ask	Put one turn to an external model (OpenAI, Anthropic, xAI, Google, local).	app/Laplace.Mcp/SubstrateTools.cs#208	Check tools/list for this principal. API host checks external provider credentials. Calling this tool may send content externally (see EndpointMappings.Mcp.Chat.cs and tool implementation)
+tool	integration	bubble	Bubble a surface term to its sense/synset frontier.	app/Laplace.Mcp/SubstrateTools.cs#164	Check tools/list for this principal
+tool	integration	chat	One turn of a session, answered by the forward program and witnessed.	app/Laplace.Mcp/SubstrateTools.cs#118	Check tools/list for this principal. API host checks HTTP conversation authority, quote and firmware (see EndpointMappings.Mcp.Chat.cs and tool implementation)
+tool	integration	code_search	Search recorded files in native match order, or explicitly select local workspace files.	app/Laplace.Mcp/SubstrateTools.cs#236	Check tools/list for this principal
+tool	integration	embeddings	Deterministic 4-D S^3 coordinate and Merkle content id for text or code.	app/Laplace.Mcp/SubstrateTools.cs#221	Check tools/list for this principal
+tool	integration	facts	Salient rated facts about a word or entity.	app/Laplace.Mcp/SubstrateTools.cs#170	Check tools/list for this principal
+tool	integration	feedback	Confirm or refute one claim (a statement this agent witnesses).	app/Laplace.Mcp/SubstrateTools.cs#130	Check tools/list for this principal. API host checks attestation capability for observation (see EndpointMappings.Mcp.Chat.cs and tool implementation)
+tool	integration	health	Substrate health and row-count inventory.	app/Laplace.Mcp/SubstrateTools.cs#177	Check tools/list for this principal
+tool	integration	help	List every tool (one-line each), or full detail for one name.	app/Laplace.Mcp/SubstrateTools.cs#250	Check tools/list for this principal
+tool	integration	infer	One forward pass: the topic's distribution reweighted by the prompt's bias tokens.	app/Laplace.Mcp/SubstrateTools.cs#148	Check tools/list for this principal
+tool	integration	leaders	Per-band leaderboards of the strongest consensus edges.	app/Laplace.Mcp/SubstrateTools.cs#112	Check tools/list for this principal
+tool	integration	mcp_runtime	Identity of the deployed MCP process.	app/Laplace.Mcp/SubstrateTools.cs#181	Check tools/list for this principal
+tool	integration	op	Call an installed SQL operation by name, with bound arguments.	app/Laplace.Mcp/SubstrateTools.cs#196	Check tools/list for this principal. API host checks dynamic PlatformPolicy.ForOperation and installed signature (see EndpointMappings.Mcp.Chat.cs and tool implementation)
+tool	integration	prompt_language	Which language a prompt is written in, as a ranked tally.	app/Laplace.Mcp/SubstrateTools.cs#158	Check tools/list for this principal
+tool	integration	query	A structural read naming an explicit shape (define, is_a, walk, ...).	app/Laplace.Mcp/SubstrateTools.cs#88	Check tools/list for this principal
+tool	integration	recall	Ask the substrate about a topic (stateless read).	app/Laplace.Mcp/SubstrateTools.cs#83	Check tools/list for this principal
+tool	integration	rerank	Deterministic 4-D Fréchet trajectory and Merkle constituent overlap reranker.	app/Laplace.Mcp/SubstrateTools.cs#229	Check tools/list for this principal
+tool	integration	sense_audit	Why lexical senses returned what they returned — type, relation, strength.	app/Laplace.Mcp/SubstrateTools.cs#154	Check tools/list for this principal
+tool	integration	taxonomy	The IS_A tree around a topic (up to root, or child kinds).	app/Laplace.Mcp/SubstrateTools.cs#97	Check tools/list for this principal
+tool	integration	translate	Cross-lingual surfaces for a topic via the ILI hub.	app/Laplace.Mcp/SubstrateTools.cs#106	Check tools/list for this principal
+tool	integration	walk	Beam-walk the consensus graph from a prompt or entity.	app/Laplace.Mcp/SubstrateTools.cs#138	Check tools/list for this principal
+tool	integration	witness	Record a note as content this agent gives (the write lane).	app/Laplace.Mcp/SubstrateTools.cs#126	Check tools/list for this principal. API host checks attestation capability for observation (see EndpointMappings.Mcp.Chat.cs and tool implementation)
+tool	operator	ingest	Run a corpus ingest through the CLI's tested pipeline.	app/Laplace.Mcp/SubstrateTools.cs#189	Check tools/list for this principal. API host checks ingestion.manage (see EndpointMappings.Mcp.Chat.cs and tool implementation)
+tool	operator	pipeline	Inspect Laplace pipeline build stamps and deployment status.	app/Laplace.Mcp/SubstrateTools.cs#204	Check tools/list for this principal. API host checks platform.read (see EndpointMappings.Mcp.Chat.cs and tool implementation)
+tool	operator	reindex	Refresh the workspace declaration index for code_search.	app/Laplace.Mcp/SubstrateTools.cs#246	Check tools/list for this principal. API host checks ingestion.manage (see EndpointMappings.Mcp.Chat.cs and tool implementation)
+tool	operator	source_status	Is a source ingested, and how do we know.	app/Laplace.Mcp/SubstrateTools.cs#185	Check tools/list for this principal. API host checks platform.read (see EndpointMappings.Mcp.Chat.cs and tool implementation)

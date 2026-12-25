@@ -231,7 +231,7 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
     <p>Download declared datasets straight into the server data directory or ingest sources already staged on disk. For files on your computer, <Link to="/data">open the upload workspace</Link>.</p>
     <ReadStatus label="Available sources" resource={sourcesRead} />
     {sourcesRead.data?.registration_issue && <ErrorText>{sourcesRead.data.registration_issue}</ErrorText>}
-    <Muted>Registration links match completed recipe receipts to current witness IDs. A registration alone does not confirm that every file or attestation was published.</Muted>
+    <Muted>Admission status reflects live witness registrations in the substrate, enriched with approximate testimony counts and the latest application journal receipt.</Muted>
     {sourcesRead.data?.cliAvailable === false && <ErrorText>The ingestion runner is not installed on this host. A platform administrator needs to repair the installation before a run can start.</ErrorText>}
     <div className={styles.ingestFormGrid}>
       <label className={styles.field}>
@@ -245,13 +245,16 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
           {selectGroups.length > 0 ? (
             <>
               {selectGroups.map((cat) => (
-                <optgroup key={cat.id} label={`${cat.label} (${cat.staged_count}/${cat.source_count} staged)`}>
+                <optgroup key={cat.id} label={`${cat.label} (${cat.admitted_count}/${cat.source_count} admitted · ${cat.staged_count} staged)`}>
                   {cat.sources.map((name) => {
                     const entry = entryByName.get(name);
+                    const subLabel = entry?.sub_witness_count ? ` (+${entry.sub_witness_count} groups)` : '';
+                    const attLabel = entry?.admitted_attestations != null && entry.admitted_attestations > 0
+                      ? ` · ~${entry.admitted_attestations.toLocaleString()} claims` : '';
                     const status = !entry
                       ? ''
                       : entry.registration_count != null
-                        ? ` · ${entry.registration_count.toLocaleString()} reg`
+                        ? ` · admitted${subLabel}${attLabel}`
                         : entry.staged_on_disk
                           ? ' · staged'
                           : ` · ${entry.stage_status}`;

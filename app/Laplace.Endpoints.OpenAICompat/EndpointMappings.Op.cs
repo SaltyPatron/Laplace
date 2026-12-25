@@ -63,9 +63,8 @@ internal static class OpEndpoints
                     "invalid_request_error",
                     "timeout_seconds must be zero (unbounded) or a positive number of seconds.");
 
-            if (name is "ops.ingest_runs" or "ops.ingest_files")
-                return await ReadJournalAsync(payload, name, timeout, http,
-                    http.RequestServices.GetRequiredService<SubstrateClient>(), ct);
+            if (name is "ops.ingest_runs" or "ops.ingest_files" && substrate is SubstrateClient realSubstrate)
+                return await ReadJournalAsync(payload, name, timeout, http, realSubstrate, ct);
 
             Dictionary<string, JsonNode?>? args = null;
             if (payload.Args is { Count: > 0 })

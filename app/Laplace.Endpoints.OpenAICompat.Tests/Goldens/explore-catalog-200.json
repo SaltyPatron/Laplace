@@ -41,7 +41,11 @@
       "record_id_hex": null,
       "registration_count": null,
       "trunk_parts": null,
-      "trust": null
+      "trust": null,
+      "witness_kind": null,
+      "parent_witness_hex": null,
+      "sub_witness_count": null,
+      "source_slug": null
     }
   ],
   "stages": [

@@ -155,33 +155,105 @@ internal static partial class IngestAdminEndpoints
         app.MapGet("/v1/admin/ingest/sources", async (ISubstrateClient substrate, IngestJournalService journal, CancellationToken ct) =>
         {
             var estate = studio.GetEstate();
-            var registrations = new Dictionary<string, string[]>(StringComparer.Ordinal);
+            var matchedWitnesses = new Dictionary<string, List<NpgsqlSubstrateReads.WitnessInventoryRow>>(StringComparer.Ordinal);
+            var subWitnessCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var rolledUpTestimony = new Dictionary<string, long>(StringComparer.Ordinal);
+            var latestRuns = new Dictionary<string, IngestJournalService.LatestSourceRun>(StringComparer.Ordinal);
             string? issue = null;
+
             if (substrate is SubstrateClient realSubstrate)
             {
                 try
                 {
                     await using var conn = await realSubstrate.DataSource.OpenConnectionAsync(ct);
-                    var live = await NpgsqlSubstrateReads.SourceCountsApproxAsync(conn, ct);
-                    var ids = live.Select(w => w.IdHex).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-                    var names = estate.Sources.Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
-                    var links = await journal.RegisteredRecipesAsync(ids, ct);
-                    registrations = links.Where(pair => names.Contains(pair.Value))
-                        .GroupBy(pair => pair.Value, StringComparer.Ordinal)
-                        .ToDictionary(g => g.Key, g => g.Select(pair => pair.Key).Order(StringComparer.Ordinal).ToArray(), StringComparer.Ordinal);
+                    var live = await NpgsqlSubstrateReads.WitnessInventoryAsync(conn, ct, timeoutSeconds: 15);
+                    var childrenByParent = live
+                        .Where(w => !string.IsNullOrEmpty(w.ParentWitnessHex))
+                        .GroupBy(w => w.ParentWitnessHex!, StringComparer.OrdinalIgnoreCase)
+                        .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.OrdinalIgnoreCase);
+
+                    // Optional journal enrichment: never gates substrate admission status.
+                    Dictionary<string, string> journalLinks = new(StringComparer.OrdinalIgnoreCase);
+                    try
+                    {
+                        var ids = live.Select(w => w.WitnessHex).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                        journalLinks = await journal.RegisteredRecipesAsync(ids, ct);
+                        latestRuns = await journal.LatestRunsBySourceAsync(realSubstrate, ct);
+                    }
+                    catch (Exception jex) when (jex is Npgsql.NpgsqlException or InvalidOperationException or TimeoutException or IngestJournalUnavailableException)
+                    {
+                        app.Logger.LogWarning(jex, "App journal enrichment unavailable for /v1/admin/ingest/sources; serving live substrate inventory");
+                    }
+
+                    // Match each declared recipe source directly against live substrate witnesses
+                    // using the exact record_id (BLAKE3 of source_called) rule used by laplace ingest/forget.
+                    var topLevelByRecordId = live
+                        .Where(w => string.IsNullOrEmpty(w.ParentWitnessHex) && !string.IsNullOrEmpty(w.RecordIdHex))
+                        .GroupBy(w => w.RecordIdHex!, StringComparer.OrdinalIgnoreCase)
+                        .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.OrdinalIgnoreCase);
+
+                    foreach (var entry in estate.Sources)
+                    {
+                        var hits = new List<NpgsqlSubstrateReads.WitnessInventoryRow>();
+                        if (!string.IsNullOrEmpty(entry.WitnessId) &&
+                            topLevelByRecordId.TryGetValue(entry.WitnessId, out var byRec))
+                        {
+                            foreach (var w in byRec)
+                            {
+                                // Disambiguate "Laplace" corpus recipe from low-trust runtime turn/response witnesses.
+                                if (string.Equals(w.Name, "Laplace", StringComparison.Ordinal) &&
+                                    w.Trust < 0.45 &&
+                                    (!journalLinks.TryGetValue(w.WitnessHex, out var jname) ||
+                                     !string.Equals(jname, entry.Name, StringComparison.Ordinal)))
+                                    continue;
+                                hits.Add(w);
+                            }
+                        }
+                        // Also include any live witness explicitly linked to this recipe in app.ingest_runs.
+                        foreach (var w in live)
+                        {
+                            if (journalLinks.TryGetValue(w.WitnessHex, out var jname) &&
+                                string.Equals(jname, entry.Name, StringComparison.Ordinal) &&
+                                !hits.Any(h => string.Equals(h.WitnessHex, w.WitnessHex, StringComparison.OrdinalIgnoreCase)))
+                            {
+                                hits.Add(w);
+                            }
+                        }
+                        if (hits.Count > 0)
+                        {
+                            matchedWitnesses[entry.Name] = hits;
+                            int subCount = 0;
+                            long testimony = 0;
+                            foreach (var h in hits)
+                            {
+                                testimony += h.TestimonyApprox;
+                                if (childrenByParent.TryGetValue(h.WitnessHex, out var kids))
+                                {
+                                    subCount += kids.Length;
+                                    foreach (var k in kids) testimony += k.TestimonyApprox;
+                                }
+                            }
+                            subWitnessCounts[entry.Name] = subCount;
+                            rolledUpTestimony[entry.Name] = testimony;
+                        }
+                    }
                 }
                 catch (Exception ex) when (ex is Npgsql.NpgsqlException or InvalidOperationException or TimeoutException)
                 {
-                    app.Logger.LogWarning(ex, "Could not reconcile current witnesses with recipe receipts");
-                    issue = "Registration links unavailable. Check the substrate and application journal.";
+                    app.Logger.LogWarning(ex, "Could not read live substrate witness inventory");
+                    issue = "Live witness inventory unavailable. Check the substrate connection.";
                 }
             }
-            else issue = "No substrate connection for registration links.";
+            else issue = "No substrate connection for witness inventory.";
 
             var entries = new List<JsonObject>();
             foreach (var entry in estate.Sources)
             {
-                registrations.TryGetValue(entry.Name, out var registered);
+                matchedWitnesses.TryGetValue(entry.Name, out var hits);
+                latestRuns.TryGetValue(entry.Name, out var lastRun);
+                subWitnessCounts.TryGetValue(entry.Name, out var subCount);
+                bool hasTestimony = rolledUpTestimony.TryGetValue(entry.Name, out var testimony);
+                var witnessIds = hits?.Select(h => h.WitnessHex).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToArray() ?? [];
                 entries.Add(new JsonObject
                 {
                     ["kind"] = "recipe_source",
@@ -201,9 +273,13 @@ internal static partial class IngestAdminEndpoints
                     ["data_set"] = entry.DataSet,
                     ["fetchable"] = entry.Fetchable,
                     ["fetch_kind"] = entry.FetchKind,
-                    ["admitted_attestations"] = null,
-                    ["registration_count"] = registered?.Length,
-                    ["registered_witness_ids"] = new JsonArray((registered ?? []).Select(id => (JsonNode)JsonValue.Create(id)!).ToArray()),
+                    ["admitted_attestations"] = hasTestimony ? testimony : null,
+                    ["registration_count"] = witnessIds.Length > 0 ? witnessIds.Length : null,
+                    ["sub_witness_count"] = subCount > 0 ? subCount : null,
+                    ["registered_witness_ids"] = new JsonArray(witnessIds.Select(id => (JsonNode)JsonValue.Create(id)!).ToArray()),
+                    ["last_run_id"] = lastRun?.RunId,
+                    ["last_run_status"] = lastRun?.Status,
+                    ["last_run_at"] = (lastRun?.EndedAt ?? lastRun?.StartedAt)?.ToString("O"),
                 });
             }
 
@@ -212,7 +288,7 @@ internal static partial class IngestAdminEndpoints
             {
                 var (label, description) = DescribeCategory(id);
                 int stagedCount = members.Count(static m => m.StagedOnDisk);
-                int admittedCount = members.Count(m => registrations.ContainsKey(m.Name));
+                int admittedCount = members.Count(m => matchedWitnesses.ContainsKey(m.Name));
                 return new JsonObject
                 {
                     ["id"] = id,
@@ -471,16 +547,30 @@ internal static partial class IngestAdminEndpoints
             bool? all,
             string? source_id,
             bool? linked,
+            string? kind,
+            string? parent_run_id,
+            bool? include_unmapped,
             CancellationToken ct) =>
         {
             if (limit is <= 0 || (all == true && limit.HasValue))
                 return EndpointJson.BadRequest("invalid_limit", "Choose all or a positive limit.");
             if (source_id is not null && (source_id.Length != 32 || !source_id.All(Uri.IsHexDigit)))
                 return EndpointJson.BadRequest("invalid_source_id", "A 32-digit hexadecimal witness ID is required.");
+            Guid? parentGuid = null;
+            if (!string.IsNullOrWhiteSpace(parent_run_id))
+            {
+                if (!Guid.TryParse(parent_run_id, out var parsedParent))
+                    return EndpointJson.BadRequest("invalid_parent_run_id", "A UUID parent_run_id is required.");
+                parentGuid = parsedParent;
+            }
+            string? effectiveKind = string.IsNullOrWhiteSpace(kind) ? "recipe" : kind.Trim().ToLowerInvariant();
+            string[]? allowedRecipes = (include_unmapped != true && effectiveKind == "recipe" && source_id is null && parentGuid is null)
+                ? RecipeStudioService.RecipeNames()
+                : null;
             int count = all == true ? int.MaxValue : limit ?? 25;
             JsonArray rows;
             try { rows = await journal.ListRunsAsync(count == int.MaxValue ? count : count + 1, substrate, ct,
-                    source_id?.ToLowerInvariant(), LinkedRecipes(linked)); }
+                    source_id?.ToLowerInvariant(), LinkedRecipes(linked), effectiveKind, parentGuid, allowedRecipes); }
             catch (IngestJournalUnavailableException ex) { return EndpointJson.ServiceUnavailable("journal_unavailable", ex.Message); }
             bool more = rows.Count > count;
             if (more) rows.RemoveAt(count);
@@ -490,6 +580,49 @@ internal static partial class IngestAdminEndpoints
                 ["name"] = "app.ingest_runs",
                 ["truncated_at"] = more ? (int?)count : null,
                 ["rows"] = rows,
+            });
+        }).WithTags("admin");
+
+        app.MapGet("/v1/admin/ingest/runs/{runId}/events", async (
+            string runId,
+            IngestJournalService journal,
+            SubstrateClient substrate,
+            int? limit,
+            string? level,
+            CancellationToken ct) =>
+        {
+            if (!Guid.TryParse(runId, out var guid))
+                return EndpointJson.BadRequest("invalid_run_id", "A UUID run_id is required.");
+            if (limit is <= 0)
+                return EndpointJson.BadRequest("invalid_limit", "Choose a positive limit.");
+            int count = limit ?? 250;
+            JsonArray rows;
+            try { rows = await journal.ListEventsAsync(guid, count, substrate, ct, string.IsNullOrWhiteSpace(level) ? null : level.Trim().ToLowerInvariant()); }
+            catch (IngestJournalUnavailableException ex) { return EndpointJson.ServiceUnavailable("journal_unavailable", ex.Message); }
+            return Results.Json(new JsonObject
+            {
+                ["object"] = "list",
+                ["name"] = "app.ingest_run_events",
+                ["rows"] = rows,
+            });
+        }).WithTags("admin");
+
+        app.MapPost("/v1/admin/ingest/runs/prune-unmapped", async (
+            HttpContext http,
+            PlatformAuthorization authorization,
+            IngestJournalService journal,
+            CancellationToken ct) =>
+        {
+            if (!await authorization.AllowsAsync(http, PlatformPolicy.Ingest, ct))
+                return Forbidden("Pruning ingest journal history requires ingestion.manage permission.");
+
+            var result = await journal.ClearHistoryAsync(ct, http.RequestServices.GetRequiredService<SubstrateClient>(),
+                preserveRecipes: RecipeStudioService.RecipeNames());
+            return Results.Json(new JsonObject
+            {
+                ["object"] = "list",
+                ["name"] = "app.ingest_runs_prune",
+                ["rows"] = new JsonArray(result),
             });
         }).WithTags("admin");
 

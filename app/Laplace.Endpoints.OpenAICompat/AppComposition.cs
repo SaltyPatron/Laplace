@@ -108,7 +108,6 @@ internal static class AppComposition
         services.AddSingleton<IConversationTurns, EngineConversationTurns>();
         services.AddSingleton<CodePlayerService>();
         services.AddSingleton<IngestJournalService>();
-        services.AddServerHostedService<IngestJournalSyncService>();
         services.AddServerHostedService<CatalogPrewarmService>();
         if (browserAuth.Providers.Count > 0)
             services.AddServerHostedService<IdentityClientBootstrapService>();

@@ -43,6 +43,10 @@ export interface ExploreSourceRow {
   registration_count?: number | null;
   trunk_parts?: number | null;
   trust?: number | null;
+  witness_kind?: 'corpus' | 'sub_witness' | 'system' | 'adhoc' | string | null;
+  parent_witness_hex?: string | null;
+  sub_witness_count?: number | null;
+  source_slug?: string | null;
   key: string;
   evidence: number | null;
   content: number | null;

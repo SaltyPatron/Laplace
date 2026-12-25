@@ -366,34 +366,9 @@ internal static class Program
 
     private static void ClearIngestJournals(bool includesApp, bool applicationOnly)
     {
-        var dirs = new List<string>();
-        var explicitDir = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_INGEST_RUNS")
-            ?? LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_INGEST_RUNS_DIR");
-        if (!string.IsNullOrWhiteSpace(explicitDir))
-            dirs.Add(explicitDir.Trim());
-
-        var work = LaplaceInstall.TryResolveWorkDir();
-        if (!string.IsNullOrWhiteSpace(work))
-            dirs.Add(Path.Combine(work.Trim(), "logs", "ingest", "runs"));
-
-        int removed = 0;
-        foreach (var dir in dirs.Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            if (!Directory.Exists(dir)) continue;
-            try
-            {
-                foreach (var file in Directory.GetFiles(dir, "*.jsonl", SearchOption.TopDirectoryOnly))
-                {
-                    try { File.Delete(file); removed++; }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        }
-
-        // When recreating a substrate whose application database is separate, also clear stale
-        // app.ingest_runs / app.ingest_run_files rows and advance app.ingest_journal_meta.epoch_utc
-        // so any service-private ephemeral progress files from before the reset are purged on sight.
+        // When recreating a substrate whose application database is separate, clear stale
+        // app.ingest_runs / app.ingest_run_files / app.ingest_run_events rows and advance
+        // app.ingest_journal_meta.epoch_utc.
         if (!applicationOnly && !includesApp && LaplaceInstall.HasSeparateAppDatabase)
         {
             try
@@ -402,9 +377,13 @@ internal static class Program
                 appConn.Open();
                 using var cmd = appConn.CreateCommand();
                 cmd.CommandText = """
-                    TRUNCATE TABLE app.ingest_run_files, app.ingest_runs;
                     DO $$
                     BEGIN
+                        IF to_regclass('app.ingest_run_events') IS NOT NULL THEN
+                            TRUNCATE TABLE app.ingest_run_events, app.ingest_run_files, app.ingest_runs;
+                        ELSIF to_regclass('app.ingest_runs') IS NOT NULL THEN
+                            TRUNCATE TABLE app.ingest_run_files, app.ingest_runs;
+                        END IF;
                         IF to_regclass('app.ingest_journal_meta') IS NOT NULL THEN
                             INSERT INTO app.ingest_journal_meta (singleton, epoch_utc)
                             VALUES (true, now())
@@ -413,13 +392,13 @@ internal static class Program
                     END $$;
                     """;
                 cmd.ExecuteNonQuery();
+                Console.WriteLine("[migrate nuke] Cleared app.ingest_runs / files / events in application database.");
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"[migrate nuke] Note: could not clear separate app.ingest_runs ({ex.Message}).");
             }
         }
-        Console.WriteLine($"[migrate nuke] Cleared {removed} stale ingest journal file(s).");
     }
 
     // A script of the app schema: accounts, sessions, keys, and billing.

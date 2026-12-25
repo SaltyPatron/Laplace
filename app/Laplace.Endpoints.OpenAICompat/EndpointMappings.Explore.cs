@@ -73,9 +73,9 @@ internal static partial class ExploreEndpoints
         .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
         .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
 
-        app.MapGet("/v1/explore/catalog", async (ISubstrateClient substrate, bool? fresh, CancellationToken ct) =>
+        app.MapGet("/v1/explore/catalog", async (ISubstrateClient substrate, bool? fresh, bool? include_relations, CancellationToken ct) =>
         {
-            var catalog = await substrate.ExploreCatalogAsync(ct, fresh == true);
+            var catalog = await substrate.ExploreCatalogAsync(ct, fresh == true, include_relations != false);
             return Results.Json(catalog);
         })
         .RequireRateLimiting("public-query")

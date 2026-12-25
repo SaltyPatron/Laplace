@@ -21,10 +21,37 @@ internal sealed partial class SubstrateClient
     private sealed record CatalogSnapshot(ExploreCatalogResponse Response, DateTimeOffset Captured);
     private static readonly TimeSpan CatalogTtl = TimeSpan.FromMinutes(5);
     private readonly SemaphoreSlim _catalogGate = new(1, 1);
+    private readonly SemaphoreSlim _sourcesCatalogGate = new(1, 1);
     private CatalogSnapshot? _catalog;
+    private CatalogSnapshot? _sourcesCatalog;
 
-    public async Task<ExploreCatalogResponse> ExploreCatalogAsync(CancellationToken ct, bool fresh = false)
+    public async Task<ExploreCatalogResponse> ExploreCatalogAsync(CancellationToken ct, bool fresh = false, bool includeRelations = true)
     {
+        if (!includeRelations)
+        {
+            var full = Volatile.Read(ref _catalog);
+            if (!fresh && full != null && DateTimeOffset.UtcNow - full.Captured < CatalogTtl)
+                return full.Response;
+            var initialSources = Volatile.Read(ref _sourcesCatalog);
+            if (!fresh && initialSources != null && DateTimeOffset.UtcNow - initialSources.Captured < CatalogTtl)
+                return initialSources.Response;
+
+            await _sourcesCatalogGate.WaitAsync(ct);
+            try
+            {
+                var current = _sourcesCatalog;
+                if (current != null && !ReferenceEquals(initialSources, current) && DateTimeOffset.UtcNow - current.Captured < CatalogTtl)
+                    return current.Response;
+                var response = await LoadCatalogAsync(ct, includeRelations: false);
+                Volatile.Write(ref _sourcesCatalog, new CatalogSnapshot(response, DateTimeOffset.UtcNow));
+                return response;
+            }
+            finally
+            {
+                _sourcesCatalogGate.Release();
+            }
+        }
+
         var initial = Volatile.Read(ref _catalog);
         if (!fresh && initial != null && DateTimeOffset.UtcNow - initial.Captured < CatalogTtl)
             return initial.Response;
@@ -35,7 +62,7 @@ internal sealed partial class SubstrateClient
             var current = _catalog;
             if (current != null && !ReferenceEquals(initial, current) && DateTimeOffset.UtcNow - current.Captured < CatalogTtl)
                 return current.Response;
-            var response = await LoadCatalogAsync(ct);
+            var response = await LoadCatalogAsync(ct, includeRelations: true);
             Volatile.Write(ref _catalog, new CatalogSnapshot(response, DateTimeOffset.UtcNow));
             return response;
         }
@@ -45,7 +72,7 @@ internal sealed partial class SubstrateClient
         }
     }
 
-    private async Task<ExploreCatalogResponse> LoadCatalogAsync(CancellationToken ct)
+    private async Task<ExploreCatalogResponse> LoadCatalogAsync(CancellationToken ct, bool includeRelations = true)
     {
         try
         {
@@ -69,28 +96,106 @@ internal sealed partial class SubstrateClient
                     MaxWitnesses: s.MaxWitnesses);
             }
 
-            var multiMatch = await TryReadMultiMatchCountAsync(conn, budgetSeconds: 5, ct);
-            var topRelations = await ReadTopRelationsAsync(conn, 20, ct);
+            var multiMatch = includeRelations ? await TryReadMultiMatchCountAsync(conn, budgetSeconds: 5, ct) : null;
+            IReadOnlyList<VisualizationEdge> topRelations = includeRelations ? await ReadTopRelationsAsync(conn, 20, ct) : [];
 
-            // Witness registrations describe structure. Neither readings nor parts counts assertions.
-            var sources = new List<ExploreSourceRow>();
+            // Classify every live registered witness deterministically against declared recipes,
+            // Merkle umbrella->group parenting, and trust class — eliminating legacy *Decomposer heuristics.
+            var declaredSources = new RecipeStudioService().GetDeclaredSources();
+            var recipeByRecordId = declaredSources
+                .Where(s => !string.IsNullOrEmpty(s.WitnessId))
+                .GroupBy(s => s.WitnessId!, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+            var inventory = await NpgsqlSubstrateReads.WitnessInventoryAsync(conn, ct, timeoutSeconds: 15);
+            var childrenByParent = inventory
+                .Where(w => !string.IsNullOrEmpty(w.ParentWitnessHex))
+                .GroupBy(w => w.ParentWitnessHex!, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.OrdinalIgnoreCase);
+
+            var sources = new List<ExploreSourceRow>(inventory.Count);
             var liveByKey = new Dictionary<string, ExploreSourceRow>(StringComparer.OrdinalIgnoreCase);
-            foreach (var row in await NpgsqlSubstrateReads.SourceCountsApproxAsync(
-                conn, ct, timeoutSeconds: 10))
+            foreach (var row in inventory)
             {
-                var cli = WitnessCatalog.CliForSourceKey(row.Source);
-                var (stage, layer, role) = WitnessCatalog.DescribeSource(cli, row.Source);
+                string witnessKind;
+                string? stage;
+                string? layer;
+                string? role;
+                string? slug = null;
+                long evidence = row.TestimonyApprox;
+                int? subCount = null;
+
+                if (!string.IsNullOrEmpty(row.ParentWitnessHex))
+                {
+                    witnessKind = "sub_witness";
+                    var parent = inventory.FirstOrDefault(p => string.Equals(p.WitnessHex, row.ParentWitnessHex, StringComparison.OrdinalIgnoreCase));
+                    if (parent.RecordIdHex is not null && recipeByRecordId.TryGetValue(parent.RecordIdHex, out var parentRecipe))
+                    {
+                        stage = parentRecipe.Foundation ? "foundation" : (string.IsNullOrWhiteSpace(parentRecipe.Category) ? "corpus" : parentRecipe.Category);
+                        layer = string.IsNullOrWhiteSpace(parentRecipe.Category) ? "corpus" : parentRecipe.Category;
+                        role = parentRecipe.TrustClass;
+                        slug = parentRecipe.Name;
+                    }
+                    else
+                    {
+                        stage = "corpus";
+                        layer = "sub_witness";
+                        role = null;
+                    }
+                }
+                else if (string.Equals(row.Name, "Laplace", StringComparison.Ordinal) && row.Trust < 0.45)
+                {
+                    witnessKind = "system";
+                    stage = "runtime";
+                    layer = "session";
+                    role = row.Trust <= 0.25 ? "ResponseContent" : "AppDerived";
+                }
+                else if (Guid.TryParse(row.Name, out _) && row.Trust <= 0.35)
+                {
+                    witnessKind = "system";
+                    stage = "runtime";
+                    layer = "session";
+                    role = "UserPromptContent";
+                }
+                else if (row.RecordIdHex is not null && recipeByRecordId.TryGetValue(row.RecordIdHex, out var recipe))
+                {
+                    witnessKind = "corpus";
+                    stage = recipe.Foundation ? "foundation" : (string.IsNullOrWhiteSpace(recipe.Category) ? "corpus" : recipe.Category);
+                    layer = string.IsNullOrWhiteSpace(recipe.Category) ? "corpus" : recipe.Category;
+                    role = recipe.TrustClass;
+                    slug = recipe.Name;
+                    if (childrenByParent.TryGetValue(row.WitnessHex, out var kids))
+                    {
+                        subCount = kids.Length;
+                        foreach (var k in kids) evidence += k.TestimonyApprox;
+                    }
+                }
+                else
+                {
+                    witnessKind = "adhoc";
+                    stage = "adhoc";
+                    layer = "unmapped";
+                    role = null;
+                }
+
                 var mapped = new ExploreSourceRow(
-                    Key: row.Source,
-                    Evidence: null,
-                    Content: null,
+                    Key: row.Name,
+                    Evidence: evidence,
+                    Content: row.ContentParts,
                     Stage: stage,
                     Layer: layer,
                     Role: role,
-                    IdHex: row.IdHex, RecordIdHex: row.RecordIdHex,
-                    RegistrationCount: row.Registrations, TrunkParts: row.TrunkParts, Trust: row.Trust);
+                    IdHex: row.WitnessHex,
+                    RecordIdHex: row.RecordIdHex,
+                    RegistrationCount: row.Readings,
+                    TrunkParts: row.ContentParts,
+                    Trust: row.Trust,
+                    WitnessKind: witnessKind,
+                    ParentWitnessHex: row.ParentWitnessHex,
+                    SubWitnessCount: subCount,
+                    SourceSlug: slug);
                 sources.Add(mapped);
-                liveByKey[row.IdHex ?? row.Source] = mapped;
+                liveByKey[row.WitnessHex] = mapped;
             }
 
             var stages = WitnessCatalog.BuildStages(liveByKey);

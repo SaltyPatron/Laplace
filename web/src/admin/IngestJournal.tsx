@@ -4,7 +4,7 @@ import { Button, ErrorText, Modal, Muted, Panel, ReadStatus, Toggle, useReadReso
 import { ResultWorkspace, type ResultColumn } from '../ui/composites/ResultWorkspace/ResultWorkspace';
 import { captureRows } from '../ui/lib/resultRows';
 import { useAppStore } from '../store';
-import { clearIngestRuns, closeIngestRun, ingestFiles, ingestRuns, type IngestFile, type IngestRun } from './api';
+import { clearIngestRuns, closeIngestRun, ingestEvents, ingestFiles, ingestRuns, pruneUnmappedIngestRuns, type IngestFile, type IngestRun, type IngestRunEvent } from './api';
 import { IngestRunFailure } from './IngestRunFailure';
 import { countText, ingestDuration, ingestStatusTone, OPEN_INGEST_STATES, progressText } from './ingestPresentation';
 import styles from './Admin.module.css';
@@ -74,11 +74,14 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
   const [params, setParams] = useSearchParams();
   const [live, setLive] = useState(true);
   const [limit, setLimit] = useState<number | 'all'>(25);
+  const [kind, setKind] = useState<'recipe' | 'direct' | 'all'>('recipe');
+  const [includeUnmapped, setIncludeUnmapped] = useState(false);
   const linked = params.get('linked') === 'true';
   const [confirming, setConfirming] = useState<IngestRun | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [closing, setClosing] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [pruning, setPruning] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const closingRef = useRef(false);
   const expandedRun = params.get('run');
@@ -87,10 +90,10 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
   const valid = (id?: string | null) => !!id && /^[0-9a-f]{32}$/i.test(id);
 
   const runsRead = useReadResource({
-    key: JSON.stringify(['ingest-runs', tenant, limit, sourceId, linked]),
+    key: JSON.stringify(['ingest-runs', tenant, limit, sourceId, linked, kind, includeUnmapped]),
     refreshMs: live ? REFRESH_MS : 0,
     read: async (signal) => {
-      const result = await ingestRuns(limit, { tenant, signal }, sourceId, linked);
+      const result = await ingestRuns(limit, { tenant, signal }, sourceId, linked, { kind, includeUnmapped });
       return captureRows(
         result.rows,
         result.truncated_at != null ? `Showing ${result.truncated_at} runs. Choose All for the complete list.` : 'All matching runs.',
@@ -149,6 +152,20 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
     }
   }
 
+  async function pruneUnmapped() {
+    if (pruning) return;
+    setPruning(true);
+    setActionError(null);
+    try {
+      await pruneUnmappedIngestRuns({ tenant });
+      await runsRead.refresh();
+    } catch (failure) {
+      setActionError(`Prune unmapped failed: ${failure instanceof Error ? failure.message : String(failure)}.`);
+    } finally {
+      setPruning(false);
+    }
+  }
+
   const columns: ResultColumn<IngestRun>[] = [
     {
       key: 'source_name',
@@ -158,10 +175,13 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
           {valid(run.source_id)
             ? <Link className={styles.source} to={'/explore/source/' + run.source_id!.toLowerCase()}>{run.source_name}</Link>
             : <><strong>{run.source_name}</strong>
-              <Link to={'/explore/sources?sources=' + encodeURIComponent(run.source_name)}>Search by name</Link></>}
+              {run.run_kind === 'campaign'
+                ? <span className={styles.progressPct}>Campaign batch</span>
+                : <Link to={'/explore/sources?sources=' + encodeURIComponent(run.source_name)}>Search by name</Link>}</>}
+          {run.run_kind && run.run_kind !== 'recipe' && <span className={styles.badge}>{run.run_kind}</span>}
+          {run.parent_run_id && <span className={styles.progressPct}>Campaign child</span>}
           {!run.substrate_generation && <span className={styles.progressPct}>Earlier receipt · witness present now</span>}
           <code className={styles.runId}>{run.source_id || 'Source ID unavailable'}</code>
-          {run.layer != null && <span className={styles.progressPct}>Layer {run.layer}</span>}
           <code className={styles.runId} title={run.run_id}>{run.run_id}</code>
         </div>
       ),
@@ -195,9 +215,15 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
       label: 'Performance',
       render: (run) => (
         <div className={styles.runPerformance}>
-          {run.throughput_status && <div><Status value={run.throughput_status} /></div>}
-          <strong>{run.throughput_rows_per_s == null ? 'Rate not recorded' : `${countText(run.throughput_rows_per_s)} rows/s`}</strong>
-          {run.throughput_compared && <span className={styles.progressPct}>Compared with baseline</span>}
+          {run.decompose_mb_per_s != null && (
+            <span><strong>Decompose:</strong> {run.decompose_mb_per_s.toFixed(1)} MB/s{run.decompose_ms != null ? ` (${(run.decompose_ms / 1000).toFixed(1)}s)` : ''}</span>
+          )}
+          {run.load_rows_per_s != null ? (
+            <span><strong>DB Load:</strong> {countText(run.load_rows_per_s)} rows/s{run.copy_ms != null ? ` (${(run.copy_ms / 1000).toFixed(1)}s)` : ''}</span>
+          ) : (
+            <strong>{run.throughput_rows_per_s == null ? 'Rate not recorded' : `${countText(run.throughput_rows_per_s)} rows/s`}</strong>
+          )}
+          {run.gin_ms != null && run.gin_ms > 0 && <span className={styles.progressPct}>GIN drain {(run.gin_ms / 1000).toFixed(1)}s</span>}
           {(run.ended_at || OPEN_INGEST_STATES.has(run.status.toLowerCase())) && <span>{ingestDuration(run.started_at, run.ended_at)}</span>}
           <time className={styles.progressPct} dateTime={run.started_at ?? undefined}>
             {run.started_at ? new Date(run.started_at).toLocaleString() : 'Start not recorded'}
@@ -215,7 +241,7 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
             aria-expanded={expandedRun === run.run_id}
             onClick={() => setParam('run', expandedRun === run.run_id ? null : run.run_id)}
           >
-            {expandedRun === run.run_id ? 'Hide files' : 'File receipts'}
+            {expandedRun === run.run_id ? 'Hide details' : 'Inspect run'}
           </Button>
           {OPEN_INGEST_STATES.has(run.status.toLowerCase()) && canManage
             ? (
@@ -251,6 +277,18 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
             Include earlier receipts for present witnesses
           </label>
           <label className={styles.limitLabel}>
+            Scope
+            <Select className={styles.limitSelect} value={kind} onChange={(event) => setKind(event.target.value as 'recipe' | 'direct' | 'all')}>
+              <option value="recipe">Corpus &amp; campaigns</option>
+              <option value="direct">Direct &amp; witness</option>
+              <option value="all">All runs</option>
+            </Select>
+          </label>
+          <label className={styles.liveLabel}>
+            <Toggle checked={includeUnmapped} onCheckedChange={setIncludeUnmapped} aria-label="Include unmapped/test runs" />
+            Include unmapped/test
+          </label>
+          <label className={styles.limitLabel}>
             Runs
             <Select className={styles.limitSelect} value={limit} onChange={(event) => setLimit(event.target.value === 'all' ? 'all' : Number(event.target.value))}>
               <option value="all">All</option>
@@ -258,6 +296,11 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
             </Select>
           </label>
           <Button variant="ghost" onClick={() => void runsRead.refresh()}>Refresh</Button>
+          {canManage && (
+            <Button variant="ghost" disabled={pruning} onClick={() => void pruneUnmapped()}>
+              Prune unmapped
+            </Button>
+          )}
           {canManage && (runsRead.data?.rows.length ?? 0) > 0 && (
             <Button variant="ghost" disabled={clearing} onClick={() => { setConfirmClear(true); setActionError(null); }}>
               Clear history
@@ -286,13 +329,14 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
       </Panel>
 
       {expandedRun && (
-        <RunFiles
+        <RunDetailDrawer
           key={JSON.stringify([tenant, expandedRun])}
           runId={expandedRun}
           tenant={tenant}
           live={live}
           linked={linked}
           run={selected}
+          onSelectRun={(id) => setParam('run', id)}
           onClose={() => setParam('run', null)}
         />
       )}
@@ -336,14 +380,21 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
   );
 }
 
-function RunFiles({ runId, tenant, live, linked, run, onClose }: { linked: boolean; runId: string; tenant: string; live: boolean; run?: IngestRun; onClose: () => void }) {
+function RunDetailDrawer({ runId, tenant, live, linked, run, onSelectRun, onClose }: {
+  linked: boolean; runId: string; tenant: string; live: boolean; run?: IngestRun;
+  onSelectRun: (id: string) => void; onClose: () => void;
+}) {
+  const isCampaign = run?.run_kind === 'campaign';
+  const [tab, setTab] = useState<'overview' | 'campaign' | 'events' | 'files'>(isCampaign ? 'campaign' : 'events');
   const [limit, setLimit] = useState<number | 'all'>(250);
+  const [eventLevel, setEventLevel] = useState('');
   const closed = !!run && !OPEN_INGEST_STATES.has(run.status.toLowerCase());
   const countersMeasured = run?.file_counters_measured === true;
   const valid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(runId) || /^[0-9a-f]{32}$/i.test(runId);
+
   const filesRead = useReadResource({
     key: JSON.stringify(['ingest-files', tenant, runId, limit, linked, closed]),
-    enabled: valid,
+    enabled: valid && tab === 'files',
     refreshMs: live && !closed && limit !== 'all' ? REFRESH_MS : 0,
     read: async (signal) => {
       const result = await ingestFiles(runId, limit, { tenant, signal }, linked);
@@ -355,7 +406,27 @@ function RunFiles({ runId, tenant, live, linked, run, onClose }: { linked: boole
     },
   });
 
-  const columns: ResultColumn<IngestFile>[] = [
+  const eventsRead = useReadResource({
+    key: JSON.stringify(['ingest-events', tenant, runId, eventLevel, closed]),
+    enabled: valid && tab === 'events',
+    refreshMs: live && !closed ? REFRESH_MS : 0,
+    read: async (signal) => {
+      const result = await ingestEvents(runId, 250, { tenant, signal }, eventLevel);
+      return captureRows(result.rows, 'Structured run events from app.ingest_run_events.', { operation: 'app.ingest_run_events', run_id: runId });
+    },
+  });
+
+  const childrenRead = useReadResource({
+    key: JSON.stringify(['ingest-campaign-children', tenant, runId, closed]),
+    enabled: valid && isCampaign && tab === 'campaign',
+    refreshMs: live && !closed ? REFRESH_MS : 0,
+    read: async (signal) => {
+      const result = await ingestRuns(200, { tenant, signal }, '', false, { kind: 'all', parentRunId: runId });
+      return captureRows(result.rows, 'Child source runs belonging to this campaign.', { operation: 'app.ingest_runs', parent_run_id: runId });
+    },
+  });
+
+  const fileColumns: ResultColumn<IngestFile>[] = [
     { key: 'status', label: 'Disposition', render: (file) => closed && file.status === 'running'
       ? <span title="The last file receipt said running. The run has ended.">No final receipt</span>
       : <Status value={file.status} /> },
@@ -368,35 +439,129 @@ function RunFiles({ runId, tenant, live, linked, run, onClose }: { linked: boole
     { key: 'error', label: 'Error' },
   ];
 
+  const eventColumns: ResultColumn<IngestRunEvent>[] = [
+    { key: 'occurred_at', label: 'Time', render: (ev) => new Date(ev.occurred_at).toLocaleTimeString() },
+    { key: 'level', label: 'Level', render: (ev) => <Status value={ev.level} /> },
+    { key: 'event_kind', label: 'Event', render: (ev) => <code>{ev.event_kind}</code> },
+    { key: 'source_name', label: 'Source', render: (ev) => ev.source_name ?? '—' },
+    { key: 'message', label: 'Message' },
+  ];
+
+  const childColumns: ResultColumn<IngestRun>[] = [
+    { key: 'source_name', label: 'Source', render: (c) => <Button variant="ghost" onClick={() => onSelectRun(c.run_id)}>{c.source_name}</Button> },
+    { key: 'status', label: 'Status', render: (c) => <Status value={c.status} /> },
+    { key: 'phase', label: 'Phase', render: (c) => c.phase ?? '—' },
+    { key: 'entities', label: 'Entities', render: (c) => countText(c.entities) },
+    { key: 'throughput_rows_per_s', label: 'Load rate', render: (c) => c.load_rows_per_s != null ? `${countText(c.load_rows_per_s)} rows/s` : '—' },
+  ];
+
+  const fmtMs = (ms?: number | null) => ms == null ? '—' : `${(ms / 1000).toFixed(2)}s`;
+
   return (
-    <Panel title="File receipts" expandable actions={<Button variant="ghost" onClick={onClose}>Close file receipts</Button>}>
-      <code>{runId}</code>
-      {closed && filesRead.data?.rows.some(file => file.status === 'running') &&
-        <p>This run ended with unfinished file receipts. The affected files have no recorded outcome.</p>}
+    <Panel title={`Run telemetry · ${run?.source_name ?? runId}`} expandable actions={<Button variant="ghost" onClick={onClose}>Close details</Button>}>
       <div className={styles.toolbar}>
-        <label className={styles.limitLabel}>
-          Files
-          <Select className={styles.limitSelect} value={limit} onChange={(event) => setLimit(event.target.value === 'all' ? 'all' : Number(event.target.value))}>
-            <option value="all">All</option>
-            {[250, 500, 1000, 5000].map((value) => <option key={value} value={value}>{value}</option>)}
-          </Select>
-        </label>
-        {live && limit === 'all' && <Muted>Full file list is a snapshot. Refresh to read it again.</Muted>}
-        <Button variant="ghost" disabled={!valid} onClick={() => void filesRead.refresh()}>Refresh</Button>
+        <code>{runId}</code>
+        {run?.trace_id && <Muted>Trace <code>{run.trace_id}</code></Muted>}
+        {run?.host && <Muted>Host {run.host}{run.pid ? ` (pid ${run.pid})` : ''}</Muted>}
       </div>
-      {!valid
-        ? <ErrorText>The run address is not a UUID. Choose a run from the journal.</ErrorText>
-        : <ReadStatus label="File receipts" resource={filesRead} />}
-      {filesRead.data && (
-        <ResultWorkspace
-          scopeKey={JSON.stringify(['ingest-files', tenant, runId])}
-          label="File history"
-          snapshot={filesRead.data}
-          columns={columns}
-          rowLabel={(file) => file.file_label}
-          selectable={false}
-          compact
-        />
+      <div className={styles.toolbar}>
+        <Button variant={tab === 'overview' ? 'primary' : 'ghost'} onClick={() => setTab('overview')}>Phases &amp; Counters</Button>
+        {isCampaign && <Button variant={tab === 'campaign' ? 'primary' : 'ghost'} onClick={() => setTab('campaign')}>Campaign Sources</Button>}
+        <Button variant={tab === 'events' ? 'primary' : 'ghost'} onClick={() => setTab('events')}>Event Timeline</Button>
+        <Button variant={tab === 'files' ? 'primary' : 'ghost'} onClick={() => setTab('files')}>File Receipts</Button>
+      </div>
+
+      {tab === 'overview' && run && (
+        <div className={styles.outputCounts}>
+          <span><strong>{fmtMs(run.decompose_ms)}</strong><small>Decompose {run.decompose_mb_per_s != null ? `(${run.decompose_mb_per_s} MB/s)` : ''}</small></span>
+          <span><strong>{fmtMs(run.verify_ms)}</strong><small>Recompose &amp; verify</small></span>
+          <span><strong>{fmtMs(run.dedup_ms)}</strong><small>Dedup ({countText(run.presence_rounds)} rounds)</small></span>
+          <span><strong>{fmtMs(run.copy_ms)}</strong><small>Structure load {run.load_rows_per_s != null ? `(${countText(run.load_rows_per_s)} rows/s)` : ''}</small></span>
+          <span><strong>{fmtMs(run.publish_ms)}</strong><small>Publication</small></span>
+          <span><strong>{fmtMs(run.gin_ms)}</strong><small>GIN drain</small></span>
+          <span><strong>{countText(run.records_done)}</strong><small>Records</small></span>
+          <span><strong>{countText(run.claims_staged)}</strong><small>Claims staged</small></span>
+          <span><strong>{countText(run.compositions_reused)} / {countText(run.compositions_total)}</strong><small>Compositions reused</small></span>
+          <span><strong>{countText(run.cached_roots)}</strong><small>Cached roots</small></span>
+        </div>
+      )}
+
+      {tab === 'campaign' && isCampaign && (
+        <>
+          <ReadStatus label="Campaign child runs" resource={childrenRead} />
+          {childrenRead.data && (
+            <ResultWorkspace
+              scopeKey={JSON.stringify(['ingest-campaign-children', tenant, runId])}
+              label="Campaign sources"
+              snapshot={childrenRead.data}
+              columns={childColumns}
+              rowLabel={(c) => c.source_name}
+              selectable={false}
+              compact
+            />
+          )}
+        </>
+      )}
+
+      {tab === 'events' && (
+        <>
+          <div className={styles.toolbar}>
+            <label className={styles.limitLabel}>
+              Level
+              <Select className={styles.limitSelect} value={eventLevel} onChange={(e) => setEventLevel(e.target.value)}>
+                <option value="">All levels</option>
+                <option value="warning">Warnings</option>
+                <option value="error">Errors</option>
+                <option value="info">Info</option>
+              </Select>
+            </label>
+            <Button variant="ghost" disabled={!valid} onClick={() => void eventsRead.refresh()}>Refresh</Button>
+          </div>
+          <ReadStatus label="Run events" resource={eventsRead} />
+          {eventsRead.data && (
+            <ResultWorkspace
+              scopeKey={JSON.stringify(['ingest-events', tenant, runId, eventLevel])}
+              label="Structured event timeline"
+              snapshot={eventsRead.data}
+              columns={eventColumns}
+              rowLabel={(ev) => `${ev.event_kind}: ${ev.message}`}
+              selectable={false}
+              compact
+            />
+          )}
+        </>
+      )}
+
+      {tab === 'files' && (
+        <>
+          {closed && filesRead.data?.rows.some(file => file.status === 'running') &&
+            <p>This run ended with unfinished file receipts. The affected files have no recorded outcome.</p>}
+          <div className={styles.toolbar}>
+            <label className={styles.limitLabel}>
+              Files
+              <Select className={styles.limitSelect} value={limit} onChange={(event) => setLimit(event.target.value === 'all' ? 'all' : Number(event.target.value))}>
+                <option value="all">All</option>
+                {[250, 500, 1000, 5000].map((value) => <option key={value} value={value}>{value}</option>)}
+              </Select>
+            </label>
+            {live && limit === 'all' && <Muted>Full file list is a snapshot. Refresh to read it again.</Muted>}
+            <Button variant="ghost" disabled={!valid} onClick={() => void filesRead.refresh()}>Refresh</Button>
+          </div>
+          {!valid
+            ? <ErrorText>The run address is not a UUID. Choose a run from the journal.</ErrorText>
+            : <ReadStatus label="File receipts" resource={filesRead} />}
+          {filesRead.data && (
+            <ResultWorkspace
+              scopeKey={JSON.stringify(['ingest-files', tenant, runId])}
+              label="File history"
+              snapshot={filesRead.data}
+              columns={fileColumns}
+              rowLabel={(file) => file.file_label}
+              selectable={false}
+              compact
+            />
+          )}
+        </>
       )}
     </Panel>
   );

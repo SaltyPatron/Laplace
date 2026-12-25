@@ -9,6 +9,7 @@ export interface IngestStartRequest {
 export interface IngestProcessReceipt {
   pid: number;
   process_run_id?: string;
+  trace_id?: string | null;
   source: string;
   path: string | null;
   cli: string;
@@ -52,8 +53,13 @@ export interface IngestSourceEntry {
   data_set?: string | null;
   fetchable?: boolean;
   fetch_kind?: string | null;
+  admitted_attestations?: number | null;
   registration_count?: number | null;
+  sub_witness_count?: number | null;
   registered_witness_ids?: string[];
+  last_run_id?: string | null;
+  last_run_status?: string | null;
+  last_run_at?: string | null;
 }
 
 export interface IngestCategorySummary {

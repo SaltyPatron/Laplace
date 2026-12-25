@@ -25,8 +25,12 @@ export interface DecomposeResponse {
   nodes: { ordinal: number; id_hex: string; label: string; tier: number; text_offset: number; text_length: number }[];
 }
 
-export function exploreCatalog(opts: ApiOptions = {}, fresh = false) {
-  return apiGet<ExploreCatalogResponse>(fresh ? '/v1/explore/catalog?fresh=true' : '/v1/explore/catalog', opts);
+export function exploreCatalog(opts: ApiOptions = {}, fresh = false, includeRelations = true) {
+  const params = new URLSearchParams();
+  if (fresh) params.set('fresh', 'true');
+  if (!includeRelations) params.set('include_relations', 'false');
+  const qs = params.toString();
+  return apiGet<ExploreCatalogResponse>(qs ? `/v1/explore/catalog?${qs}` : '/v1/explore/catalog', opts);
 }
 
 export function exploreResolve(reference: string, opts: ApiOptions = {}) {

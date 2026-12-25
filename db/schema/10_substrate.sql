@@ -192,28 +192,18 @@ CREATE OR REPLACE FUNCTION ops.source_status(p_source text DEFAULT NULL)
     )
     LANGUAGE sql STABLE PARALLEL SAFE
 AS $$
-    -- A reading counts registrations sharing a source record. Only game
-    -- series are testimony. The application journal owns run history.
-    WITH registered AS MATERIALIZED (
-        SELECT w.witness, w.parts, w.name, encode(public.blake3_send(w.witness), 'hex') AS id
-        FROM public.laplace_witnesses_named() w
-        WHERE p_source IS NULL
-           OR lower(w.name) = lower(p_source)
-           OR encode(public.blake3_send(w.witness), 'hex') = lower(p_source)
-    ), totals AS (
-        SELECT a.witness, count(*) AS testimony
-        FROM public.attestation a
-        WHERE a.games > 0 AND (p_source IS NULL OR
-              a.witness OPERATOR(public.=) ANY (ARRAY(SELECT r.witness FROM registered r)))
-        GROUP BY a.witness
-    )
-    SELECT coalesce(nullif(w.name, ''), w.id),
-           w.id, true, t.testimony IS NOT NULL, coalesce(t.testimony, 0),
-           (coalesce(w.parts, 0) > 0),
+    -- Fast zero-SPI witness inventory: structural umbrella->group witness hierarchy
+    -- plus B-tree/MCV testimony approximation with zero attestation heap scans.
+    SELECT coalesce(nullif(w.name, ''), encode(public.blake3_send(w.witness), 'hex')),
+           encode(public.blake3_send(w.witness), 'hex'),
+           true,
+           w.testimony_approx > 0,
+           w.testimony_approx,
+           (coalesce(w.content_parts, 0) > 0),
            NULL::text, NULL::timestamptz, NULL::text, false,
            NULL::double precision, NULL::double precision, NULL::double precision
-    FROM registered w LEFT JOIN totals t ON w.witness OPERATOR(public.=) t.witness
-    ORDER BY t.testimony DESC NULLS LAST, w.name, w.id;
+    FROM public.laplace_witness_inventory(p_source) w
+    ORDER BY w.testimony_approx DESC, w.name, 2;
 $$;
 
 DROP FUNCTION IF EXISTS ops.ingest_runs(integer);

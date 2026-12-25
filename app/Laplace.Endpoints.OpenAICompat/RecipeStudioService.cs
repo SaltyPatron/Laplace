@@ -65,6 +65,27 @@ internal sealed partial class RecipeStudioService
     internal static string[] RecipeNames() => ResolveRecipesDir() is { } dir
         ? SourceDefinitions(dir).Select(entry => entry.Source.Name).ToArray() : [];
 
+    internal readonly record struct DeclaredRecipeSource(
+        string Name, string? WitnessId, string Category, bool Foundation, string TrustClass);
+
+    public IReadOnlyList<DeclaredRecipeSource> GetDeclaredSources()
+    {
+        string? recipesDir = ResolveRecipesDir();
+        if (recipesDir is null) return [];
+        var list = new List<DeclaredRecipeSource>();
+        foreach (var (_, parsed) in SourceDefinitions(recipesDir))
+        {
+            string witnessLabel = ResolveWitnessLabel(parsed);
+            list.Add(new DeclaredRecipeSource(
+                parsed.Name,
+                TryComputeWitnessId(witnessLabel),
+                parsed.Category,
+                parsed.Foundation,
+                parsed.TrustClass));
+        }
+        return list;
+    }
+
     public EstateReport GetEstate()
     {
         string? recipesDir = ResolveRecipesDir();
@@ -702,10 +723,10 @@ internal sealed partial class RecipeStudioService
 
     private static string ResolveWitnessLabel(ParsedSource src)
     {
-        if (!string.IsNullOrWhiteSpace(src.Witness) && !src.Witness.Contains('{', StringComparison.Ordinal))
-            return src.Witness;
         if (!string.IsNullOrWhiteSpace(src.Called))
             return src.Called;
+        if (!string.IsNullOrWhiteSpace(src.Witness) && !src.Witness.Contains('{', StringComparison.Ordinal))
+            return src.Witness;
         return src.Name;
     }
 

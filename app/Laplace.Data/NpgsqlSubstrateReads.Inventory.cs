@@ -136,6 +136,50 @@ public static partial class NpgsqlSubstrateReads
 
     public readonly record struct SourceCountRow(string Source, long? Registrations, long? TrunkParts, string? IdHex, string? RecordIdHex, double? Trust);
 
+    public readonly record struct WitnessInventoryRow(
+        string WitnessHex,
+        double Trust,
+        string? LineageHex,
+        string? RecordIdHex,
+        string? ParentWitnessHex,
+        string Name,
+        long ContentParts,
+        long Readings,
+        long TestimonyApprox);
+
+    public static Task<IReadOnlyList<WitnessInventoryRow>> WitnessInventoryAsync(
+        NpgsqlConnection conn, CancellationToken ct,
+        string? source = null,
+        int timeoutSeconds = 0, NpgsqlRead.ErrorTranslator? onError = null)
+    {
+        const string sql = """
+            SELECT encode(public.blake3_send(witness), 'hex'),
+                   trust,
+                   CASE WHEN lineage IS NULL THEN NULL ELSE encode(public.blake3_send(lineage), 'hex') END,
+                   CASE WHEN record_id IS NULL THEN NULL ELSE encode(public.blake3_send(record_id), 'hex') END,
+                   CASE WHEN parent_witness IS NULL THEN NULL ELSE encode(public.blake3_send(parent_witness), 'hex') END,
+                   coalesce(nullif(name, ''), encode(public.blake3_send(witness), 'hex')),
+                   content_parts,
+                   readings,
+                   testimony_approx
+            FROM public.laplace_witness_inventory($1::text)
+            ORDER BY testimony_approx DESC, name, 1
+            """;
+        return NpgsqlRead.ReadRowsAsync(conn, sql,
+            static r => new WitnessInventoryRow(
+                r.GetString(0),
+                r.GetDouble(1),
+                r.IsDBNull(2) ? null : r.GetString(2),
+                r.IsDBNull(3) ? null : r.GetString(3),
+                r.IsDBNull(4) ? null : r.GetString(4),
+                r.GetString(5),
+                r.GetInt64(6),
+                r.GetInt64(7),
+                r.GetInt64(8)),
+            p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)source ?? DBNull.Value }),
+            timeoutSeconds: timeoutSeconds, ct: ct, label: "witness_inventory", onError: onError);
+    }
+
     public static Task<IReadOnlyList<SourceCountRow>> SourceCountsApproxAsync(
         NpgsqlConnection conn, CancellationToken ct,
         int timeoutSeconds = 0, NpgsqlRead.ErrorTranslator? onError = null)

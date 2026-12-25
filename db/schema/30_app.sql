@@ -777,12 +777,60 @@ CREATE TABLE IF NOT EXISTS app.ingest_runs (
 -- Identifies the actual database, Laplace installation and testimony table
 -- that admitted the run. Legacy receipts have no provable target.
 ALTER TABLE app.ingest_runs ADD COLUMN IF NOT EXISTS substrate_generation text;
+ALTER TABLE app.ingest_runs ADD COLUMN IF NOT EXISTS parent_run_id uuid REFERENCES app.ingest_runs(run_id) ON DELETE SET NULL;
+ALTER TABLE app.ingest_runs ADD COLUMN IF NOT EXISTS run_kind text NOT NULL DEFAULT 'recipe';
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'app.ingest_runs'::regclass AND conname = 'ingest_runs_run_kind_check'
+    ) THEN
+        ALTER TABLE app.ingest_runs
+            ADD CONSTRAINT ingest_runs_run_kind_check
+            CHECK (run_kind IN ('recipe', 'campaign', 'direct', 'witness'));
+    END IF;
+END $$;
+ALTER TABLE app.ingest_runs ADD COLUMN IF NOT EXISTS target_label text;
+ALTER TABLE app.ingest_runs ADD COLUMN IF NOT EXISTS trace_id text;
+ALTER TABLE app.ingest_runs ADD COLUMN IF NOT EXISTS records_done bigint NOT NULL DEFAULT 0;
+ALTER TABLE app.ingest_runs ADD COLUMN IF NOT EXISTS claims_staged bigint NOT NULL DEFAULT 0;
+ALTER TABLE app.ingest_runs ADD COLUMN IF NOT EXISTS compositions_total bigint NOT NULL DEFAULT 0;
+ALTER TABLE app.ingest_runs ADD COLUMN IF NOT EXISTS compositions_reused bigint NOT NULL DEFAULT 0;
+ALTER TABLE app.ingest_runs ADD COLUMN IF NOT EXISTS presence_rounds bigint NOT NULL DEFAULT 0;
+ALTER TABLE app.ingest_runs ADD COLUMN IF NOT EXISTS presence_calls bigint NOT NULL DEFAULT 0;
+ALTER TABLE app.ingest_runs ADD COLUMN IF NOT EXISTS presence_ids bigint NOT NULL DEFAULT 0;
+ALTER TABLE app.ingest_runs ADD COLUMN IF NOT EXISTS cached_roots bigint NOT NULL DEFAULT 0;
+ALTER TABLE app.ingest_runs ADD COLUMN IF NOT EXISTS decompose_ms bigint;
+ALTER TABLE app.ingest_runs ADD COLUMN IF NOT EXISTS verify_ms bigint;
+ALTER TABLE app.ingest_runs ADD COLUMN IF NOT EXISTS dedup_ms bigint;
+ALTER TABLE app.ingest_runs ADD COLUMN IF NOT EXISTS copy_ms bigint;
+ALTER TABLE app.ingest_runs ADD COLUMN IF NOT EXISTS publish_ms bigint;
+ALTER TABLE app.ingest_runs ADD COLUMN IF NOT EXISTS gin_ms bigint;
+
 CREATE INDEX IF NOT EXISTS ingest_runs_generation_idx
     ON app.ingest_runs (substrate_generation, (status = 'running') DESC, started_at DESC, run_id);
 CREATE INDEX IF NOT EXISTS ingest_runs_started_idx
     ON app.ingest_runs (started_at DESC);
 CREATE INDEX IF NOT EXISTS ingest_runs_status_idx
     ON app.ingest_runs (status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS ingest_runs_parent_idx
+    ON app.ingest_runs (parent_run_id, started_at ASC)
+    WHERE parent_run_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS app.ingest_run_events (
+    event_id     bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    run_id       uuid NOT NULL REFERENCES app.ingest_runs(run_id) ON DELETE CASCADE,
+    occurred_at  timestamptz NOT NULL DEFAULT now(),
+    level        text NOT NULL DEFAULT 'info' CHECK (level IN ('info', 'warning', 'error')),
+    phase        text,
+    event_kind   text NOT NULL,
+    source_name  text,
+    file_label   text,
+    message      text NOT NULL,
+    details      jsonb
+);
+CREATE INDEX IF NOT EXISTS ingest_run_events_run_idx
+    ON app.ingest_run_events (run_id, event_id ASC);
 
 CREATE TABLE IF NOT EXISTS app.ingest_run_files (
     run_id        uuid NOT NULL REFERENCES app.ingest_runs(run_id) ON DELETE CASCADE,

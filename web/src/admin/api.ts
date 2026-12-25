@@ -31,6 +31,12 @@ export function opPolicy(opts: ApiOptions = {}) {
 export interface IngestRun {
   substrate_generation?: string | null;
   run_id: string;
+  parent_run_id?: string | null;
+  run_kind?: string | null;
+  target_label?: string | null;
+  trace_id?: string | null;
+  host?: string | null;
+  pid?: number | null;
   source_name: string;
   source_id: string | null;
   layer: number | null;
@@ -45,6 +51,22 @@ export interface IngestRun {
   physicalities: number | null;
   attestations: number | null;
   attestations_measured?: boolean;
+  records_done?: number | null;
+  claims_staged?: number | null;
+  compositions_total?: number | null;
+  compositions_reused?: number | null;
+  presence_rounds?: number | null;
+  presence_calls?: number | null;
+  presence_ids?: number | null;
+  cached_roots?: number | null;
+  decompose_ms?: number | null;
+  verify_ms?: number | null;
+  dedup_ms?: number | null;
+  copy_ms?: number | null;
+  publish_ms?: number | null;
+  gin_ms?: number | null;
+  decompose_mb_per_s?: number | null;
+  load_rows_per_s?: number | null;
   file_counters_measured?: boolean;
   files_done: number | null;
   files_total: number | null;
@@ -61,6 +83,19 @@ export interface IngestRun {
   throughput_status: string | null;
   evidence_persisted: boolean | null;
   error: string | null;
+}
+
+export interface IngestRunEvent {
+  event_id: number;
+  run_id: string;
+  occurred_at: string;
+  level: 'info' | 'warning' | 'error' | string;
+  phase: string | null;
+  event_kind: string;
+  source_name: string | null;
+  file_label: string | null;
+  message: string;
+  details: Record<string, unknown> | null;
 }
 
 /** One independently scheduled file inside an ingest run. */
@@ -120,11 +155,35 @@ export function listOps(like?: string, opts: ApiOptions = {}) {
   return callOp<OpSignature>('ops.api', like ? { p_like: like } : undefined, 2000, undefined, opts);
 }
 
-/** Committed recipe runs from the application journal for the selected substrate. */
-export function ingestRuns(limit: number | 'all' = 25, opts: ApiOptions = {}, sourceId = '', linked = false) {
+/** Committed runs from the application journal for the selected substrate. */
+export function ingestRuns(
+  limit: number | 'all' = 25,
+  opts: ApiOptions = {},
+  sourceId = '',
+  linked = false,
+  extra?: { kind?: string; parentRunId?: string; includeUnmapped?: boolean },
+) {
   const query = journalPage(limit, linked);
   if (sourceId) query.set('source_id', sourceId);
+  if (extra?.kind) query.set('kind', extra.kind);
+  if (extra?.parentRunId) query.set('parent_run_id', extra.parentRunId);
+  if (extra?.includeUnmapped) query.set('include_unmapped', 'true');
   return apiGet<OpResult<IngestRun>>(`/v1/admin/ingest/runs?${query}`, opts);
+}
+
+/** Structured phase/window/diagnostic events for one run from app.ingest_run_events. */
+export function ingestEvents(runId: string, limit = 250, opts: ApiOptions = {}, level = '') {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (level) query.set('level', level);
+  return apiGet<OpResult<IngestRunEvent>>(
+    `/v1/admin/ingest/runs/${encodeURIComponent(runId)}/events?${query}`,
+    opts,
+  );
+}
+
+/** Prune non-catalog / orphaned test receipts while keeping canonical corpus runs. */
+export function pruneUnmappedIngestRuns(opts: ApiOptions = {}) {
+  return apiPost<OpResult<Record<string, unknown>>>('/v1/admin/ingest/runs/prune-unmapped', {}, opts);
 }
 
 function journalPage(limit: number | 'all', linked: boolean) {

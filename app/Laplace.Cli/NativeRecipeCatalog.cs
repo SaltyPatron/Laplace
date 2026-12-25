@@ -245,6 +245,14 @@ internal static class NativeRecipeCatalog
         if (!string.IsNullOrWhiteSpace(connectionInfo))
             psi.Environment["LAPLACE_CONNINFO"] = connectionInfo;
 
+        if (!psi.Environment.ContainsKey("LAPLACE_JOURNAL_CONNINFO"))
+        {
+            var appConn = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_APP_DB")
+                ?? LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_APP_RUNTIME_DB");
+            if (!string.IsNullOrWhiteSpace(appConn))
+                psi.Environment["LAPLACE_JOURNAL_CONNINFO"] = ConnectionInfoFromNpgsql(appConn);
+        }
+
         foreach (var arg in args)
             psi.ArgumentList.Add(arg);
         if (!expandPrerequisites)
