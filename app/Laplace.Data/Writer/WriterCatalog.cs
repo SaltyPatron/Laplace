@@ -1,3 +1,4 @@
+using Laplace.Engine.Core;
 using Npgsql;
 
 namespace Laplace.Data.Writer;
@@ -46,10 +47,10 @@ public sealed class WriterCatalog(WriterRuntime runtime, EditionStore editions)
         await using var db = await runtime.Open(ct);
         await using var cmd = new NpgsqlCommand("""
             SELECT encode(s.sense,'hex'),s.synset_label,ARRAY(SELECT laplace_text(u) FROM unnest(laplace_parts(p.path)) u)
-            FROM laplace_lexical_senses(laplace_text_id(@term)::bytea,ARRAY['definition'],24) s
+            FROM laplace_lexical_senses(@termId,ARRAY['definition'],24) s
             JOIN physicality p ON p.entity=s.sense::blake3
             """, db);
-        cmd.Parameters.AddWithValue("term", term);
+        cmd.Parameters.AddWithValue("termId", Hash128.Text(term).ToBytes());
         await using var r = await cmd.ExecuteReaderAsync(ct);
         var values = new List<WriterChoice>();
         while (await r.ReadAsync(ct))

@@ -83,20 +83,22 @@ public sealed class StoryResearch(WriterRuntime runtime)
     public async Task<ResearchResult> QueryAsync(string term, bool eventQuery, CancellationToken ct)
     {
         await using var db = await runtime.Open(ct);
+        var termHash = Hash128.Text(term);
+        var termBytes = termHash.ToBytes();
         const string actions = """
             SELECT subject_label,relation_label,object_label,encode(claim_id,'hex'),NULL::text,witnesses,sources_csv
-            FROM laplace_entity_claims(ARRAY[laplace_text_id(@term)::bytea],1::smallint,96,true,true,512)
+            FROM laplace_entity_claims(ARRAY[@termId],1::smallint,96,true,true,512)
             WHERE relation_label = ANY(ARRAY['xNeed','xIntent','xWant','oWant','xEffect','oEffect','xReact','oReact','xAttr','HinderedBy','isBefore','isAfter','Causes'])
-            AND object_label <> 'none' AND subject_id = laplace_text_id(@term)::bytea
+            AND object_label <> 'none' AND subject_id = @termId
             """;
         const string lexical = """
             SELECT subject_label,relation_label,target_label,encode(claim,'hex'),encode(via_claim,'hex'),witnesses,NULL::text
-            FROM laplace_lexical_resolve(laplace_text_id(@term)::bytea,ARRAY['definition','example','hypernym'],24,420)
+            FROM laplace_lexical_resolve(@termId,ARRAY['definition','example','hypernym'],24,420)
             """;
         var rows = new List<StoryMatch>();
         await using (var cmd = new NpgsqlCommand(eventQuery ? actions : lexical, db))
         {
-            cmd.Parameters.AddWithValue("term", term);
+            cmd.Parameters.AddWithValue("termId", termBytes);
             await using var r = await cmd.ExecuteReaderAsync(ct);
             while (await r.ReadAsync(ct))
                 rows.Add(new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3),
@@ -116,11 +118,12 @@ public sealed class StoryResearch(WriterRuntime runtime)
             // Candidate event labels are never evidence. The selected event must pass the exact subject probe above.
             const string related = """
                 SELECT content FROM laplace_text_batch(ARRAY(SELECT entity FROM
-                laplace_holders(ARRAY[laplace_text_id(@term)],ARRAY[laplace_text_id('PersonX')],true,-1::smallint,1024,3::smallint)
+                laplace_holders(ARRAY[@termHex::blake3],ARRAY[@personX::blake3],true,-1::smallint,1024,3::smallint)
                 WHERE entity IS NOT NULL LIMIT 16))
                 """;
             await using var cmd = new NpgsqlCommand(related, db);
-            cmd.Parameters.AddWithValue("term", term);
+            cmd.Parameters.AddWithValue("termHex", termHash.ToHex());
+            cmd.Parameters.AddWithValue("personX", Hash128.Text("PersonX").ToHex());
             await using var r = await cmd.ExecuteReaderAsync(ct);
             while (await r.ReadAsync(ct)) if (!r.IsDBNull(0)) suggestions.Add(r.GetString(0));
         }

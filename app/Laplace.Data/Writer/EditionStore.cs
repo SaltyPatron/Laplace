@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Laplace.Engine.Core;
 using Npgsql;
 
 namespace Laplace.Data.Writer;
@@ -18,9 +19,9 @@ public sealed class EditionStore(WriterRuntime runtime)
         var prefix = Lineage + "/";
         await using var cmd = new NpgsqlCommand("""
             SELECT witness::text, laplace_text(record_id), lineage::text, trust
-            FROM laplace_witnesses_named() WHERE lineage=laplace_text_id(@lineage) ORDER BY witness
+            FROM laplace_witnesses_named() WHERE lineage=@lineage::blake3 ORDER BY witness
             """, db);
-        cmd.Parameters.AddWithValue("lineage", Lineage);
+        cmd.Parameters.AddWithValue("lineage", Hash128.Text(Lineage).ToHex());
         var entries = new List<(Guid, EditionReceipt)>();
         await using var r = await cmd.ExecuteReaderAsync(ct);
         while (await r.ReadAsync(ct))
@@ -229,13 +230,16 @@ public sealed class EditionStore(WriterRuntime runtime)
     public async Task<Dictionary<string, string[]>> LanguagesAsync(string[] names, CancellationToken ct)
     {
         await using var db = await runtime.Open(ct);
+        var nameIds = names.Select(n => Hash128.Text(n).ToHex()).ToArray();
         await using var cmd = new NpgsqlCommand("""
             SELECT i,laplace_text((laplace_parts(path))[1]) FROM laplace_claims_each(
-                ARRAY(SELECT laplace_text_id(n) FROM unnest(@names) n),NULL,'{}','{}',2::smallint,
-                ARRAY[laplace_text_id('name'::text)],3,NULL,
-                ARRAY(SELECT witness FROM laplace_witnesses_named() WHERE record_id=laplace_text_id('ISO 639')))
+                @nameIds::blake3[],NULL,'{}','{}',2::smallint,
+                ARRAY[@nameRel::blake3],3,NULL,
+                ARRAY(SELECT witness FROM laplace_witnesses_named() WHERE record_id=@isoId::blake3))
             """, db);
-        cmd.Parameters.AddWithValue("names", names);
+        cmd.Parameters.AddWithValue("nameIds", nameIds);
+        cmd.Parameters.AddWithValue("nameRel", Hash128.Text("name").ToHex());
+        cmd.Parameters.AddWithValue("isoId", Hash128.Text("ISO 639").ToHex());
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         var rows = names.Distinct().ToDictionary(n => n, _ => new SortedSet<string>(StringComparer.Ordinal));
         while (await reader.ReadAsync(ct)) rows[names[(int)reader.GetInt64(0) - 1]].Add(reader.GetString(1));
