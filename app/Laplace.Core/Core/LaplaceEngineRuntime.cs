@@ -198,6 +198,21 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime
         return string.Join(' ', parts);
     }
 
+    public static string? TryResolveJournalLibpqConnInfo()
+    {
+        var explicitJournal = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_JOURNAL_CONNINFO");
+        if (!string.IsNullOrWhiteSpace(explicitJournal))
+            return explicitJournal.Trim();
+
+        var appConn = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_APP_DB")
+            ?? LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_APP_RUNTIME_DB");
+        if (string.IsNullOrWhiteSpace(appConn))
+            return null;
+
+        var trimmed = appConn.Trim();
+        return trimmed.Contains(';') ? FormatLibpqConnInfo(trimmed) : trimmed;
+    }
+
     public static string ResolveLibpqConnInfo()
     {
         var env = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_CONNINFO");

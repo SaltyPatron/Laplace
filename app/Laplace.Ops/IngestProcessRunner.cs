@@ -153,6 +153,12 @@ public static class IngestProcessRunner
         {
             if (!start.Environment.ContainsKey("LAPLACE_APP_DB"))
                 start.Environment["LAPLACE_APP_DB"] = appConn;
+            if (!start.Environment.ContainsKey("LAPLACE_JOURNAL_CONNINFO"))
+            {
+                var journalConn = Laplace.Engine.Core.LaplaceEngineRuntime.TryResolveJournalLibpqConnInfo();
+                if (!string.IsNullOrWhiteSpace(journalConn))
+                    start.Environment["LAPLACE_JOURNAL_CONNINFO"] = journalConn;
+            }
             if (!start.Environment.ContainsKey("LAPLACE_INGEST_JOURNAL"))
                 start.Environment["LAPLACE_INGEST_JOURNAL"] = "require";
         }

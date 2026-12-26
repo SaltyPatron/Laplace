@@ -146,4 +146,45 @@ public sealed class IngestJournalServiceTests
         await Assert.ThrowsAsync<IngestJournalUnavailableException>(
             () => svc.ListRunsAsync(25, substrate: null, CancellationToken.None));
     }
+
+    [Fact]
+    public void TryResolveJournalLibpqConnInfo_ConvertsAppDbToLibpqAndRespectsExplicitOverride()
+    {
+        string? prevJournal = Environment.GetEnvironmentVariable("LAPLACE_JOURNAL_CONNINFO");
+        string? prevApp = Environment.GetEnvironmentVariable("LAPLACE_APP_DB");
+        string? prevRuntime = Environment.GetEnvironmentVariable("LAPLACE_APP_RUNTIME_DB");
+        try
+        {
+            Environment.SetEnvironmentVariable("LAPLACE_JOURNAL_CONNINFO", null);
+            Environment.SetEnvironmentVariable("LAPLACE_APP_DB",
+                "Host=127.0.0.1;Port=5432;Database=laplace-app;Username=laplace_staging_app;SSL Mode=VerifyFull;Root Certificate=/etc/laplace/postgres-runtime.crt");
+            Environment.SetEnvironmentVariable("LAPLACE_APP_RUNTIME_DB", null);
+
+            var libpq = Laplace.Engine.Core.LaplaceEngineRuntime.TryResolveJournalLibpqConnInfo();
+            Assert.NotNull(libpq);
+            Assert.Contains("host=127.0.0.1", libpq);
+            Assert.Contains("dbname=laplace-app", libpq);
+            Assert.Contains("user=laplace_staging_app", libpq);
+            Assert.Contains("sslmode=verify-full", libpq);
+            Assert.Contains("sslrootcert=/etc/laplace/postgres-runtime.crt", libpq);
+
+            Environment.SetEnvironmentVariable("LAPLACE_APP_DB", null);
+            Environment.SetEnvironmentVariable("LAPLACE_APP_RUNTIME_DB",
+                "Host=127.0.0.1;Port=5432;Database=laplace-app;Username=laplace_runtime_app;SSL Mode=Require");
+            var fromRuntime = Laplace.Engine.Core.LaplaceEngineRuntime.TryResolveJournalLibpqConnInfo();
+            Assert.NotNull(fromRuntime);
+            Assert.Contains("user=laplace_runtime_app", fromRuntime);
+            Assert.Contains("sslmode=require", fromRuntime);
+
+            Environment.SetEnvironmentVariable("LAPLACE_JOURNAL_CONNINFO", "host=/tmp dbname=custom-journal user=custom");
+            Assert.Equal("host=/tmp dbname=custom-journal user=custom",
+                Laplace.Engine.Core.LaplaceEngineRuntime.TryResolveJournalLibpqConnInfo());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("LAPLACE_JOURNAL_CONNINFO", prevJournal);
+            Environment.SetEnvironmentVariable("LAPLACE_APP_DB", prevApp);
+            Environment.SetEnvironmentVariable("LAPLACE_APP_RUNTIME_DB", prevRuntime);
+        }
+    }
 }

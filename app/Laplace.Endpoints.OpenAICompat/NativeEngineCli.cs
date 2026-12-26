@@ -88,6 +88,7 @@ internal static class NativeEngineCli
         };
         EnsureWritableWorkDir(psi);
         ConfigureResourceBounds(psi);
+        ConfigureJournalConnInfo(psi);
         int threads = CpuTopology.ResolveCpuBoundWorkers();
         if (progressPath is not null) psi.Environment["LAPLACE_INGEST_PROGRESS_PATH"] = progressPath;
         psi.ArgumentList.Add("witness");
@@ -151,6 +152,7 @@ internal static class NativeEngineCli
         };
         EnsureWritableWorkDir(psi);
         ConfigureResourceBounds(psi);
+        ConfigureJournalConnInfo(psi);
         int threads = CpuTopology.ResolveCpuBoundWorkers();
         psi.ArgumentList.Add("ingest");
         psi.ArgumentList.Add("-d");
@@ -199,6 +201,15 @@ internal static class NativeEngineCli
             catch { }
         }
         psi.Environment["LAPLACE_WORK"] = work;
+    }
+
+    private static void ConfigureJournalConnInfo(ProcessStartInfo psi)
+    {
+        if (psi.Environment.TryGetValue("LAPLACE_JOURNAL_CONNINFO", out var existing) && !string.IsNullOrWhiteSpace(existing))
+            return;
+        var journalConn = LaplaceEngineRuntime.TryResolveJournalLibpqConnInfo();
+        if (!string.IsNullOrWhiteSpace(journalConn))
+            psi.Environment["LAPLACE_JOURNAL_CONNINFO"] = journalConn;
     }
 
     private static void ConfigureResourceBounds(ProcessStartInfo psi)

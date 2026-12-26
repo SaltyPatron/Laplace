@@ -352,6 +352,12 @@ internal sealed partial class RecipeStudioService
         psi.Environment["LAPLACE_CONNINFO"] = offlineConnInfo
             ? "host=127.0.0.1 port=1 dbname=laplace_studio_offline connect_timeout=1"
             : LaplaceEngineRuntime.ResolveLibpqConnInfo();
+        if (!offlineConnInfo && !psi.Environment.ContainsKey("LAPLACE_JOURNAL_CONNINFO"))
+        {
+            var journalConn = LaplaceEngineRuntime.TryResolveJournalLibpqConnInfo();
+            if (!string.IsNullOrWhiteSpace(journalConn))
+                psi.Environment["LAPLACE_JOURNAL_CONNINFO"] = journalConn;
+        }
     }
 
     private static void TrySetEnvFile(ProcessStartInfo psi, string key, Func<string> resolver)
