@@ -1,3 +1,4 @@
+using System.Text;
 using Laplace.Engine.Core;
 using Npgsql;
 
@@ -48,21 +49,22 @@ public sealed class StoryResearch(WriterRuntime runtime)
     public sealed record Cue(string Text, string Id);
 
     // A cue is an exact topic hit, never a verdict about the question.
-    public async Task<List<Cue>> RecallAsync(string question, string[] topics, CancellationToken ct)
+    public Task<List<Cue>> RecallAsync(string question, string[] topics, CancellationToken ct)
     {
-        await using var db = await runtime.Open(ct);
-        const string sql = """
-            SELECT DISTINCT topic, s.id::text FROM laplace_segments(@question) s
-            JOIN unnest(@topics) topic ON s.id=laplace_text_id(topic)
-            WHERE NOT s.id=ANY(laplace_separator_ids())
-            """;
-        await using var cmd = new NpgsqlCommand(sql, db);
-        cmd.Parameters.AddWithValue("question", question);
-        cmd.Parameters.AddWithValue("topics", topics);
+        ct.ThrowIfCancellationRequested();
         var found = new List<Cue>();
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct)) found.Add(new(reader.GetString(0), reader.GetString(1)));
-        return found;
+        if (string.IsNullOrEmpty(question) || topics.Length == 0) return Task.FromResult(found);
+        var segments = TextDecomposer.WordSegments(Encoding.UTF8.GetBytes(question));
+        if (segments.Length == 0) return Task.FromResult(found);
+        var segIds = new HashSet<Hash128>(segments.Select(s => s.Id));
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var topic in topics)
+        {
+            if (string.IsNullOrEmpty(topic) || !seen.Add(topic)) continue;
+            var tid = Hash128.Text(topic);
+            if (segIds.Contains(tid)) found.Add(new(topic, tid.ToHex()));
+        }
+        return Task.FromResult(found);
     }
 
     public Task<StoryProof> ComposeAsync(string subject, string predicate, string target, string? speaker, string verb, CancellationToken ct)
