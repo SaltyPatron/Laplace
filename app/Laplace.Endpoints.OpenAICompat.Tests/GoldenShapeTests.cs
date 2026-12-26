@@ -378,6 +378,76 @@ public sealed partial class GoldenShapeTests : IClassFixture<GoldenFactory>
     }
 
     [Fact]
+    public async Task Chat_ReadOnlyBodyAndHeader_SkipWitnessingAndFailLoudOnInvalidValues()
+    {
+        var turns = (RecordingConversationTurns)_factory.Services.GetRequiredService<IConversationTurns>();
+        var quoteBody = await ApproveQuoteAsync("chat.completions", "golden-ro-body-tenant", "evt_golden_ro_body");
+        using (var resp = await PostWithQuoteAsync("/v1/chat/completions", new
+        {
+            model = "laplace-converse-001",
+            read_only = true,
+            messages = new[] { new { role = "user", content = "read-only body check" } }
+        }, quoteBody))
+        {
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            var body = JsonNode.Parse(await resp.Content.ReadAsStringAsync())!;
+            var proof = body["metadata"]?["laplace"]?["forward_proof"]!;
+            Assert.False((bool)proof["witnessed"]!);
+            Assert.Null(proof["turn_id"]);
+        }
+        Assert.Contains(turns.Requests, r => r.Prompt == "read-only body check" && r.ReadOnly);
+
+        var quoteHdr = await ApproveQuoteAsync("chat.completions", "golden-ro-hdr-tenant", "evt_golden_ro_hdr");
+        using (var req = new HttpRequestMessage(HttpMethod.Post, "/v1/chat/completions")
+        {
+            Content = JsonContent.Create(new
+            {
+                model = "laplace-converse-001",
+                messages = new[] { new { role = "user", content = "read-only header check" } }
+            })
+        })
+        {
+            req.Headers.Add("X-Laplace-Quote-Id", quoteHdr);
+            req.Headers.Add("X-Laplace-Tenant", _quoteTenants[quoteHdr]);
+            req.Headers.Add(InferenceEndpoints.ReadOnlyHeader, "true");
+            using var resp = await _client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            var body = JsonNode.Parse(await resp.Content.ReadAsStringAsync())!;
+            Assert.False((bool)body["metadata"]!["laplace"]!["forward_proof"]!["witnessed"]!);
+        }
+        Assert.Contains(turns.Requests, r => r.Prompt == "read-only header check" && r.ReadOnly);
+
+        using (var badReq = new HttpRequestMessage(HttpMethod.Post, "/v1/chat/completions")
+        {
+            Content = JsonContent.Create(new
+            {
+                model = "laplace-converse-001",
+                messages = new[] { new { role = "user", content = "invalid header check" } }
+            })
+        })
+        {
+            badReq.Headers.Add(InferenceEndpoints.ReadOnlyHeader, "maybe");
+            using var badResp = await _client.SendAsync(badReq);
+            Assert.Equal(HttpStatusCode.BadRequest, badResp.StatusCode);
+        }
+
+        using (var conflictReq = new HttpRequestMessage(HttpMethod.Post, "/v1/chat/completions")
+        {
+            Content = JsonContent.Create(new
+            {
+                model = "laplace-converse-001",
+                read_only = true,
+                messages = new[] { new { role = "user", content = "conflict header check" } }
+            })
+        })
+        {
+            conflictReq.Headers.Add(InferenceEndpoints.ReadOnlyHeader, "false");
+            using var conflictResp = await _client.SendAsync(conflictReq);
+            Assert.Equal(HttpStatusCode.BadRequest, conflictResp.StatusCode);
+        }
+    }
+
+    [Fact]
     public async Task Golden_Chat_Generate_Sse()
     {
         var quoteId = await ApproveQuoteAsync("chat.completions", "golden-gen-sse-tenant", "evt_golden_gen_sse");

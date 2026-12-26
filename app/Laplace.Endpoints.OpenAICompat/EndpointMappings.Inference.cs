@@ -11,6 +11,7 @@ namespace Laplace.Endpoints.OpenAICompat;
 internal static partial class InferenceEndpoints
 {
     public const string SessionHeader = "X-Laplace-Session";
+    public const string ReadOnlyHeader = "X-Laplace-Read-Only";
 
     private const string UnsupportedDialMessage =
         "Top-p/top-k/window/topic_boost/shape/bands/elaborate/language sampling dials are governed by the firmware; use temperature, max_tokens, stop, seed, scope, witnesses, and envelope.";
@@ -73,12 +74,18 @@ internal static partial class InferenceEndpoints
             if (!envRes.Valid)
                 return EndpointJson.BadRequest(envRes.ErrorCode!, envRes.ErrorMessage!);
 
+            if (!TryResolveReadOnly(request, payload.ReadOnly, out var readOnly, out var readOnlyErr))
+                return readOnlyErr!;
+
             var tenantContext = await tenantResolver.ResolveAsync(request.HttpContext, ct);
+            var requiredCap = readOnly
+                ? (uint)LaplaceNative.LP_CAP_READ
+                : (uint)(LaplaceNative.LP_CAP_READ | LaplaceNative.LP_CAP_ATTEST);
             var auth = AuthorityScopePolicy.Resolve(
                 request,
                 tenantContext,
-                (uint)(LaplaceNative.LP_CAP_READ | LaplaceNative.LP_CAP_ATTEST),
-                requestWrite: true,
+                requiredCap,
+                requestWrite: !readOnly,
                 explicitScope: payload.Scope,
                 explicitWitnesses: payload.Witnesses);
             if (!auth.Allowed)
@@ -99,7 +106,8 @@ internal static partial class InferenceEndpoints
 
             if (gate.Quote is not null) await billing.MarkConsumedAndRecordAsync(gate.Quote, ct);
 
-            await CatalogConversationAsync(identityStore, scope, prompt, ct);
+            if (!readOnly)
+                await CatalogConversationAsync(identityStore, scope, prompt, ct);
 
             request.HttpContext.Response.Headers[SessionHeader] = scope.SessionKey;
 
@@ -111,7 +119,7 @@ internal static partial class InferenceEndpoints
                 SystemPrompt: systemPrompt,
                 User: scope.Participant,
                 Session: scope.SessionKey,
-                ReadOnly: false,
+                ReadOnly: readOnly,
                 MaxTokens: requestedMaxTokens ?? 0,
                 Temperature: payload.Temperature ?? -1.0,
                 StopSequences: stopSequences,
@@ -265,12 +273,18 @@ internal static partial class InferenceEndpoints
             if (!envRes.Valid)
                 return EndpointJson.BadRequest(envRes.ErrorCode!, envRes.ErrorMessage!);
 
+            if (!TryResolveReadOnly(request, payload.ReadOnly, out var readOnly, out var readOnlyErr))
+                return readOnlyErr!;
+
             var tenantContext = await tenantResolver.ResolveAsync(request.HttpContext, ct);
+            var requiredCap = readOnly
+                ? (uint)LaplaceNative.LP_CAP_READ
+                : (uint)(LaplaceNative.LP_CAP_READ | LaplaceNative.LP_CAP_ATTEST);
             var auth = AuthorityScopePolicy.Resolve(
                 request,
                 tenantContext,
-                (uint)(LaplaceNative.LP_CAP_READ | LaplaceNative.LP_CAP_ATTEST),
-                requestWrite: true,
+                requiredCap,
+                requestWrite: !readOnly,
                 explicitScope: payload.Scope,
                 explicitWitnesses: payload.Witnesses);
             if (!auth.Allowed)
@@ -293,7 +307,8 @@ internal static partial class InferenceEndpoints
 
             if (gate.Quote is not null) await billing.MarkConsumedAndRecordAsync(gate.Quote, ct);
 
-            await CatalogConversationAsync(identityStore, scope, payload.Prompt, ct);
+            if (!readOnly)
+                await CatalogConversationAsync(identityStore, scope, payload.Prompt, ct);
 
             var turnRequest = new EngineTurnRequest(
                 FirmwarePath: firmwarePath,
@@ -303,7 +318,7 @@ internal static partial class InferenceEndpoints
                 SystemPrompt: null,
                 User: scope.Participant,
                 Session: scope.SessionKey,
-                ReadOnly: false,
+                ReadOnly: readOnly,
                 MaxTokens: payload.MaxTokens ?? 0,
                 Temperature: payload.Temperature ?? -1.0,
                 StopSequences: stopSequences,
@@ -405,6 +420,36 @@ internal static partial class InferenceEndpoints
         }, ct);
         await foreach (var step in steps.Reader.ReadAllAsync(ct)) await write(step);
         return await running;
+    }
+
+    private static bool TryResolveReadOnly(HttpRequest request, bool bodyReadOnly, out bool readOnly, out IResult? error)
+    {
+        readOnly = bodyReadOnly;
+        error = null;
+        if (!request.Headers.TryGetValue(ReadOnlyHeader, out var values))
+            return true;
+        var raw = values.ToString().Trim();
+        if (raw.Length == 0)
+            return true;
+        bool headerReadOnly;
+        if (raw.Equals("true", StringComparison.OrdinalIgnoreCase) || raw == "1")
+            headerReadOnly = true;
+        else if (raw.Equals("false", StringComparison.OrdinalIgnoreCase) || raw == "0")
+            headerReadOnly = false;
+        else
+        {
+            error = EndpointJson.BadRequest("invalid_request_error",
+                $"Header '{ReadOnlyHeader}' must be a boolean ('true', 'false', '1', or '0').");
+            return false;
+        }
+        if (bodyReadOnly && !headerReadOnly)
+        {
+            error = EndpointJson.BadRequest("invalid_request_error",
+                $"Field 'read_only' conflicts with header '{ReadOnlyHeader}'.");
+            return false;
+        }
+        readOnly = bodyReadOnly || headerReadOnly;
+        return true;
     }
 
     private static ForwardTurnStep Step(NativeTurnStep step)
