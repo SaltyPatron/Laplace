@@ -71,14 +71,14 @@ BEGIN
             EXECUTE format('GRANT CONNECT ON DATABASE %I TO laplace', current_database());
         END IF;
         EXECUTE 'GRANT USAGE ON SCHEMA app TO laplace';
-        EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON app.ingest_journal_meta, app.ingest_runs, app.ingest_run_files, app.ingest_run_events TO laplace';
-        EXECUTE 'GRANT USAGE, SELECT ON SEQUENCE app.ingest_run_events_event_id_seq TO laplace';
+        EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON app.ingest_journal_meta, app.ingest_runs, app.ingest_run_files, app.ingest_run_events, app.ingest_queue_control, app.ingest_queue TO laplace';
+        EXECUTE 'GRANT USAGE, SELECT ON SEQUENCE app.ingest_run_events_event_id_seq, app.ingest_queue_position_seq TO laplace';
     END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'laplace_modular_runtime' AND rolcanlogin AND NOT rolsuper) THEN
         IF NOT has_database_privilege('laplace_modular_runtime', current_database(), 'CONNECT') THEN
             EXECUTE format('GRANT CONNECT ON DATABASE %I TO laplace_modular_runtime', current_database());
         END IF;
         EXECUTE 'GRANT USAGE ON SCHEMA app TO laplace_modular_runtime';
-        EXECUTE 'GRANT SELECT ON app.ingest_journal_meta, app.ingest_runs, app.ingest_run_files, app.ingest_run_events TO laplace_modular_runtime';
+        EXECUTE 'GRANT SELECT ON app.ingest_journal_meta, app.ingest_runs, app.ingest_run_files, app.ingest_run_events, app.ingest_queue_control, app.ingest_queue TO laplace_modular_runtime';
     END IF;
 END $$;

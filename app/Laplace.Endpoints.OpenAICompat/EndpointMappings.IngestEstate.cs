@@ -87,7 +87,7 @@ internal static partial class IngestAdminEndpoints
             });
         }).WithTags("admin");
 
-        app.MapPost("/v1/admin/ingest/wikidata/extract", async (HttpContext http, PlatformAuthorization authorization, CancellationToken ct) =>
+        app.MapPost("/v1/admin/ingest/wikidata/extract", async (HttpContext http, PlatformAuthorization authorization, IngestQueueService queue, CancellationToken ct) =>
         {
             if (!await authorization.AllowsAsync(http, PlatformPolicy.Ingest, ct))
                 return Forbidden("Extracting Wikidata cartridges requires ingestion.manage permission.");
@@ -187,7 +187,7 @@ internal static partial class IngestAdminEndpoints
             }
 
             string jobLabel = cartridge is not null ? $"wikidata-extract:{cartridge}" : $"wikidata-extract:{targetName}";
-            var startedJob = IngestProcessRunner.Start(psi, jobLabel, outDir);
+            Func<IngestProcessRunner.CompletionReceipt, IReadOnlyList<IngestQueueService.EnqueueItemSpec>>? onSuccessChain = null;
             if (request.StartIngest)
             {
                 var estateSources = studio.GetEstate().Sources;
@@ -198,46 +198,43 @@ internal static partial class IngestAdminEndpoints
                     ?? (cartridge == "catalog" ? "wikidata-catalog"
                         : cartridge == "mathematics" || cartridgeEmitsFormulas ? "wikidata-math"
                         : "wikidata-catalog");
-                var logger = app.Logger;
-                _ = Task.Run(async () =>
+                onSuccessChain = _ =>
                 {
-                    try
+                    var followUps = new List<IngestQueueService.EnqueueItemSpec>
                     {
-                        var done = await IngestProcessRunner.WaitForCompletionAsync(startedJob.ProcessRunId).ConfigureAwait(false);
-                        if (done.ExitCode == 0)
-                        {
-                            var ingestJob = IngestProcessRunner.Start(ingestSource, outDir);
-                            if (fideLinksOut is not null && File.Exists(fideLinksOut))
-                            {
-                                var ingestDone = await IngestProcessRunner.WaitForCompletionAsync(ingestJob.ProcessRunId).ConfigureAwait(false);
-                                if (ingestDone.ExitCode == 0)
-                                    IngestProcessRunner.Start("fide-links", fideLinksOut);
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        logger.LogError(ex, "Chained ingest after Wikidata cartridge extract failed for cartridge={Cartridge} outDir={OutDir}", cartridge ?? targetName, outDir);
-                    }
-                });
+                        new("source", ingestSource, outDir),
+                    };
+                    if (fideLinksOut is not null && File.Exists(fideLinksOut))
+                        followUps.Add(new("source", "fide-links", fideLinksOut));
+                    return followUps;
+                };
             }
+
+            var enqueued = await queue.EnqueueAsync(
+                [new IngestQueueService.EnqueueItemSpec("wikidata_extract", jobLabel, outDir, null, request.StartIngest, psi, onSuccessChain)],
+                canonicalOrder: false, allowDuplicate: false, insertAtFront: false, ct);
+            var item = enqueued.Items.FirstOrDefault() ?? enqueued.Deduplicated[0];
+            bool startedNow = item.Status == "running";
 
             return Results.Json(new JsonObject
             {
                 ["object"] = "wikidata.extract",
                 ["ok"] = true,
-                ["status"] = "started",
-                ["pid"] = startedJob.ProcessId,
-                ["process_run_id"] = startedJob.ProcessRunId,
-                ["started_at"] = startedJob.StartedAt,
+                ["status"] = startedNow ? "started" : "queued",
+                ["queue_id"] = item.QueueId.ToString("D"),
+                ["pid"] = item.Pid ?? 0,
+                ["process_run_id"] = item.ProcessRunId?.ToString("D"),
+                ["started_at"] = (item.StartedAt ?? item.CreatedAt).ToString("O"),
                 ["cartridge"] = cartridge,
                 ["qids"] = new JsonArray(qids.Select(static q => (JsonNode)JsonValue.Create(q)!).ToArray()),
                 ["output_dir"] = outDir,
                 ["mode"] = !string.IsNullOrWhiteSpace(dumpPath) ? "local_dump" : "online_api",
                 ["start_ingest"] = request.StartIngest,
-                ["note"] = request.StartIngest
-                    ? "Wikidata cartridge extraction started; ingestion will start automatically once extraction succeeds."
-                    : "Wikidata cartridge extraction started. Follow live job output below and refresh cartridges when complete.",
+                ["note"] = startedNow
+                    ? (request.StartIngest
+                        ? "Wikidata cartridge extraction started; ingestion will run next in the sequential queue once extraction succeeds."
+                        : "Wikidata cartridge extraction started. Follow live job output below and refresh cartridges when complete.")
+                    : "Wikidata cartridge extraction added to the sequential ingest queue.",
             });
         }).WithTags("admin").Accepts<WikidataExtractRequest>("application/json");
 
@@ -250,7 +247,7 @@ internal static partial class IngestAdminEndpoints
             return Results.Ok(studio.GetEstate());
         }).WithTags("admin");
 
-        app.MapPost("/v1/admin/ingest/fetch", async (HttpContext http, PlatformAuthorization authorization, CancellationToken ct) =>
+        app.MapPost("/v1/admin/ingest/fetch", async (HttpContext http, PlatformAuthorization authorization, IngestQueueService queue, CancellationToken ct) =>
         {
             if (!await authorization.AllowsAsync(http, PlatformPolicy.Ingest, ct))
                 return Forbidden("Fetching a declared dataset requires ingestion.manage permission.");
@@ -302,40 +299,34 @@ internal static partial class IngestAdminEndpoints
             if (!TryBuildDatasetFetchProcess(opsDir, dataDir, canonicalSet, fetchRow, out var psi, out var prepError))
                 return EndpointJson.ServiceUnavailable("fetch_runner_unavailable", prepError ?? "Dataset fetch runner is unavailable on this host.");
 
-            var receipt = IngestProcessRunner.Start(psi!, $"fetch:{canonicalSet}", dataDir);
-            if (request.StartIngest && matchedEntry is not null)
-            {
-                var logger = app.Logger;
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        var done = await IngestProcessRunner.WaitForCompletionAsync(receipt.ProcessRunId).ConfigureAwait(false);
-                        if (done.ExitCode == 0)
-                            IngestProcessRunner.Start(ingestSourceName);
-                    }
-                    catch (Exception ex)
-                    {
-                        logger.LogError(ex, "Chained ingest after dataset fetch failed for source={Source} dataset={DataSet}", ingestSourceName, canonicalSet);
-                    }
-                });
-            }
+            bool chainIngest = request.StartIngest && matchedEntry is not null;
+            Func<IngestProcessRunner.CompletionReceipt, IReadOnlyList<IngestQueueService.EnqueueItemSpec>>? onSuccessChain = chainIngest
+                ? _ => [new IngestQueueService.EnqueueItemSpec("source", ingestSourceName)]
+                : null;
+            var enqueued = await queue.EnqueueAsync(
+                [new IngestQueueService.EnqueueItemSpec("fetch", $"fetch:{canonicalSet}", dataDir, null, chainIngest, psi, onSuccessChain)],
+                canonicalOrder: false, allowDuplicate: false, insertAtFront: false, ct);
+            var item = enqueued.Items.FirstOrDefault() ?? enqueued.Deduplicated[0];
+            bool startedNow = item.Status == "running";
 
             return Results.Json(new JsonObject
             {
                 ["object"] = "ingest.fetch",
-                ["pid"] = receipt.ProcessId,
-                ["process_run_id"] = receipt.ProcessRunId,
+                ["queue_id"] = item.QueueId.ToString("D"),
+                ["pid"] = item.Pid ?? 0,
+                ["process_run_id"] = item.ProcessRunId?.ToString("D"),
                 ["source"] = ingestSourceName,
                 ["dataset"] = canonicalSet,
                 ["kind"] = fetchRow.Kind,
                 ["data_dir"] = dataDir,
-                ["start_ingest"] = request.StartIngest && matchedEntry is not null,
-                ["started_at"] = receipt.StartedAt,
-                ["status"] = "started",
-                ["note"] = request.StartIngest && matchedEntry is not null
-                    ? "Dataset fetch started; ingestion will start automatically once fetch succeeds."
-                    : "Dataset fetch started. Follow live job output below and refresh sources when complete.",
+                ["start_ingest"] = chainIngest,
+                ["started_at"] = (item.StartedAt ?? item.CreatedAt).ToString("O"),
+                ["status"] = startedNow ? "started" : "queued",
+                ["note"] = startedNow
+                    ? (chainIngest
+                        ? "Dataset fetch started; ingestion will run next in the sequential queue once fetch succeeds."
+                        : "Dataset fetch started. Follow live job output below and refresh sources when complete.")
+                    : "Dataset fetch added to the sequential ingest queue.",
             });
         }).WithTags("admin").Accepts<SourceFetchRequest>("application/json");
 

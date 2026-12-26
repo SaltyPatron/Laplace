@@ -223,41 +223,48 @@ http	operator	GET /v1/admin/access/people	web/src/admin/AccessManagement.tsx#26	
 http	operator	GET /v1/admin/access/workspaces	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Access.cs#59	Check PlatformPolicy or billing operator rules
 http	operator	GET /v1/admin/agents	web/src/admin/api.ts#393	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Admin.cs#30	Check PlatformPolicy or billing operator rules
 http	operator	GET /v1/admin/agents/config	web/src/admin/api.ts#405	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Admin.cs#67	Check PlatformPolicy or billing operator rules
-http	operator	GET /v1/admin/ingest/estate	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#246	Check PlatformPolicy or billing operator rules
-http	operator	GET /v1/admin/ingest/processes	web/src/admin/ingestControlApi.ts#134	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#361	Check PlatformPolicy or billing operator rules
-http	operator	GET /v1/admin/ingest/runs	web/src/admin/api.ts#171	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#543	Check PlatformPolicy or billing operator rules
-http	operator	GET /v1/admin/ingest/runs/{runId}/events	web/src/admin/api.ts#179	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#586	Check PlatformPolicy or billing operator rules
-http	operator	GET /v1/admin/ingest/runs/{runId}/files	web/src/admin/api.ts#202	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#629	Check PlatformPolicy or billing operator rules
-http	operator	GET /v1/admin/ingest/sources	web/src/admin/ingestControlApi.ts#126	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#155	Check PlatformPolicy or billing operator rules
-http	operator	GET /v1/admin/ingest/wikidata/cartridges	web/src/admin/ingestControlApi.ts#227	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#22	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/ingest/estate	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#243	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/ingest/processes	web/src/admin/ingestControlApi.ts#184	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#376	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/ingest/queue	web/src/admin/ingestControlApi.ts#285	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#423	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/ingest/runs	web/src/admin/api.ts#171	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#745	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/ingest/runs/{runId}/events	web/src/admin/api.ts#179	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#788	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/ingest/runs/{runId}/files	web/src/admin/api.ts#202	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#831	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/ingest/sources	web/src/admin/ingestControlApi.ts#176	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#170	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/admin/ingest/wikidata/cartridges	web/src/admin/ingestControlApi.ts#277	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#22	Check PlatformPolicy or billing operator rules
 http	operator	GET /v1/admin/ops/policy	web/src/admin/api.ts#27	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Admin.cs#222	Check PlatformPolicy or billing operator rules
 http	operator	GET /v1/admin/pools	web/src/admin/Activity.tsx#122	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Admin.cs#26	Check PlatformPolicy or billing operator rules
 http	operator	GET /v1/admin/services/{service}	web/src/admin/Services.tsx#17	app/Laplace.Endpoints.OpenAICompat/ServiceControl.cs#321	Check PlatformPolicy or billing operator rules
 http	operator	GET /v1/billing/operator/keys	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.BillingIdentity.cs#139	Check PlatformPolicy or billing operator rules
-http	operator	GET /v1/recipe-studio/catalog	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#446	Check PlatformPolicy or billing operator rules
+http	operator	GET /v1/recipe-studio/catalog	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#437	Check PlatformPolicy or billing operator rules
 http	operator	POST /v1/admin/agents/ask	web/src/admin/api.ts#441	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Admin.cs#147	Check PlatformPolicy or billing operator rules
 http	operator	POST /v1/admin/chess/fide-link	web/src/chess/db/api.ts#68	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#426	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/admin/ingest/category	web/src/admin/ingestControlApi.ts#147	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#406	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/admin/ingest/fetch	web/src/admin/ingestControlApi.ts#219	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#253	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/admin/ingest/forget	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#379	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/admin/ingest/plan	web/src/admin/ingestControlApi.ts#130	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#342	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/admin/ingest/runs/clear	web/src/admin/api.ts#218	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#684	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/admin/ingest/runs/prune-unmapped	web/src/admin/api.ts#186	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#610	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/admin/ingest/runs/{runId}/close	web/src/admin/IngestJournal.tsx#375	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#658	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/admin/ingest/start	web/src/admin/ingestControlApi.ts#138	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#467	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/admin/ingest/stop	web/src/admin/ingestControlApi.ts#223	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#505	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/admin/ingest/sweep	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#416	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/admin/ingest/wikidata/extract	web/src/admin/ingestControlApi.ts#231	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#90	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/category	web/src/admin/ingestControlApi.ts#197	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#589	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/fetch	web/src/admin/ingestControlApi.ts#269	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#250	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/forget	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#370	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/plan	web/src/admin/ingestControlApi.ts#180	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#333	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/queue	web/src/admin/ingestControlApi.ts#285	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#429	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/queue/clear	web/src/admin/ingestControlApi.ts#321	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#562	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/queue/pause	web/src/admin/ingestControlApi.ts#296	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#501	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/queue/resume	web/src/admin/ingestControlApi.ts#300	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#510	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/queue/{queueId}/cancel	web/src/admin/ingestControlApi.ts#313	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#542	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/queue/{queueId}/move	web/src/admin/ingestControlApi.ts#308	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#519	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/runs/clear	web/src/admin/api.ts#218	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#886	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/runs/prune-unmapped	web/src/admin/api.ts#186	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#812	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/runs/{runId}/close	web/src/admin/IngestJournal.tsx#375	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#860	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/start	web/src/admin/ingestControlApi.ts#188	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#660	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/stop	web/src/admin/ingestControlApi.ts#273	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestAdmin.cs#707	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/sweep	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#407	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/admin/ingest/wikidata/extract	web/src/admin/ingestControlApi.ts#281	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#90	Check PlatformPolicy or billing operator rules
 http	operator	POST /v1/admin/maintenance/vacuum	web/src/admin/api.ts#322	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Admin.cs#235	Check PlatformPolicy or billing operator rules
 http	operator	POST /v1/admin/services/{service}/{action}	web/src/admin/Services.tsx#27	app/Laplace.Endpoints.OpenAICompat/ServiceControl.cs#331	Check PlatformPolicy or billing operator rules
 http	operator	POST /v1/billing/operator/bootstrap	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.BillingIdentity.cs#164	Check PlatformPolicy or billing operator rules
 http	operator	POST /v1/billing/operator/keys	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.BillingIdentity.cs#114	Check PlatformPolicy or billing operator rules
 http	operator	POST /v1/billing/operator/keys/revoke	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.BillingIdentity.cs#150	Check PlatformPolicy or billing operator rules
 http	operator	POST /v1/billing/operator/quotes/{quoteId}/approve	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.BillingIdentity.cs#97	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/recipe-studio/admit	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#512	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/recipe-studio/draft	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#492	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/recipe-studio/inspect	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#467	Check PlatformPolicy or billing operator rules
-http	operator	POST /v1/recipe-studio/lint	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#454	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/recipe-studio/admit	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#503	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/recipe-studio/draft	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#483	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/recipe-studio/inspect	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#458	Check PlatformPolicy or billing operator rules
+http	operator	POST /v1/recipe-studio/lint	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.IngestEstate.cs#445	Check PlatformPolicy or billing operator rules
 http	operator	PUT /v1/admin/access/people/{userId:guid}/role	web/src/admin/AccessManagement.tsx#34	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Access.cs#43	Check PlatformPolicy or billing operator rules
 http	operator	PUT /v1/admin/agents/config	web/src/admin/api.ts#405	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Admin.cs#84	Check PlatformPolicy or billing operator rules
 http	retired	POST /chess/lichess/start	Direct API or dynamic client	app/Laplace.Endpoints.OpenAICompat/EndpointMappings.Chess.cs#137	410 retained for compatibility. Use /chess/lichess/selection

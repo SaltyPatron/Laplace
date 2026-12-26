@@ -12,6 +12,7 @@ import {
   startCategoryIngest,
   startIngest,
   stopIngest,
+  type IngestBasketItemInput,
   type IngestCategorySummary,
   type IngestFetchReceipt,
   type IngestPlanResult,
@@ -21,6 +22,7 @@ import {
   type WikidataCartridge,
   type WikidataExtractResult,
 } from './ingestControlApi';
+import { IngestBasketQueue } from './IngestBasketQueue';
 import styles from './Admin.module.css';
 
 const PROCESS_REFRESH_MS = 5000;
@@ -48,6 +50,8 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
   const [customQids, setCustomQids] = useState('');
   const [extractingCartridge, setExtractingCartridge] = useState<string | null>(null);
   const [extractResult, setExtractResult] = useState<WikidataExtractResult | null>(null);
+  const [basket, setBasket] = useState<IngestBasketItemInput[]>([]);
+  const [canonicalOrder, setCanonicalOrder] = useState(true);
   const submitting = useRef(false);
   const sourcesRead = useReadResource({
     key: JSON.stringify(['ingest-sources', tenant]),
@@ -113,6 +117,71 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
     setPath('');
     setPlanResult(null);
     setError(null);
+  }
+
+  function basketKey(item: IngestBasketItemInput) {
+    return `${item.kind ?? 'source'}:${item.source.toLowerCase()}:${item.path ?? ''}`;
+  }
+
+  const basketKeys = new Set(basket.map(basketKey));
+
+  function addToBasket(items: IngestBasketItemInput[]) {
+    setBasket((prev) => {
+      const existing = new Set(prev.map(basketKey));
+      const next = [...prev];
+      for (const item of items) {
+        const key = basketKey(item);
+        if (!existing.has(key)) {
+          existing.add(key);
+          next.push(item);
+        }
+      }
+      return next;
+    });
+  }
+
+  function toggleSourceInBasket(name: string) {
+    const item: IngestBasketItemInput = { kind: 'source', source: name };
+    const key = basketKey(item);
+    setBasket((prev) => (prev.some((x) => basketKey(x) === key)
+      ? prev.filter((x) => basketKey(x) !== key)
+      : [...prev, item]));
+  }
+
+  function addCurrentFormToBasket() {
+    const sourceName = source.trim();
+    if (!sourceName) return;
+    const args = argumentsText.split('\n').map((v) => v.trim()).filter(Boolean);
+    addToBasket([{
+      kind: 'source',
+      source: sourceName,
+      ...(path.trim() ? { path: path.trim() } : {}),
+      ...(args.length ? { arguments: args } : {}),
+    }]);
+  }
+
+  function addCategoryPendingToBasket(cat: IngestCategorySummary) {
+    const stagedUnadmitted = cat.sources.filter((name) => {
+      const e = entryByName.get(name);
+      return e && e.staged_on_disk && !(e.registration_count && e.registration_count > 0);
+    });
+    const chosen = stagedUnadmitted.length > 0 ? stagedUnadmitted : cat.sources;
+    addToBasket(chosen.map((name) => ({ kind: 'source', source: name })));
+  }
+
+  function moveBasket(index: number, delta: -1 | 1) {
+    setBasket((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  }
+
+  function removeBasket(index: number) {
+    setBasket((prev) => prev.filter((_, i) => i !== index));
   }
 
   async function runFetch(startIngestAfter: boolean) {
@@ -331,14 +400,21 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
       >
         Preview (--plan)
       </Button>
+      <Button
+        variant="ghost"
+        disabled={starting || fetching || !source.trim() || !sourcesRead.data?.cliAvailable || !!sourcesRead.error}
+        onClick={addCurrentFormToBasket}
+      >
+        + Add to basket
+      </Button>
       <Button disabled={starting || fetching || !source.trim() || !sourcesRead.data?.cliAvailable || !!sourcesRead.error} onClick={() => { setError(null); setReview(true); }}>
         Review run
       </Button>
-      <Muted>Select any declared source to download/update it in the server data directory, preview resolved files (--plan), or start ingestion.</Muted>
+      <Muted>Select sources into the basket to run sequentially, or start a single run (auto-queued if another ingest is active).</Muted>
     </div>
     {error && <ErrorText role="alert">{error}</ErrorText>}
     {fetchReceipt && <p className={styles.processEvent} role="status">
-      {fetchReceipt.note} <strong>{`${fetchReceipt.dataset} → ${fetchReceipt.data_dir}`}</strong> (PID {fetchReceipt.pid}).
+      {fetchReceipt.note} <strong>{`${fetchReceipt.dataset} → ${fetchReceipt.data_dir}`}</strong>{fetchReceipt.pid ? ` (PID ${fetchReceipt.pid})` : ''}.
     </p>}
     {planResult && (
       <div className={styles.processReceipt}>
@@ -348,9 +424,34 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
       </div>
     )}
     {receipt && <p className={styles.processEvent} role="status">
-      Launched <strong>{sourceName(receipt.source)}</strong>. Follow live job output below and witness testimony in the table below.
+      {receipt.status === 'queued'
+        ? <>Queued <strong>{sourceName(receipt.source)}</strong>{receipt.queue_position ? ` (#${receipt.queue_position} in queue)` : ''} — runs automatically after the active job completes.</>
+        : <>Launched <strong>{sourceName(receipt.source)}</strong>. Follow live job output below and witness testimony in the table below.</>}
     </p>}
     {processNote && <p className={styles.processEvent} role="status">{processNote}</p>}
+
+    <IngestBasketQueue
+      tenant={tenant}
+      cliAvailable={sourcesRead.data?.cliAvailable !== false}
+      basket={basket}
+      canonicalOrder={canonicalOrder}
+      onCanonicalOrderChange={setCanonicalOrder}
+      onMoveBasket={moveBasket}
+      onRemoveBasket={removeBasket}
+      onClearBasket={() => setBasket([])}
+      onBasketQueued={async (note) => {
+        setProcessNote(note);
+        await processesRead.refresh();
+        onStarted?.();
+      }}
+      queue={processesRead.data?.queue}
+      entryByName={entryByName}
+      formatSource={sourceName}
+      onQueueChanged={async () => {
+        await processesRead.refresh();
+        onStarted?.();
+      }}
+    />
 
     {categories.length > 0 && (
       <>
@@ -379,6 +480,13 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
                 <div className={styles.categoryActions}>
                   <Button
                     variant="ghost"
+                    disabled={starting || startingCategory || !sourcesRead.data?.cliAvailable}
+                    onClick={() => addCategoryPendingToBasket(cat)}
+                  >
+                    + Basket staged
+                  </Button>
+                  <Button
+                    variant="ghost"
                     loading={planningCategory === cat.id}
                     disabled={starting || startingCategory || planningCategory !== null || !sourcesRead.data?.cliAvailable}
                     onClick={() => void runCategoryPlan(cat)}
@@ -401,16 +509,27 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
                     const entry = entryByName.get(name);
                     const isRegistered = (entry?.registration_count ?? 0) > 0;
                     const isStaged = entry?.staged_on_disk ?? false;
+                    const inBasket = basketKeys.has(`source:${name.toLowerCase()}:`);
                     return (
-                      <button
-                        key={name}
-                        type="button"
-                        className={`${styles.sourceChip} ${isRegistered ? styles.sourceChipAdmitted : isStaged ? styles.sourceChipStaged : styles.sourceChipMissing}`}
-                        title={`${idx + 1}. ${name} — ${isRegistered ? `${entry!.registration_count!.toLocaleString()} registrations` : entry?.stage_status ?? 'configured'}`}
-                        onClick={() => selectSourceForIngest(name)}
-                      >
-                        <span className={styles.sourceChipNum}>{idx + 1}.</span> {sourceName(name)}
-                      </button>
+                      <span key={name} className={styles.sourceChipWrap}>
+                        <button
+                          type="button"
+                          className={`${styles.sourceChip} ${isRegistered ? styles.sourceChipAdmitted : isStaged ? styles.sourceChipStaged : styles.sourceChipMissing} ${inBasket ? styles.sourceChipSelected : ''}`}
+                          title={`${idx + 1}. ${name} — ${isRegistered ? `${entry!.registration_count!.toLocaleString()} registrations` : entry?.stage_status ?? 'configured'}`}
+                          onClick={() => selectSourceForIngest(name)}
+                        >
+                          <span className={styles.sourceChipNum}>{idx + 1}.</span> {sourceName(name)}
+                        </button>
+                        <button
+                          type="button"
+                          className={`${styles.sourceChipToggle} ${inBasket ? styles.sourceChipSelected : ''}`}
+                          title={inBasket ? `Remove ${name} from basket` : `Add ${name} to basket`}
+                          aria-label={inBasket ? `Remove ${sourceName(name)} from basket` : `Add ${sourceName(name)} to basket`}
+                          onClick={() => toggleSourceInBasket(name)}
+                        >
+                          {inBasket ? '✓' : '+'}
+                        </button>
+                      </span>
                     );
                   })}
                 </div>
@@ -480,6 +599,13 @@ export function IngestControl({ onStarted }: { onStarted?: () => void }) {
             <div className={styles.toolbar}>
               <Button variant="ghost" disabled={starting} onClick={() => selectCartridgeForIngest(cart)}>
                 Load in run form
+              </Button>
+              <Button
+                variant="ghost"
+                disabled={starting || !cart.staged_on_disk}
+                onClick={() => addToBasket([{ kind: 'source', source: cart.ingest_source, ...(cart.staged_path ? { path: cart.staged_path } : {}) }])}
+              >
+                + Basket
               </Button>
               <Button
                 variant="ghost"

@@ -384,6 +384,9 @@ internal static class Program
                         ELSIF to_regclass('app.ingest_runs') IS NOT NULL THEN
                             TRUNCATE TABLE app.ingest_run_files, app.ingest_runs;
                         END IF;
+                        IF to_regclass('app.ingest_queue') IS NOT NULL THEN
+                            TRUNCATE TABLE app.ingest_queue;
+                        END IF;
                         IF to_regclass('app.ingest_journal_meta') IS NOT NULL THEN
                             INSERT INTO app.ingest_journal_meta (singleton, epoch_utc)
                             VALUES (true, now())

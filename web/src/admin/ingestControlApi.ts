@@ -103,13 +103,63 @@ export interface IngestPlanResult {
 
 export interface IngestStartReceipt extends IngestProcessReceipt {
   object: 'ingest.process';
-  status: 'started';
+  status: 'started' | 'queued';
+  queue_id?: string;
+  queue_position?: number | null;
+  note: string;
+}
+
+export interface IngestQueueItem {
+  queue_id: string;
+  position: number;
+  queue_position?: number | null;
+  item_kind: 'source' | 'category' | 'fetch' | 'wikidata_extract';
+  source: string;
+  path?: string | null;
+  arguments: string[];
+  chain_ingest: boolean;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  host?: string | null;
+  pid?: number | null;
+  process_run_id?: string | null;
+  trace_id?: string | null;
+  exit_code?: number | null;
+  error?: string | null;
+  created_at: string;
+  started_at?: string | null;
+  ended_at?: string | null;
+}
+
+export interface IngestQueueSnapshot {
+  object: 'ingest.queue';
+  paused: boolean;
+  active: IngestQueueItem | null;
+  pending: IngestQueueItem[];
+  recent: IngestQueueItem[];
+}
+
+export interface IngestBasketItemInput {
+  kind?: 'source' | 'category';
+  source: string;
+  path?: string;
+  arguments?: string[];
+}
+
+export interface IngestQueueEnqueueReceipt {
+  object: 'ingest.queue.enqueue';
+  enqueued_count: number;
+  started_count: number;
+  queued_count: number;
+  deduplicated_count: number;
+  items: IngestQueueItem[];
+  queue: IngestQueueSnapshot;
   note: string;
 }
 
 export interface IngestProcessList {
   object: 'list';
   data: IngestProcessReceipt[];
+  queue?: IngestQueueSnapshot;
   completed?: IngestCompletedReceipt[];
 }
 
@@ -229,4 +279,47 @@ export function listWikidataCartridges(opts: ApiOptions = {}) {
 
 export function extractWikidataCartridge(request: WikidataExtractRequest, opts: ApiOptions = {}) {
   return apiPost<WikidataExtractResult>('/v1/admin/ingest/wikidata/extract', request, opts);
+}
+
+export function getIngestQueue(opts: ApiOptions = {}) {
+  return apiGet<IngestQueueSnapshot>('/v1/admin/ingest/queue', opts);
+}
+
+export function enqueueIngestBasket(
+  request: { items: IngestBasketItemInput[]; canonical_order?: boolean; allow_duplicate?: boolean },
+  opts: ApiOptions = {},
+) {
+  return apiPost<IngestQueueEnqueueReceipt>('/v1/admin/ingest/queue', request, opts);
+}
+
+export function pauseIngestQueue(opts: ApiOptions = {}) {
+  return apiPost<IngestQueueSnapshot>('/v1/admin/ingest/queue/pause', {}, opts);
+}
+
+export function resumeIngestQueue(opts: ApiOptions = {}) {
+  return apiPost<IngestQueueSnapshot>('/v1/admin/ingest/queue/resume', {}, opts);
+}
+
+export function moveIngestQueueItem(
+  queueId: string,
+  direction: 'up' | 'down' | 'top' | 'bottom',
+  opts: ApiOptions = {},
+) {
+  return apiPost<IngestQueueSnapshot>(`/v1/admin/ingest/queue/${encodeURIComponent(queueId)}/move`, { direction }, opts);
+}
+
+export function cancelIngestQueueItem(queueId: string, opts: ApiOptions = {}) {
+  return apiPost<{ object: string; cancelled: boolean; queue: IngestQueueSnapshot }>(
+    `/v1/admin/ingest/queue/${encodeURIComponent(queueId)}/cancel`,
+    {},
+    opts,
+  );
+}
+
+export function clearIngestQueue(scope: 'pending' | 'finished' | 'all' = 'finished', opts: ApiOptions = {}) {
+  return apiPost<{ object: string; affected: number; queue: IngestQueueSnapshot }>(
+    '/v1/admin/ingest/queue/clear',
+    { scope },
+    opts,
+  );
 }

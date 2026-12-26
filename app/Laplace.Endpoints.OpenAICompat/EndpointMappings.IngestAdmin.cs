@@ -32,6 +32,21 @@ internal static partial class IngestAdminEndpoints
 
     internal sealed record CategoryIngestRequest(string Category);
 
+    internal sealed record QueueItemRequest(
+        string Source,
+        string? Kind = null,
+        string? Path = null,
+        string[]? Arguments = null);
+
+    internal sealed record EnqueueBasketRequest(
+        QueueItemRequest[] Items,
+        [property: JsonPropertyName("canonical_order")] bool CanonicalOrder = true,
+        [property: JsonPropertyName("allow_duplicate")] bool AllowDuplicate = false);
+
+    internal sealed record MoveQueueItemRequest(string Direction);
+
+    internal sealed record ClearQueueRequest(string? Scope = null);
+
     private static readonly IReadOnlyDictionary<string, (string Label, string Description)> CategoryMetadata =
         new Dictionary<string, (string Label, string Description)>(StringComparer.OrdinalIgnoreCase)
         {
@@ -358,7 +373,7 @@ internal static partial class IngestAdminEndpoints
                 ["cliAvailable"] = IngestProcessRunner.ResolveCliBinary() is not null,
             });
         }).WithTags("admin");
-        app.MapGet("/v1/admin/ingest/processes", () =>
+        app.MapGet("/v1/admin/ingest/processes", async (IngestQueueService queue, CancellationToken ct) =>
         {
             var rows = IngestProcessRunner.ActiveProcessSnapshots()
                 .Select(snap =>
@@ -379,10 +394,12 @@ internal static partial class IngestAdminEndpoints
                     };
                 })
                 .ToArray();
+            var queueSnap = await queue.GetSnapshotAsync(ct);
             return Results.Json(new JsonObject
             {
                 ["object"] = "list",
                 ["data"] = new JsonArray(rows),
+                ["queue"] = IngestQueueService.ToJson(queueSnap),
                 ["completed"] = new JsonArray(IngestProcessRunner.CompletedProcesses().Select(receipt => (JsonNode)new JsonObject
                 {
                     ["pid"] = receipt.Start.ProcessId,
@@ -403,7 +420,173 @@ internal static partial class IngestAdminEndpoints
             });
         }).WithTags("admin");
 
-        app.MapPost("/v1/admin/ingest/category", async (HttpContext http, PlatformAuthorization authorization, CancellationToken ct) =>
+        app.MapGet("/v1/admin/ingest/queue", async (IngestQueueService queue, CancellationToken ct) =>
+        {
+            var snap = await queue.GetSnapshotAsync(ct);
+            return Results.Json(IngestQueueService.ToJson(snap));
+        }).WithTags("admin");
+
+        app.MapPost("/v1/admin/ingest/queue", async (
+            HttpContext http,
+            PlatformAuthorization authorization,
+            IngestQueueService queue,
+            CancellationToken ct) =>
+        {
+            if (!await authorization.AllowsAsync(http, PlatformPolicy.Ingest, ct))
+                return Forbidden("Queueing ingest runs requires ingestion.manage permission.");
+
+            var request = await EndpointJson.ReadJsonAsync<EnqueueBasketRequest>(http.Request, ct);
+            if (request is null || request.Items is null || request.Items.Length == 0)
+                return EndpointJson.BadRequest("invalid_json", "Request body must include a non-empty 'items' array.");
+
+            var estate = studio.GetEstate();
+            var specs = new List<IngestQueueService.EnqueueItemSpec>(request.Items.Length);
+            foreach (var item in request.Items)
+            {
+                string kind = string.IsNullOrWhiteSpace(item.Kind) ? "source" : item.Kind.Trim().ToLowerInvariant();
+                string src = (item.Source ?? string.Empty).Trim();
+                if (kind == "category")
+                {
+                    string slug = src.StartsWith("category:", StringComparison.OrdinalIgnoreCase)
+                        ? src["category:".Length..].ToLowerInvariant()
+                        : src.ToLowerInvariant();
+                    if (slug == "opt-in")
+                        return EndpointJson.BadRequest("opt_in_isolated", "Opt-in / local sources cannot be bulk-ingested as a category. Select them individually.");
+                    var members = slug == "foundation"
+                        ? estate.Sources.Where(static s => s.Foundation && !s.OptIn).ToArray()
+                        : estate.Sources.Where(s => string.Equals(s.Category, slug, StringComparison.Ordinal) && !s.OptIn).ToArray();
+                    if (members.Length == 0)
+                        return EndpointJson.BadRequest("unknown_category", $"Unknown corpus category '{slug}'.");
+                    specs.Add(new IngestQueueService.EnqueueItemSpec("category", slug == "foundation" ? "foundation" : $"category:{slug}"));
+                }
+                else
+                {
+                    specs.Add(new IngestQueueService.EnqueueItemSpec("source", src, item.Path, item.Arguments));
+                }
+            }
+
+            try
+            {
+                var result = await queue.EnqueueAsync(specs, request.CanonicalOrder, request.AllowDuplicate, insertAtFront: false, ct);
+                int startedCount = result.Items.Count(static x => x.Status == "running");
+                int queuedCount = result.Items.Count(static x => x.Status == "queued");
+                return Results.Json(new JsonObject
+                {
+                    ["object"] = "ingest.queue.enqueue",
+                    ["enqueued_count"] = result.Items.Count,
+                    ["started_count"] = startedCount,
+                    ["queued_count"] = queuedCount,
+                    ["deduplicated_count"] = result.Deduplicated.Count,
+                    ["items"] = new JsonArray(result.Items.Select(x => (JsonNode)IngestQueueService.ToJson(x)).ToArray()),
+                    ["queue"] = IngestQueueService.ToJson(result.Snapshot),
+                    ["note"] = startedCount > 0 && queuedCount > 0
+                        ? $"Started {result.Items[0].SourceName} immediately and queued {queuedCount} more item(s) sequentially."
+                        : startedCount > 0
+                        ? $"Started {result.Items[0].SourceName} immediately."
+                        : queuedCount > 0
+                        ? $"Added {queuedCount} item(s) to the sequential ingest queue."
+                        : $"All {result.Deduplicated.Count} requested item(s) are already waiting in the queue.",
+                });
+            }
+            catch (ArgumentException ex)
+            {
+                return EndpointJson.BadRequest("invalid_ingest_request", ex.Message);
+            }
+            catch (FileNotFoundException ex)
+            {
+                return EndpointJson.BadRequest("ingest_path_not_found", ex.Message);
+            }
+        }).WithTags("admin").Accepts<EnqueueBasketRequest>("application/json");
+
+        app.MapPost("/v1/admin/ingest/queue/pause", async (
+            HttpContext http, PlatformAuthorization authorization, IngestQueueService queue, CancellationToken ct) =>
+        {
+            if (!await authorization.AllowsAsync(http, PlatformPolicy.Ingest, ct))
+                return Forbidden("Pausing the ingest queue requires ingestion.manage permission.");
+            var snap = await queue.SetPausedAsync(true, ct);
+            return Results.Json(IngestQueueService.ToJson(snap));
+        }).WithTags("admin");
+
+        app.MapPost("/v1/admin/ingest/queue/resume", async (
+            HttpContext http, PlatformAuthorization authorization, IngestQueueService queue, CancellationToken ct) =>
+        {
+            if (!await authorization.AllowsAsync(http, PlatformPolicy.Ingest, ct))
+                return Forbidden("Resuming the ingest queue requires ingestion.manage permission.");
+            var snap = await queue.SetPausedAsync(false, ct);
+            return Results.Json(IngestQueueService.ToJson(snap));
+        }).WithTags("admin");
+
+        app.MapPost("/v1/admin/ingest/queue/{queueId}/move", async (
+            string queueId,
+            HttpContext http,
+            PlatformAuthorization authorization,
+            IngestQueueService queue,
+            CancellationToken ct) =>
+        {
+            if (!await authorization.AllowsAsync(http, PlatformPolicy.Ingest, ct))
+                return Forbidden("Reordering the ingest queue requires ingestion.manage permission.");
+            if (!Guid.TryParse(queueId, out var id))
+                return EndpointJson.BadRequest("invalid_queue_id", "A UUID queueId is required.");
+            var request = await EndpointJson.ReadJsonAsync<MoveQueueItemRequest>(http.Request, ct);
+            if (request is null || string.IsNullOrWhiteSpace(request.Direction))
+                return EndpointJson.BadRequest("invalid_json", "Request body must specify direction: up, down, top, or bottom.");
+            try
+            {
+                var snap = await queue.MoveAsync(id, request.Direction, ct);
+                return Results.Json(IngestQueueService.ToJson(snap));
+            }
+            catch (ArgumentException ex) { return EndpointJson.BadRequest("invalid_direction", ex.Message); }
+            catch (KeyNotFoundException ex) { return EndpointJson.NotFound("queue_item_not_found", ex.Message); }
+        }).WithTags("admin").Accepts<MoveQueueItemRequest>("application/json");
+
+        app.MapPost("/v1/admin/ingest/queue/{queueId}/cancel", async (
+            string queueId,
+            HttpContext http,
+            PlatformAuthorization authorization,
+            IngestQueueService queue,
+            CancellationToken ct) =>
+        {
+            if (!await authorization.AllowsAsync(http, PlatformPolicy.Ingest, ct))
+                return Forbidden("Cancelling a queued ingest item requires ingestion.manage permission.");
+            if (!Guid.TryParse(queueId, out var id))
+                return EndpointJson.BadRequest("invalid_queue_id", "A UUID queueId is required.");
+            var (cancelled, snap) = await queue.CancelItemAsync(id, ct);
+            return Results.Json(new JsonObject
+            {
+                ["object"] = "ingest.queue.cancel",
+                ["cancelled"] = cancelled is not null,
+                ["queue"] = IngestQueueService.ToJson(snap),
+            });
+        }).WithTags("admin");
+
+        app.MapPost("/v1/admin/ingest/queue/clear", async (
+            HttpContext http,
+            PlatformAuthorization authorization,
+            IngestQueueService queue,
+            CancellationToken ct) =>
+        {
+            if (!await authorization.AllowsAsync(http, PlatformPolicy.Ingest, ct))
+                return Forbidden("Clearing the ingest queue requires ingestion.manage permission.");
+            ClearQueueRequest? request = null;
+            if (http.Request.ContentLength is > 0)
+                request = await EndpointJson.ReadJsonAsync<ClearQueueRequest>(http.Request, ct);
+            try
+            {
+                var (affected, snap) = await queue.ClearAsync(request?.Scope ?? "finished", ct);
+                return Results.Json(new JsonObject
+                {
+                    ["object"] = "ingest.queue.clear",
+                    ["affected"] = affected,
+                    ["queue"] = IngestQueueService.ToJson(snap),
+                });
+            }
+            catch (ArgumentException ex)
+            {
+                return EndpointJson.BadRequest("invalid_scope", ex.Message);
+            }
+        }).WithTags("admin");
+
+        app.MapPost("/v1/admin/ingest/category", async (HttpContext http, PlatformAuthorization authorization, IngestQueueService queue, CancellationToken ct) =>
         {
             if (!await authorization.AllowsAsync(http, PlatformPolicy.Ingest, ct))
                 return Forbidden("Starting a category ingestion requires ingestion.manage permission.");
@@ -430,23 +613,33 @@ internal static partial class IngestAdminEndpoints
 
             try
             {
-                var receipt = slug == "foundation"
-                    ? IngestProcessRunner.Start("foundation")
-                    : IngestProcessRunner.Start("category", null, [slug]);
+                string sourceLabel = slug == "foundation" ? "foundation" : $"category:{slug}";
+                var enqueued = await queue.EnqueueAsync(
+                    [new IngestQueueService.EnqueueItemSpec("category", sourceLabel)],
+                    canonicalOrder: false, allowDuplicate: false, insertAtFront: false, ct);
+                var item = enqueued.Items.FirstOrDefault() ?? enqueued.Deduplicated[0];
+                bool startedNow = item.Status == "running";
+                int? qPos = startedNow ? null : enqueued.Snapshot.Pending.ToList().FindIndex(x => x.QueueId == item.QueueId) + 1;
                 return Results.Json(new JsonObject
                 {
                     ["object"] = "ingest.process",
-                    ["pid"] = receipt.ProcessId,
-                    ["process_run_id"] = receipt.ProcessRunId,
-                    ["source"] = slug == "foundation" ? "foundation" : $"category:{slug}",
+                    ["queue_id"] = item.QueueId.ToString("D"),
+                    ["queue_position"] = qPos is > 0 ? qPos : null,
+                    ["pid"] = item.Pid ?? 0,
+                    ["process_run_id"] = item.ProcessRunId?.ToString("D"),
+                    ["source"] = sourceLabel,
                     ["category"] = slug,
                     ["sources"] = new JsonArray(members.Select(static m => (JsonNode)JsonValue.Create(m.Name)!).ToArray()),
-                    ["path"] = receipt.Path,
-                    ["cli"] = receipt.CliPath,
-                    ["arguments"] = new JsonArray(receipt.Arguments.Select(static value => (JsonNode)JsonValue.Create(value)!).ToArray()),
-                    ["started_at"] = receipt.StartedAt,
-                    ["status"] = "started",
-                    ["note"] = $"Started deduplication-ordered ingestion for {DescribeCategory(slug).Label} ({members.Length} sources). Follow live output and the ingestion journal below.",
+                    ["path"] = item.TargetPath,
+                    ["cli"] = IngestProcessRunner.ResolveCliBinary() ?? "laplace",
+                    ["arguments"] = new JsonArray(
+                        (slug == "foundation" ? new[] { "ingest", "foundation" } : new[] { "ingest", "category", slug })
+                        .Select(static value => (JsonNode)JsonValue.Create(value)!).ToArray()),
+                    ["started_at"] = (item.StartedAt ?? item.CreatedAt).ToString("O"),
+                    ["status"] = startedNow ? "started" : "queued",
+                    ["note"] = startedNow
+                        ? $"Started deduplication-ordered ingestion for {DescribeCategory(slug).Label} ({members.Length} sources). Follow live output and the ingestion journal below."
+                        : $"Queued {DescribeCategory(slug).Label} ({members.Length} sources) at position #{qPos} in the sequential ingest queue.",
                 });
             }
             catch (ArgumentException ex)
@@ -464,27 +657,36 @@ internal static partial class IngestAdminEndpoints
             }
         }).WithTags("admin").Accepts<CategoryIngestRequest>("application/json");
 
-        app.MapPost("/v1/admin/ingest/start", (StartRequest request) =>
+        app.MapPost("/v1/admin/ingest/start", async (StartRequest request, IngestQueueService queue, CancellationToken ct) =>
         {
             try
             {
-                var receipt = IngestProcessRunner.Start(
-                    request.Source,
-                    request.Path,
-                    request.Arguments);
+                var enqueued = await queue.EnqueueAsync(
+                    [new IngestQueueService.EnqueueItemSpec("source", request.Source, request.Path, request.Arguments)],
+                    canonicalOrder: false, allowDuplicate: false, insertAtFront: false, ct);
+                var item = enqueued.Items.FirstOrDefault() ?? enqueued.Deduplicated[0];
+                bool startedNow = item.Status == "running";
+                int? qPos = startedNow ? null : enqueued.Snapshot.Pending.ToList().FindIndex(x => x.QueueId == item.QueueId) + 1;
+                var argsList = new List<string> { "ingest", item.SourceName };
+                if (item.TargetPath is not null) argsList.Add(item.TargetPath);
+                argsList.AddRange(item.Arguments);
                 return Results.Json(new JsonObject
                 {
                     ["object"] = "ingest.process",
-                    ["pid"] = receipt.ProcessId,
-                    ["process_run_id"] = receipt.ProcessRunId,
-                    ["source"] = receipt.Source,
-                    ["path"] = receipt.Path,
-                    ["cli"] = receipt.CliPath,
-                    ["arguments"] = new JsonArray(receipt.Arguments
+                    ["queue_id"] = item.QueueId.ToString("D"),
+                    ["queue_position"] = qPos is > 0 ? qPos : null,
+                    ["pid"] = item.Pid ?? 0,
+                    ["process_run_id"] = item.ProcessRunId?.ToString("D"),
+                    ["source"] = item.SourceName,
+                    ["path"] = item.TargetPath,
+                    ["cli"] = IngestProcessRunner.ResolveCliBinary() ?? "laplace",
+                    ["arguments"] = new JsonArray(argsList
                         .Select(value => (JsonNode)JsonValue.Create(value)!).ToArray()),
-                    ["started_at"] = receipt.StartedAt,
-                    ["status"] = "started",
-                    ["note"] = "Follow the canonical ingest journal for run progress and completion.",
+                    ["started_at"] = (item.StartedAt ?? item.CreatedAt).ToString("O"),
+                    ["status"] = startedNow ? "started" : "queued",
+                    ["note"] = startedNow
+                        ? "Follow the canonical ingest journal for run progress and completion."
+                        : $"Queued {item.SourceName} at position #{qPos} — runs automatically after the active job completes.",
                 });
             }
             catch (ArgumentException ex)

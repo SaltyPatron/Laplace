@@ -145,6 +145,8 @@ internal static class AppComposition
         services.AddSingleton<ArenaService>();
         services.AddSingleton(sp => new RecipeStudioService(
             sp.GetService<ILoggerFactory>()?.CreateLogger("recipe-studio")));
+        services.AddSingleton<IngestQueueService>();
+        services.AddServerHostedService(sp => sp.GetRequiredService<IngestQueueService>());
         services.AddOptions<PatreonOptions>().Configure(options =>
         {
             var env = PatreonOptions.LoadFromEnvironment();

@@ -543,6 +543,86 @@
     font-variant-numeric: tabular-nums;
   }
 
+  .sourceChipWrap {
+    display: inline-flex;
+    align-items: stretch;
+  }
+
+  .sourceChipToggle {
+    border: 1px solid var(--color-border-default);
+    border-left: 0;
+    border-radius: 0 4px 4px 0;
+    background: var(--color-bg-panel);
+    color: var(--color-text-muted);
+    padding: 0 var(--space-1);
+    font-size: var(--text-xs);
+    cursor: pointer;
+  }
+
+  .sourceChipToggle:hover {
+    color: var(--color-accent);
+  }
+
+  .sourceChipSelected {
+    border-color: var(--color-accent);
+    background: color-mix(in srgb, var(--color-accent) 12%, var(--color-bg-panel));
+  }
+
+  .basketCard {
+    margin: var(--space-3) 0;
+    padding: var(--space-3);
+    border: 1px solid color-mix(in srgb, var(--color-accent) 45%, var(--color-border-default));
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--color-accent) 4%, var(--color-bg-panel));
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .basketCheckbox {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    font-size: var(--text-xs);
+    color: var(--color-text-muted);
+    cursor: pointer;
+  }
+
+  .queueList {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .queueRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--color-border-default);
+    border-radius: 4px;
+    background: var(--color-bg-panel);
+    flex-wrap: wrap;
+  }
+
+  .queueRowMain {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .queueActions {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
   @container page (max-width: 36rem) {
     .ingestFormGrid { grid-template-columns: 1fr; }
     .ingestArgs { grid-column: auto; }
