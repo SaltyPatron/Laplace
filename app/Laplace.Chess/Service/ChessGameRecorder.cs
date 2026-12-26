@@ -142,6 +142,7 @@ public sealed class ChessGameRecorder
         };
         EnsureWritableWorkDir(psi);
         ConfigureResourceBounds(psi);
+        ConfigureJournalConnInfo(psi);
         int threads = CpuTopology.ResolveCpuBoundWorkers();
 
         string fullPath = Path.GetFullPath(request.Path);
@@ -248,6 +249,15 @@ public sealed class ChessGameRecorder
             catch { }
         }
         psi.Environment["LAPLACE_WORK"] = work;
+    }
+
+    private static void ConfigureJournalConnInfo(ProcessStartInfo psi)
+    {
+        if (psi.Environment.TryGetValue("LAPLACE_JOURNAL_CONNINFO", out var existing) && !string.IsNullOrWhiteSpace(existing))
+            return;
+        var journalConn = LaplaceEngineRuntime.TryResolveJournalLibpqConnInfo();
+        if (!string.IsNullOrWhiteSpace(journalConn))
+            psi.Environment["LAPLACE_JOURNAL_CONNINFO"] = journalConn;
     }
 
     private static void ConfigureResourceBounds(ProcessStartInfo psi)
