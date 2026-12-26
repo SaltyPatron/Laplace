@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Xml;
+using Laplace.Engine.Core;
 using Npgsql;
 
 namespace Laplace.Data.Writer;
@@ -77,23 +78,22 @@ internal sealed class EditionGraph
         Ids = new string[parts.Count];
     }
 
-    public async Task ComposeAsync(NpgsqlConnection db, CancellationToken ct)
+    public Task ComposeAsync(NpgsqlConnection db, CancellationToken ct)
     {
+        _ = db;
+        ct.ThrowIfCancellationRequested();
+        var hashes = new Hash128[parts.Count];
         foreach (var level in Enumerable.Range(0, parts.Count).GroupBy(i => parts[i].Depth).OrderBy(g => g.Key))
         {
-            var values = level.Select(i => parts[i].Text ?? string.Join(',', parts[i].Children.Select(j => Ids[j]))).ToArray();
-            string sql = level.Key == 0
-                ? "SELECT laplace_text_id(v)::text FROM unnest(@items) WITH ORDINALITY s(v,n) ORDER BY n"
-                : "SELECT laplace_compose(string_to_array(v,',')::blake3[])::text FROM unnest(@items) WITH ORDINALITY s(v,n) ORDER BY n";
-            await using var cmd = new NpgsqlCommand(sql, db);
-            cmd.Parameters.AddWithValue("items", values);
-            await using var reader = await cmd.ExecuteReaderAsync(ct);
             foreach (var i in level)
             {
-                Require(await reader.ReadAsync(ct) && !reader.IsDBNull(0));
-                Ids[i] = reader.GetString(0);
+                hashes[i] = level.Key == 0
+                    ? Hash128.Text(parts[i].Text!)
+                    : Hash128.Merkle(0, parts[i].Children.Select(j => hashes[j]).ToArray());
+                Ids[i] = hashes[i].ToHex();
             }
         }
+        return Task.CompletedTask;
     }
 
     public void WriteXml(string path)

@@ -1,3 +1,4 @@
+using Laplace.Engine.Core;
 using Npgsql;
 
 namespace Laplace.Data.Writer;
@@ -64,24 +65,17 @@ public sealed class StoryResearch(WriterRuntime runtime)
         return found;
     }
 
-    public async Task<StoryProof> ComposeAsync(string subject, string predicate, string target, string? speaker, string verb, CancellationToken ct)
+    public Task<StoryProof> ComposeAsync(string subject, string predicate, string target, string? speaker, string verb, CancellationToken ct)
     {
-        await using var db = await runtime.Open(ct);
-        const string sql = """
-            SELECT s::text, p::text, t::text, fact::text,
-              CASE WHEN @speaker <> '' THEN laplace_compose(ARRAY[laplace_text_id(@speaker),laplace_text_id(@verb),fact])::text END
-            FROM laplace_text_id(@s) s, laplace_text_id(@p) p, laplace_text_id(@t) t,
-            LATERAL laplace_compose(ARRAY[s,p,t]) fact
-            """;
-        await using var cmd = new NpgsqlCommand(sql, db);
-        cmd.Parameters.AddWithValue("s", subject);
-        cmd.Parameters.AddWithValue("p", predicate);
-        cmd.Parameters.AddWithValue("t", target);
-        cmd.Parameters.AddWithValue("speaker", speaker ?? "");
-        cmd.Parameters.AddWithValue("verb", verb);
-        await using var r = await cmd.ExecuteReaderAsync(ct);
-        if (!await r.ReadAsync(ct) || r.IsDBNull(3)) throw new InvalidOperationException("Composition failed.");
-        return new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4));
+        ct.ThrowIfCancellationRequested();
+        var s = Hash128.Text(subject);
+        var p = Hash128.Text(predicate);
+        var t = Hash128.Text(target);
+        var fact = Hash128.Merkle(0, [s, p, t]);
+        string? account = !string.IsNullOrEmpty(speaker)
+            ? Hash128.Merkle(0, [Hash128.Text(speaker), Hash128.Text(verb), fact]).ToHex()
+            : null;
+        return Task.FromResult(new StoryProof(s.ToHex(), p.ToHex(), t.ToHex(), fact.ToHex(), account));
     }
 
     public async Task<ResearchResult> QueryAsync(string term, bool eventQuery, CancellationToken ct)

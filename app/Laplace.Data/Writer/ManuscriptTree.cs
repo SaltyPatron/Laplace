@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Npgsql;
+using Laplace.Engine.Core;
 
 namespace Laplace.Data.Writer;
 
@@ -12,9 +12,11 @@ public sealed class ManuscriptTree(WriterRuntime runtime)
         public ManuscriptNode Render() => new(Id, Children.Select(n => n.Render()).ToArray());
     }
 
-    // PostgreSQL computes all content IDs. Batch siblings together, preserving order and repetitions.
-    public async Task<ManuscriptNode> ComposeAsync(JsonElement tree, CancellationToken ct)
+    // Native deterministic BLAKE3/UAX #29 content IDs computed locally with zero DB trips.
+    public Task<ManuscriptNode> ComposeAsync(JsonElement tree, CancellationToken ct)
     {
+        _ = runtime;
+        ct.ThrowIfCancellationRequested();
         var nodes = new List<Node>();
         int size = 0;
         Node Read(JsonElement value, int nesting)
@@ -35,23 +37,18 @@ public sealed class ManuscriptTree(WriterRuntime runtime)
             return node;
         }
         var root = Read(tree, 0);
-        await using var db = await runtime.Open(ct);
+        var hashes = new Dictionary<Node, Hash128>(nodes.Count);
         foreach (var level in nodes.GroupBy(n => n.Depth).OrderBy(g => g.Key))
         {
-            var items = level.ToArray();
-            var input = items.Select(x => x.Text ?? string.Join(',', x.Children.Select(c => c.Id))).ToArray();
-            var sql = level.Key == 0
-                ? "SELECT laplace_text_id(v)::text FROM unnest(@items) WITH ORDINALITY AS src(v,n) ORDER BY n"
-                : "SELECT laplace_compose(string_to_array(v,',')::blake3[])::text FROM unnest(@items) WITH ORDINALITY AS src(v,n) ORDER BY n";
-            await using var cmd = new NpgsqlCommand(sql, db);
-            cmd.Parameters.AddWithValue("items", input);
-            await using var reader = await cmd.ExecuteReaderAsync(ct);
-            foreach (var item in items)
+            foreach (var item in level)
             {
-                if (!await reader.ReadAsync(ct) || reader.IsDBNull(0)) throw new ArgumentException();
-                item.Id = reader.GetString(0);
+                Hash128 h = level.Key == 0
+                    ? Hash128.Text(item.Text!)
+                    : Hash128.Merkle(0, item.Children.Select(c => hashes[c]).ToArray());
+                hashes[item] = h;
+                item.Id = h.ToHex();
             }
         }
-        return root.Render();
+        return Task.FromResult(root.Render());
     }
 }

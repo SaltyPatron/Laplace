@@ -1,3 +1,4 @@
+using Laplace.Engine.Core;
 using Npgsql;
 
 namespace Laplace.Data.Writer;
@@ -46,12 +47,7 @@ internal sealed partial class EditionReader(NpgsqlConnection db)
         await LoadAsync(cuts.Select(c => Parts(c)[1]), true, ct);
         await LoadAsync(cuts.Select(c => Parts(c)[3]), false, ct);
         string[] keys = ["conversation", "conversations", "Says", "Denies", "Shows", "Retells", "pending claim", "performer", "language", "story language", "text", "cites", "Dialogue"];
-        await using (var cmd = new NpgsqlCommand("SELECT v,laplace_text_id(v)::text FROM unnest(@keys) v", db))
-        {
-            cmd.Parameters.AddWithValue("keys", keys);
-            await using var reader = await cmd.ExecuteReaderAsync(ct);
-            while (await reader.ReadAsync(ct)) labels[reader.GetString(1)] = reader.GetString(0);
-        }
+        foreach (var key in keys) labels[Hash128.Text(key).ToHex()] = key;
         var threads = cuts.Where(c => labels.GetValueOrDefault(Parts(c)[3]) != "conversations").SelectMany(c => Parts(Parts(c)[3]).Skip(1)
             .Select(conversation => (cut: Text(Parts(c)[1]), conversation))).ToArray();
         await LoadAsync(threads.Select(t => t.conversation), false, ct);
