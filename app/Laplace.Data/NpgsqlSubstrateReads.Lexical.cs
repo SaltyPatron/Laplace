@@ -113,9 +113,12 @@ public static partial class NpgsqlSubstrateReads
             SELECT coalesce(public.laplace_label_text(public.blake3_send(c.entity), false), encode(public.blake3_send(c.entity), 'hex')),
                    coalesce(public.laplace_label_text(public.blake3_send(c.rel), false), 'peer'),
                    public.laplace_confidence(c.rating, c.deviation, 2::double precision)
-            FROM public.laplace_couple(ARRAY[public.blake3_from_bytea($1)], CASE WHEN $2 < 0 THEN 100000::bigint ELSE greatest(1, $2)::bigint END, '{}'::public.blake3[], 0::smallint, 0.0, CASE WHEN $2 < 0 THEN 100000 ELSE greatest(1, $2) END) c
-            ORDER BY 3 DESC NULLS LAST
-            LIMIT CASE WHEN $2 < 0 THEN NULL ELSE greatest(0, $2) END
+            FROM public.laplace_couple(ARRAY[public.blake3_from_bytea($1)], $2::integer::bigint,
+                '{}'::public.blake3[], 0::smallint, 0.0, 0,
+                NULL::public.blake3[], 2::double precision, NULL::public.blake3,
+                NULL::smallint, NULL::smallint, NULL::smallint[], NULL::smallint[]) c
+            ORDER BY 3 DESC NULLS LAST, c.entity, c.route, c.rel
+            LIMIT CASE WHEN $2 < 0 THEN NULL ELSE $2 END
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new ConceptPeerRow(r.GetString(0), r.GetString(1), r.GetDouble(2)),
@@ -141,7 +144,9 @@ public static partial class NpgsqlSubstrateReads
                    public.laplace_confidence(c.rating, c.deviation, 2)
             FROM public.laplace_couple(
                 ARRAY(SELECT public.blake3_from_bytea(u) FROM unnest($1::bytea[]) AS u),
-                greatest(1, $2)::bigint, '{}'::public.blake3[], -1::smallint, 0.0, 0) c
+                $2::integer::bigint, '{}'::public.blake3[], -1::smallint, 0.0, 0,
+                NULL::public.blake3[], 2::double precision, NULL::public.blake3,
+                NULL::smallint, NULL::smallint, NULL::smallint[], NULL::smallint[]) c
             WHERE c.route = 0
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
@@ -149,7 +154,7 @@ public static partial class NpgsqlSubstrateReads
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = wordIds });
-                p.AddWithValue(Math.Max(1, limitPerWord));
+                p.AddWithValue(limitPerWord);
             }, ct: ct, label: "word_peer_ids_batch", onError: onError);
     }
 
