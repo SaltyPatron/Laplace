@@ -235,7 +235,7 @@ internal sealed partial class IngestJournalService
     }
 
     public async Task<JsonArray> ListEventsAsync(Guid runId, int limit, ISubstrateClient? substrate,
-        CancellationToken ct, string? level = null)
+        CancellationToken ct, string? level = null, long? after = null, long? before = null, bool latest = false)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
         var (generation, _) = await CurrentGenerationAsync(substrate, ct).ConfigureAwait(false);
@@ -243,7 +243,10 @@ internal sealed partial class IngestJournalService
         try
         {
             await using var cmd = JournalDatabase.CreateCommand();
-            cmd.CommandText = """
+            // Seek by the immutable journal key within the same run, level and generation.
+            bool reverse = latest || before.HasValue;
+            string boundary = after.HasValue ? "AND e.event_id > $5" : before.HasValue ? "AND e.event_id < $5" : "";
+            cmd.CommandText = $"""
                 SELECT e.event_id, e.run_id::text, e.occurred_at, e.level, e.phase,
                        e.event_kind, e.source_name, e.file_label, e.message, e.details::text
                 FROM app.ingest_run_events e
@@ -251,13 +254,15 @@ internal sealed partial class IngestJournalService
                   AND ($3::text IS NULL OR e.level = $3)
                   AND ($4::text IS NULL OR EXISTS (SELECT FROM app.ingest_runs r
                        WHERE r.run_id = $1 AND r.substrate_generation = $4))
-                ORDER BY e.event_id ASC
+                {boundary}
+                ORDER BY e.event_id {(reverse ? "DESC" : "ASC")}
                 LIMIT $2;
                 """;
             cmd.Parameters.AddWithValue(runId);
-            cmd.Parameters.AddWithValue(limit);
+            cmd.Parameters.AddWithValue((long)limit + 1);
             cmd.Parameters.AddWithValue(NpgsqlDbType.Text, (object?)level ?? DBNull.Value);
             cmd.Parameters.AddWithValue(NpgsqlDbType.Text, (object?)generation ?? DBNull.Value);
+            if ((after ?? before) is long cursor) cmd.Parameters.AddWithValue(cursor);
             await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await r.ReadAsync(ct).ConfigureAwait(false))
             {
@@ -270,6 +275,7 @@ internal sealed partial class IngestJournalService
                 rows.Add(new JsonObject
                 {
                     ["event_id"] = r.GetInt64(0),
+                    ["event_id_text"] = r.GetInt64(0).ToString(System.Globalization.CultureInfo.InvariantCulture),
                     ["run_id"] = r.GetString(1),
                     ["occurred_at"] = r.GetFieldValue<DateTimeOffset>(2).ToString("O"),
                     ["level"] = r.GetString(3),

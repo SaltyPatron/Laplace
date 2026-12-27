@@ -206,10 +206,12 @@ export function LeaderboardsPanel({
 
         <ReadStatus label="Consensus leaderboards" resource={leaders} />
 
-        {leaderRows.length === 0 && claimRows.length === 0 ? (
+        {!leaders.data ? null : leaderRows.length === 0 && claimRows.length === 0 ? (
           <Muted>No consensus leaderboard entries returned for the active filter.</Muted>
         ) : (
           <div className={styles.leaderTables}>
+            <Muted>Ranked sample · {leaderRows.length} edges and {claimRows.length} claims returned
+              {selectedBands.length ? ' · requested up to 10 per selected band' : ' · default bands'}. All returned rows are shown.</Muted>
             {leaderRows.length > 0 && (
               <Table>
                 <thead>
@@ -224,7 +226,7 @@ export function LeaderboardsPanel({
                   </tr>
                 </thead>
                 <tbody>
-                  {leaderRows.slice(0, 25).map((row) => (
+                  {leaderRows.map((row) => (
                     <tr key={row.key}>
                       <Td>{row.bandName.replaceAll('_', ' ')}</Td>
                       <Td><EntityLink idHex={row.subject_id} label={row.subject} /></Td>
@@ -250,7 +252,7 @@ export function LeaderboardsPanel({
                   </tr>
                 </thead>
                 <tbody>
-                  {claimRows.slice(0, 15).map((claim) => (
+                  {claimRows.map((claim) => (
                     <tr key={`${claim.bandName}:${claim.claim_id}`}>
                       <Td>{claim.bandName.replaceAll('_', ' ')}</Td>
                       <Td>

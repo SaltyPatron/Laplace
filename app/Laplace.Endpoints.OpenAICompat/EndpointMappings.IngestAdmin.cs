@@ -791,22 +791,41 @@ internal static partial class IngestAdminEndpoints
             SubstrateClient substrate,
             int? limit,
             string? level,
+            long? after,
+            long? before,
+            bool? latest,
             CancellationToken ct) =>
         {
             if (!Guid.TryParse(runId, out var guid))
                 return EndpointJson.BadRequest("invalid_run_id", "A UUID run_id is required.");
             if (limit is <= 0)
                 return EndpointJson.BadRequest("invalid_limit", "Choose a positive limit.");
+            if (before is <= 0 || after is <= 0 || (before.HasValue && after.HasValue) ||
+                (latest == true && (before.HasValue || after.HasValue)))
+                return EndpointJson.BadRequest("invalid_cursor", "Use one positive event ID (before or after) or latest.");
             int count = limit ?? 250;
             JsonArray rows;
-            try { rows = await journal.ListEventsAsync(guid, count, substrate, ct, string.IsNullOrWhiteSpace(level) ? null : level.Trim().ToLowerInvariant()); }
+            try
+            {
+                rows = await journal.ListEventsAsync(guid, count, substrate, ct,
+                    string.IsNullOrWhiteSpace(level) ? null : level.Trim().ToLowerInvariant(), after, before, latest == true);
+            }
             catch (IngestJournalUnavailableException ex) { return EndpointJson.ServiceUnavailable("journal_unavailable", ex.Message); }
-            return Results.Json(new JsonObject
+            bool more = rows.Count > count;
+            if (more) rows.RemoveAt(count);
+            bool reverse = latest == true || before.HasValue;
+            string? first = rows.Count > 0 ? rows[0]!["event_id_text"]!.GetValue<string>() : null;
+            string? last = rows.Count > 0 ? rows[^1]!["event_id_text"]!.GetValue<string>() : null;
+            var result = new JsonObject
             {
                 ["object"] = "list",
                 ["name"] = "app.ingest_run_events",
+                ["before"] = (reverse ? more : after.HasValue) ? first : null,
+                ["after"] = (reverse ? before.HasValue : more) ? last : null,
+                ["truncated_at"] = more ? (int?)count : null,
                 ["rows"] = rows,
-            });
+            };
+            return Results.Json(result);
         }).WithTags("admin");
 
         app.MapPost("/v1/admin/ingest/runs/prune-unmapped", async (

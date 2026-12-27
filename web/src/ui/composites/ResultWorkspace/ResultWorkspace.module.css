@@ -8,7 +8,14 @@
   .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
   .toolbar select { color: var(--color-text-primary); background: var(--color-bg-panel); border: 1px solid var(--color-border-default); border-radius: var(--radius-sm, 4px); padding: var(--space-1); }
   .columns { border: 1px solid var(--color-border-default); border-radius: var(--radius-sm, 4px); padding: var(--space-1) var(--space-2); }
+  .toolbar > * { max-width: 100%; min-width: 0; }
+  .columns[open] { flex: 1 0 100%; box-sizing: border-box; }
   .columns summary { cursor: pointer; }
+  .columnTools { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-block: var(--space-2); }
+  .columnTools input { min-width: 0; max-width: 100%; }
+  .columnOptions { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(14rem,100%),1fr)); max-height: min(14rem,24dvh); overflow: auto; overscroll-behavior: contain; }
+  .columnOptions label { overflow-wrap: anywhere; cursor: pointer; }
+  .columnOptions small { display: block; color: var(--color-text-muted); }
   .columns label { display: flex; gap: var(--space-2); align-items: center; padding: var(--space-1); }
 
   /* Result sets must scroll horizontally instead of crushing operational data into

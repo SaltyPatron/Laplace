@@ -59,6 +59,7 @@ function ReceivedWorkspace<T extends object>({
   const [pageState, setPageState] = useState(0);
   const [pageSize, setPageSize] = useState(25);
   const [visibility, setVisibility] = useState<Record<string, boolean>>({});
+  const [columnQuery, setColumnQuery] = useState('');
   const [localFilter, setLocalFilter] = useState('');
   const filter = filterText ?? localFilter;
   const deferredFilter = useDeferredValue(filter);
@@ -84,6 +85,9 @@ function ReceivedWorkspace<T extends object>({
 
   const isVisible = (key: string) =>
     visibility[key] ?? (!columns || columns.some((column) => column.key === key));
+  const columnNeedle = columnQuery.trim().toLocaleLowerCase();
+  const columnMatches = fields.filter(({ key, label }) =>
+    !columnNeedle || [key, label].some(value => value.toLocaleLowerCase().includes(columnNeedle)));
   const visible = fields.filter((field) => isVisible(field.key));
   const [order, setOrder] = useState<RowOrder | null>(null);
   const filtered = useMemo(
@@ -199,20 +203,33 @@ function ReceivedWorkspace<T extends object>({
         >
           {[25, 50, 100, 200].map((size) => <option key={size} value={size}>{size}</option>)}
         </select>
-        <details className={styles.columns}>
+        <details className={styles.columns}
+          onKeyDown={event => {
+            if (event.key !== 'Escape' || !event.currentTarget.open) return;
+            event.preventDefault();
+            event.stopPropagation();
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector('summary')?.focus();
+          }}>
           <summary>Columns ({visible.length}/{fields.length})</summary>
-          {fields.map((field) => (
-            <label key={field.key}>
-              <input
-                type="checkbox"
-                checked={isVisible(field.key)}
-                onChange={(event) => {
-                  setVisibility((current) => ({ ...current, [field.key]: event.target.checked }));
-                }}
-              />
-              {field.label}
-            </label>
-          ))}
+          <div className={styles.columnTools}>
+            <input type="search" aria-label="Find columns" placeholder="Find by label or field" value={columnQuery}
+              onChange={event => setColumnQuery(event.target.value)} />
+            <Button variant="ghost" size="sm" onClick={() => { setVisibility({}); setColumnQuery(''); }}>Restore defaults</Button>
+            <span role="status">{columnMatches.length} matching · {visible.length} shown</span>
+          </div>
+          <div className={styles.columnOptions}>
+            {columnMatches.map(field => (
+              <label key={field.key}>
+                <input type="checkbox" checked={isVisible(field.key)}
+                  onChange={event => {
+                    const checked = event.currentTarget.checked;
+                    setVisibility(current => ({ ...current, [field.key]: checked }));
+                  }} />
+                <span>{field.label}{field.label !== field.key && <small>{field.key}</small>}</span>
+              </label>
+            ))}
+          </div>
         </details>
         <Button
           variant="ghost"

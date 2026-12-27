@@ -1,7 +1,6 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, LoadingText, Muted, Panel, ReadStatus, Select, UnstyledButton } from '@ui';
-import { useSectionParam } from '../layout/useSectionParam';
 import { useAppStore } from '../store';
 import { AccountControls } from '../auth/AccountControls';
 import { roleName, usePlatformAccess } from '../auth/access';
@@ -31,8 +30,17 @@ const tools: { id: Section; label: string; description: string; permission: stri
 ];
 export function AdminView() {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
-  const [section, setSection] = useSectionParam('section', [...SECTIONS], 'overview');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const section = SECTIONS.find(value => value === searchParams.get('section')) ?? 'overview';
+  const tenant = useAppStore(s => s.tenant);
+  const authority = useAppStore(s => s.authorityRevision);
+  const sections = useMemo(() => new Map<Section,string>(), [tenant, authority]);
+  const inspecting = section === 'ingest' && (searchParams.has('source_id') || searchParams.has('run'));
+  function setSection(next: Section) {
+    if (next === section) return;
+    sections.set(section, searchParams.toString());
+    setSearchParams(new URLSearchParams(sections.get(next) ?? (next === 'overview' ? '' : 'section=' + next)));
+  }
   const { authReady, authUser, authProviders, devPrincipal, servicePrincipal } = useAppStore();
   const { access, permissions, canAdmin } = usePlatformAccess();
   const [revision, setRevision] = useState(0);
@@ -80,11 +88,13 @@ export function AdminView() {
             <Panel title="Platform tools">{available.length ? <div className={styles.taskCards}>{available.map((tool) => <UnstyledButton key={tool.id} onClick={() => setSection(tool.id)}><strong>{tool.label}</strong><span>{tool.description}</span></UnstyledButton>)}</div>
               : <p>Your account has no platform role. You can use your workspace tools above. A platform administrator can find your sign-in email in People & roles to assign access.</p>}</Panel>
           </> : <>
-            <div><h2 className={styles.sectionTitle}>{selected?.label}</h2><Muted>{selected?.description}</Muted></div>
+            <div><h2 className={styles.sectionTitle}>{selected?.label}</h2><Muted>{inspecting ? 'Inspect ingestion receipts and progress.' : selected?.description}</Muted></div>
             <Suspense fallback={<LoadingText>Loading {selected?.label.toLowerCase()}…</LoadingText>}>
               {section === 'ingest' ? <><div className={styles.toolbar}><Link to="/data">Upload local files</Link><Link to="/explore/sources">Browse source registrations</Link><Muted>Server ingestion affects the shared substrate.</Muted></div>
-                {permissions.includes('ingestion.manage') && <IngestControl onStarted={() => setRevision((value) => value + 1)} />}
-                <IngestJournal refreshSignal={revision} canManage={permissions.includes('ingestion.manage')} /></>
+                {permissions.includes('ingestion.manage') && (inspecting
+                  ? <Link to="/operator?section=ingest">Open ingestion controls</Link>
+                  : <IngestControl onStarted={() => setRevision((value) => value + 1)} />)}
+                <IngestJournal refreshSignal={revision} canManage={!inspecting && permissions.includes('ingestion.manage')} /></>
                 : section === 'activity' ? <Activity canManage={permissions.includes('platform.maintain')} />
                 : section === 'services' ? <Services canManage={permissions.includes('services.manage')} />
                 : section === 'access' ? <AccessManagement roles={access.data?.roles ?? []} onChanged={() => void access.refresh()} />

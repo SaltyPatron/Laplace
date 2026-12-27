@@ -30,22 +30,30 @@ export function Activity({ canManage = false }: { canManage?: boolean }) {
   const [live, setLive] = useState(true);
   const [includeIdle, setIncludeIdle] = useState(true);
   const [minSeconds, setMinSeconds] = useState(0);
+  const [limit, setLimit] = useState(500);
   const signalling = useRef(false);
   const [busyPid, setBusyPid] = useState<number | null>(null);
   const [signalled, setSignalled] = useState<SignalResult | null>(null);
   const [confirmKill, setConfirmKill] = useState<ActivityRow | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const read = useReadResource({
-    key: JSON.stringify(['activity', tenant, minSeconds, includeIdle]),
-    read: (signal) => activity(minSeconds, includeIdle, { tenant, signal }),
+    key: JSON.stringify(['activity', tenant, minSeconds, includeIdle, limit]),
+    read: (signal) => activity(minSeconds, includeIdle, { tenant, signal }, limit),
     refreshMs: live ? REFRESH_MS : 0,
   });
   const rows = read.data?.rows;
+  const partial = read.data?.truncated_at != null;
   const ordered = useMemo(() => rows ? [...rows].sort((a, b) => (b.query_seconds ?? 0) - (a.query_seconds ?? 0)) : [], [rows]);
   const masked = ordered.filter((row) => row.restricted).length;
 
+  // A refresh can remove a backend or reuse its PID while confirmation is open.
+  const stillListed = confirmKill && read.status === 'ready' && rows?.some(row =>
+    row.pid === confirmKill.pid && !row.is_self && !row.restricted && row.state === confirmKill.state &&
+    row.query === confirmKill.query && row.usename === confirmKill.usename &&
+    row.backend_seconds != null && confirmKill.backend_seconds != null && row.backend_seconds >= confirmKill.backend_seconds);
+
   async function signal(row: ActivityRow, kind: 'cancel' | 'terminate') {
-    if (signalling.current) return;
+    if (signalling.current || !canManage || (kind === 'terminate' && !stillListed)) return;
     signalling.current = true;
     setBusyPid(row.pid);
     setActionError(null);
@@ -64,7 +72,7 @@ export function Activity({ canManage = false }: { canManage?: boolean }) {
 
   return <>
     <PoolPressure live={live} tenant={tenant} />
-    <Panel title={`Activity${rows ? ` — ${rows.length} backend${rows.length === 1 ? '' : 's'}` : ''}`} expandable label="Activity"
+    <Panel title={`Activity${rows ? ` — ${rows.length} backend${rows.length === 1 ? '' : 's'}${partial ? ' shown · partial' : ''}` : ''}`} expandable label="Activity"
     actions={<div className={styles.panelToolbar}>
       <label className={styles.limitLabel}>Age
         <Select className={styles.limitSelect} value={minSeconds} onChange={(event) => setMinSeconds(Number(event.target.value))}>
@@ -76,6 +84,12 @@ export function Activity({ canManage = false }: { canManage?: boolean }) {
       <Button variant="ghost" onClick={() => void read.refresh()} disabled={read.status === 'loading'}>Refresh</Button>
     </div>}>
     <ReadStatus label="Activity" resource={read} />
+    {partial && <Banner variant="warning">
+      More backends match. Running time order and masked counts cover only the {rows?.length} returned rows.
+      Narrow the filters or request a larger live snapshot.{' '}
+      <Button size="sm" variant="ghost" disabled={read.busy || limit >= 2147483647}
+        onClick={() => setLimit(current => Math.min(current * 2, 2147483647))}>Show more backends</Button>
+    </Banner>}
     {actionError && <ErrorText role="alert" className={styles.runErrBox}>{actionError}</ErrorText>}
     {signalled && <Banner variant={signalled.signalled ? 'info' : 'warning'}>
       {signalled.signalled
@@ -84,7 +98,7 @@ export function Activity({ canManage = false }: { canManage?: boolean }) {
       {signalled.was_query && <code className={styles.sig}>{signalled.was_query}</code>}
     </Banner>}
     {masked > 0 && <Muted>{masked} backend{masked === 1 ? '' : 's'} report no state or query: this role lacks pg_read_all_stats. That is not the same as idle.</Muted>}
-    {rows && (ordered.length === 0 ? <Muted>No backend matches this filter.</Muted> : <div className={styles.tableWrap}>
+    {rows && (ordered.length === 0 ? <Muted>{partial ? 'No rows in this partial response.' : 'No backend matches this filter.'}</Muted> : <div className={styles.tableWrap}>
       <Table className={styles.table}>
         <thead><tr><th scope="col">PID</th><th scope="col">State</th><th scope="col">Running</th><th scope="col">Wait</th><th scope="col">Client</th><th scope="col">Query</th><th scope="col">Stop</th></tr></thead>
         <tbody>{ordered.map((row) => <tr key={row.pid}>
@@ -106,7 +120,8 @@ export function Activity({ canManage = false }: { canManage?: boolean }) {
     </div>)}
     <Modal open={confirmKill != null} onClose={() => setConfirmKill(null)} title={`Terminate pid ${confirmKill?.pid ?? ''}?`}
       actions={<><Button variant="ghost" onClick={() => setConfirmKill(null)}>Keep it</Button>
-        <Button loading={busyPid === confirmKill?.pid} onClick={() => confirmKill && void signal(confirmKill, 'terminate')}>Terminate</Button></>}>
+        <Button disabled={!stillListed || !canManage} loading={busyPid === confirmKill?.pid} onClick={() => confirmKill && void signal(confirmKill, 'terminate')}>Terminate</Button></>}>
+      {(!stillListed || !canManage) && <ErrorText>Cannot confirm this backend in the current snapshot. Review the refreshed list.</ErrorText>}
       <p>This drops the connection. Any open transaction is rolled back and lost — for an ingest that means the batch in flight, not the batches already committed.</p>
       <p><strong>Try Cancel first.</strong> It ends the statement and lets the session unwind cleanly; Terminate is for a backend that ignored one.</p>
       {confirmKill?.query && <code className={styles.sig}>{confirmKill.query}</code>}

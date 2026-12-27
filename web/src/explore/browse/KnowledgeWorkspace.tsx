@@ -176,6 +176,17 @@ export function KnowledgeWorkspace() {
   );
   const answer = all.find(row => row.key === selectedAnswer);
   const loading = reads.some(read => read.status === 'loading'), errors = reads.filter(read => read.status === 'error');
+  const narrowed = !!(types.length || tiers.length || matchedBy.length || gc.length || script.length);
+  const frontierLimited = browse?.receipt.candidate_truncated;
+  const methodsPending = query && (loading || (!hasMethods && shapes.busy));
+  const emptyResults = methodsPending ? 'Reading knowledge…'
+    : !query ? 'Nothing to show yet.'
+    : errors.length || shapes.error ? 'Search incomplete. Some methods could not be read.'
+    : narrowed ? 'No loaded rows match these filters. Clear filters or check another page.'
+    : frontierLimited ? 'No matches in the candidates examined. The search is incomplete.'
+    : offset ? 'No results on this page. Check the previous entity page.'
+    : !reads.length ? 'No search method has returned a result.'
+    : 'No matches returned by the selected methods within their read limits.';
   function apply(patch: Record<string, string | string[] | null>) {
     setParams(changeWorld(params, patch), { preventScrollReset: true });
   }
@@ -235,6 +246,7 @@ export function KnowledgeWorkspace() {
     {world.issues.map(issue => <ErrorText key={issue}>{issue}</ErrorText>)}
     <RetainedContext world={world} />
     {errors.length > 0 && <details className={styles.readErrors}><summary>Some results could not be read; everything that was read is shown below</summary>{errors.map(read => <ErrorText key={read.method}>{label(read.method)}: {read.error}</ErrorText>)}</details>}
+    <Muted>Filters apply to loaded results only. Entity pages change independently of other methods.</Muted>
     <div className={styles.facets} role="group" aria-label="Search result filters">
       <FacetCheckboxes label="Type" values={all.map(row => row.kind)} selected={types} onChange={values => apply({ type: values })} />
       <FacetCheckboxes label="Tier" values={all.map(row => row.tier === undefined ? null : String(row.tier))} selected={tiers} onChange={values => apply({ tier: values })} />
@@ -243,9 +255,16 @@ export function KnowledgeWorkspace() {
       <FacetCheckboxes label="Unicode script (tier0.flags)" values={all.map(row => row.script ?? null)} selected={script} onChange={values => apply({ script: values })} />
       {(types.length + tiers.length + matchedBy.length + gc.length + script.length > 0) && <Button variant="ghost" onClick={() => apply({ type: null, tier: null, matched: null, gc: null, script: null })}>Clear result filters</Button>}
     </div>
-    <MasterDetail label="Knowledge results and detail" selected={!!selected || !!selectedAnswer} onBack={() => apply({ selected: null, answer: null })} master={<Panel title={`${rows.length} results${query ? ` for “${query}”` : ''}`}>
-      {!rows.length ? <Muted>{loading ? 'Reading knowledge…' : query ? `Nothing recorded matches “${query}”. Try a single word or a name.` : 'Nothing to show yet.'}</Muted> : <Table className={styles.resultsTable}><thead><tr><Th>Knowledge</Th><Th>Type</Th><Th>Found as</Th></tr></thead><tbody>{rows.map(row => <tr key={row.key} data-claim-id={row.claim?.claim_id} className={row.entityId === selected || row.key === selectedAnswer ? styles.selected : undefined}><Td><Link className={styles.entityLink} to={destination(row)} preventScrollReset aria-current={row.entityId === selected || row.key === selectedAnswer ? 'true' : undefined}>{row.text}</Link>{row.claim && <><Muted>{row.claim.witnesses} {row.claim.witnesses === 1 ? 'witness' : 'witnesses'} · confidence {round(row.claim.confidence)}</Muted><details><summary>Ordered assertion members</summary><ol>{row.claim.parts.map((part, ordinal) => <li key={ordinal}><EntityLink idHex={part.id} label={part.label || part.id} />{part.run > 1 ? ` × ${part.run}` : ''}</li>)}</ol><p>Recorded trajectory</p><pre className={styles.claimTrajectory}><code>{row.claim.trajectory}</code></pre></details></>}</Td><Td data-label="Type">{row.kind}</Td><Td data-label="Found as">{[...new Set(row.methods.map(label))].join(', ')}</Td></tr>)}</tbody></Table>}
-      {browse && <div className={styles.pager}><Button variant="ghost" disabled={!offset} onClick={() => apply({ offset: String(Math.max(0, offset - PAGE)) })}>‹ Previous entities</Button><Muted>{browse.receipt.matched_entities} entities reached</Muted><Button variant="ghost" disabled={offset + browse.hits.length >= browse.receipt.matched_entities} onClick={() => apply({ offset: String(offset + PAGE) })}>Next entities ›</Button>{browse.receipt.candidate_truncated && capacity < MAX_CAPACITY && <Button onClick={() => apply({ capacity: String(Math.min(MAX_CAPACITY, capacity * 2)), offset: null })}>Expand entity frontier</Button>}</div>}
+    <MasterDetail label="Knowledge results and detail" selected={!!selected || !!selectedAnswer} onBack={() => apply({ selected: null, answer: null })} master={<Panel title={`${rows.length} of ${all.length} loaded results${query ? ` for “${query}”` : ''}`}>
+      {query && <div className={styles.toolbar} aria-label="Method coverage">
+        {reads.map(read => <Muted key={read.method}>{label(read.method)} · {read.status === 'ready'
+          ? `${read.browse?.hits.length ?? read.result?.rows.length ?? 0} returned` : read.status === 'error' ? 'failed' : 'loading'}</Muted>)}
+      </div>}
+      {frontierLimited && <p role="status">Partial entity results. {capacity >= MAX_CAPACITY
+        ? `The maximum search capacity of ${MAX_CAPACITY.toLocaleString()} candidates was reached. Refine the search to continue.`
+        : 'Expand the entity search to check more candidates.'}</p>}
+      {!rows.length ? <Muted>{emptyResults}</Muted> : <Table className={styles.resultsTable}><thead><tr><Th>Knowledge</Th><Th>Type</Th><Th>Found as</Th></tr></thead><tbody>{rows.map(row => <tr key={row.key} data-claim-id={row.claim?.claim_id} className={row.entityId === selected || row.key === selectedAnswer ? styles.selected : undefined}><Td><Link className={styles.entityLink} to={destination(row)} preventScrollReset aria-current={row.entityId === selected || row.key === selectedAnswer ? 'true' : undefined}>{row.text}</Link>{row.claim && <><Muted>{row.claim.witnesses} {row.claim.witnesses === 1 ? 'witness' : 'witnesses'} · confidence {round(row.claim.confidence)}</Muted><details><summary>Ordered assertion members</summary><ol>{row.claim.parts.map((part, ordinal) => <li key={ordinal}><EntityLink idHex={part.id} label={part.label || part.id} />{part.run > 1 ? ` × ${part.run}` : ''}</li>)}</ol><p>Recorded trajectory</p><pre className={styles.claimTrajectory}><code>{row.claim.trajectory}</code></pre></details></>}</Td><Td data-label="Type">{row.kind}</Td><Td data-label="Found as">{[...new Set(row.methods.map(label))].join(', ')}</Td></tr>)}</tbody></Table>}
+      {browse && <div className={styles.pager}><Button variant="ghost" disabled={!offset} onClick={() => apply({ offset: String(Math.max(0, offset - PAGE)) })}>‹ Previous entities</Button><Muted>{browse.hits.length ? `Entities ${offset + 1}–${offset + browse.hits.length} of ` : ''}{browse.receipt.matched_entities} reached{frontierLimited ? ' so far' : ''}</Muted><Button variant="ghost" disabled={offset + browse.hits.length >= browse.receipt.matched_entities} onClick={() => apply({ offset: String(offset + PAGE) })}>Next entities ›</Button>{browse.receipt.candidate_truncated && capacity < MAX_CAPACITY && <Button onClick={() => apply({ capacity: String(Math.min(MAX_CAPACITY, capacity * 2)), offset: null })}>Expand entity frontier</Button>}</div>}
     </Panel>}>
       {(selected || selectedAnswer) && !rows.some(row => row.entityId === selected || row.key === selectedAnswer) && all.length > 0 && <p role="status">{all.some(row => row.entityId === selected || row.key === selectedAnswer) ? 'The selected result is outside the current filters.' : 'The selected subject is outside this returned collection. The originating search remains available.'}</p>}
       {answer ? <><h2>{answer.text}</h2><dl className={styles.receipt}>{answer.observations.map((observation, index) => <div key={index}><dt>{label(observation.method)}</dt><dd>{observation.standing == null ? 'Standing not returned' : `Conservative standing ${round(observation.standing, 1)}`} · {observation.witnesses == null ? 'Witness count not returned' : `${observation.witnesses} witnesses`}</dd></div>)}</dl>{answer.topicId && <Button onClick={() => apply({ selected: answer.topicId!, answer: null })}>Inspect related subject</Button>}</> : selected && /^[0-9a-f]{32}$/i.test(selected) ? <SelectedSubject key={selected} id={selected} label={all.find(row => row.entityId === selected)?.text}

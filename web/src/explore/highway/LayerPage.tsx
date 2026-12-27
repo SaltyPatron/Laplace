@@ -1,10 +1,8 @@
-import { useEffect, useState } from 'react';
-import { Link, Navigate, useParams } from 'react-router-dom';
-import { ErrorText, LoadingText, Muted, Panel, Table } from '@ui';
+import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
+import { Button, Muted, Panel, ReadStatus, Table, useReadResource } from '@ui';
 import { exploreHighway } from '../api';
-import type { ExploreHighwayResponse } from '../types';
 import { queryLeaders, relationBands } from '../../query/api';
-import type { BandLeaders, ClaimLeaderRow, LeaderRow, RelationBand } from '../../query/types';
+import type { ClaimLeaderRow, LeaderRow } from '../../query/types';
 import { SearchBar } from '../components/SearchBar';
 import { findLayer } from './layers';
 import { relationWords } from '../../domain/Strand/StrandList';
@@ -34,51 +32,45 @@ export function LayerPage() {
   const { slug } = useParams();
   const layer = findLayer(slug);
 
-  const [leaders, setLeaders] = useState<BandLeaders[] | null>(null);
-  const [band, setBand] = useState<RelationBand | null>(null);
-  const [divisionData, setDivisionData] = useState<ExploreHighwayResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
+  const [params, setParams] = useSearchParams();
   const bandNo = layer?.band;
   const hwDiv = layer?.highwayDivision;
-
-  useEffect(() => {
-    let stale = false;
-    setLeaders(null);
-    setBand(null);
-    setDivisionData(null);
-    setError(null);
-
-    const tasks: Promise<void>[] = [];
-    if (bandNo != null) {
-      tasks.push(
-        Promise.all([queryLeaders([bandNo], 15), relationBands()])
-          .then(([l, b]) => {
-            if (stale) return;
-            setLeaders(l.bands ?? []);
-            setBand(b.bands?.find((x) => x.band === bandNo) ?? null);
-          }),
-      );
-    }
-    if (hwDiv) {
-      tasks.push(
-        exploreHighway(hwDiv, 30, 0)
-          .then((res) => { if (!stale) setDivisionData(res); }),
-      );
-    }
-
-    if (tasks.length > 0) {
-      Promise.all(tasks).catch((e) => {
-        if (!stale) setError(e instanceof Error ? e.message : String(e));
-      });
-    }
-    return () => { stale = true; };
-  }, [bandNo, hwDiv]);
+  const offset = Number(params.get('offset') ?? 0);
+  const size = 30;
+  const validOffset = Number.isSafeInteger(offset) && offset >= 0 && offset <= 2147483647;
+  const moveTo = (start: number) => {
+    const next = new URLSearchParams(params);
+    if (start === 0) next.delete('offset');
+    else next.set('offset', String(start));
+    setParams(next, { preventScrollReset: true });
+  };
+  const leaders = useReadResource({
+    key: JSON.stringify(['layer-leaders', bandNo]), enabled: bandNo != null,
+    read: signal => queryLeaders([bandNo!], 15, { signal }),
+  });
+  const bands = useReadResource({
+    key: 'layer-bands', enabled: bandNo != null,
+    read: signal => relationBands({ signal }),
+  });
+  const band = bands.data?.bands?.find(item => item.band === bandNo);
+  const anchors = useReadResource({
+    key: JSON.stringify(['layer-anchors', hwDiv, offset]), enabled: !!hwDiv && validOffset,
+    read: async signal => {
+      const result = await exploreHighway(hwDiv, size, offset, { signal });
+      if (result.offset !== offset || result.division !== hwDiv)
+        throw new Error('The returned anchors do not match the requested division and offset.');
+      return result;
+    },
+  });
+  const divisionData = anchors.data;
+  const count = divisionData?.members.length ?? 0;
+  const total = divisionData?.slot_count ?? 0;
+  const end = offset + count;
 
   if (!layer) return <Navigate to="/explore/highway" replace />;
 
-  const directRows = leaders?.[0]?.rows ?? [];
-  const claimRows = (leaders?.[0]?.claims ?? []).map(claimToEdge).filter((r): r is LeaderRow => r !== null);
+  const directRows = leaders.data?.bands?.[0]?.rows ?? [];
+  const claimRows = (leaders.data?.bands?.[0]?.claims ?? []).map(claimToEdge).filter((r): r is LeaderRow => r !== null);
   const rows = directRows.length > 0 ? directRows : claimRows;
 
   return (
@@ -106,13 +98,14 @@ export function LayerPage() {
 
         <Panel title="What it contributes">
           <p className={styles.contributes}>{layer.contributes}</p>
+          {bandNo != null && <ReadStatus label="Division totals" resource={bands} />}
           {band && (
             <Muted className={styles.bandNote}>
               {band.consensus_rows.toLocaleString()} rated {band.consensus_rows === 1 ? 'strand' : 'strands'} across{' '}
               {band.relation_types} {band.relation_types === 1 ? 'relation' : 'relations'}.
             </Muted>
           )}
-          {divisionData && (
+          {divisionData && (count > 0 || offset === 0) && (
             <Muted className={styles.bandNote}>
               {divisionData.slot_count.toLocaleString()} compiled ROM {divisionData.slot_count === 1 ? 'slot' : 'slots'} in division <code>{hwDiv}</code>.
             </Muted>
@@ -122,10 +115,9 @@ export function LayerPage() {
 
       {bandNo != null && (
         <Panel title="Strongest strands in this division">
-          {error ? <ErrorText>{error}</ErrorText>
-            : leaders == null ? <LoadingText>Reading the band…</LoadingText>
-            : rows.length === 0 ? (
-              <Muted>Nothing has been rated in this division yet.</Muted>
+          <ReadStatus label="Strongest strands" resource={leaders} />
+          {leaders.data && (rows.length === 0 ? (
+              <Muted>No strands returned for this band.</Muted>
             ) : (
               <Table className={styles.standings}>
                 <thead>
@@ -159,17 +151,25 @@ export function LayerPage() {
                   })}
                 </tbody>
               </Table>
-            )}
+            ))}
         </Panel>
       )}
 
       {hwDiv && (
-        <Panel title={`Highway ROM anchors (${hwDiv})`}>
-          {error && bandNo == null ? <ErrorText>{error}</ErrorText>
-            : divisionData == null ? <LoadingText>Reading highway ROM division…</LoadingText>
-            : divisionData.members.length === 0 ? (
-              <Muted>No slots returned for division {hwDiv}.</Muted>
-            ) : (
+        <Panel title={`Highway ROM anchors (${hwDiv})`} expandable label="Highway anchors">
+          {!validOffset ? <Muted>Invalid slot offset.</Muted> : <ReadStatus label="Highway anchors" resource={anchors} />}
+          <nav aria-label="Anchor pages" className={styles.population}>
+            <Button size="sm" variant="ghost" disabled={offset === 0} onClick={() => moveTo(0)}>First</Button>
+            <Button size="sm" variant="ghost" disabled={!validOffset || offset === 0}
+              onClick={() => moveTo(Math.max(0, offset - size))}>Previous</Button>
+            <span aria-live="polite">{count ? `Slots ${(offset + 1).toLocaleString()}–${end.toLocaleString()} of ${total.toLocaleString()}` :
+              divisionData && (offset ? 'No slots at this offset. Return to the first page.' : 'No slots returned.')}</span>
+            <Button size="sm" variant="ghost" disabled={!count || end >= total} onClick={() => moveTo(end)}>Next</Button>
+            <Button size="sm" variant="ghost" disabled={!count || end >= total}
+              onClick={() => moveTo(Math.floor((total - 1) / size) * size)}>Last</Button>
+          </nav>
+          {divisionData && count > 0 && (
+            <div className={styles.roster} role="region" tabIndex={0} aria-label="Compiled slots">
               <Table className={styles.standings}>
                 <thead>
                   <tr>
@@ -190,13 +190,14 @@ export function LayerPage() {
                         </Link>
                       </td>
                       <td><code>{m.entity_id_hex.slice(0, 12)}…</code></td>
-                      <td>{m.present ? 'witnessed' : 'ROM only'}</td>
+                      <td>{m.present ? 'In substrate' : 'ROM only'}</td>
                       <td className={styles.num}>{m.claim_count.toLocaleString()}</td>
                     </tr>
                   ))}
                 </tbody>
               </Table>
-            )}
+            </div>
+          )}
         </Panel>
       )}
 

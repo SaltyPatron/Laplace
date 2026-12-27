@@ -1,5 +1,5 @@
 import { DeveloperCatalog } from './DeveloperCatalog';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useSearchParams, useLocation, useNavigate } from 'react-router-dom';
 import { Button, Field, Input, Muted, Panel, ReadStatus, Stack, useReadResource } from '@ui';
 import { readEntity } from '../data/facets';
@@ -97,9 +97,12 @@ function ReadForm({ initial }: { initial: string }) {
     } catch { setNotice('Clipboard unavailable. Select the request above to copy it.'); }
   }
 
+  const responseJson = useMemo(() => JSON.stringify(result.data, null, 2), [result.data]);
+  const responseFile = useMemo(() => new Blob([responseJson], { type: 'application/json' }), [responseJson]);
+
   function download() {
     if (!result.data) return;
-    const url = URL.createObjectURL(new Blob([JSON.stringify(result.data, null, 2)], { type: 'application/json' }));
+    const url = URL.createObjectURL(responseFile);
     const link = document.createElement('a');
     link.download = `laplace-${result.data.id_hex}.json`;
     link.href = url;
@@ -243,7 +246,7 @@ function ReadForm({ initial }: { initial: string }) {
           )}
           <code>GET {path}</code>
           <Muted>
-            Uses your current workspace access. Enable Full scan to export every claim, spider, and attestation row without top-k caps, or set hops/fanout/max_nodes to walk and export the surrounding tree.
+            Uses your current workspace access. Check the returned scope before exporting. Hops, fanout and the node limit control the surrounding graph.
           </Muted>
           <div className={styles.actions}>
             <Button type="submit" disabled={result.busy || !normalizedSubject}>Run read</Button>
@@ -254,7 +257,7 @@ function ReadForm({ initial }: { initial: string }) {
       </form>
       <ReadStatus resource={result} label="Subject read" />
     </Panel>
-    {result.data && <Panel title={byId && includeRecord ? 'Entity record' : byId ? 'Entity preview' : 'Resolved reference'}>
+    {result.data && <Panel expandable label="Read response" title={byId && includeRecord ? 'Entity record' : byId ? 'Entity preview' : 'Resolved reference'}>
       <Stack>
         <div className={styles.actions}>
           <Link to={`/explore/entity/${result.data.id_hex}`}>Inspect {result.data.label}</Link>
@@ -267,16 +270,19 @@ function ReadForm({ initial }: { initial: string }) {
         </div>
         {record && (
           <Muted>
-            {record.scan?.full ? 'Full unbounded scan' : 'Bounded read'} ·{' '}
+            {record.scan?.full ? 'Full scan requested' : 'Bounded read'} ·{' '}
             {record.consensus_out.length.toLocaleString()} outbound / {record.consensus_in.length.toLocaleString()} inbound claims ·{' '}
             {record.evidence.length.toLocaleString()} of {record.evidence_count.toLocaleString()} witness rows
             {record.graph ? ` · tree: ${record.graph.nodes.length.toLocaleString()} nodes, ${record.graph.edges.length.toLocaleString()} edges${record.graph.truncated ? ' (max_nodes reached)' : ''}` : ''}
             {record.scan && (record.scan.consensus_out_truncated || record.scan.consensus_in_truncated || record.scan.evidence_truncated)
-              ? ' · truncated by active limit (enable Full scan for all rows)'
+              ? ' · partial result, one or more limits reached'
               : ''}
           </Muted>
         )}
-        <pre>{JSON.stringify(result.data, null, 2)}</pre>
+        <details className={styles.payload}>
+          <summary>Response JSON · {responseFile.size.toLocaleString()} bytes</summary>
+          <pre tabIndex={0} aria-label="Response JSON">{responseJson}</pre>
+        </details>
       </Stack>
     </Panel>}
     <DeveloperCatalog />

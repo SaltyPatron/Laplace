@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Button, Checkbox, ErrorText, Field, Input, Modal, Muted, Panel, ReadStatus, TextArea, UnstyledButton, useReadResource } from '@ui';
 import { OperationFields } from '../ui/composites/OperationFields/OperationFields';
 import { ResultWorkspace } from '../ui/composites/ResultWorkspace/ResultWorkspace';
@@ -17,9 +18,18 @@ export function OpConsole() {
   return <OperationWorkspace key={JSON.stringify([tenant, authUser?.id])} tenant={tenant} />;
 }
 function OperationWorkspace({ tenant }: { tenant: string }) {
-  const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState('');
-  const [page, setPage] = useState(0);
+  const [params, setParams] = useSearchParams();
+  const filter = params.get('find') ?? '';
+  const [search, setSearch] = useState(filter);
+  const requested = params.get('signature');
+  const page = Math.max(0, Number.parseInt(params.get('page') ?? '0', 10) || 0);
+  function setPage(value: number) {
+    const next = new URLSearchParams(params);
+    next.set('page', String(value));
+    setParams(next);
+  }
+  const signature = (op: OperationDescription) => JSON.stringify([op.name, op.args, op.kind]);
+  useEffect(() => setSearch(filter), [filter]);
   const [selected, setSelected] = useState<OperationDescription | null>(null);
   const [draft, setDraft] = useState<OperationDraft>({});
   const [advanced, setAdvanced] = useState(false);
@@ -41,9 +51,18 @@ function OperationWorkspace({ tenant }: { tenant: string }) {
   const currentPage = Math.min(page, pageCount - 1);
   const shown = operations.slice(currentPage * 50, (currentPage + 1) * 50);
   function choose(operation: OperationDescription) {
+    const next = new URLSearchParams(params);
+    next.set('signature', signature(operation));
+    setParams(next);
+  }
+  useEffect(() => {
+    // Resolve against the current authorized catalog. Only a signature is restorable.
+    const operation = catalog.data?.operations.find(op => signature(op) === requested);
+    setConfirm(null);
+    if (!operation) { setSelected(null); return; }
     setSelected(operation); setDraft(initialOperationDraft(operation.parameters));
     setArgsText('{}'); setAdvanced(false); setAdvancedInitialized(false); setError(null);
-  }
+  }, [requested, catalog.data]);
   function prepare() {
     if (!selected || executing.current) return;
     try {
@@ -75,7 +94,7 @@ function OperationWorkspace({ tenant }: { tenant: string }) {
   }
   return <div className={styles.opGrid}>
     <Panel title="Installed operations" expandable>
-      <form onSubmit={(event) => { event.preventDefault(); setFilter(search); setPage(0); }}>
+      <form onSubmit={(event) => { event.preventDefault(); setParams({ section:'ops', find:search }); }}>
         <Field label="Find operations" htmlFor="operation-search" help="Search the installed catalog by name, including operations outside the current response window.">
           <Input id="operation-search" value={search} onChange={(event) => setSearch(event.target.value)} />
         </Field><Button type="submit">Search catalog</Button>{' '}<Button variant="ghost" onClick={() => void catalog.refresh()}>Refresh catalog</Button>

@@ -84,7 +84,7 @@ test('Browse returns a canonical result set instead of silently choosing one ent
 
   await expect(page.getByRole('link', { name: 'Nakamura, Hikaru' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Hikaru', exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '2 results for “Hikaru”' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '2 of 2 loaded results for “Hikaru”' })).toBeVisible();
   // The browse receipt (timing and bounds) stays available under the read scope.
   await page.getByText('Search read scope', { exact: true }).click();
   await expect(page.getByText('"elapsed_us": 731')).toBeVisible();
@@ -159,8 +159,9 @@ test('Browse does not promote an absent surface to an entity result', async ({ p
     });
   });
 
+  await page.route('**/v1/query/shapes', route => route.fulfill({ json: { shapes: [] } }));
   await page.goto('/explore?q=unheld');
-  await expect(page.getByText('Nothing recorded matches “unheld”.', { exact: false })).toBeVisible();
+  await expect(page.getByText('No matches returned by the selected methods within their read limits.')).toBeVisible();
   await expect(page.getByRole('link', { name: 'unheld' })).toHaveCount(0);
   await expect(page.locator('[data-claim-id]')).toHaveCount(0);
 });
@@ -208,7 +209,8 @@ test('Placement lens mounts the glome canvas, and old ?detail=glome links open i
     physicalities: [{ type: 1, x: 0.2, y: 0.3, z: 0.4, m: 0.5, radius: 0.8, n_constituents: 1 }],
     realized_vertices: [{ ordinal: 1, child_id_hex: childId, child_label: 'w', child_tier: 0, x: 0.6, y: 0.2, z: 0.3, m: 0.71, radius: 1 }],
   });
-  await page.route(`**/v1/explore/entities/${WHALE_ID}`, (route) => route.fulfill({ json: whale }));
+  await page.route(url => url.pathname === `/v1/explore/entities/${WHALE_ID}`,
+    route => route.fulfill({ json: whale }));
 
   await page.goto(`/explore/entity/${WHALE_ID}?detail=glome`);
   await expect(page.getByRole('heading', { name: 'whale', level: 1 })).toBeVisible({ timeout: 15_000 });

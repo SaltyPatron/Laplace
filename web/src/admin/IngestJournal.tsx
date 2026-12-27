@@ -4,7 +4,7 @@ import { Button, ErrorText, Modal, Muted, Panel, ReadStatus, Toggle, useReadReso
 import { ResultWorkspace, type ResultColumn } from '../ui/composites/ResultWorkspace/ResultWorkspace';
 import { captureRows } from '../ui/lib/resultRows';
 import { useAppStore } from '../store';
-import { clearIngestRuns, closeIngestRun, ingestEvents, ingestFiles, ingestRuns, pruneUnmappedIngestRuns, type IngestFile, type IngestRun, type IngestRunEvent } from './api';
+import { clearIngestRuns, closeIngestRun, ingestEvents, ingestFiles, ingestRuns, pruneUnmappedIngestRuns, type IngestFile, type IngestRun, type IngestRunEvent, type EventWindow } from './api';
 import { IngestRunFailure } from './IngestRunFailure';
 import { countText, ingestDuration, ingestStatusTone, OPEN_INGEST_STATES, progressText } from './ingestPresentation';
 import styles from './Admin.module.css';
@@ -73,7 +73,7 @@ export function IngestJournal({ refreshSignal = 0, canManage = false }: { refres
 function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; refreshSignal: number; canManage: boolean }) {
   const [params, setParams] = useSearchParams();
   const [live, setLive] = useState(true);
-  const [limit, setLimit] = useState<number | 'all'>(25);
+  const [limit, setLimit] = useState<number | 'all'>(() => params.has('source_id') ? 'all' : 25);
   const [kind, setKind] = useState<'recipe' | 'direct' | 'all'>('recipe');
   const [includeUnmapped, setIncludeUnmapped] = useState(false);
   const linked = params.get('linked') === 'true';
@@ -89,16 +89,21 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
   const sourceId = params.get('source_id')?.toLowerCase() || '';
   const valid = (id?: string | null) => !!id && /^[0-9a-f]{32}$/i.test(id);
 
+  const heading = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (sourceId && !expandedRun) heading.current?.focus();
+  }, [sourceId, expandedRun]);
+
   const runsRead = useReadResource({
     key: JSON.stringify(['ingest-runs', tenant, limit, sourceId, linked, kind, includeUnmapped]),
     refreshMs: live ? REFRESH_MS : 0,
     read: async (signal) => {
       const result = await ingestRuns(limit, { tenant, signal }, sourceId, linked, { kind, includeUnmapped });
-      return captureRows(
+      return { ...captureRows(
         result.rows,
         result.truncated_at != null ? `Showing ${result.truncated_at} runs. Choose All for the complete list.` : 'All matching runs.',
         { operation: 'app.ingest_runs', requested_limit: limit },
-      );
+      ), partial: result.truncated_at != null };
     },
   });
 
@@ -266,6 +271,12 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
   return (
     <>
       <Panel title="Ingestion runs" expandable>
+        {sourceId && <div ref={heading} tabIndex={-1} role="group" aria-label="Source receipts">
+          {valid(sourceId) ? <>Exact source ID <code>{sourceId}</code>
+            {snapshot && <strong> · {snapshot.partial ? 'At least ' : ''}{snapshot.rows.length} matching {snapshot.rows.length === 1 ? 'run' : 'runs'} in scope</strong>}
+          </> : 'Invalid source ID.'}
+          {' '}<Button variant="ghost" onClick={() => setParam('source_id', null)}>Clear source ID</Button>
+        </div>}
         <Muted>Recipe runs on the current substrate. Direct inputs and user turns are kept separate. <Link to="/explore/sources">Browse source registrations</Link></Muted>
         <div className={styles.toolbar}>
           <label className={styles.liveLabel}>
@@ -308,8 +319,6 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
           )}
         </div>
         <ReadStatus label="Ingestion runs" resource={runsRead} />
-        {sourceId && <p>{valid(sourceId) ? <>Exact source ID <code>{sourceId}</code></> : 'Invalid source ID.'}
-          {' '}<Button variant="ghost" onClick={() => setParam('source_id', null)}>Clear source ID</Button></p>}
         {open != null && <Muted>{open} open among {snapshot?.rows.length ?? 0} received runs.</Muted>}
         {sourceId && snapshot?.rows.length === 0 && <p>No matching run for this source ID in the selected scope.</p>}
         {snapshot && (
@@ -388,6 +397,9 @@ function RunDetailDrawer({ runId, tenant, live, linked, run, onSelectRun, onClos
   const [tab, setTab] = useState<'overview' | 'campaign' | 'events' | 'files'>(isCampaign ? 'campaign' : 'events');
   const [limit, setLimit] = useState<number | 'all'>(250);
   const [eventLevel, setEventLevel] = useState('');
+  const [eventWindow, setEventWindow] = useState<EventWindow>('latest');
+  const eventScope = JSON.stringify(['ingest-events', tenant, runId, eventLevel, eventWindow]);
+  const following = eventWindow === 'latest';
   const closed = !!run && !OPEN_INGEST_STATES.has(run.status.toLowerCase());
   const countersMeasured = run?.file_counters_measured === true;
   const valid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(runId) || /^[0-9a-f]{32}$/i.test(runId);
@@ -407,14 +419,26 @@ function RunDetailDrawer({ runId, tenant, live, linked, run, onSelectRun, onClos
   });
 
   const eventsRead = useReadResource({
-    key: JSON.stringify(['ingest-events', tenant, runId, eventLevel, closed]),
+    key: JSON.stringify([eventScope, closed]),
     enabled: valid && tab === 'events',
-    refreshMs: live && !closed ? REFRESH_MS : 0,
+    refreshMs: live && following && !closed ? REFRESH_MS : 0,
     read: async (signal) => {
-      const result = await ingestEvents(runId, 250, { tenant, signal }, eventLevel);
-      return captureRows(result.rows, 'Structured run events from app.ingest_run_events.', { operation: 'app.ingest_run_events', run_id: runId });
+      const result = await ingestEvents(runId, 250, { tenant, signal }, eventLevel, eventWindow);
+      if (result.before === undefined || result.after === undefined)
+        throw new Error('This service does not report event history coverage. Update the journal endpoint to browse the timeline.');
+      const { rows, before, after } = result;
+      const first = rows[0]?.event_id_text;
+      const last = rows.at(-1)?.event_id_text;
+      const coverage = before || after ? 'Partial history' : 'All matching events';
+      const direction = following || (typeof eventWindow === 'object' && 'before' in eventWindow) ? 'newest first' : 'oldest first';
+      const range = rows.length ? ` · IDs ${first}–${last} · ${direction}` : '';
+      return { before, after, snapshot: captureRows(rows,
+        `${coverage} · ${rows.length} loaded${range} · ${eventLevel || 'all levels'}`,
+        { operation: 'app.ingest_run_events', run_id: runId, level: eventLevel, before, after, window: eventWindow }) };
     },
   });
+  const earlier = eventsRead.data?.before;
+  const later = eventsRead.data?.after;
 
   const childrenRead = useReadResource({
     key: JSON.stringify(['ingest-campaign-children', tenant, runId, closed]),
@@ -508,21 +532,27 @@ function RunDetailDrawer({ runId, tenant, live, linked, run, onSelectRun, onClos
           <div className={styles.toolbar}>
             <label className={styles.limitLabel}>
               Level
-              <Select className={styles.limitSelect} value={eventLevel} onChange={(e) => setEventLevel(e.target.value)}>
+              <Select className={styles.limitSelect} value={eventLevel} onChange={(e) => { setEventLevel(e.target.value); setEventWindow('latest'); }}>
                 <option value="">All levels</option>
                 <option value="warning">Warnings</option>
                 <option value="error">Errors</option>
                 <option value="info">Info</option>
               </Select>
             </label>
-            <Button variant="ghost" disabled={!valid} onClick={() => void eventsRead.refresh()}>Refresh</Button>
+            <Button variant="ghost" disabled={eventsRead.busy || eventWindow === 'first'} onClick={() => setEventWindow('first')}>First events</Button>
+            <Button variant="ghost" disabled={eventsRead.busy || !earlier} onClick={() => earlier && setEventWindow({ before: earlier })}>Older events</Button>
+            <Button variant="ghost" disabled={eventsRead.busy || !later} onClick={() => later && setEventWindow({ after: later })}>Newer events</Button>
+            <Button variant={following ? 'primary' : 'ghost'} aria-pressed={following} onClick={() => setEventWindow('latest')}>
+              {live && !closed ? 'Follow latest' : 'Latest events'}
+            </Button>
+            <Button variant="ghost" disabled={!valid || eventsRead.busy} onClick={() => void eventsRead.refresh()}>Refresh</Button>
           </div>
           <ReadStatus label="Run events" resource={eventsRead} />
           {eventsRead.data && (
             <ResultWorkspace
-              scopeKey={JSON.stringify(['ingest-events', tenant, runId, eventLevel])}
+              scopeKey={eventScope}
               label="Structured event timeline"
-              snapshot={eventsRead.data}
+              snapshot={eventsRead.data.snapshot}
               columns={eventColumns}
               rowLabel={(ev) => `${ev.event_kind}: ${ev.message}`}
               selectable={false}

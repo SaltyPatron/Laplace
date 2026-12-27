@@ -87,6 +87,7 @@ export interface IngestRun {
 
 export interface IngestRunEvent {
   event_id: number;
+  event_id_text?: string;
   run_id: string;
   occurred_at: string;
   level: 'info' | 'warning' | 'error' | string;
@@ -172,10 +173,16 @@ export function ingestRuns(
 }
 
 /** Structured phase/window/diagnostic events for one run from app.ingest_run_events. */
-export function ingestEvents(runId: string, limit = 250, opts: ApiOptions = {}, level = '') {
+export type EventWindow = { after: string } | { before: string } | 'latest' | 'first';
+export function ingestEvents(runId: string, limit = 250, opts: ApiOptions = {}, level = '', window: EventWindow = 'first') {
   const query = new URLSearchParams({ limit: String(limit) });
   if (level) query.set('level', level);
-  return apiGet<OpResult<IngestRunEvent>>(
+  if (window === 'latest') query.set('latest', 'true');
+  else if (window !== 'first') {
+    if ('before' in window) query.set('before', window.before);
+    else query.set('after', window.after);
+  }
+  return apiGet<OpResult<IngestRunEvent> & { before: string | null; after: string | null }>(
     `/v1/admin/ingest/runs/${encodeURIComponent(runId)}/events?${query}`,
     opts,
   );
@@ -252,11 +259,11 @@ export interface SignalResult {
   was_seconds: number | null;
 }
 
-export function activity(minSeconds = 0, includeIdle = true, opts: ApiOptions = {}) {
+export function activity(minSeconds = 0, includeIdle = true, opts: ApiOptions = {}, limit = 500) {
   return callOp<ActivityRow>(
     'ops.activity',
     { p_min_seconds: minSeconds, p_include_idle: includeIdle },
-    500,
+    limit,
     undefined,
     opts,
   );
