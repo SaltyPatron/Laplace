@@ -66,7 +66,7 @@ test('evidence lookup renders receipts', async ({ page }) => {
 
   await expect(panel.getByRole('heading', { level: 3, name: 'whale' })).toBeVisible();
   await expect(panel.getByText(whaleId, { exact: true })).toBeVisible();
-  await expect(panel.getByText('No provenance-backed claims yet.')).toBeVisible();
+  await expect(panel.getByText('No provenance-backed claims returned for this subject.')).toBeVisible();
 });
 
 // The topic page was folded into Look up; saved topic links open the same search.
@@ -100,3 +100,54 @@ test('unknown api route stays JSON', async ({ request }) => {
   expect(res.status()).toBe(404);
   expect(res.headers()['content-type']).toContain('application/json');
 });
+
+for (const [width,count] of [[1280,39],[1280,40],[1280,43],[390,43]]) {
+  test(`evidence keeps the composer visible and distinguishes ${count} claims at ${width}px`,async ({page})=>{
+    await page.setViewportSize({width,height:820});
+    const id='a'.repeat(32);
+    const evidence=Array.from({length:count},(_,i)=>({
+      claim_id:(i+1000).toString(16).padStart(32,'0'),type_id:(i>=40?'c':'b').repeat(32),
+      type_label:i>=40?'Later relation':'First relation',object_id:(i+1).toString(16).padStart(32,'0'),
+      object_label:'Object '+i,source_label:'A long source name, A long source name, Another very long name',
+      witness_count:7,observation_count:321,eff_mu:13,
+    }));
+    let turns=0, interrupted=false;
+    await page.route('**/v1/chat/completions',r=>{turns++;return r.abort();});
+    await page.route('**/v1/evidence/**',r=>{
+      const limit=Number(new URL(r.request().url()).searchParams.get('limit'));
+      if(limit>41 && !interrupted) {interrupted=true;return r.fulfill({status:503,json:{error:{message:'Unavailable'}}});}
+      return r.fulfill({json:{entity_id:id,entity_label:'Example',evidence:evidence.slice(0,limit)}});
+    });
+    await page.goto('/chat');
+    const composer=page.getByPlaceholder(ASK_PLACEHOLDER);
+    await composer.fill('Unsaved draft');
+    const panel=page.getByRole('complementary',{name:'Evidence',exact:true});
+    await panel.getByPlaceholder('word or entity id').fill('Example');
+    await panel.getByRole('button',{name:'Look up'}).click();
+    const more=panel.getByRole('button',{name:'Show more claims'});
+    await expect(panel.getByText(new RegExp(Math.min(40,count)+' claims displayed'))).toBeVisible();
+    await expect(composer).toBeInViewport();
+    await expect(panel.getByText(/Witnesses 7/).first()).toBeVisible();
+    if (count>40) {
+      await more.click();
+      await expect(panel.getByText(/Previous claims retained/)).toBeVisible();
+      await expect(panel.getByText('Object 39',{exact:true})).toBeVisible();
+      await panel.getByRole('button',{name:'Retry more claims'}).click();
+      await expect(panel.getByText(/Later relation/)).toBeVisible();
+    }
+    await expect(more).toHaveCount(0);
+    const copies=panel.getByRole('button',{name:/Copy reference for/});
+    await expect(copies).toHaveCount(count);
+    await copies.last().focus();
+    await expect(copies.last()).toBeInViewport({ratio:0.95});
+    await expect(composer).toBeInViewport();
+    await panel.getByRole('button',{name:'Hide'}).click();
+    const open=page.getByRole('button',{name:'Evidence',exact:true});
+    await expect(open).toBeFocused();
+    await open.press('Enter');
+    await expect(panel.getByRole('button',{name:'Hide'})).toBeFocused();
+    await expect(copies).toHaveCount(count);
+    await expect(composer).toHaveValue('Unsaved draft');
+    expect(turns).toBe(0);
+  });
+}

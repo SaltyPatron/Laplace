@@ -160,11 +160,13 @@
 
 @container page (max-width: 52rem) {
   .layout {
-    display: block;
-    overflow-y: auto;
+    flex-direction: column;
+    overflow: hidden;
   }
 
-  .main { min-height: 72dvh; }
+  .main { min-height: 0; }
+  .composer textarea { min-width: 0; }
+  .toolbar { max-height: 20dvh; overflow: auto; }
 
   .message { max-width: 92%; }
   .assistant { min-width: min(20rem, 88%); }

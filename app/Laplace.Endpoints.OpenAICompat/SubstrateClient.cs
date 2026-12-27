@@ -478,7 +478,7 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
 
             byte[]? entityId = null;
             string? entityLabel = null;
-            var items = new List<Laplace.Api.Contracts.LabeledEvidenceItem>(limit);
+            var items = new List<Laplace.Api.Contracts.LabeledEvidenceItem>();
 
             // A FEN resolves as the id of its composed position.
             target = ChessPositionRef.RewriteFenToHex(target) ?? target;
@@ -502,7 +502,8 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
                     Outcome: null,
                     ObservationCount: null,
                     EffMu: r.EffMu ?? 0m,
-                    WitnessCount: r.WitnessCount));
+                    WitnessCount: r.WitnessCount,
+                    ClaimId: r.ClaimIdHex));
             }
 
             if (entityId is null)

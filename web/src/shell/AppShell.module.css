@@ -134,6 +134,14 @@
   /* Compact: rail becomes an overlay menu */
   @media (max-width: 40rem) {
     .shell { grid-template-columns: minmax(0, 1fr); }
+    .shell:has([data-ask-workspace]), .column:has([data-ask-workspace]) {
+      height: 100dvh;
+      overflow: hidden;
+    }
+    .main:has([data-ask-workspace]) {
+      min-height: 0;
+      padding: var(--space-1);
+    }
     .rail:not(.railOpen) { visibility: hidden; }
     .rail { position: fixed; inset-block: 0; inset-inline-start: 0; width: var(--rail-width); transform: translateX(-100%); transition: transform var(--duration-engage) var(--ease-standard); align-items: stretch; }
     .rail .navLabel, .rail .subList, .rail .brand span:last-child { display: revert; }

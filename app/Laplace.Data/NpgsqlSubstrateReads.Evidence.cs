@@ -172,7 +172,7 @@ public static partial class NpgsqlSubstrateReads
 
     public readonly record struct TargetEvidenceRow(
         byte[]? EntityId, string? EntityLabel, string? TypeIdHex, string? TypeLabel,
-        string? ObjectIdHex, string? ObjectLabel, string? SourceLabels, long? WitnessCount, decimal? EffMu);
+        string? ObjectIdHex, string? ObjectLabel, string? SourceLabels, long? WitnessCount, decimal? EffMu, string? ClaimIdHex);
 
     public static Task<IReadOnlyList<TargetEvidenceRow>> EvidenceForTargetAsync(
         NpgsqlConnection conn, string target, int limit, CancellationToken ct,
@@ -187,11 +187,12 @@ public static partial class NpgsqlSubstrateReads
                    c.object_label,
                    c.sources_csv,
                    c.witnesses,
-                   c.confidence::numeric
+                   c.confidence::numeric,
+                   encode(c.claim_id, 'hex')
             FROM public.laplace_entity_facets(ARRAY[coalesce(public.laplace_resolve_ref($2), $1)], 160) f
             LEFT JOIN LATERAL public.laplace_entity_claims(ARRAY[f.id], 1::smallint, greatest(1, $3), false, true, 160) c ON true
             WHERE f.present
-            ORDER BY coalesce(c.confidence, -1e9) DESC NULLS LAST
+            ORDER BY coalesce(c.confidence, -1e9) DESC NULLS LAST, c.claim_id
             LIMIT greatest(1, $3)
             """;
 
@@ -205,7 +206,8 @@ public static partial class NpgsqlSubstrateReads
                 r.IsDBNull(5) ? null : r.GetString(5),
                 r.IsDBNull(6) ? null : r.GetString(6),
                 r.IsDBNull(7) ? null : r.GetInt64(7),
-                r.IsDBNull(8) ? null : r.GetDecimal(8)),
+                r.IsDBNull(8) ? null : r.GetDecimal(8),
+                r.IsDBNull(9) ? null : r.GetString(9)),
             p =>
             {
                 BindCanonicalReference(p, target);

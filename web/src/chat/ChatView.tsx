@@ -179,7 +179,7 @@ export function ChatView() {
 
   return (
 
-    <div className={styles.layout}>
+    <div className={styles.layout} data-workspace-fill data-ask-workspace>
 
       <section className={styles.main}>
 
@@ -392,7 +392,7 @@ export function ChatView() {
 
       </section>
 
-      <ReceiptPanel />
+      <ReceiptPanel key={JSON.stringify([tenant,revision])} />
 
     </div>
 
