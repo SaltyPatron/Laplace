@@ -192,7 +192,8 @@ try {
   await expect(page.getByText('Fixture witnessed result', { exact: true })).toBeVisible();
   assert.equal(bodies.at(-1).topic, ' King ');
   assert.equal(bodies.at(-1).shape, 'describe');
-  assert.deepEqual(Object.keys(bodies.at(-1)).filter(key => !['topic', 'shape', 'lang'].includes(key)), []);
+  assert.equal(bodies.at(-1).limit, 40, 'describe must honor the default row limit');
+  assert.deepEqual(Object.keys(bodies.at(-1)).filter(key => !['topic', 'shape', 'lang', 'limit'].includes(key)), []);
   failQuery = true;
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   // Read failures are summarized; details (with request ids) sit behind a disclosure.
