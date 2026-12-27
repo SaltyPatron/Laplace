@@ -267,10 +267,24 @@ public sealed class LiveSubstrateQueriesTests
         await using var ds = await TryOpenLiveDataSourceAsync();
         Skip.If(ds is null, "Live laplace PostgreSQL database not reachable.");
 
-        foreach (var opName in new[] { "ops.source_status", "ops.ingest_runs", "ops.activity", "ops.index_health" })
+        foreach (var opName in new[] { "ops.source_status", "ops.activity", "ops.index_health" })
         {
             var res = await InstalledOpInvoker.InvokeAsync(ds!, opName, args: null, maxRows: 25, ct: CancellationToken.None);
             Assert.True(res.Error is null, $"{opName} returned error: {res.Error}");
         }
+    }
+
+    [SkippableFact]
+    public async Task IngestJournal_RejectsDirectSubstrateInvocation()
+    {
+        await using var ds = await TryOpenLiveDataSourceAsync();
+        Skip.If(ds is null, "Live laplace PostgreSQL database not reachable.");
+
+        // Positive readback runs against the application journal in
+        // IngestJournalServiceTests.LiveJournal_PreservesEveryRunAndTheLargestFileListing.
+        var error = await Assert.ThrowsAsync<PostgresException>(() =>
+            InstalledOpInvoker.InvokeAsync(ds!, "ops.ingest_runs", args: null, maxRows: 25, ct: CancellationToken.None));
+        Assert.Equal(PostgresErrorCodes.FeatureNotSupported, error.SqlState);
+        Assert.Contains("application database", error.MessageText, StringComparison.OrdinalIgnoreCase);
     }
 }
