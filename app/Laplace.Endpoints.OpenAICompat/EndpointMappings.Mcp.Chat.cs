@@ -63,7 +63,7 @@ internal static partial class McpEndpoints
 
         if (ReadOptionalString(args, "prompt") is not { } prompt || string.IsNullOrWhiteSpace(prompt))
             return Refuse("chat requires a prompt");
-        if (args.Any(p => p.Key is not ("prompt" or "firmware" or "session" or "read_only" or "seed" or "temperature")))
+        if (args.Any(p => p.Key is not ("prompt" or "firmware" or "session" or "read_only" or "seed" or "temperature" or "envelope")))
             return Refuse("Unsupported chat argument. The transport supplies the participant identity.");
         if (args.ContainsKey("firmware") && ReadOptionalString(args, "firmware") is null)
             return Refuse("Invalid firmware profile.");
@@ -85,7 +85,19 @@ internal static partial class McpEndpoints
         var required = readOnly ? LaplaceNative.LP_CAP_READ : LaplaceNative.LP_CAP_READ | LaplaceNative.LP_CAP_ATTEST;
         var authority = AuthorityScopePolicy.Resolve(context.Request, tenant, (uint)required, !readOnly);
         if (!authority.Allowed) return Refuse(authority.ErrorCode!);
-        var envelope = EnvelopeBudgetPolicy.Resolve(context.Request);
+        string? preset = null;
+        if (args.ContainsKey("envelope"))
+        {
+            preset = ReadOptionalString(args, "envelope");
+            if (string.IsNullOrWhiteSpace(preset) ||
+                !EnvelopeBudgetPolicy.TryParsePreset(preset, out int requested, out _))
+                return Refuse("Invalid compute envelope preset.");
+            if (context.Request.Headers.TryGetValue(EnvelopeBudgetPolicy.PresetHeader, out var header) &&
+                (!EnvelopeBudgetPolicy.TryParsePreset(header.ToString(), out int configured, out _) ||
+                 configured != requested))
+                return Refuse("The compute preset conflicts with the transport envelope.");
+        }
+        var envelope = EnvelopeBudgetPolicy.Resolve(context.Request, preset);
         if (!envelope.Valid) return Refuse(envelope.ErrorCode!);
         var turns = context.RequestServices.GetRequiredService<IConversationTurns>();
         if (turns.Unavailable is not null) return Refuse("Conversation turn service is unavailable.");
@@ -121,6 +133,9 @@ internal static partial class McpEndpoints
             ["wall_us"] = abi?.Work.wall_us,
             ["db_probes"] = abi?.Work.db_probes,
             ["rows_scanned"] = abi?.Work.rows_scanned,
+            ["work"] = abi is null ? null : JsonSerializer.SerializeToNode(
+                ForwardProofHelper.WorkFromAbi(abi.Work, envelope.PresetName, envelope.EstimatedUs),
+                JsonSerializerOptions.Default),
             ["quote_id"] = gate.Quote?.QuoteId,
             ["elapsed_ms"] = Math.Round(clock.Elapsed.TotalMilliseconds, 2)
         };

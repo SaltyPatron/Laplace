@@ -304,6 +304,11 @@ internal static partial class McpEndpoints
                 props.Remove("user"); // Authenticated by the transport.
                 props["seed"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0 };
                 props["temperature"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 2 };
+                props["envelope"] = new JsonObject
+                {
+                    ["type"] = "string",
+                    ["description"] = "Compute preset for this turn (fast, standard, deep, unlimited). Must agree with X-Laplace-Envelope when set."
+                };
                 props["firmware"] = new JsonObject
                 {
                     ["type"] = "string",

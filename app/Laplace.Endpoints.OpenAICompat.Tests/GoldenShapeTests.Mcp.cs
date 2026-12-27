@@ -20,11 +20,13 @@ public sealed partial class GoldenShapeTests
     }
 
     private async Task<HttpResponseMessage> McpRequestAsync(string workspace, string session, string tool,
-        object args, string? quote = null, string? scope = null, bool close = false, bool conflicting = false)
+        object args, string? quote = null, string? scope = null, bool close = false, bool conflicting = false,
+        string? preset = null)
     {
         using var request = new HttpRequestMessage(close ? HttpMethod.Delete : HttpMethod.Post, "/v1/mcp");
         request.Headers.Add("X-Laplace-Tenant", workspace);
         request.Headers.Add("Mcp-Session-Id", session);
+        if (preset is not null) request.Headers.Add("X-Laplace-Envelope", preset);
         if (scope is not null) request.Headers.Add("X-Laplace-Authority-Scope", scope);
         if (quote is not null) request.Headers.Add("X-Laplace-Quote-Id", quote);
         if (conflicting)
@@ -70,6 +72,12 @@ public sealed partial class GoldenShapeTests
         var args = new JsonObject { ["prompt"] = tenant, ["read_only"] = true };
         if (explicitProfile)
         {
+            args["envelope"] = "unknown";
+            using var invalid = await McpRequestAsync(tenant, session, "chat", args, quote);
+            Assert.Contains("Invalid compute envelope preset", await invalid.Content.ReadAsStringAsync());
+            args["envelope"] = "deep";
+            using var conflict = await McpRequestAsync(tenant, session, "chat", args, quote, preset: "fast");
+            Assert.Contains("conflicts with the transport envelope", await conflict.Content.ReadAsStringAsync());
             args["firmware"] = "program";
             args["seed"] = 0;
             args["temperature"] = 0;
@@ -90,6 +98,7 @@ public sealed partial class GoldenShapeTests
         Assert.True(request.ReadOnly);
         Assert.False(request.Authority!.AllowWrite);
         Assert.NotNull(request.Envelope);
+        Assert.Equal(explicitProfile ? 2 : 1, (int)request.Envelope.Value.preset);
         Assert.Equal(explicitProfile ? 0 : -1, request.Seed);
         Assert.Equal(explicitProfile ? 0.0 : -1.0, request.Temperature);
     }
