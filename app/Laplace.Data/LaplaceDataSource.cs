@@ -1,3 +1,4 @@
+using System.Globalization;
 using Laplace.Engine.Core;
 using Npgsql;
 
@@ -38,9 +39,7 @@ public static class LaplaceDataSource
         var basis = baseConnectionString ?? LaplaceInstall.PostgresConnectionString();
         var b = new NpgsqlConnectionStringBuilder(basis);
         if (!b.ShouldSerialize("Maximum Pool Size"))
-            b.MaxPoolSize = access == SubstrateAccess.Ingest
-                ? PostgresResourcePlan.Current.IngestConnectionOwners
-                : PostgresResourcePlan.Current.ServingConnectionOwners;
+            b.MaxPoolSize = PoolSize(access);
         if (!b.ShouldSerialize("Minimum Pool Size")) b.MinPoolSize = 0;
         if (!b.ShouldSerialize("Connection Idle Lifetime"))
             b.ConnectionIdleLifetime = access == SubstrateAccess.Ingest
@@ -53,6 +52,18 @@ public static class LaplaceDataSource
 
         b.MaxAutoPrepare = 0;
         return b.ConnectionString;
+    }
+
+    private static int PoolSize(SubstrateAccess access)
+    {
+        var configured = LaplaceConfiguration.TryGetSetting("LAPLACE_DB_POOL_SIZE");
+        if (configured is null)
+            return access == SubstrateAccess.Ingest
+                ? PostgresResourcePlan.Current.IngestConnectionOwners
+                : PostgresResourcePlan.Current.ServingConnectionOwners;
+        if (!int.TryParse(configured, NumberStyles.None, CultureInfo.InvariantCulture, out var size) || size < 1)
+            throw new InvalidDataException("LAPLACE_DB_POOL_SIZE must be a positive 32-bit integer.");
+        return size;
     }
 
     public static NpgsqlDataSource Create(SubstrateAccess access, string? baseConnectionString = null)

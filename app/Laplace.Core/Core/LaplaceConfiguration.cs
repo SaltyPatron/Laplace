@@ -623,7 +623,12 @@ public sealed class LaplaceConfiguration
                 if (TryStr(db, "require_auth", out s)) dbAuth = s;
                 if (TryStr(db, "passfile", out s)) dbPass = s;
                 if (TryInt(db, "connect_timeout", out var ct)) dbTimeout = ct;
-                if (TryInt(db, "pool_size", out var ps)) settings["LAPLACE_DB_POOL_SIZE"] = ps.ToString();
+                if (db.TryGetProperty("pool_size", out _))
+                {
+                    if (!TryInt(db, "pool_size", out var ps) || ps < 1)
+                        throw new InvalidDataException($"database.pool_size in '{fullPath}' must be a positive 32-bit integer.");
+                    settings["LAPLACE_DB_POOL_SIZE"] = ps.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                }
             }
             if (obj.TryGetProperty("paths", out var paths))
             {
