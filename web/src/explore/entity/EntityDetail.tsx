@@ -13,7 +13,6 @@ import {
 } from '@ui';
 import { PaymentRequiredError } from '../../api/client';
 import {
-  exploreContainers,
   exploreDecompose,
   exploreEntity,
   exploreExport,
@@ -65,12 +64,10 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
   const [err, setErr] = useState<string | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
   const [linksUnlocked, setLinksUnlocked] = useState(false);
-  const [containersUnlocked, setContainersUnlocked] = useState(false);
   const [neighborsUnlocked, setNeighborsUnlocked] = useState(false);
   const [neighborMode, setNeighborMode] = useState<NeighborMode>('structural');
   const [members, setMembers] = useState<Awaited<ReturnType<typeof exploreMembers>>['members'] | null>(null);
   const [peers, setPeers] = useState<Awaited<ReturnType<typeof explorePeers>>['peers'] | null>(null);
-  const [containers, setContainers] = useState<Awaited<ReturnType<typeof exploreContainers>>['containers'] | null>(null);
   const [neighbors, setNeighbors] = useState<Awaited<ReturnType<typeof exploreNeighbors>>['neighbors'] | null>(null);
   const [decomposeNodes, setDecomposeNodes] = useState<Awaited<ReturnType<typeof exploreDecompose>>['nodes'] | null>(null);
   const [decomposeBusy, setDecomposeBusy] = useState(false);
@@ -114,11 +111,9 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
     setExportReceipt(null);
     setErr(null);
     setLinksUnlocked(false);
-    setContainersUnlocked(false);
     setNeighborsUnlocked(false);
     setMembers(null);
     setPeers(null);
-    setContainers(null);
     setNeighbors(null);
     setDecomposeNodes(null);
     setDetailLoading(false);
@@ -184,17 +179,6 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
       setMembers(m.members);
       setPeers(p.peers);
       setLinksUnlocked(true);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    }
-  }
-
-  async function loadContainers() {
-    setErr(null);
-    try {
-      const c = await exploreContainers(idHex, 3, 50, { tenant, quoteId: quote });
-      setContainers(c.containers);
-      setContainersUnlocked(true);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
@@ -379,10 +363,7 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
               onLoadNeighbors={() => void loadNeighbors()}
               decomposeNodes={decomposeNodes}
               decomposeBusy={decomposeBusy}
-              containersUnlocked={containersUnlocked}
-              containers={containers}
               onDecompose={() => void runDecompose()}
-              onLoadContainers={() => void loadContainers()}
               linksUnlocked={linksUnlocked}
               members={members}
               peers={peers}

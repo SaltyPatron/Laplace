@@ -114,7 +114,7 @@ function ReadForm({ initial }: { initial: string }) {
     setSubject(idHex.toLowerCase());
     setIncludeRecord(true);
     setFullScan(true);
-    setNotice('Loaded entity ID with unbounded full scan enabled. Click Run read to fetch.');
+    setNotice('Loaded entity ID with full scan requested. Click Run read to fetch.');
   }
 
   const record = isEntityRecord(result.data) ? result.data : null;
@@ -140,7 +140,7 @@ function ReadForm({ initial }: { initial: string }) {
                 <label>
                   <input type="checkbox" checked={fullScan} onChange={event => {
                     setFullScan(event.target.checked); setNotice('');
-                  }} /> Full scan (no top-k truncation)
+                  }} /> Request full scan
                 </label>
               )}
             </div>
@@ -272,7 +272,7 @@ function ReadForm({ initial }: { initial: string }) {
           <Muted>
             {record.scan?.full ? 'Full scan requested' : 'Bounded read'} ·{' '}
             {record.consensus_out.length.toLocaleString()} outbound / {record.consensus_in.length.toLocaleString()} inbound claims ·{' '}
-            {record.evidence.length.toLocaleString()} of {record.evidence_count.toLocaleString()} witness rows
+            {record.evidence.length.toLocaleString()} witness rows returned{record.evidence_count == null ? ' · total unavailable' : ` of ${record.evidence_count.toLocaleString()}`}
             {record.graph ? ` · tree: ${record.graph.nodes.length.toLocaleString()} nodes, ${record.graph.edges.length.toLocaleString()} edges${record.graph.truncated ? ' (max_nodes reached)' : ''}` : ''}
             {record.scan && (record.scan.consensus_out_truncated || record.scan.consensus_in_truncated || record.scan.evidence_truncated)
               ? ' · partial result, one or more limits reached'

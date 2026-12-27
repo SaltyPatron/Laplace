@@ -323,7 +323,7 @@ public static partial class NpgsqlSubstrateReads
 
     public readonly record struct ContainerRow(
         string IdHex, short Tier, string? Type, int Hops, string Label,
-        long TotalCount = 0, string? SourceIdHex = null, string? SourceLabel = null);
+        long? TotalCount = null, string? SourceIdHex = null, string? SourceLabel = null);
 
     public static Task<IReadOnlyList<ContainerRow>> ContainersAsync(
         NpgsqlConnection conn, byte[] id, int hops, int limit, CancellationToken ct,
@@ -345,7 +345,7 @@ public static partial class NpgsqlSubstrateReads
                 r.GetString(0), r.GetInt16(1),
                 r.IsDBNull(2) ? null : r.GetString(2),
                 r.GetInt32(3), r.GetString(4),
-                r.GetInt64(5),
+                r.IsDBNull(5) ? null : r.GetInt64(5),
                 r.IsDBNull(6) ? null : r.GetString(6),
                 r.IsDBNull(7) ? null : r.GetString(7)),
             p =>

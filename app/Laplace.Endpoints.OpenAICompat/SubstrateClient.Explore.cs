@@ -890,7 +890,7 @@ internal sealed partial class SubstrateClient
                     r.IdHex, DisplayLabel(labels, r.IdHex, r.Label), r.Tier, r.Type, r.Hops,
                     r.SourceIdHex, r.SourceLabel))
                 .ToList();
-            long? totalCount = containerRows.Count > 0 ? containerRows[0].TotalCount : 0L;
+            long? totalCount = containerRows.Count > 0 ? containerRows[0].TotalCount : offset == 0 ? 0L : null;
 
             return new ExploreContainersResponse(idHex.ToLowerInvariant(), containers, totalCount, offset);
         }

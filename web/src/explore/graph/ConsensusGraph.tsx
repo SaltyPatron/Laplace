@@ -297,7 +297,10 @@ export function ConsensusGraph({
         // Padding in screen px around the fitted bounds: room for labels without shrinking the web.
         ref3d.current?.zoomToFit(500, 24);
       } else {
-        ref2d.current?.zoomToFit(400);
+        if (data.nodes.length === 1) {
+          ref2d.current?.centerAt(0, 0, 0);
+          ref2d.current?.zoom(1, 0);
+        } else ref2d.current?.zoomToFit(400);
       }
       fittedKey.current = key;
     }, 480);

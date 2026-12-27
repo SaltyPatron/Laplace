@@ -215,3 +215,59 @@ test('source receipts and console signatures survive switching sections without 
   await expect(signature).toBeVisible();
   expect(writes).toEqual([]);
 });
+
+test('a failed walk has no zero-strand conclusion and retries the same bounds',async ({page})=>{
+  const subject=hex(78);
+  await stubApi(page);
+  const urls:string[]=[];
+  let succeeds=false;
+  await page.route('**/v1/explore/entities/*/graph?**',r=>{
+    urls.push(r.request().url());
+    if(!succeeds) return r.fulfill({status:504,json:{error:{message:'Walk timeout'}}});
+    return r.fulfill({json:{graph:{id_hex:subject,label:'Example',hops:8,fanout:8,max_nodes:2048,
+      nodes:[{id_hex:subject,label:'Example',hop:0}],edges:[],truncated:false}}});
+  });
+  await page.goto('/explore/entity/'+subject+'?lens=graph&hops=8&fanout=8&max_nodes=2048');
+  await expect(page.getByText(/Walk failed/).first()).toBeInViewport();
+  await expect(page.getByText(/0 strands|expand to walk further/)).toHaveCount(0);
+  await expect(page.getByText(/Requested 8 hops · fanout 8 · 2048 nodes/)).toBeVisible();
+  succeeds=true;
+  const before=urls.length;
+  await page.getByRole('button',{name:'Retry same walk'}).click();
+  await expect(page.getByRole('status').filter({hasText:'Within reported limits'})).toBeVisible();
+  expect(urls.slice(before)).toEqual([urls[0]]);
+  succeeds=false;
+  await expect(page.getByText(/0 strands/)).toBeVisible();
+  await page.getByRole('button',{name:'Walk again'}).click();
+  await expect(page.getByText(/Previous walk/)).toContainText('capacity 2048');
+});
+
+test('three-hop container pages retain the last result on error and restore it on Back',async ({page})=>{
+  await stubApi(page,{signedIn:true});
+  const id=hex(42);
+  const entity={id_hex:id,label:'Sample',exists:true,physicalities:[],constituents:[], consensus_in:[], consensus_out:[],evidence:[]};
+  await page.route('**/v1/billing/plans',r=>r.fulfill({json:{billing_enforced:false,data:[]}}));
+  await page.route(url=>url.pathname==='/v1/explore/entities/'+id, r=>r.fulfill({json:{entity}}));
+  let fail=true;
+  await page.route('**/v1/explore/entities/*/containers?**',r=>{
+    const q=new URL(r.request().url()).searchParams;
+    const offset=Number(q.get('offset'));
+    expect(q.get('max_hops')).toBe('3');
+    if(offset && fail) { fail=false; return r.fulfill({status:504,json:{error:{message:'Container read failed'}}}); }
+    return r.fulfill({json:{containers:{id_hex:id,total_count:51,offset,containers:
+      Array.from({length:Math.min(50,51-offset)},(_,i)=>({entity_id_hex:hex(100+i+offset),
+        entity_label:'Item '+(1+i+offset),tier:2,hops:3}))}}});
+  });
+  await page.route('**/v1/explore/catalog?**',r=>r.fulfill({json:{sources:[]}}));
+  await page.goto('/explore/sources?entity='+id+'&detail=structure');
+  const nav=page.getByRole('navigation',{name:'Container pages'});
+  await expect(page.getByText(/Rows 1–50 · 51 total/)).toBeVisible();
+  await nav.getByRole('button',{name:'Next'}).click();
+  await expect(page.getByText(/Could not load containers at offset 50/)).toBeVisible();
+  await expect(page.getByText('Item 50',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Retry container page'}).click();
+  await expect(page.getByText(/Rows 51–51 · 51 total/)).toBeVisible();
+  await expect(nav.getByRole('button',{name:'Next'})).toBeDisabled();
+  await page.goBack();
+  await expect(page.getByText(/Rows 1–50 · 51 total/)).toBeVisible();
+});

@@ -45,7 +45,7 @@ test('saved source filters omit secrets and survive reload for this account', as
 test('exact subject reaches an editable question and returns without execution', async ({page}) => {
   let turns = 0;
   await page.route('**/v1/chat/completions',route => { turns++; return route.abort(); });
-  await page.route('**/v1/explore/entities/'+id,route => route.fulfill({json:{entity:{
+  await page.route(url => url.pathname === '/v1/explore/entities/'+id,route => route.fulfill({json:{entity:{
     id_hex:id,label:'255',exists:true,physicalities:[{type:1,n_constituents:3},{type:2,n_constituents:3}],
     constituents:[{ordinal:1,child_label:'5',child_id_hex:'b'.repeat(32),run_length:2}],
     consensus_out:[],consensus_in:[],salient_facts:[],senses:[],evidence:[],
@@ -61,7 +61,7 @@ test('exact subject reaches an editable question and returns without execution',
   await expect(page.getByRole('button',{name:'Ask about it'})).toBeFocused();
   const api = page.getByText('API read & JSON');
   await api.click();
-  await page.getByLabel('Include physicalities and ordered parts').check();
+  await page.getByLabel('Include physicalities, claims, and evidence').check();
   await page.getByText('Run read').click();
   const download = page.waitForEvent('download');
   await page.getByText('Download response JSON').click();
@@ -98,7 +98,7 @@ test('a fresh read sees changed data and a changed capability without a page rel
   let live = false;
   let label = 'initial';
   await page.route('**/v1/capabilities',route => route.fulfill({json:{endpoints:{entity_facets:{status:live ? 'live' : 'absent'}}}}));
-  await page.route('**/v1/explore/entities/'+id,route => route.fulfill({json:{entity:{
+  await page.route(url => url.pathname === '/v1/explore/entities/'+id,route => route.fulfill({json:{entity:{
     id_hex:id,label,exists:false,physicalities:[],constituents:[],consensus_out:[],consensus_in:[],salient_facts:[],senses:[],
   }}}));
   await page.route('**/v1/entities/'+id,route => route.fulfill({json:{ref:{id,label:'contract',tier:0},exists:false,size:0}}));
@@ -152,7 +152,7 @@ test('same child in two parents retains role, tier, logical runs and exact Ask c
 });
 
 test('parent paging survives Ask and browser history', async ({page}) => {
-  await page.route('**/v1/explore/entities/'+id,route => route.fulfill({json:{entity:{
+  await page.route(url => url.pathname === '/v1/explore/entities/'+id,route => route.fulfill({json:{entity:{
     id_hex:id,label:'255',exists:true,physicalities:[],constituents:[],
   }}}));
   await page.route('**/v1/explore/entities/*/containers?**', route => {
@@ -174,7 +174,7 @@ test('parent paging survives Ask and browser history', async ({page}) => {
 });
 
 test('neighbor distances distinguish zero and absent measurements', async ({page}) => {
-  await page.route('**/v1/explore/entities/'+id,route => route.fulfill({json:{entity:{
+  await page.route(url => url.pathname === '/v1/explore/entities/'+id,route => route.fulfill({json:{entity:{
     id_hex:id,label:'255',exists:true,physicalities:[],constituents:[],
   }}}));
   await page.route('**/v1/explore/entities/*/neighbors?**', route => route.fulfill({json:{neighbors:{
@@ -188,7 +188,7 @@ test('neighbor distances distinguish zero and absent measurements', async ({page
 
 test('graph uses returned limits and exports directed links', async ({page}) => {
   const peer = 'b'.repeat(32);
-  await page.route('**/v1/explore/entities/'+id,route => route.fulfill({json:{entity:{
+  await page.route(url => url.pathname === '/v1/explore/entities/'+id,route => route.fulfill({json:{entity:{
     id_hex:id,label:'255',exists:true,physicalities:[],constituents:[], consensus_in:[], consensus_out:[],
   }}}));
   await page.route('**/v1/explore/entities/*/graph?**',route => route.fulfill({json:{graph:{

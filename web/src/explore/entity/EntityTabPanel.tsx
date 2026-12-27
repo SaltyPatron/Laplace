@@ -4,7 +4,7 @@ import { LoadingText } from '@ui';
 import type { GlomeNode } from '../glome/GlomeCanvas';
 import type { WalkPathNode } from '../store';
 import type { BillingReceipt, ExploreEntityPreviewResponse, ExploreEntityResponse } from '../types';
-import type { exploreContainers, exploreDecompose, exploreMembers, explorePeers, ExploreExportRequestBody } from '../api';
+import type { exploreDecompose, exploreMembers, explorePeers, ExploreExportRequestBody } from '../api';
 import type { EntityTab, NeighborMode } from './tabs/types';
 
 const loadOverviewTab = () => import('./tabs/OverviewTab');
@@ -49,10 +49,7 @@ export function EntityTabPanel({
   onLoadNeighbors,
   decomposeNodes,
   decomposeBusy,
-  containersUnlocked,
-  containers,
   onDecompose,
-  onLoadContainers,
   linksUnlocked,
   members,
   peers,
@@ -74,10 +71,7 @@ export function EntityTabPanel({
   onLoadNeighbors: () => void;
   decomposeNodes: Awaited<ReturnType<typeof exploreDecompose>>['nodes'] | null;
   decomposeBusy: boolean;
-  containersUnlocked: boolean;
-  containers: Awaited<ReturnType<typeof exploreContainers>>['containers'] | null;
   onDecompose: () => void;
-  onLoadContainers: () => void;
   linksUnlocked: boolean;
   members: Awaited<ReturnType<typeof exploreMembers>>['members'] | null;
   peers: Awaited<ReturnType<typeof explorePeers>>['peers'] | null;
@@ -116,10 +110,7 @@ export function EntityTabPanel({
         preview={preview}
         decomposeNodes={decomposeNodes}
         decomposeBusy={decomposeBusy}
-        containersUnlocked={containersUnlocked}
-        containers={containers}
         onDecompose={onDecompose}
-        onLoadContainers={onLoadContainers}
       />
     ) : null}
     {tab === 'links' ? (
