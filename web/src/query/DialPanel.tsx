@@ -1,5 +1,5 @@
 import { Checkbox, Field, Input, SliderField } from '@ui';
-import { SHAPE_DIALS, type QueryDials } from './types';
+import { QUERY_COUNT_MAX, SHAPE_DIALS, type QueryDials } from './types';
 import styles from './DialPanel.module.css';
 
 interface Props {
@@ -20,9 +20,9 @@ interface DialSpec {
 
 /** What each dial does, in the substrate's terms — the tooltip is the manual. */
 const SPEC: Record<keyof QueryDials, DialSpec> = {
-  depth: { label: 'depth', help: 'How many hops the search may take from the topic.', min: 1, max: 16 },
-  breadth: { label: 'breadth', help: 'Beam width — how many candidates survive each hop.', min: 1, max: 32 },
-  limit: { label: 'limit', help: 'Rows returned. A plain LIMIT: nothing is scored out, only cut off.', min: 1, max: 500 },
+  depth: { label: 'depth', help: 'Total hops allowed across the path, including both sides of a connection.' },
+  breadth: { label: 'breadth', help: 'Beam width. For reason, this counts connected paths per source reading.' },
+  limit: { label: 'limit', help: 'Maximum rows returned after ranking.' },
   steps: { label: 'steps', help: 'How many entities the trajectory descent emits.', min: 1, max: 256 },
   spread: { label: 'spread', help: 'How far down the ranked continuations a step may fall. 0 takes the strongest every time.', min: 0, max: 1, step: 0.05 },
   max_stride: { label: 'stride', help: 'Longest n-gram the descent will match before backing off.', min: 1, max: 8 },
@@ -55,6 +55,16 @@ export function DialPanel({ shape, shapes, idPrefix = 'dial', dials, onChange }:
                 checked={dials[key] as boolean}
                 onChange={(e) => set(key, e.target.checked as QueryDials[typeof key])}
               />
+            </Field>
+          );
+        }
+
+        if (key === 'depth' || key === 'breadth' || key === 'limit') {
+          return (
+            <Field key={key} label={spec.label} help={spec.help} htmlFor={id} layout="row">
+              <Input id={id} type="number" min={0} max={QUERY_COUNT_MAX} step={1}
+                value={Number.isNaN(dials[key]) ? '' : String(dials[key])}
+                onChange={(e) => set(key, e.target.valueAsNumber)} />
             </Field>
           );
         }

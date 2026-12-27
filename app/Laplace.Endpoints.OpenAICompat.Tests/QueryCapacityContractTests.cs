@@ -5,6 +5,30 @@ namespace Laplace.Endpoints.OpenAICompat.Tests;
 
 public sealed class QueryCapacityContractTests
 {
+    [Theory]
+    [InlineData("reason", "b")]
+    [InlineData("is_a", "b")]
+    [InlineData("what_is", null)]
+    [InlineData("walk", null)]
+    public void RecallFrontiersUseTheSameControls(string shape, string? second)
+    {
+        var req = new QueryRequest(Topic: "a", Topic2: second);
+        var defaults = QueryDials.From(req);
+        Assert.Equal(Laplace.Data.RecallShape.Depth, defaults.Depth);
+        Assert.Equal(Laplace.Data.RecallShape.Breadth, defaults.Breadth);
+        Assert.Null(QueryDials.InvalidInput(req with { Depth = 97, Breadth = 113, Limit = 1203 }, shape));
+        Assert.NotNull(QueryDials.InvalidInput(req with { Breadth = -1 }, shape));
+    }
+
+    [Fact]
+    public void RecallRejectsUnsupportedControls()
+    {
+        var req = new QueryRequest(Topic: "a", Topic2: "b", RelationType: "predicate");
+        Assert.Null(QueryDials.InvalidInput(req, "reason"));
+        Assert.NotNull(QueryDials.InvalidInput(req, "is_a"));
+        Assert.NotNull(QueryDials.InvalidInput(new QueryRequest(Topic: "a", Depth: 1), "define"));
+    }
+
     [Fact]
     public void QueryDials_PreserveCallerCapacityAboveLegacyCeilings()
     {

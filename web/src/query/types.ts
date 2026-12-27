@@ -53,6 +53,8 @@ export interface QueryDials {
   use_geometry: boolean;
 }
 
+// PostgreSQL integer and the managed QueryRequest counts use signed Int32.
+export const QUERY_COUNT_MAX = 2 ** 31 - 1;
 export const DIAL_DEFAULTS: QueryDials = {
   depth: 4,
   breadth: 5,
@@ -72,6 +74,12 @@ export const SHAPE_DIALS: Record<string, (keyof QueryDials)[]> = {
   path: ['depth', 'directed', 'use_geometry'],
   neighbors: ['limit'],
   generate: ['steps', 'max_stride', 'spread', 'breadth', 'seed'],
+  reason: ['depth', 'breadth', 'limit'],
+  is_a: ['depth', 'breadth', 'limit'],
+  what_is: ['depth', 'breadth', 'limit'],
+  define: ['limit'],
+  describe: ['limit'],
+  related: ['limit'],
   walk: ['depth', 'breadth', 'limit'],
   complete: ['limit'],
 };

@@ -3,6 +3,39 @@ using NpgsqlTypes;
 
 namespace Laplace.Data;
 
+public static class RecallShape
+{
+    public const int Depth = 4, Breadth = 5, Limit = 40;
+
+    public static bool UsesFrontier(string shape) => shape is "walk" or "reason" or "is_a" or "what_is";
+    public static bool Supports(string shape) => UsesFrontier(shape) ||
+        shape is "define" or "describe" or "related" or "complete";
+
+    public static string? InvalidInput(string shape, bool second, string? relation, string? language,
+        int? depth, int? breadth, int? limit)
+    {
+        if (!Supports(shape)) return $"Unknown recall shape '{shape}'.";
+        if (shape is "reason" or "is_a")
+        {
+            if (!second) return $"Shape '{shape}' requires topic2.";
+        }
+        else if (second && shape != "related") return $"Shape '{shape}' does not accept topic2.";
+        if (shape == "related" && string.IsNullOrWhiteSpace(relation)) return "Shape 'related' requires relation_type.";
+        if (relation != null && shape is not ("related" or "walk" or "reason"))
+            return $"Shape '{shape}' does not accept relation_type.";
+        if (relation != null && string.IsNullOrWhiteSpace(relation)) return "relation_type cannot be empty.";
+        if (language != null && shape is not ("define" or "describe" or "what_is" or "related"))
+            return $"Shape '{shape}' does not accept lang.";
+        if (!UsesFrontier(shape))
+        {
+            if (depth != null) return $"Shape '{shape}' does not accept depth.";
+            if (breadth != null) return $"Shape '{shape}' does not accept breadth.";
+        }
+        if (depth < 0 || breadth < 0 || limit < 0) return "Work counts must be nonnegative.";
+        return null;
+    }
+}
+
 public static partial class NpgsqlSubstrateReads
 {
     public readonly record struct ConverseReplyRow(string Reply, decimal? EffMu, long? Witnesses);
@@ -28,9 +61,9 @@ public static partial class NpgsqlSubstrateReads
         int[]? bands = null,
         string? lang = null,
         byte[][]? contextIds = null,
-        int depth = 3,
-        int breadth = 8,
-        int limit = 40,
+        int depth = RecallShape.Depth,
+        int breadth = RecallShape.Breadth,
+        int limit = RecallShape.Limit,
         bool directed = false,
         bool useGeometry = false,
         string? prompt = null)
@@ -85,37 +118,21 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlDataSource dataSource, string shape, byte[] topic, byte[]? topic2,
         string? relationType, string? lang, byte[][]? contextIds, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null,
-        int depth = 3, int breadth = 8, int? rowLimit = null)
+        int? depth = null, int? breadth = null, int? rowLimit = null)
     {
         string normalized = (shape ?? string.Empty).Trim().ToLowerInvariant();
         string? rel = string.IsNullOrWhiteSpace(relationType) ? null : relationType.Trim();
         string? langTrimmed = string.IsNullOrWhiteSpace(lang) ? null : lang.Trim();
         byte[][]? ctx = contextIds is { Length: > 0 } ? contextIds : null;
 
-        switch (normalized)
-        {
-            case "define":
-            case "describe":
-            case "what_is":
-            case "walk":
-            case "complete":
-                break;
-            case "is_a":
-            case "reason":
-                if (topic2 is null)
-                    throw new ArgumentException($"Shape '{normalized}' requires topic2.", nameof(topic2));
-                break;
-            case "related":
-                if (rel is null)
-                    throw new ArgumentException("Shape 'related' requires relation_type.", nameof(relationType));
-                break;
-            default:
-                throw new ArgumentException($"unknown shape '{shape}'", nameof(shape));
-        }
-
-        int limit = rowLimit ?? (normalized is "is_a" or "reason" ? 20 : 40);
+        var error = RecallShape.InvalidInput(normalized, topic2 != null, relationType, lang, depth, breadth, rowLimit);
+        if (error != null) throw new ArgumentException(error);
+        if (depth == 0 || breadth == 0 || rowLimit == 0)
+            return Task.FromResult<IReadOnlyList<ConverseReplyRow>>([]);
+        int limit = rowLimit ?? RecallShape.Limit;
         return NpgsqlRead.ReadRowsAsync(dataSource, ConverseIntentSql, MapConverseReply,
-            p => BindConverseIntent(p, normalized, topic: topic, topic2: topic2, relType: rel, lang: langTrimmed, contextIds: ctx, depth: depth, breadth: breadth, limit: limit),
+            p => BindConverseIntent(p, normalized, topic: topic, topic2: topic2, relType: rel, lang: langTrimmed, contextIds: ctx,
+                depth: depth ?? RecallShape.Depth, breadth: breadth ?? RecallShape.Breadth, limit: limit),
             ct: ct, label: $"recall_intent_{normalized}", onError: onError);
     }
 

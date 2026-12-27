@@ -88,11 +88,14 @@ public sealed partial class SubstrateTools : IMcpTools
         new("query", "A structural read naming an explicit shape (define, is_a, walk, ...).",
             "Executes a structural pull over rated claims matching a named query shape.",
             () => Schema(
-                ("shape", "string", "the read shape (define, what_is, related, is_a, reason, walk, complete)", true),
+                ("shape", "string", "the read shape (define, describe, what_is, related, is_a, reason, walk, complete)", true),
                 ("topic", "string", "the primary topic", true),
                 ("topic2", "string", "optional second topic", false),
                 ("relation_type", "string", "optional relation constraint", false),
-                ("lang", "string", "optional language code", false)),
+                ("lang", "string", "optional language code", false),
+                ("depth", "integer", "total hops for reason, is_a, what_is or walk", false),
+                ("breadth", "integer", "frontier width, measured in connected paths per source reading for reason", false),
+                ("limit", "integer", "maximum reply rows", false)),
             (s, a) => s.Query(a)),
         new("taxonomy", "The IS_A tree around a topic (up to root, or child kinds).",
             "Climbs hypernym or child chains from a resolved synset/entity.",
@@ -392,21 +395,26 @@ public sealed partial class SubstrateTools : IMcpTools
 
     private (string, bool) Query(JsonObject? args)
     {
-        string shape = Req(args, "shape");
+        string shape = Req(args, "shape").Trim().ToLowerInvariant();
         string topicRef = Req(args, "topic");
-        var topic = NpgsqlSubstrateReads.ResolveRefAsync(_dbReadOnly, topicRef, default).GetAwaiter().GetResult();
-        if (topic is null)
-            return ($"unknown topic: {topicRef}", true);
-
-        byte[]? topic2 = null;
-        if (Opt(args, "topic2") is { } t2Ref && !string.IsNullOrWhiteSpace(t2Ref))
-            topic2 = NpgsqlSubstrateReads.ResolveRefAsync(_dbReadOnly, t2Ref, default).GetAwaiter().GetResult();
-
+        string? second = Opt(args, "topic2");
+        string? relation = Opt(args, "relation_type"), lang = Opt(args, "lang");
+        int? Count(string key) => args?.ContainsKey(key) == true
+            ? OptInt(args, key) ?? throw new ArgumentException($"{key} must be an integer.") : null;
         try
         {
+            int? depth = Count("depth"), breadth = Count("breadth"), limit = Count("limit");
+            bool paired = !string.IsNullOrWhiteSpace(second);
+            var error = RecallShape.InvalidInput(shape, paired, relation, lang, depth, breadth, limit);
+            if (error != null) return (error, true);
+            if (depth == 0 || breadth == 0 || limit == 0) return JsonRows([]);
+            var resolved = NpgsqlSubstrateReads.ResolveRefsWithLabelsAsync(
+                _dbReadOnly, paired ? [topicRef, second!] : [topicRef], default).GetAwaiter().GetResult();
+            if (resolved[0] is not { } first) return ($"unknown topic: {topicRef}", true);
+            if (paired && resolved[1] is null) return ($"unknown topic2: {second}", true);
             var rows = NpgsqlSubstrateReads.RecallIntentAsync(
-                _dbReadOnly, shape, topic, topic2, Opt(args, "relation_type"), Opt(args, "lang"), null, default)
-                .GetAwaiter().GetResult();
+                _dbReadOnly, shape, first.Id, paired ? resolved[1]!.Id : null, relation, lang, null, default,
+                depth: depth, breadth: breadth, rowLimit: limit).GetAwaiter().GetResult();
             return JsonRows(rows.Select(r => new JsonObject
             {
                 ["reply"] = r.Reply,

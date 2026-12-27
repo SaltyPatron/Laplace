@@ -76,9 +76,9 @@ internal sealed partial class SubstrateClient
         string shape, byte[] topic, byte[]? topic2, string? relationType, string? lang,
         byte[][]? contextIds, int[]? bands, QueryDials dials, CancellationToken ct)
     {
-        if ((shape is "walk" or "beam" or "path" && dials.Depth == 0) ||
-            (shape is "walk" or "beam" or "generate" && dials.Breadth == 0) ||
-            (shape is "walk" or "beam" or "complete" or "band_facts" or "neighbors" && dials.Limit == 0) ||
+        if (((RecallShape.UsesFrontier(shape) || shape is "beam" or "path") && dials.Depth == 0) ||
+            ((RecallShape.UsesFrontier(shape) || shape is "beam" or "generate") && dials.Breadth == 0) ||
+            ((RecallShape.Supports(shape) || shape is "beam" or "band_facts" or "neighbors") && dials.Limit == 0) ||
             (shape == "generate" && (dials.Steps == 0 || dials.MaxStride == 0))) return [];
         switch (shape)
         {
@@ -103,7 +103,8 @@ internal sealed partial class SubstrateClient
     {
         var rows = await NpgsqlSubstrateReads.RecallIntentAsync(
             _dataSource, shape, topic, topic2, relationType, lang, contextIds, ct, TranslateReadError,
-            depth: dials.Depth, breadth: dials.Breadth, rowLimit: shape is "walk" or "complete" ? dials.Limit : null);
+            depth: RecallShape.UsesFrontier(shape) ? dials.Depth : null,
+            breadth: RecallShape.UsesFrontier(shape) ? dials.Breadth : null, rowLimit: dials.Limit);
         return MapQueryRows(rows);
     }
 
@@ -194,22 +195,28 @@ internal readonly record struct QueryDials(
 {
     internal static string? InvalidInput(QueryRequest req, string shape)
     {
-        if (shape is not ("define" or "describe" or "what_is" or "related" or "is_a" or "reason" or
-            "walk" or "complete" or "beam" or "band_facts" or "path" or "neighbors" or "generate"))
+        bool recall = RecallShape.Supports(shape);
+        if (!recall && shape is not ("beam" or "band_facts" or "path" or "neighbors" or "generate"))
             return $"Unknown shape '{shape}'. GET /v1/query/shapes lists available operations.";
-        bool pair = shape is "path" or "is_a" or "reason";
-        if (pair == string.IsNullOrWhiteSpace(req.Topic2))
-            return pair ? $"Shape '{shape}' requires topic2." : $"Shape '{shape}' does not accept topic2.";
-        if (shape == "related" && string.IsNullOrWhiteSpace(req.RelationType))
-            return "Shape 'related' requires relation_type.";
-        if (req.RelationType != null && shape is not ("related" or "beam" or "walk")) return $"Shape '{shape}' does not accept relation_type.";
-        if (req.Lang != null && shape is not ("define" or "describe" or "what_is" or "related")) return $"Shape '{shape}' does not accept lang.";
+        if (recall)
+        {
+            var error = RecallShape.InvalidInput(shape, !string.IsNullOrWhiteSpace(req.Topic2),
+                req.RelationType, req.Lang, req.Depth, req.Breadth, req.Limit);
+            if (error != null) return error;
+        }
+        else
+        {
+            if ((shape == "path") == string.IsNullOrWhiteSpace(req.Topic2))
+                return shape == "path" ? "Shape 'path' requires topic2." : $"Shape '{shape}' does not accept topic2.";
+            if (req.RelationType != null && shape != "beam") return $"Shape '{shape}' does not accept relation_type.";
+            if (req.Lang != null) return $"Shape '{shape}' does not accept lang.";
+        }
         if (req.Context is { Length: > 0 } && shape is not ("define" or "describe" or "what_is" or "related" or "complete" or "walk"))
             return $"Shape '{shape}' does not accept context.";
         if (req.Bands is { Length: > 0 } && shape is not ("band_facts" or "beam")) return $"Shape '{shape}' does not accept bands.";
-        if (req.Depth != null && shape is not ("beam" or "walk" or "path")) return $"Shape '{shape}' does not accept depth.";
-        if (req.Breadth != null && shape is not ("beam" or "walk" or "generate")) return $"Shape '{shape}' does not accept breadth.";
-        if (req.Limit != null && shape is not ("walk" or "complete" or "beam" or "neighbors" or "band_facts")) return $"Shape '{shape}' does not accept limit.";
+        if (!recall && req.Depth != null && shape is not ("beam" or "path")) return $"Shape '{shape}' does not accept depth.";
+        if (!recall && req.Breadth != null && shape is not ("beam" or "generate")) return $"Shape '{shape}' does not accept breadth.";
+        if (!recall && req.Limit != null && shape is not ("beam" or "neighbors" or "band_facts")) return $"Shape '{shape}' does not accept limit.";
         if (shape != "generate" && (req.Steps != null || req.MaxStride != null || req.Seed != null || req.Spread != null))
             return $"Shape '{shape}' does not accept generation settings.";
         if (shape != "path" && (req.Directed != null || req.UseGeometry != null)) return $"Shape '{shape}' does not accept path settings.";
@@ -219,9 +226,9 @@ internal readonly record struct QueryDials(
     }
 
     public static QueryDials From(QueryRequest req) => new(
-        Depth: Math.Max(0, req.Depth ?? 4),
-        Breadth: Math.Max(0, req.Breadth ?? 5),
-        Limit: Math.Max(0, req.Limit ?? 40),
+        Depth: Math.Max(0, req.Depth ?? RecallShape.Depth),
+        Breadth: Math.Max(0, req.Breadth ?? RecallShape.Breadth),
+        Limit: Math.Max(0, req.Limit ?? RecallShape.Limit),
         Steps: Math.Max(0, req.Steps ?? 24),
         Spread: Math.Clamp(req.Spread ?? 0.7, 0.0, 1.0),
         MaxStride: Math.Max(0, req.MaxStride ?? 5),

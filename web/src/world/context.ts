@@ -1,4 +1,4 @@
-import { DIAL_DEFAULTS, type QueryDials } from '../query/types';
+import { DIAL_DEFAULTS, QUERY_COUNT_MAX, type QueryDials } from '../query/types';
 
 /** Addressed product context. Carrying a coordinate does not grant authority or
  * imply that a particular adapter implements its query predicate. */
@@ -25,7 +25,7 @@ export interface InformationWorld {
 }
 
 const bounds: Partial<Record<keyof QueryDials, [number, number, boolean]>> = {
-  depth: [1, 16, true], breadth: [1, 32, true], limit: [1, 500, true],
+  depth: [0, QUERY_COUNT_MAX, true], breadth: [0, QUERY_COUNT_MAX, true], limit: [0, QUERY_COUNT_MAX, true],
   steps: [1, 256, true], spread: [0, 1, false], max_stride: [1, 8, true],
 };
 export function readWorld(params: URLSearchParams): InformationWorld {

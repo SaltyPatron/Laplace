@@ -124,7 +124,7 @@ export function KnowledgeWorkspace() {
       const controls = Object.fromEntries((SHAPE_DIALS[shape.shape] ?? []).map(key =>
         [key, key === 'seed' ? (dials.seed ? Number(dials.seed) : undefined) : dials[key]]));
       tasks.push({ method: shape.shape, read: async () => ({ result: await keyedAnswers(await runQuery({ ...controls, topic: query, shape: shape.shape,
-        topic2: shape.needs_topic2 ? topic2 : undefined, relation_type: shape.needs_type ? relation : undefined,
+        topic2: shape.needs_topic2 ? topic2 : undefined, relation_type: (shape.needs_type || (shape.shape === 'reason' && relation)) ? relation : undefined,
         lang: shape.accepts_lang && lang ? lang : undefined,
         bands: ['band_facts', 'beam'].includes(shape.shape) && selectedBands.length ? selectedBands : undefined }, options)) }) });
     }
