@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { Alert, Button, ErrorText, Input, LoadingText, Muted, Panel, Select, Stack, Table, Td, Th } from '@ui';
+import { Alert, Button, ErrorText, Input, LoadingText, Muted, Panel, ReadStatus, Select, Stack, Table, Td, Th } from '@ui';
+import { LinkedGameImport, useImportJobs } from '../LinkedGameImport';
 import { useAccess } from '../../auth/access';
 import { StatCard } from '../../explore/components/StatCard';
 import { chessGame, chessPlayer, linkChessPlayerFide, playerPath, searchFidePlayers } from './api';
@@ -109,16 +110,20 @@ export function PlayerPage() {
       </header>
 
       {player.fide ? (
-        <FideProfilePanel fide={player.fide} aliases={player.aliases ?? []} currentName={player.name} />
+        <FideProfilePanel key={player.fide.id} fide={player.fide} aliases={player.aliases ?? []} currentName={player.name}
+          canImport={canManageIngest} onImported={() => setRefreshTick(tick => tick + 1)} />
       ) : null}
 
       {canManageIngest ? (
-        <AdminFideLinkPanel
+        <details>
+          <summary>Manage linked accounts</summary>
+          <AdminFideLinkPanel
           key={`${player.name}:${player.fide?.id ?? ''}`}
           playerName={player.name}
           initialFideId={player.fide?.id ?? ''}
           onLinked={() => setRefreshTick((value) => value + 1)}
-        />
+          />
+        </details>
       ) : null}
 
       {player.overall.games === 0 ? (
@@ -329,12 +334,17 @@ function ColourRow({ side, record }: { side: string; record: ChessRecord }) {
 function FideProfilePanel({
   fide,
   aliases,
-  currentName,
+  currentName, canImport, onImported,
 }: {
   fide: ChessFideProfile;
   aliases: ChessPlayerAlias[];
   currentName: string;
+  canImport: boolean;
+  onImported: () => void;
 }) {
+  const accounts = aliases.flatMap(({kind,name}) =>
+    (kind === 'chesscom' || kind === 'lichess') && name ? [{site:kind, user:name}] : []);
+  const jobs = useImportJobs(canImport && accounts.length > 0);
   return (
     <Panel title="FIDE Profile">
       <div className={styles.fidePanelBody}>
@@ -370,6 +380,10 @@ function FideProfilePanel({
                 </li>
               ))}
             </ul>
+            {canImport && accounts.length > 0 && <>
+              <ReadStatus label="Account imports" resource={jobs} />
+              <LinkedGameImport fideId={fide.id} accounts={accounts} jobs={jobs} onComplete={onImported} />
+            </>}
           </div>
         ) : null}
       </div>

@@ -103,6 +103,15 @@ public sealed partial class ChessLabService : IChessLabService, IDisposable
             {
                 var snap = Snapshot(s);
                 if (snap.State != ChessLabJobState.Running) continue;
+                if (kind == ChessLabJobKind.PlayerGamesFetch && snap.Kind == kind && config != null
+                    && snap.Requester?.TenantId == requester?.TenantId
+                    && ChessLabRunners.ParseBool(config, "ingest", true)
+                    && ChessLabRunners.ParseBool(snap.Config, "ingest", true)
+                    && string.Equals(config.GetValueOrDefault("site", "lichess").Trim(),
+                        snap.Config.GetValueOrDefault("site", "lichess").Trim(), StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(config.GetValueOrDefault("user", "").Trim(),
+                        snap.Config.GetValueOrDefault("user", "").Trim(), StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException("This account already has a running game import. Check recent jobs.");
                 running++;
                 if (IsExclusiveMatchJob(snap.Kind)) exclusiveActive = true;
             }

@@ -1,5 +1,7 @@
 import { apiFetch } from '../../api/client';
 
+export interface LinkedAccount { site: 'lichess' | 'chesscom'; user: string; conflict?: boolean }
+
 export interface LabEvent {
   at?: string;
   // log
@@ -17,7 +19,8 @@ export interface LabEvent {
   title?: string;
   columns?: string[];
   rows?: string[][];
-  action?: { label: string; kind: string; configKey: string; valueColumn: number };
+  action?: { label: string; kind: string; configKey: string; valueColumn: number;
+    accounts?: Record<string, LinkedAccount[]>; preferredSite?: string; gamesPerPlayer?: number | null };
   // per-game
   index?: number;
   white?: string;
@@ -37,6 +40,7 @@ export interface LabJob {
   id: string;
   kind: string;
   state: string;
+  config?: Record<string, string>;
   summary: { done: number; total: number; message?: string };
   artifacts: Record<string, string>;
 }

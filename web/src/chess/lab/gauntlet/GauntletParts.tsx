@@ -49,9 +49,9 @@ export function GauntletWatch({
               <div className={styles.artifact}>
                 <a href={`/chess/lab/jobs/${active.id}/artifact/games.pgn`} download>games.pgn</a>
                 <Muted>
-                  {metrics.games_ingested !== undefined
-                    ? `${metrics.games_ingested} games ingested to substrate`
-                    : 'not yet ingested'}
+                  {metrics.pgn_games_processed !== undefined
+                    ? `${metrics.pgn_games_processed} PGN games processed · new game count unavailable`
+                    : 'PGN processing count unavailable'}
                 </Muted>
               </div>
             )}
@@ -59,7 +59,7 @@ export function GauntletWatch({
 
           <Panel title="Laplace substrate proof">
             <div className={styles.scoreboard}>
-              <Stat label="Games ingested" value={metrics.games_ingested} />
+              <Stat label="PGN games processed" value={metrics.pgn_games_processed} />
               <Stat label="Games read back" value={metrics.games_committed_readback} />
               <Stat label="Plies read back" value={metrics.plies_committed_readback} />
               <Stat label="Readback seconds" value={metrics.readback_seconds} format={(v) => v.toFixed(3)} />

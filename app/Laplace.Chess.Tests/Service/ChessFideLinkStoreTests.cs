@@ -15,6 +15,43 @@ public sealed class ChessFideLinkStoreTests : IDisposable
             Directory.Delete(_dir, recursive: true);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConflictsBlockAssociationRegardlessOfSourceOrder(bool reverse)
+    {
+        var rows = new List<ChessFideLinkEntry> {
+            new() { FideId="1234", ChessCom="Account", Lichess="other" },
+            new() { FideId="1234", ChessCom="account", Lichess="second" },
+            new() { FideId="5678", ChessCom="ACCOUNT", Lichess="account" },
+        };
+        if (reverse) rows.Reverse();
+        await File.WriteAllTextAsync(Path.Combine(_dir, "source.json"),
+            JsonSerializer.Serialize(new ChessFideLinkDocument { Links = rows }));
+        var links = await ChessFideLinkStore.ReadAllByFideIdAsync(_dir);
+        Assert.Equal(3, links["1234"].Accounts.Count);
+        Assert.All(links.Values, player => Assert.True(Assert.Single(player.Accounts, a => a.Site == "chesscom").Conflict));
+        Assert.Equal("5678", await ChessFideLinkStore.FindFideIdByHandleAsync("lichess", "account", _dir));
+        Assert.Equal("1234", await ChessFideLinkStore.FindFideIdByHandleAsync("lichess", "SECOND", _dir));
+        await Assert.ThrowsAsync<ArgumentException>(() => ChessFideLinkStore.FindFideIdByHandleAsync("chesscom", "account", _dir));
+        await Assert.ThrowsAsync<ArgumentException>(() => ChessFideLinkStore.UpsertAsync("1234", "chesscom", "Account", _dir));
+        await Assert.ThrowsAsync<ArgumentException>(() => ChessFideLinkStore.UpsertAsync("5678", "lichess", "other", _dir));
+        await Assert.ThrowsAsync<ArgumentException>(() => ChessFideLinkStore.ValidateAccountAsync("lichess", "missing", "1234", true, default, _dir));
+        await ChessFideLinkStore.ValidateAccountAsync("lichess", "other", "1234", true, default, _dir);
+        Assert.False(File.Exists(Path.Combine(_dir, ChessFideLinkStore.FileName)));
+    }
+
+    [Fact]
+    public void ArchiveScopeMustBeExplicitAndAcceptsLargePositiveLimits()
+    {
+        ChessLabRunners.ValidateConfig(ChessLabJobKind.FideProfile, new Dictionary<string,string>{{"all","false"},{"max","50001"}});
+        ChessLabRunners.ValidateConfig(ChessLabJobKind.FideRoster, new Dictionary<string,string>{{"limit","101"},{"maxPerPlayer","10001"}});
+        Assert.Throws<ArgumentException>(() => ChessLabRunners.ValidateConfig(ChessLabJobKind.PlayerGamesFetch,
+            new Dictionary<string,string>{{"all","false"},{"max",""}}));
+        Assert.Throws<ArgumentException>(() => ChessLabRunners.ValidateConfig(ChessLabJobKind.PlayerGamesFetch,
+            new Dictionary<string,string>{{"linkedOnly","true"},{"providerOnly","true"},{"fideId","1234"}}));
+    }
+
     [Fact]
     public async Task UpsertAsync_WritesPinnedSchemaMergesProvidersAndIsIdempotent()
     {

@@ -20,6 +20,8 @@ public sealed class ChessLabIngestionReceiptTests
 
         Assert.NotNull(result);
         Assert.Equal(1, result.Parsed);
+        Assert.Null(result.Ingested);
+        Assert.Null(result.AlreadyPresent);
         Assert.Equal("recorded", result.Disposition);
         var read = Assert.Single(engine.Reads);
         Assert.Equal(ChessGameRecorder.Witness, read.Witness);

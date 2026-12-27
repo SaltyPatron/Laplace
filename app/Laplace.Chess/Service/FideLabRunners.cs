@@ -31,7 +31,7 @@ internal static class FideLabRunners
                 $"FIDE published rating list returned no valid candidates for '{query}'.");
 
         var links = await ChessFideLinkStore.ReadAllByFideIdAsync(ct: ct);
-        int linked = candidates.Count(c => links.ContainsKey(c.FideId));
+        int linked = candidates.Count(c => links.TryGetValue(c.FideId, out var entry) && entry.Accounts.Any(a => !a.Conflict));
         lab.Publish(slot, FideTable($"FIDE matches for {query}", candidates, links, actionable: true));
         lab.Publish(slot, new ChessLabMetricEvent("matches", candidates.Count));
         lab.Publish(slot, new ChessLabMetricEvent("linked_accounts", linked));
@@ -46,10 +46,11 @@ internal static class FideLabRunners
         ChessLabService lab, ChessLabService.JobSlot slot, CancellationToken ct)
     {
         string cohort = Config(slot.Job.Config, "cohort", "open").Trim().ToLowerInvariant();
-        int limit = ChessLabRunners.ParseInt(slot.Job.Config, "limit", 25, 1, 100);
+        int limit = ChessLabRunners.ParseInt(slot.Job.Config, "limit", 25, 1, int.MaxValue);
         bool ingest = ChessLabRunners.ParseBool(slot.Job.Config, "ingest", false);
         string site = NormalizeSitePreference(Config(slot.Job.Config, "site", "auto"));
-        int maxPerPlayer = ChessLabRunners.ParseInt(slot.Job.Config, "maxPerPlayer", 200, 1, 10_000);
+        int? maxPerPlayer = ChessGameFetcher.ResolveArchiveLimit(ChessLabRunners.ParseBool(slot.Job.Config, "all", false),
+            Config(slot.Job.Config, "maxPerPlayer", "200"));
         if (!ChessGameFetcher.FideCohorts.Contains(cohort))
             throw new ArgumentException($"unknown FIDE cohort '{cohort}'", nameof(cohort));
 
@@ -66,7 +67,7 @@ internal static class FideLabRunners
                 targets.Add((c, provider, handle));
         }
 
-        lab.Publish(slot, FideTable($"FIDE {cohort} top {candidates.Count}", candidates, links, actionable: true));
+        lab.Publish(slot, FideTable($"FIDE {cohort} top {candidates.Count}", candidates, links, actionable: true, site, maxPerPlayer));
         lab.Publish(slot, new ChessLabMetricEvent("linked_accounts", targets.Count));
 
         if (!ingest)
@@ -91,19 +92,19 @@ internal static class FideLabRunners
             ct.ThrowIfCancellationRequested();
             var (cand, provider, handle) = targets[i];
             lab.Publish(slot, new ChessLabLogEvent("info",
-                $"[{i + 1}/{targets.Count}] Seeding FIDE {cand.FideId} ({cand.Name}) via {provider}:{handle} (max {maxPerPlayer} games)"));
+                $"[{i + 1}/{targets.Count}] Seeding FIDE {cand.FideId} ({cand.Name}) via {provider}:{handle} ({maxPerPlayer?.ToString() ?? "all"} games)"));
             try
             {
                 var res = await ChessLabRunners.AcquirePlayerGamesCoreAsync(
                     lab, slot, handle, provider, cand.FideId, maxPerPlayer,
-                    ingest: true, persistPgn: false, publishTables: false, ct);
+                    ingest: true, persistPgn: false, publishTables: false, ct, linkedOnly: true);
                 seeded++;
                 totalGames += res.GamesFetched;
                 lab.Publish(slot, new ChessLabMetricEvent("players_seeded", seeded));
-                lab.Publish(slot, new ChessLabMetricEvent("games_ingested", totalGames));
+                lab.Publish(slot, new ChessLabMetricEvent("games_fetched", totalGames));
                 lab.UpdateSummary(slot, new ChessLabJobSummary(
                     i + 1, targets.Count,
-                    $"Seeded {seeded}/{targets.Count} FIDE {cohort} players · {totalGames} games witnessed"));
+                    $"Seeded {seeded}/{targets.Count} FIDE {cohort} players · {totalGames} games fetched · new game count unavailable"));
             }
             catch (OperationCanceledException)
             {
@@ -123,7 +124,7 @@ internal static class FideLabRunners
 
         lab.UpdateSummary(slot, new ChessLabJobSummary(
             targets.Count, targets.Count,
-            $"Seeded {seeded}/{targets.Count} linked FIDE {cohort} players · {totalGames} games witnessed ({candidates.Count - targets.Count} unlinked, {failed} errors)"));
+            $"Seeded {seeded}/{targets.Count} linked FIDE {cohort} players · {totalGames} games fetched · new game count unavailable ({candidates.Count - targets.Count} unlinked, {failed} errors)"));
     }
 
     public static async Task RunProfileAsync(
@@ -161,15 +162,15 @@ internal static class FideLabRunners
             $"Resolved FIDE {candidate.FideId} ({candidate.Name}) -> {provider}:{handle}; acquiring games (cap={(max is null ? "all" : max.Value.ToString())})"));
         var res = await ChessLabRunners.AcquirePlayerGamesCoreAsync(
             lab, slot, handle, provider, candidate.FideId, max,
-            ingest: true, persistPgn: false, publishTables: true, ct);
+            ingest: true, persistPgn: false, publishTables: true, ct, linkedOnly: true);
         lab.Publish(slot, new ChessLabMetricEvent("games_fetched", res.GamesFetched));
-        lab.Publish(slot, new ChessLabMetricEvent("games_ingested", res.GamesFetched));
+        lab.Publish(slot, new ChessLabMetricEvent("pgn_files_processed", 1));
         if (res.Linked)
             lab.Publish(slot, new ChessLabMetricEvent("identity_linked", 1));
         string witness = res.Provider == "chesscom" ? "Chess.com" : "Lichess";
         lab.UpdateSummary(slot, new ChessLabJobSummary(
             res.GamesFetched, res.GamesFetched,
-            $"{profile.DisplayName} ({res.Provider}:{res.Handle}) · {res.GamesFetched} {witness} games witnessed · FIDE {candidate.FideId} linked"));
+            $"{profile.DisplayName} ({res.Provider}:{res.Handle}) · {res.GamesFetched} {witness} games fetched · PGN processed · new game count unavailable"));
     }
 
     internal static ChessPlayerProfile Profile(FidePlayerCandidate candidate, string? cohort)
@@ -249,7 +250,7 @@ internal static class FideLabRunners
         string title,
         IReadOnlyList<FidePlayerCandidate> candidates,
         IReadOnlyDictionary<string, ChessFideLinkEntry> links,
-        bool actionable)
+        bool actionable, string preferredSite = "auto", int? gamesPerPlayer = null)
         => new(title,
             ["Rank", "FIDE ID", "Name", "Title", "Fed", "Standard", "Rapid", "Blitz", "Born", "Chess.com", "Lichess"],
             candidates.Select(c =>
@@ -265,7 +266,10 @@ internal static class FideLabRunners
                     link?.Lichess ?? "",
                 ];
             }).ToArray(),
-            actionable ? new ChessLabTableAction("Ingest linked games", "fide-profile", "fideId", 1) : null);
+            actionable ? new ChessLabTableAction("Import games", "player-games-fetch", "fideId", 1,
+                candidates.Select(c => c.FideId).Distinct(StringComparer.Ordinal).ToDictionary(id => id,
+                    id => (IReadOnlyList<ChessLinkedAccount>)(links.TryGetValue(id, out var link) ? link.Accounts : []),
+                    StringComparer.Ordinal), preferredSite, gamesPerPlayer) : null);
 
     private static string Config(IReadOnlyDictionary<string, string> cfg, string key, string fallback)
         => cfg.TryGetValue(key, out var value) ? value : fallback;

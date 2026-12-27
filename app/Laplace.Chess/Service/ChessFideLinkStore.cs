@@ -13,9 +13,15 @@ public sealed record ChessFideLinkWriteResult(
     string FilePath,
     bool Changed);
 
+public sealed record ChessLinkedAccount(string Site, string User, bool Conflict);
+
 public sealed class ChessFideLinkEntry
 {
     public string FideId { get; set; } = "";
+
+    // Derived from all source rows. Never write the merged index back to a source file.
+    [JsonIgnore]
+    public List<ChessLinkedAccount> Accounts { get; } = [];
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ChessCom { get; set; }
@@ -98,8 +104,8 @@ public static class ChessFideLinkStore
         string Directory,
         string Stamp,
         IReadOnlyDictionary<string, ChessFideLinkEntry> ByFideId,
-        IReadOnlyDictionary<string, string> FideIdByChessCom,
-        IReadOnlyDictionary<string, string> FideIdByLichess);
+        IReadOnlyDictionary<string, HashSet<string>> FideIdByChessCom,
+        IReadOnlyDictionary<string, HashSet<string>> FideIdByLichess);
 
     private static readonly object CacheGate = new();
     private static CachedLinksIndex? _cachedIndex;
@@ -121,13 +127,35 @@ public static class ChessFideLinkStore
         if (string.IsNullOrWhiteSpace(username)) return null;
         string normalizedProvider = ValidateProvider(provider, allowAliases: true);
         var index = await LoadIndexAsync(linksDirectoryOverride, ct).ConfigureAwait(false);
-        string key = username.Trim();
-        return normalizedProvider switch
+        return Resolve(index, normalizedProvider, username.Trim());
+    }
+
+    private static string? Resolve(CachedLinksIndex index, string site, string handle)
+    {
+        var ids = site switch
         {
-            "chesscom" => index.FideIdByChessCom.TryGetValue(key, out var fid) ? fid : null,
-            "lichess" => index.FideIdByLichess.TryGetValue(key, out var fid) ? fid : null,
+            "chesscom" => index.FideIdByChessCom.GetValueOrDefault(handle),
+            "lichess" => index.FideIdByLichess.GetValueOrDefault(handle),
             _ => null,
         };
+        if (ids is null) return null;
+        if (ids.Count != 1)
+            throw new ArgumentException($"The {site} account has conflicting FIDE IDs. Resolve the identity before linking or importing.");
+        return ids.Single();
+    }
+
+    public static async Task ValidateAccountAsync(string site, string user, string fideId, bool requireLink,
+        CancellationToken ct, string? linksDirectoryOverride = null)
+    {
+        string provider = ValidateProvider(site, allowAliases: true);
+        if (provider == "fide") throw new ArgumentException("Choose an online account provider.");
+        string expected = ValidateFideId(fideId);
+        var index = await LoadIndexAsync(linksDirectoryOverride, ct).ConfigureAwait(false);
+        string? owner = Resolve(index, provider, ValidateUsername(user));
+        if (owner is null && requireLink)
+            throw new ArgumentException("The selected account is absent from the current FIDE link sources. Review its identity.");
+        if (owner is not null && owner != expected)
+            throw new ArgumentException("The selected account belongs to another FIDE ID in the current link sources. Review its identity.");
     }
 
     private static async Task<CachedLinksIndex> LoadIndexAsync(string? linksDirectoryOverride, CancellationToken ct)
@@ -141,8 +169,8 @@ public static class ChessFideLinkStore
             return new CachedLinksIndex(
                 rootDir, "",
                 new Dictionary<string, ChessFideLinkEntry>(StringComparer.Ordinal),
-                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
-                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+                new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase),
+                new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase));
         }
 
         var files = Directory.EnumerateFiles(rootDir, "*.json", SearchOption.TopDirectoryOnly)
@@ -169,8 +197,16 @@ public static class ChessFideLinkStore
         }
 
         var byFide = new Dictionary<string, ChessFideLinkEntry>(StringComparer.Ordinal);
-        var byChessCom = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var byLichess = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var byChessCom = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        var byLichess = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+
+        static void IndexAccount(Dictionary<string, HashSet<string>> owners, ChessFideLinkEntry player,
+            string site, string handle)
+        {
+            if (!owners.TryGetValue(handle, out var ids))
+                owners.Add(handle, ids = new HashSet<string>(StringComparer.Ordinal));
+            if (ids.Add(player.FideId)) player.Accounts.Add(new ChessLinkedAccount(site, handle, false));
+        }
 
         // Non-curated files (e.g. wikidata-fide-links.json) load first and keep their primary (first/preferred)
         // handle per FIDE ID while indexing every alias handle; player-links.json loads last and overrides.
@@ -189,18 +225,28 @@ public static class ChessFideLinkStore
                 {
                     if (isCuratedOverride || string.IsNullOrWhiteSpace(merged.ChessCom))
                         merged.ChessCom = entry.ChessCom;
-                    byChessCom[entry.ChessCom] = entry.FideId;
+                    IndexAccount(byChessCom, merged, "chesscom", entry.ChessCom);
                 }
                 if (!string.IsNullOrWhiteSpace(entry.Lichess))
                 {
                     if (isCuratedOverride || string.IsNullOrWhiteSpace(merged.Lichess))
                         merged.Lichess = entry.Lichess;
-                    byLichess[entry.Lichess] = entry.FideId;
+                    IndexAccount(byLichess, merged, "lichess", entry.Lichess);
                 }
                 if (!string.IsNullOrWhiteSpace(entry.Alias) && (isCuratedOverride || string.IsNullOrWhiteSpace(merged.Alias)))
                 {
                     merged.Alias = entry.Alias;
                 }
+            }
+        }
+
+        foreach (var entry in byFide.Values)
+        {
+            for (int i = 0; i < entry.Accounts.Count; i++)
+            {
+                var account = entry.Accounts[i];
+                var owners = account.Site == "chesscom" ? byChessCom : byLichess;
+                if (owners[account.User].Count > 1) entry.Accounts[i] = account with { Conflict = true };
             }
         }
 
@@ -232,6 +278,8 @@ public static class ChessFideLinkStore
         await WriteGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            if (cleanProvider != "fide")
+                await ValidateAccountAsync(cleanProvider, cleanUsername, cleanFideId, false, ct, rootDir).ConfigureAwait(false);
             Directory.CreateDirectory(rootDir);
             ChessFideLinkDocument doc = await ReadDocumentAsync(filePath, ct).ConfigureAwait(false);
             bool changed = UpsertEntry(doc.Links, cleanFideId, cleanProvider, cleanUsername);
@@ -244,6 +292,7 @@ public static class ChessFideLinkStore
                 {
                     await File.WriteAllTextAsync(tempPath, serialized, Utf8NoBom, ct).ConfigureAwait(false);
                     File.Move(tempPath, filePath, overwrite: true);
+                    lock (CacheGate) _cachedIndex = null;
                 }
                 catch
                 {

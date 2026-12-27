@@ -211,7 +211,7 @@ public static class FideRatingList
     private static IReadOnlyList<FidePlayerCandidate> TopPlayers(
         FideRatingIndex index, string cohort, int limit, int currentYear, CancellationToken ct)
     {
-        int cap = Math.Clamp(limit, 1, 100);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
         string mode = Mode(cohort);
         bool women = cohort.StartsWith("women", StringComparison.Ordinal)
             || cohort.StartsWith("girls", StringComparison.Ordinal);
@@ -219,7 +219,7 @@ public static class FideRatingList
             || cohort.StartsWith("girls", StringComparison.Ordinal);
         int juniorBirthFloor = currentYear - 20;
         int seen = 0;
-        var result = new List<FidePlayerCandidate>(cap);
+        var result = new List<FidePlayerCandidate>();
 
         // The expensive rating sort is already materialized once in FideRatingIndex. Walk the
         // requested plane until enough eligible cohort members have been found.
@@ -231,7 +231,7 @@ public static class FideRatingList
             if (junior && player.BirthYear < juniorBirthFloor) continue;
 
             result.Add(ToCandidate(player) with { Rank = result.Count + 1 });
-            if (result.Count >= cap) break;
+            if (result.Count >= limit) break;
         }
 
         return result;

@@ -1,6 +1,5 @@
 /** Presentational pieces of the experiment runner: experiment cards, parameter fields, job state styling and live-feed rows. */
 import {
-  Button,
   Field,
   Input,
   Muted,
@@ -12,6 +11,7 @@ import {
   UnstyledButton,
 } from '@ui';
 import type { LabExperiment } from './experiments';
+import { LinkedGameImport, type useImportJobs } from '../LinkedGameImport';
 import type { LabEvent } from './sse';
 import type { FieldDef } from './jobFields';
 import styles from './ExperimentRunner.module.css';
@@ -132,9 +132,9 @@ export function stateStyle(state: string): string | undefined {
   return key ? styles[key as keyof typeof styles] : styles.state;
 }
 
-export function LabRow({ e, onAction }: {
+export function LabRow({ e, jobs }: {
   e: LabEvent;
-  onAction: (kind: string, config: Record<string, string>) => Promise<void>;
+  jobs: ReturnType<typeof useImportJobs>;
 }) {
   if (e.title && e.rows) {
     return (
@@ -151,9 +151,10 @@ export function LabRow({ e, onAction }: {
                   {row.map((cell, ci) => <td key={ci}>{cell}</td>)}
                   {e.action && (
                     <td>
-                      <Button onClick={() => void onAction(e.action!.kind, {
-                        [e.action!.configKey]: row[e.action!.valueColumn] ?? '',
-                      })}>{e.action.label}</Button>
+                      {e.action.accounts && row[e.action.valueColumn]
+                        ? <LinkedGameImport fideId={row[e.action.valueColumn]} accounts={e.action.accounts[row[e.action.valueColumn]] ?? []}
+                            preferredSite={e.action.preferredSite} initialLimit={e.action.gamesPerPlayer} jobs={jobs} />
+                        : <Muted>Refresh this lookup to verify linked accounts before importing.</Muted>}
                     </td>
                   )}
                 </tr>

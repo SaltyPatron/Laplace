@@ -382,7 +382,7 @@ public static partial class ChessLabRunners
                     journal = await ChessLabIngestRun.StartAsync(
                         liveHost, lab.Log, slot.Job.Id, $"cutechess/{slot.Job.Id}", ChessGameRecorder.Witness, ct);
                     await journal.IngestUnitAsync("games.pgn", pgnOut, ct);
-                    lab.Publish(slot, new ChessLabMetricEvent("games_ingested", games));
+                    lab.Publish(slot, new ChessLabMetricEvent("pgn_games_processed", games));
                     ingestSucceeded = true;
                     journal.Complete();
                 }

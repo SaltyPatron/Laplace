@@ -274,6 +274,10 @@ internal static class ChessEndpoints
             try
             {
                 ChessLabRunners.ValidateConfig(kind, config);
+                if (kind == ChessLabJobKind.PlayerGamesFetch &&
+                    string.Equals(config.GetValueOrDefault("linkedOnly")?.Trim(), "true", StringComparison.OrdinalIgnoreCase))
+                    await ChessFideLinkStore.ValidateAccountAsync(config.GetValueOrDefault("site", ""),
+                        config.GetValueOrDefault("user", ""), config.GetValueOrDefault("fideId", ""), true, ct);
                 if (kind == ChessLabJobKind.Cutechess)
                 {
                     var options = new CutechessOptions
@@ -418,6 +422,8 @@ internal static class ChessEndpoints
                 return Results.NotFound(new { error = "no games.pgn artifact" });
             if (job.State is ChessLabJobState.Pending or ChessLabJobState.Running)
                 return Results.Conflict(new { error = "the retained PGN is still being written" });
+            if (RequiresIngestAuthority(job.Kind))
+                return Results.Conflict(new { error = "Use the provider import to preserve the source and witness of these games." });
             var result = await lab.IngestArtifactAsync(jobId, ct);
             return result is null ? Results.NotFound(new { error = "retained job is no longer available" })
                 : Results.Json(result);

@@ -44,15 +44,15 @@ export const JOB_FIELDS: Record<string, FieldDef[]> = {
   'player-games-fetch': [
     { key: 'user', label: 'Username', type: 'text', placeholder: 'DrNykterstein' },
     { key: 'site', label: 'Source', type: 'select', options: ['chesscom', 'lichess'], optionLabels: { chesscom: 'Chess.com', lichess: 'Lichess' } },
-    { key: 'fideId', label: 'FIDE ID (optional)', type: 'text', help: 'Admin curated corpus operation: optional official FIDE ID to link to this account (attested at AcademicCurated by Laplace Curated Chess).', placeholder: '1503014' },
+    { key: 'fideId', label: 'FIDE ID (optional)', type: 'text', help: 'Leave empty for games only. Supplying an ID when writing will create or update a curated identity link.', placeholder: '1503014' },
     { key: 'all', label: 'Ingest all games', type: 'bool', help: 'Omit the provider cap and stream the complete available archive.' },
-    { key: 'max', label: 'Game limit', type: 'number', min: 1, step: 100, help: 'Used only when “Ingest all games” is off.', placeholder: '1000' },
+    { key: 'max', label: 'Game limit', type: 'number', min: 1, help: 'Used only when “Ingest all games” is off.', placeholder: '1000' },
     { key: 'ingest', label: 'Write to Laplace', type: 'bool', help: 'Admin curated corpus operation (ingestion.manage): witness downloaded games at StructuredCorpus and optional FIDE links at AcademicCurated.' },
   ],
   'player-profile': [
     { key: 'user', label: 'Username', type: 'text', placeholder: 'MagnusCarlsen' },
     { key: 'site', label: 'Source', type: 'select', options: ['chesscom', 'lichess'], optionLabels: { chesscom: 'Chess.com', lichess: 'Lichess' } },
-    { key: 'fideId', label: 'FIDE ID', type: 'text', help: 'Optional official FIDE profile to fetch and link alongside. Leave blank for the provider profile only; use Find FIDE identity to discover candidates.', placeholder: '1503014' },
+    { key: 'fideId', label: 'FIDE ID', type: 'text', help: 'Required to associate identities. For profile inspection, leave blank to check existing links.', placeholder: '1503014' },
     { key: 'ingest', label: 'Associate player identities', type: 'bool', help: 'Admin curated corpus operation (ingestion.manage): persist and witness the (FIDE ID, provider, username) link at AcademicCurated when a FIDE ID is provided.' },
   ],
   'fide-search': [
@@ -63,8 +63,8 @@ export const JOB_FIELDS: Record<string, FieldDef[]> = {
     { key: 'fideId', label: 'FIDE ID', type: 'text', help: 'Official FIDE ID to look up and ingest via its linked Chess.com / Lichess account.', placeholder: '1503014' },
     { key: 'site', label: 'Preferred site', type: 'select', options: ['auto', 'chesscom', 'lichess'], optionLabels: { auto: 'Auto (Chess.com, else Lichess)', chesscom: 'Chess.com', lichess: 'Lichess' } },
     { key: 'all', label: 'Ingest full archive', type: 'bool', help: 'Omit game limit and ingest every available game.' },
-    { key: 'max', label: 'Game limit', type: 'number', min: 1, max: 50000, step: 100, help: 'Used when full archive is off.', placeholder: '500' },
-    { key: 'ingest', label: 'Acquire & witness games', type: 'bool', help: 'Fetch and witness linked online games + FIDE link into Laplace.' },
+    { key: 'max', label: 'Game limit', type: 'number', min: 1, help: 'Used when full archive is off.', placeholder: '500' },
+    { key: 'ingest', label: 'Acquire & witness games', type: 'bool', help: 'Import games using the existing link. Leave off to inspect the profile only.' },
   ],
   'fide-roster': [
     {
@@ -76,9 +76,10 @@ export const JOB_FIELDS: Record<string, FieldDef[]> = {
         men_blitz: 'Blitz open', women_blitz: 'Blitz women', juniors_blitz: 'Blitz juniors', girls_blitz: 'Blitz girls',
       },
     },
-    { key: 'limit', label: 'Top players', type: 'number', min: 1, max: 100 },
+    { key: 'limit', label: 'Top players', type: 'number', min: 1 },
     { key: 'site', label: 'Preferred site', type: 'select', options: ['auto', 'chesscom', 'lichess'], optionLabels: { auto: 'Auto (Chess.com, else Lichess)', chesscom: 'Chess.com', lichess: 'Lichess' } },
-    { key: 'maxPerPlayer', label: 'Games per player', type: 'number', min: 1, max: 10000, step: 50, help: 'Cap per linked player when seeding the cohort.', placeholder: '200' },
+    { key: 'all', label: 'Full archive per player', type: 'bool', help: 'Acquire every available game for each selected account.' },
+    { key: 'maxPerPlayer', label: 'Games per player', type: 'number', min: 1, help: 'Cap per linked player when seeding the cohort.', placeholder: '200' },
     { key: 'ingest', label: 'Seed linked players now', type: 'bool', help: 'Off = inspect ranked table with linked handles and per-row ingest buttons. On = batch-ingest every linked player in the top N.' },
   ],
 };

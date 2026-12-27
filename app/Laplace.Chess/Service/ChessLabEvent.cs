@@ -45,7 +45,10 @@ public sealed record ChessLabTableAction(
     string Label,
     string Kind,
     string ConfigKey,
-    int ValueColumn);
+    int ValueColumn,
+    IReadOnlyDictionary<string, IReadOnlyList<ChessLinkedAccount>>? Accounts = null,
+    string? PreferredSite = null,
+    int? GamesPerPlayer = null);
 
 public sealed record ChessLabDoneEvent(ChessLabJobState FinalState, string? Message = null) : ChessLabEvent;
 

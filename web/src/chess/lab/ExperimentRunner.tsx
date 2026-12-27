@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAccess } from '../../auth/access';
+import { useImportJobs } from '../LinkedGameImport';
 import { apiGet, apiPost } from '../../api/client';
 import {
   Alert,
@@ -7,9 +9,8 @@ import {
   Muted,
   Panel,
   SegmentedControl,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
+  ReadStatus, useReadResource,
+  Tooltip, TooltipContent, TooltipTrigger,
 } from '@ui';
 import {
   ENGINE_LABELS,
@@ -38,48 +39,40 @@ export interface ExperimentRunnerProps {
  */
 export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerProps) {
   const importSurface = categories.length === 1 && categories[0] === 'import';
-  const [catalog, setCatalog] = useState<LabCatalog | null>(null);
-  const [jobs, setJobs] = useState<LabJob[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const access = useAccess();
+  const canIngest = !access.error && !!access.data?.platform.permissions.includes('ingestion.manage');
+  const catalogRead = useReadResource({key: 'chess-lab-catalog', read: signal => apiGet<LabCatalog>('/chess/lab/catalog', {signal})});
+  const catalog = catalogRead.data;
+  const importJobs = useImportJobs(true);
+  const {reload: refresh} = importJobs;
+  const [selectedJob, setSelectedJob] = useState<LabJob | null>(null);
+  const [progress, setProgress] = useState<LabJob['summary'] | null>(null);
+  const [streamError, setStreamError] = useState('');
   const [events, setEvents] = useState<LabEvent[]>([]);
   const [boards, setBoards] = useState<Record<number, LabBoardState>>({});
   const [lastGame, setLastGame] = useState<number | null>(null);
   const [kind, setKind] = useState(initialKind);
   const [preferredProvider, setPreferredProvider] = useState<'chesscom' | 'lichess'>('chesscom');
-  const [params, setParams] = useState<Record<string, string>>(() => paramsFor(initialKind, undefined));
+  const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>({});
   const [starting, setStarting] = useState(false);
   const [ingestingId, setIngestingId] = useState<string | null>(null);
   const [ingestNote, setIngestNote] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const esRef = useRef<AbortController | null>(null);
 
-  const refresh = useCallback(async () => {
-    try {
-      setCatalog(await apiGet<LabCatalog>('/chess/lab/catalog'));
-      setJobs(await apiGet<LabJob[]>('/chess/lab/jobs'));
-      setErr(null);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    }
-  }, []);
-
-  useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => () => esRef.current?.abort(), []);
 
   const jobSpecs = catalog?.jobs ?? FALLBACK_JOBS;
   const activeSpec = useMemo(() => jobSpecs.find((j) => j.kind === kind), [jobSpecs, kind]);
   const experiment = experimentFor(kind);
-  const fields = JOB_FIELDS[kind] ?? [];
-
-  const seededRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (seededRef.current === kind) return;
-    const next = paramsFor(kind, activeSpec);
-    if (kind === 'player-profile' || kind === 'player-games-fetch') next.site = preferredProvider;
-    setParams(next);
-    if (catalog) seededRef.current = kind;
-  }, [kind, catalog, activeSpec, preferredProvider]);
-
+  const online = kind === 'player-games-fetch' || kind === 'player-profile';
+  const draftKey = online ? kind + ':' + preferredProvider : kind;
+  const params = { ...paramsFor(kind, activeSpec), ...drafts[draftKey] };
+  if (online) params.site = preferredProvider;
+  const writes = params.ingest === 'true';
+  const fields = (JOB_FIELDS[kind] ?? []).filter(f =>
+    !(params.all === 'true' && (f.key === 'max' || f.key === 'maxPerPlayer')) &&
+    !(kind === 'fide-profile' && !writes && ['all','max','site'].includes(f.key)));
   const importSource = kind.startsWith('fide-') ? 'fide' : (params.site === 'lichess' ? 'lichess' : 'chesscom');
   const chooseImportSource = (source: string) => {
     if (source === 'fide') {
@@ -90,10 +83,7 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
     setPreferredProvider(provider);
     const nextKind = kind === 'player-games-fetch' || kind === 'player-profile' ? kind : 'player-profile';
     setKind(nextKind);
-    setParams((current) => ({
-      ...(nextKind === kind ? current : paramsFor(nextKind, jobSpecs.find((job) => job.kind === nextKind))),
-      site: provider,
-    }));
+
   };
 
   const engines = catalog?.engines ?? {};
@@ -104,7 +94,33 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
     return Object.entries(engines).filter(([name]) => needed.has(name));
   }, [engines, categories]);
   const missingEngines = requiresFor(experiment).filter((name) => !engines[name]?.found);
-  const blockedReason = missingEngines.length > 0
+  const badNumber = fields.find(f => {
+    if (f.type !== 'number') return false;
+    const n = Number(params[f.key]);
+    return !params[f.key]?.trim() || !Number.isInteger(n) || n < f.min || n > (f.max ?? 2147483647);
+  });
+  const needsFide = kind === 'fide-profile' || (kind === 'player-profile' && writes);
+  const effect = kind === 'fide-search' ? 'Looks up FIDE records'
+    : kind === 'fide-roster' ? writes ? 'Imports games for the selected cohort' : 'Lists profiles only'
+    : kind === 'fide-profile' ? writes ? 'Imports games using an existing link' : 'Looks up the profile only'
+    : kind === 'player-profile' ? writes ? 'Writes a curated identity link' : 'Saves profile artifacts only'
+    : kind === 'player-games-fetch' ? !writes ? 'Downloads PGN without admitting games'
+      : params.fideId?.trim() ? 'Writes games and a curated identity link' : 'Writes games only'
+    : null;
+  const actionText = kind === 'fide-search' ? 'Find players'
+    : kind === 'fide-roster' ? writes ? 'Import cohort games' : 'Browse roster'
+    : kind === 'player-profile' ? writes ? 'Link identity' : 'Fetch profile'
+    : kind === 'player-games-fetch' && !writes ? 'Download PGN'
+    : kind === 'fide-profile' && !writes ? 'Inspect profile'
+    : importSurface ? 'Import games' : 'Start experiment';
+  const blockedReason = importSurface && kind !== 'fide-search' && !canIngest
+    ? 'This operation requires ingestion management access.'
+    : !activeSpec ? 'Waiting for a supported operation from the server.'
+    : badNumber ? `Enter a valid whole number for ${badNumber.label}.`
+    : online && !params.user?.trim() ? 'Enter a provider username.'
+    : (needsFide || params.fideId?.trim()) && !/^[0-9]{4,12}$/.test(params.fideId?.trim() ?? '')
+      ? 'Enter a FIDE ID of 4 to 12 digits.'
+    : missingEngines.length > 0
     ? `Install ${missingEngines.map((n) => ENGINE_LABELS[n] ?? n).join(', ')} on the server`
     : kind === 'fide-search' && (params.query ?? '').trim().length < 2
       ? 'Enter at least two characters for a FIDE search'
@@ -112,20 +128,26 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
 
   // Jobs whose kind belongs to one of this runner's categories.
   const visibleJobs = useMemo(
-    () => jobs.filter((j) => {
+    () => (importJobs.data ?? []).filter((j) => {
       const exp = experimentFor(j.kind);
       return exp !== undefined && categories.includes(exp.category);
     }),
-    [jobs, categories],
+    [importJobs.data, categories],
   );
-  const active = visibleJobs.find((j) => j.id === activeId) ?? visibleJobs[0];
+  const selected = selectedJob ? visibleJobs.find(j => j.id === selectedJob.id) ?? selectedJob : visibleJobs[0];
+  const active = selected && progress && (selected.state === 'Pending' || selected.state === 'Running')
+    ? {...selected, summary:progress} : selected;
+  const pgnNames = Object.keys(active?.artifacts ?? {}).filter(name => name.endsWith('.pgn'));
   const activeRunning = active?.state === 'Running' || active?.state === 'Pending';
   const progressPct = active && active.summary.total > 0
     ? Math.min(100, Math.round((100 * active.summary.done) / active.summary.total))
     : 0;
 
   const openJob = useCallback((job: LabJob) => {
-    setActiveId(job.id);
+    setSelectedJob(job);
+    setStreamError('');
+    setProgress(null);
+    setIngestNote(null);
     setEvents([]);
     setBoards({});
     setLastGame(null);
@@ -135,6 +157,7 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
     void (async () => {
       try {
         for await (const evt of streamLabEvents(job.id, ac.signal)) {
+          if (ac.signal.aborted) return;
           if (evt.fen !== undefined && evt.game !== undefined) {
             // Board frames arrive at ~4/s/game — route them to the live board, not the log feed.
             const b: LabBoardState = {
@@ -145,16 +168,15 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
             setLastGame(b.game);
             continue;
           }
-          setEvents((prev) => [...prev.slice(-200), evt]);
+          setEvents(prev => [...prev, evt]);
           if (evt.done !== undefined && evt.total !== undefined) {
-            setJobs((prev) => prev.map((j) =>
-              j.id === job.id
-                ? { ...j, summary: { ...j.summary, done: evt.done!, total: evt.total!, message: evt.label ?? j.summary.message } }
-                : j));
+            setProgress({done:evt.done, total:evt.total, message:evt.label});
           }
         }
-      } catch { /* aborted or stream closed */ }
-      void refresh();
+      } catch (error) {
+        if (!ac.signal.aborted) setStreamError(error instanceof Error ? error.message : String(error));
+      }
+      if (!ac.signal.aborted) void refresh();
     })();
   }, [refresh]);
 
@@ -163,24 +185,10 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
     setStarting(true);
     setErr(null);
     try {
-      const r = await apiPost<{ jobId: string }>('/chess/lab/start', { kind, config: params });
-      openJob({ id: r.jobId, kind, state: 'Pending', summary: { done: 0, total: 0 }, artifacts: {} });
-      void refresh();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setStarting(false);
-    }
-  };
-
-  const startTableAction = async (actionKind: string, config: Record<string, string>) => {
-    if (starting || activeRunning) return;
-    setStarting(true);
-    setErr(null);
-    try {
-      const r = await apiPost<{ jobId: string }>('/chess/lab/start', { kind: actionKind, config });
-      setKind(actionKind);
-      openJob({ id: r.jobId, kind: actionKind, state: 'Pending', summary: { done: 0, total: 0 }, artifacts: {} });
+      const config = Object.fromEntries(fields.map(field => [field.key, params[field.key]]));
+      if (kind === 'player-games-fetch' && !config.fideId?.trim()) config.providerOnly = 'true';
+      const r = await apiPost<{ jobId: string }>('/chess/lab/start', { kind, config });
+      openJob({ id: r.jobId, kind, config, state: 'Pending', summary: { done: 0, total: 0 }, artifacts: {} });
       void refresh();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -200,13 +208,11 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
     setErr(null);
     setIngestNote(null);
     try {
-      const res = await apiPost<{ parsed?: number; ingested?: number; disposition?: string }>(
+      const res = await apiPost<{ parsed: number; ingested: number | null; alreadyPresent: number | null }>(
         `/chess/lab/jobs/${jobId}/ingest`,
         {},
       );
-      const count = res?.ingested ?? res?.parsed;
-      const disposition = res?.disposition ?? 'recorded';
-      setIngestNote(count !== undefined ? `${count} games ${disposition} to substrate.` : `Artifact ${disposition} to substrate.`);
+      setIngestNote(`${res.parsed} games parsed · ${res.ingested ?? 'unknown'} new · ${res.alreadyPresent ?? 'unknown'} already present`);
       void refresh();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -238,6 +244,8 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
         </section>
       )}
 
+      <ReadStatus label="Job catalog" resource={catalogRead} />
+      <ReadStatus label="Recent jobs" resource={importJobs} />
       {err && <Alert>{err}</Alert>}
 
       {importSurface && (
@@ -250,7 +258,7 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
             label="Profile source"
           />
           <Muted className={styles.sourceHelp}>
-            Importing the same unchanged profile or game again is idempotent; only new provider facts or games are witnessed.
+            Choose an account to import games. The job reports fetched games separately from changes to the database.
           </Muted>
         </Panel>
       )}
@@ -286,7 +294,7 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
             </div>
             <div className={styles.badges}>
               {experiment.recordsLive && <Chip variant="engineOk">Records live</Chip>}
-              {!experiment.recordsLive && <Chip>Read-only</Chip>}
+              {!experiment.recordsLive && <Chip>{effect ?? 'Analysis'}</Chip>}
               {blockedReason && requiresFor(experiment).length > 0 && (
                 <Chip variant="engineMissing">Missing deps</Chip>
               )}
@@ -317,25 +325,17 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
           <div className={styles.form}>
             {fields.map((f) => (
               <LabField key={f.key} field={f} value={params[f.key] ?? ''}
-                        onChange={(v) => setParams((p) => ({ ...p, [f.key]: v }))} />
+                        onChange={v => {
+                          if (online && f.key === 'site') chooseImportSource(v);
+                          else setDrafts(prev => ({ ...prev, [draftKey]:{ ...prev[draftKey], [f.key]:v } }));
+                        }} />
             ))}
           </div>
         )}
         <div className={styles.actions}>
-          {blockedReason ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button onClick={() => void startJob()} visuallyDisabled>
-                  {starting ? 'Starting…' : activeRunning ? 'Running…' : importSurface ? 'Import' : 'Start experiment'}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{blockedReason}</TooltipContent>
-            </Tooltip>
-          ) : (
-            <Button onClick={() => void startJob()} disabled={starting || activeRunning} loading={starting}>
-              {starting ? 'Starting…' : activeRunning ? 'Running…' : importSurface ? 'Import' : 'Start experiment'}
-            </Button>
-          )}
+          <Button onClick={() => void startJob()} disabled={!!blockedReason || starting || activeRunning} loading={starting}>
+            {starting ? 'Starting…' : activeRunning ? 'Running…' : actionText}
+          </Button>
           <Button variant="ghost" onClick={() => void stopJob()} disabled={!activeRunning}>Stop</Button>
           {blockedReason && <span className={styles.blocked}>{blockedReason}</span>}
         </div>
@@ -369,15 +369,15 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
             </div>
           )}
           {active.summary.message && <Muted className={styles.jobMessage}>{active.summary.message}</Muted>}
-          {active.artifacts?.['games.pgn'] && (
-            <div className={styles.artifactRow}>
-              <a href={`/chess/lab/jobs/${active.id}/artifact/games.pgn`} download>Download games.pgn</a>
-              {experimentFor(active.kind)?.recordsLive ? (
-                <Muted>Games were recorded to substrate during the run. PGN is for archival.</Muted>
-              ) : normalizeKind(active.kind) === 'player-games-fetch'
-                  && active.state === 'Completed'
-                  && (active.summary.message?.includes('games witnessed') || active.summary.message?.includes('new games')) ? (
-                <Muted>Games were ingested during this run. PGN is retained as the source artifact.</Muted>
+          {pgnNames.map(name => (
+            <div className={styles.artifactRow} key={name}>
+              <a href={`/chess/lab/jobs/${active.id}/artifact/${encodeURIComponent(name)}`} download>Download {name}</a>
+              {normalizeKind(active.kind) === 'player-games-fetch' || normalizeKind(active.kind).startsWith('fide-') ? (
+                <Muted>{active.state === 'Completed' && active.config?.ingest === 'true'
+                  ? 'PGN processing completed. New game count unavailable.'
+                  : 'Use the provider import to write games with their original source.'}</Muted>
+              ) : experimentFor(active.kind)?.recordsLive || name !== 'games.pgn' ? (
+                <Muted>Source PGN. See the job receipt for the recording outcome.</Muted>
               ) : (
                 <Button
                   onClick={() => void ingestArtifact(active.id)}
@@ -389,7 +389,7 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
               )}
               {ingestNote && <Muted>{ingestNote}</Muted>}
             </div>
-          )}
+          ))}
         </Panel>
       )}
 
@@ -407,7 +407,8 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
         {/* tabIndex only — a role here would override the list semantics and
             orphan the <li> children (axe: listitem). */}
         <ul className={styles.events} tabIndex={0} aria-label="Live feed">
-          {events.map((e, i) => <LabRow key={i} e={e} onAction={startTableAction} />)}
+          {streamError && <li><Alert>Job feed interrupted. {streamError} <Button onClick={() => selectedJob && openJob(selectedJob)}>Reconnect</Button></Alert></li>}
+          {events.map((e, i) => <LabRow key={i} e={e} jobs={importJobs} />)}
           {events.length === 0 && <li><Muted>Select a job or start an experiment to see live output.</Muted></li>}
         </ul>
       </Panel>

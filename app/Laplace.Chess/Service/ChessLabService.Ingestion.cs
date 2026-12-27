@@ -5,8 +5,8 @@ using System.Text.Json;
 
 namespace Laplace.Chess.Service;
 
-public sealed record ChessLabArtifactIngestResult(string Path, int Parsed, int Ingested,
-    int AlreadyPresent, string? MeasurementArtifact, string Disposition);
+public sealed record ChessLabArtifactIngestResult(string Path, int Parsed, int? Ingested,
+    int? AlreadyPresent, string? MeasurementArtifact, string Disposition);
 
 public sealed partial class ChessLabService
 {
@@ -54,7 +54,8 @@ public sealed partial class ChessLabService
             await host.IngestFileAsync(ChessGameRecorder.Witness, path, ct);
             disposition = "recorded";
             status = "completed";
-            return new(path, games, games, 0, artifact, disposition);
+            // The native file operation reports completion, not a per-game admission ledger.
+            return new(path, games, null, null, artifact, disposition);
         }
         catch (OperationCanceledException)
         {
@@ -79,7 +80,8 @@ public sealed partial class ChessLabService
                     {
                         schema = "laplace.chess-retained-ingestion/v2",
                         jobId, disposition, status, error = failure, requester = slot.Job.Requester,
-                        witness = ChessGameRecorder.Witness, games,
+                        witness = ChessGameRecorder.Witness, games, parsed = games,
+                        ingested = (int?)null, alreadyPresent = (int?)null,
                         inputs = new { pgnPath, experimentPath = receiptPath, experimentTextSha256 },
                         serviceElapsedSeconds = Stopwatch.GetElapsedTime(serviceStarted).TotalSeconds,
                     };

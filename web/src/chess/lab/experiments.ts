@@ -118,7 +118,7 @@ export const LAB_EXPERIMENTS: LabExperiment[] = [
       'ADMIN CURATED CORPUS OPERATION (requires ingestion.manage). MOVE-SELECTION PARTICIPATION: INDIRECT. Streams a Chess.com or Lichess player archive and witnesses its games under the platform witness at StructuredCorpus (0.70). When a FIDE ID is provided, also persists and witnesses the curated FIDE identity link under Laplace Curated Chess at AcademicCurated (0.85).',
     expect: [
       'games_fetched count',
-      'games_ingested count (StructuredCorpus)',
+      'PGN processing status when writing is enabled',
       'identity_linked receipt when FIDE ID is supplied (AcademicCurated)',
       'games.pgn artifact when PGN retention is enabled',
     ],
@@ -145,8 +145,8 @@ export const LAB_EXPERIMENTS: LabExperiment[] = [
     kind: 'fide-profile',
     title: 'Ingest one FIDE player',
     tagline: 'Admin curated corpus operation (ingestion.manage) — resolves linked Chess.com/Lichess account from crosswalk and ingests games.',
-    description: 'ADMIN CURATED CORPUS OPERATION (requires ingestion.manage). Looks up an official FIDE profile and its verified Chess.com/Lichess handle from the crosswalk, then acquires and witnesses their games + FIDE identity link into Laplace.',
-    expect: ['Official profile table with linked handles', 'games_ingested and identity_linked receipts'],
+    description: 'ADMIN CURATED CORPUS OPERATION (requires ingestion.manage). Looks up an official FIDE profile and its verified Chess.com/Lichess handle from the crosswalk, then imports their games if requested. Existing identity links remain unchanged.',
+    expect: ['Official profile table with linked handles', 'Fetched game count and PGN processing status'],
     tips: ['Requires ingestion.manage permission. Use Find FIDE identity or Browse FIDE top players to click any linked row directly.'],
     category: 'import',
     recordsLive: false,
@@ -158,7 +158,7 @@ export const LAB_EXPERIMENTS: LabExperiment[] = [
     description:
       'ADMIN CURATED CORPUS OPERATION (requires ingestion.manage). MOVE-SELECTION PARTICIPATION: NO. Fetches the selected Chess.com or Lichess profile and auto-resolves or links its official FIDE profile. Persists and witnesses the curated link under Laplace Curated Chess at AcademicCurated (0.85).',
     expect: ['Provider and official profile table', 'identity_linked metric when associating with a FIDE ID', 'Downloadable profile JSON'],
-    tips: ['Requires ingestion.manage permission.', 'Leave FIDE ID blank to auto-resolve from the Wikidata crosswalk when known.'],
+    tips: ['Requires ingestion.manage permission.', 'Enter a FIDE ID to link profiles. Turn association off to inspect existing links.'],
     category: 'import',
     recordsLive: false,
   },
@@ -168,7 +168,7 @@ export const LAB_EXPERIMENTS: LabExperiment[] = [
     tagline: 'Admin curated corpus operation (ingestion.manage) — official FIDE Top N with verified Chess.com & Lichess handles and one-click seeding.',
     description:
       'ADMIN CURATED CORPUS OPERATION (requires ingestion.manage). Reads an official FIDE ranking cohort enriched with verified Chess.com and Lichess handles from the Wikidata crosswalk. Browse the table to click individual rows, or enable “Seed linked players now” to batch-ingest the cohort.',
-    expect: ['Official ranked player table with Chess.com and Lichess handles', 'Per-row “Ingest linked games” buttons', 'Batch seeding progress when enabled'],
+    expect: ['Official ranked player table with Chess.com and Lichess handles', 'Actions for each linked account', 'Batch seeding progress when enabled'],
     tips: ['Requires ingestion.manage permission.', 'Leave “Seed linked players now” off to browse first, or enable it with 100–200 games/player for a fast GM corpus seed.'],
     category: 'import',
     recordsLive: false,

@@ -19,6 +19,16 @@ public sealed class FideRatingListTests
     }
 
     [Fact]
+    public void RosterCanContinueBeyondTheFirstHundred()
+    {
+        using var xml = new MemoryStream(BuildEstate(107, 102));
+        var rows = FideRatingList.TopXml(xml, "open", 105, 2026);
+        Assert.Equal(105, rows.Count);
+        Assert.Equal(105, rows[^1].Rank);
+        Assert.Equal(105, rows.Select(row => row.FideId).Distinct().Count());
+    }
+
+    [Fact]
     public void PublicationIndex_RejectsConflictingRowsWithoutChoosingARating()
     {
         var player = new FideRatingList.Player("5019168", "Sridharan Ramanathan", "IND",
