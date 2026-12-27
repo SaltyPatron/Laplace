@@ -380,14 +380,14 @@ public static partial class ChessLabRunners
                     _ = ChessFideLinkStore.ValidateFideId(profileFide);
                 break;
             case ChessLabJobKind.FideSearch:
-                _ = ParseInt(config, "limit", 25, 1, 100);
+                _ = ParseInt(config, "limit", 25, 1, int.MaxValue);
                 break;
             case ChessLabJobKind.FideProfile:
                 _ = ParseBool(config, "ingest", true);
                 _ = ChessGameFetcher.ResolveArchiveLimit(ParseBool(config, "all", false), Config(config, "max", "500"));
                 break;
             case ChessLabJobKind.FideRoster:
-                _ = ParseInt(config, "limit", 25, 1, int.MaxValue);
+                _ = FideLabRunners.RosterScope(config);
                 _ = ParseBool(config, "ingest", false);
                 _ = ChessGameFetcher.ResolveArchiveLimit(ParseBool(config, "all", false), Config(config, "maxPerPlayer", "200"));
                 break;

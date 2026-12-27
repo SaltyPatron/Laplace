@@ -1,5 +1,7 @@
 /** Presentational pieces of the experiment runner: experiment cards, parameter fields, job state styling and live-feed rows. */
+import { useState } from 'react';
 import {
+  Button,
   Field,
   Input,
   Muted,
@@ -136,18 +138,33 @@ export function LabRow({ e, jobs }: {
   e: LabEvent;
   jobs: ReturnType<typeof useImportJobs>;
 }) {
+  const [page,setPage] = useState(0);
+  const [filter,setFilter] = useState('');
   if (e.title && e.rows) {
+    const query = filter.trim().toLowerCase();
+    const matching = query ? e.rows.filter(row => row.some(cell => cell?.toLowerCase().includes(query))
+      || e.action?.accounts?.[row[e.action.valueColumn]]?.some(a => a.user.toLowerCase().includes(query))) : e.rows;
+    const perPage = 25;
+    const start = page * perPage;
     return (
       <li className={styles.tableRow}>
         <div className={styles.tableTitle}>{e.title}</div>
+        {(e.action || e.rows.length > perPage) && <div>
+          <Input aria-label="Filter returned rows" placeholder="Filter returned rows" value={filter}
+            onChange={event => {setFilter(event.target.value);setPage(0);}} />
+          <Muted>{matching.length ? `Rows ${start+1}–${Math.min(start+perPage,matching.length)} of ${matching.length} matching`
+            : 'No matching rows'} · {e.rows.length} returned · Filtering changes the view only.</Muted>
+          <Button variant="ghost" size="sm" disabled={!page} onClick={()=>setPage(page-1)}>Previous rows</Button>
+          <Button variant="ghost" size="sm" disabled={start+perPage>=matching.length} onClick={()=>setPage(page+1)}>Next rows</Button>
+        </div>}
         <div className={styles.tableScroll}>
           <Table className={styles.labTable}>
             {e.columns && (
               <thead><tr>{e.columns.map((c, i) => <th key={i}>{c}</th>)}{e.action && <th>Action</th>}</tr></thead>
             )}
             <tbody>
-              {e.rows.map((row, ri) => (
-                <tr key={ri}>
+              {matching.slice(start,start+perPage).map((row, ri) => (
+                <tr key={e.action ? row[e.action.valueColumn] : start+ri}>
                   {row.map((cell, ci) => <td key={ci}>{cell}</td>)}
                   {e.action && (
                     <td>

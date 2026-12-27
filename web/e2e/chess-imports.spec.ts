@@ -8,14 +8,14 @@ const catalog = {engines:{}, jobs:[
   {kind:'player-profile', default:{ingest:'true', site:'chesscom'}},
   {kind:'player-games-fetch', default:{ingest:'true', site:'chesscom', all:'true', max:'1000'}},
   {kind:'fide-search', default:{limit:'25'}},
-  {kind:'fide-roster', default:{ingest:'false', limit:'25', maxPerPlayer:'200', site:'lichess', cohort:'open'}},
+  {kind:'fide-roster', default:{ingest:'false', limit:'25', maxPerPlayer:'200', site:'lichess', cohort:'open', population:'ranked', everyAccount:'false'}},
 ]};
 const row = {title:'Roster results', columns:['Rank','ID','Player'], rows:[['1','123456','Player One']],
   action:{label:'Import',kind:'fide-profile',configKey:'fideId',valueColumn:1,preferredSite:'lichess',gamesPerPlayer:10001,
     accounts:{'123456':[ {site:'lichess',user:'SiteName'}, {site:'lichess',user:'Another'},
       {site:'lichess',user:'Disputed',conflict:true}, {site:'chesscom',user:'OtherSite'} ]}}};
 
-async function chess(page: Page, options: {manage?:boolean; running?:boolean} = {}) {
+async function chess(page: Page, options: {manage?:boolean; running?:boolean; extraRows?:number} = {}) {
   await stubApi(page, {signedIn:true});
   await page.route('**/v1/auth/me', r=>r.fulfill({json:{authenticated:true,user:{id:'reader',tenantId:'shared'},providers:[]}}));
   await page.route('**/v1/access', r=>r.fulfill({json:{authenticated:true,workspace:{tenantId:'shared',role:'member'},
@@ -40,7 +40,8 @@ async function chess(page: Page, options: {manage?:boolean; running?:boolean} = 
       calls.posts.push(post);
       return r.fulfill({json:{jobId:post.kind === 'fide-roster' ? roster.id : playerJob.id}});
     }
-    if (path.endsWith('/list-1/events')) return r.fulfill({contentType:'text/event-stream',body:'data: '+JSON.stringify(row)+'\n\n'});
+    if (path.endsWith('/list-1/events')) return r.fulfill({contentType:'text/event-stream',body:'data: '+JSON.stringify({...row,rows:[...row.rows,
+      ...Array.from({length:options.extraRows??0},(_,i)=>[String(i+2),String(700000+i),'Other '+i])]})+'\n\n'});
     if (path.endsWith('/import-1')) return r.fulfill({json:{...playerJob,state:options.running ? 'Running' : 'Completed'}});
     return r.fulfill({status:404,json:{error:'Unknown job'}});
   });
@@ -118,4 +119,23 @@ test('lookups preserve drafts and each provider has its own account',async ({pag
   await source.getByText('CHESS.COM').click();
   await expect(name).toHaveValue('FirstHandle');
   expect(calls.posts).toHaveLength(0);
+});
+
+test('all linked previews omit disabled caps and table paging does not change the selection',async ({page})=>{
+  const calls = await chess(page,{extraRows:101});
+  await page.goto('/lab/import');
+  await page.getByRole('option',{name:/Browse & seed FIDE/}).click();
+  await page.getByText('All with eligible accounts',{exact:true}).click();
+  await page.getByLabel('Every eligible account',{exact:true}).click();
+  await page.getByLabel('Full archive per account',{exact:true}).click();
+  await expect(page.getByRole('spinbutton',{name:'Top players'})).toHaveCount(0);
+  await expect(page.getByRole('spinbutton',{name:'Games per player'})).toHaveCount(0);
+  await page.getByRole('button',{name:'Browse roster'}).click();
+  await expect(page.getByText(/Rows 1–25 of 102 matching/)).toBeVisible();
+  for (let i=0;i<4;i++) await page.getByRole('button',{name:'Next rows'}).click();
+  await expect(page.getByText('Other 100',{exact:true})).toBeVisible();
+  await page.getByLabel('Filter returned rows').fill('Another');
+  await expect(page.getByText('Player One',{exact:true})).toBeVisible();
+  expect(calls.posts).toEqual([{kind:'fide-roster',config:{cohort:'open',site:'lichess',
+    population:'all-linked',everyAccount:'true',all:'true',ingest:'false'}}]);
 });

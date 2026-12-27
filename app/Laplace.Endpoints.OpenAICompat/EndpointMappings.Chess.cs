@@ -158,7 +158,7 @@ internal static class ChessEndpoints
                     new { kind = "player-profile", label = "Acquire and associate player profiles", @default = new { site = "chesscom", ingest = "true" } },
                     new { kind = "fide-search", label = "Search FIDE players", @default = new { limit = "25" } },
                     new { kind = "fide-profile", label = "Ingest FIDE player's linked games", @default = new { site = "auto", all = "false", max = "500", ingest = "true" } },
-                    new { kind = "fide-roster", label = "Browse or seed FIDE top players", @default = new { cohort = "open", limit = "25", site = "auto", maxPerPlayer = "200", ingest = "false" } },
+                    new { kind = "fide-roster", label = "Browse or seed FIDE top players", @default = new { cohort = "open", population = "ranked", limit = "25", site = "auto", everyAccount = "false", all = "false", maxPerPlayer = "200", ingest = "false" } },
                 },
                 engines,
                 connections = ReadConnections(out var connectionError),
@@ -688,7 +688,8 @@ internal static class ChessEndpoints
             string query = (q ?? "").Trim();
             if (query.Length < 2 || query.Length > 120)
                 return Results.BadRequest(new { error = "q: player name or FIDE ID (2-120 chars)" });
-            int lim = Math.Clamp(limit ?? 15, 1, 50);
+            if (limit is <= 0) return Results.BadRequest(new { error = "Use a positive candidate count." });
+            int lim = limit ?? 15;
             IReadOnlyList<FidePlayerCandidate> candidates;
             try
             {

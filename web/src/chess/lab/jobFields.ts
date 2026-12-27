@@ -57,7 +57,7 @@ export const JOB_FIELDS: Record<string, FieldDef[]> = {
   ],
   'fide-search': [
     { key: 'query', label: 'Player name', type: 'text', help: 'Search the official FIDE ratings database by real name.', placeholder: 'Carlsen, Magnus' },
-    { key: 'limit', label: 'Candidate limit', type: 'number', min: 1, max: 100 },
+    { key: 'limit', label: 'Candidate limit', type: 'number', min: 1 },
   ],
   'fide-profile': [
     { key: 'fideId', label: 'FIDE ID', type: 'text', help: 'Official FIDE ID to look up and ingest via its linked Chess.com / Lichess account.', placeholder: '1503014' },
@@ -76,11 +76,16 @@ export const JOB_FIELDS: Record<string, FieldDef[]> = {
         men_blitz: 'Blitz open', women_blitz: 'Blitz women', juniors_blitz: 'Blitz juniors', girls_blitz: 'Blitz girls',
       },
     },
+    { key: 'population', label: 'Player selection', type: 'select', options: ['ranked','linked','all-linked'],
+      optionLabels: {ranked:'Top ranked',linked:'Top with eligible accounts','all-linked':'All with eligible accounts'},
+      help: 'Uses the active official ranking above. Top ranked keeps players even if no account is available.' },
     { key: 'limit', label: 'Top players', type: 'number', min: 1 },
     { key: 'site', label: 'Preferred site', type: 'select', options: ['auto', 'chesscom', 'lichess'], optionLabels: { auto: 'Auto (Chess.com, else Lichess)', chesscom: 'Chess.com', lichess: 'Lichess' } },
-    { key: 'all', label: 'Full archive per player', type: 'bool', help: 'Acquire every available game for each selected account.' },
-    { key: 'maxPerPlayer', label: 'Games per player', type: 'number', min: 1, help: 'Cap per linked player when seeding the cohort.', placeholder: '200' },
-    { key: 'ingest', label: 'Seed linked players now', type: 'bool', help: 'Off = inspect ranked table with linked handles and per-row ingest buttons. On = batch-ingest every linked player in the top N.' },
+    { key: 'everyAccount', label: 'Every eligible account', type: 'bool',
+      help: 'Off uses one preferred account per player. On includes all non-conflicting handles for the chosen site, or both sites with Auto.' },
+    { key: 'all', label: 'Full archive per account', type: 'bool', help: 'Acquire every available game for each selected account.' },
+    { key: 'maxPerPlayer', label: 'Games per player', type: 'number', min: 1, help: 'Oldest first. Applied to each selected account.', placeholder: '200' },
+    { key: 'ingest', label: 'Seed linked players now', type: 'bool', help: 'Off previews the selected accounts. On writes games across the full selection, including rows outside the current page.' },
   ],
 };
 

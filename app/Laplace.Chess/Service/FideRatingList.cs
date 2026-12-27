@@ -98,14 +98,13 @@ public static class FideRatingList
         await GetPlayersAsync(ct).ConfigureAwait(false);
         var index = _index ?? throw new InvalidOperationException("FIDE estate index was not published.");
         string canonical = PlayerAlias.Canonical(query);
-        int cap = Math.Clamp(limit, 1, 100);
         return await Task.Run(
-            () => SearchPlayers(index, canonical, cap, ct),
+            () => SearchPlayers(index, canonical, limit, ct),
             ct).ConfigureAwait(false);
     }
 
     public static async Task<IReadOnlyList<FidePlayerCandidate>> TopAsync(
-        string cohort, int limit, CancellationToken ct)
+        string cohort, int? limit, CancellationToken ct, IReadOnlySet<string>? linked = null)
     {
         cohort = cohort.Trim().ToLowerInvariant();
         if (!ChessGameFetcher.FideCohorts.Contains(cohort))
@@ -114,7 +113,7 @@ public static class FideRatingList
         await GetPlayersAsync(ct).ConfigureAwait(false);
         var index = _index ?? throw new InvalidOperationException("FIDE estate index was not published.");
         return await Task.Run(
-            () => TopPlayers(index, cohort, limit, DateTime.UtcNow.Year, ct),
+            () => TopPlayers(index, cohort, limit, DateTime.UtcNow.Year, ct, linked),
             ct).ConfigureAwait(false);
     }
 
@@ -139,7 +138,7 @@ public static class FideRatingList
         return SearchPlayers(
             new FideRatingIndex(players),
             PlayerAlias.Canonical(query.Trim()),
-            Math.Clamp(limit, 1, 100),
+            limit,
             ct);
     }
 
@@ -160,7 +159,7 @@ public static class FideRatingList
         return SearchPlayers(
             new FideRatingIndex(players),
             PlayerAlias.Canonical(query.Trim()),
-            Math.Clamp(limit, 1, 100),
+            limit,
             ct);
     }
 
@@ -184,10 +183,11 @@ public static class FideRatingList
     private static IReadOnlyList<FidePlayerCandidate> SearchPlayers(
         FideRatingIndex index, string canonical, int cap, CancellationToken ct)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cap);
         string compact = canonical.Replace(" ", "", StringComparison.Ordinal);
         string[] queryTokens = canonical.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var players = index.Players;
-        var matches = new List<(Player Player, int Score)>(Math.Min(cap * 4, 256));
+        var matches = new List<(Player Player, int Score)>(Math.Min(cap, 256));
 
         for (int i = 0; i < players.Length; i++)
         {
@@ -208,10 +208,12 @@ public static class FideRatingList
             .ToArray();
     }
 
-    private static IReadOnlyList<FidePlayerCandidate> TopPlayers(
-        FideRatingIndex index, string cohort, int limit, int currentYear, CancellationToken ct)
+    internal static IReadOnlyList<FidePlayerCandidate> TopPlayers(
+        FideRatingIndex index, string cohort, int? limit, int currentYear, CancellationToken ct,
+        IReadOnlySet<string>? linked = null)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        if (limit is <= 0 || (limit == null && linked == null)) throw new ArgumentOutOfRangeException(nameof(limit));
+        int rank = 0;
         string mode = Mode(cohort);
         bool women = cohort.StartsWith("women", StringComparison.Ordinal)
             || cohort.StartsWith("girls", StringComparison.Ordinal);
@@ -230,8 +232,10 @@ public static class FideRatingList
             if (women && !player.Sex.Equals("F", StringComparison.OrdinalIgnoreCase)) continue;
             if (junior && player.BirthYear < juniorBirthFloor) continue;
 
-            result.Add(ToCandidate(player) with { Rank = result.Count + 1 });
-            if (result.Count >= limit) break;
+            rank++;
+            if (linked != null && !linked.Contains(player.FideId)) continue;
+            result.Add(ToCandidate(player) with { Rank = rank });
+            if (result.Count == limit) break;
         }
 
         return result;

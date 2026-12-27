@@ -15,7 +15,7 @@ internal static class FideLabRunners
         if (query.Length < 2)
             throw new ArgumentException("FIDE search needs at least two characters.", nameof(query));
 
-        int limit = ChessLabRunners.ParseInt(slot.Job.Config, "limit", 25, 1, 100);
+        int limit = ChessLabRunners.ParseInt(slot.Job.Config, "limit", 25, 1, int.MaxValue);
         IReadOnlyList<FidePlayerCandidate> candidates;
         if (query.Length is >= 4 and <= 12 && query.All(char.IsDigit))
         {
@@ -26,15 +26,11 @@ internal static class FideLabRunners
             candidates = await FideRatingList.SearchAsync(query, limit, ct);
         }
 
-        if (candidates.Count == 0)
-            throw new InvalidDataException(
-                $"FIDE published rating list returned no valid candidates for '{query}'.");
-
         var links = await ChessFideLinkStore.ReadAllByFideIdAsync(ct: ct);
         int linked = candidates.Count(c => links.TryGetValue(c.FideId, out var entry) && entry.Accounts.Any(a => !a.Conflict));
-        lab.Publish(slot, FideTable($"FIDE matches for {query}", candidates, links, actionable: true));
+        lab.Publish(slot, FideTable($"FIDE matches for {query} · up to {limit}", candidates, links, actionable: true));
         lab.Publish(slot, new ChessLabMetricEvent("matches", candidates.Count));
-        lab.Publish(slot, new ChessLabMetricEvent("linked_accounts", linked));
+        lab.Publish(slot, new ChessLabMetricEvent("linked_players", linked));
         lab.UpdateSummary(slot, new ChessLabJobSummary(
             candidates.Count, candidates.Count,
             query.All(char.IsDigit)
@@ -42,11 +38,32 @@ internal static class FideLabRunners
                 : $"{candidates.Count} official FIDE candidates ({linked} linked to Chess.com/Lichess)"));
     }
 
+    internal static (string Population, int? Limit, bool EveryAccount) RosterScope(IReadOnlyDictionary<string,string> config)
+    {
+        string population = Config(config, "population", "ranked");
+        if (population is not ("ranked" or "linked" or "all-linked"))
+            throw new ArgumentException("Choose ranked, linked or all-linked players.");
+        int? limit = population == "all-linked" ? null : ChessLabRunners.ParseInt(config, "limit", 25, 1, int.MaxValue);
+        return (population, limit, ChessLabRunners.ParseBool(config, "everyAccount", false));
+    }
+
+    internal static IReadOnlyList<ChessLinkedAccount> EligibleAccounts(
+        IReadOnlyDictionary<string, ChessFideLinkEntry> links, string id, string site, bool everyAccount)
+    {
+        if (!links.TryGetValue(id, out var link)) return [];
+        if (everyAccount)
+            return link.Accounts.Where(a => !a.Conflict && (site == "auto" || a.Site == site)).ToArray();
+        return TryResolveHandle(links, id, site, out var provider, out var handle)
+            ? link.Accounts.Where(a => !a.Conflict && a.Site == provider &&
+                string.Equals(a.User, handle, StringComparison.OrdinalIgnoreCase)).ToArray()
+            : [];
+    }
+
     public static async Task RunRosterAsync(
         ChessLabService lab, ChessLabService.JobSlot slot, CancellationToken ct)
     {
         string cohort = Config(slot.Job.Config, "cohort", "open").Trim().ToLowerInvariant();
-        int limit = ChessLabRunners.ParseInt(slot.Job.Config, "limit", 25, 1, int.MaxValue);
+        var (population, limit, everyAccount) = RosterScope(slot.Job.Config);
         bool ingest = ChessLabRunners.ParseBool(slot.Job.Config, "ingest", false);
         string site = NormalizeSitePreference(Config(slot.Job.Config, "site", "auto"));
         int? maxPerPlayer = ChessGameFetcher.ResolveArchiveLimit(ChessLabRunners.ParseBool(slot.Job.Config, "all", false),
@@ -54,39 +71,46 @@ internal static class FideLabRunners
         if (!ChessGameFetcher.FideCohorts.Contains(cohort))
             throw new ArgumentException($"unknown FIDE cohort '{cohort}'", nameof(cohort));
 
-        var candidates = await FideRatingList.TopAsync(cohort, limit, ct);
-        if (candidates.Count == 0)
-            throw new InvalidDataException(
-                $"FIDE published rating list returned no valid players for cohort '{cohort}'.");
-
         var links = await ChessFideLinkStore.ReadAllByFideIdAsync(ct: ct);
+        var eligible = links.Keys.ToDictionary(id => id, id => EligibleAccounts(links, id, site, everyAccount), StringComparer.Ordinal);
+        HashSet<string>? linked = population == "ranked" ? null :
+            eligible.Where(kv => kv.Value.Count > 0).Select(kv => kv.Key).ToHashSet(StringComparer.Ordinal);
+        var candidates = await FideRatingList.TopAsync(cohort, limit, ct, linked);
         var targets = new List<(FidePlayerCandidate Candidate, string Provider, string Handle)>();
+        int excluded = 0;
         foreach (var c in candidates)
         {
-            if (TryResolveHandle(links, c.FideId, site, out var provider, out var handle))
-                targets.Add((c, provider, handle));
+            if (!eligible.TryGetValue(c.FideId, out var accounts) || accounts.Count == 0) { excluded++; continue; }
+            foreach (var account in accounts)
+                targets.Add((c, account.Site, account.User));
         }
 
-        lab.Publish(slot, FideTable($"FIDE {cohort} top {candidates.Count}", candidates, links, actionable: true, site, maxPerPlayer));
+        string selection = population switch {
+            "ranked" => $"Top {limit} ranked",
+            "linked" => $"Top {limit} with eligible links",
+            _ => "All ranked players with eligible links"
+        };
+        lab.Publish(slot, FideTable($"FIDE {cohort} · {selection} · {targets.Count} eligible accounts",
+            candidates, links, actionable: true, site, maxPerPlayer));
         lab.Publish(slot, new ChessLabMetricEvent("linked_accounts", targets.Count));
 
         if (!ingest)
         {
             lab.UpdateSummary(slot, new ChessLabJobSummary(
                 candidates.Count, candidates.Count,
-                $"{candidates.Count} official FIDE {cohort} profiles ({targets.Count} linked to Chess.com/Lichess)"));
+                $"{candidates.Count} FIDE {cohort} profiles · {targets.Count} selected accounts · {excluded} profiles without an eligible account"));
             return;
         }
 
         if (targets.Count == 0)
         {
             throw new InvalidOperationException(
-                $"None of the top {candidates.Count} FIDE {cohort} players have a linked {site} handle in $LAPLACE_DATA/Games/Chess/fide/links. Extract the Wikidata chess cartridge first.");
+                $"No eligible {site} account for this FIDE {cohort} selection. Check links and provider filters.");
         }
 
         int seeded = 0;
         int failed = 0;
-        int totalGames = 0;
+        long totalGames = 0;
         for (int i = 0; i < targets.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
@@ -100,11 +124,11 @@ internal static class FideLabRunners
                     ingest: true, persistPgn: false, publishTables: false, ct, linkedOnly: true);
                 seeded++;
                 totalGames += res.GamesFetched;
-                lab.Publish(slot, new ChessLabMetricEvent("players_seeded", seeded));
+                lab.Publish(slot, new ChessLabMetricEvent("accounts_processed", seeded));
                 lab.Publish(slot, new ChessLabMetricEvent("games_fetched", totalGames));
                 lab.UpdateSummary(slot, new ChessLabJobSummary(
                     i + 1, targets.Count,
-                    $"Seeded {seeded}/{targets.Count} FIDE {cohort} players · {totalGames} games fetched · new game count unavailable"));
+                    $"Processed {seeded}/{targets.Count} FIDE {cohort} accounts · {totalGames} games fetched · new game count unavailable"));
             }
             catch (OperationCanceledException)
             {
@@ -120,11 +144,11 @@ internal static class FideLabRunners
 
         if (seeded == 0)
             throw new InvalidOperationException(
-                $"Cohort seed failed for all {targets.Count} linked FIDE {cohort} players ({failed} errors).");
+                $"Cohort seed failed for all {targets.Count} FIDE {cohort} accounts ({failed} errors).");
 
         lab.UpdateSummary(slot, new ChessLabJobSummary(
             targets.Count, targets.Count,
-            $"Seeded {seeded}/{targets.Count} linked FIDE {cohort} players · {totalGames} games fetched · new game count unavailable ({candidates.Count - targets.Count} unlinked, {failed} errors)"));
+            $"Processed {seeded}/{targets.Count} FIDE {cohort} accounts · {totalGames} games fetched · new game count unavailable ({excluded} profiles without an eligible account, {failed} errors)"));
     }
 
     public static async Task RunProfileAsync(

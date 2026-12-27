@@ -64,6 +64,7 @@ public static partial class ChessGameFetcher
     public static async Task<IReadOnlyList<FidePlayerCandidate>> SearchFideAsync(
         string query, int limit, CancellationToken ct)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
         query = query.Trim();
         if (query.Length < 2) throw new ArgumentException("FIDE search needs at least two characters.", nameof(query));
         if (query.Length is >= 4 and <= 12 && query.All(char.IsDigit))
@@ -96,18 +97,19 @@ public static partial class ChessGameFetcher
         return candidates.Values
             .OrderBy(candidate => FideCandidateScore(query, candidate.Name))
             .ThenByDescending(static candidate => candidate.Standard)
-            .Take(Math.Clamp(limit, 1, 100)).ToArray();
+            .Take(limit).ToArray();
     }
 
     public static async Task<IReadOnlyList<FidePlayerCandidate>> FetchFideTopAsync(
         string cohort, int limit, CancellationToken ct)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
         cohort = cohort.Trim().ToLowerInvariant();
         if (!FideCohorts.Contains(cohort))
             throw new ArgumentException($"unknown FIDE cohort '{cohort}'", nameof(cohort));
         string html = await GetStringWithRetryAsync(
             $"https://ratings.fide.com/a_top.php?list={Uri.EscapeDataString(cohort)}", ct);
-        return ParseFideTop(html, cohort).Take(Math.Clamp(limit, 1, 100)).ToArray();
+        return ParseFideTop(html, cohort).Take(limit).ToArray();
     }
 
     public static readonly IReadOnlySet<string> FideCohorts = new HashSet<string>(StringComparer.Ordinal)

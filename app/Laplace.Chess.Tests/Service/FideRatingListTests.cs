@@ -19,6 +19,36 @@ public sealed class FideRatingListTests
     }
 
     [Fact]
+    public void LinkedSelectionFiltersBeforeTakingAndPreservesRank()
+    {
+        var players = Enumerable.Range(1, 110).Select(i =>
+            new FideRatingList.Player((8000000 + i).ToString(), "Player " + i, "IND",
+                "M", "", 2500-i, 0, 0, 1980, "")).ToArray();
+        var index = new FideRatingIndex(players);
+        HashSet<string> eligible = ["8000103", "8000108"];
+        var one = FideRatingList.TopPlayers(index,"open",1,2026,default,eligible);
+        Assert.Equal(103, Assert.Single(one).Rank);
+        var all = FideRatingList.TopPlayers(index,"open",null,2026,default,eligible);
+        Assert.Equal(new int?[]{103,108}, all.Select(c=>c.Rank));
+        using var xml = new MemoryStream(BuildEstate(107, 102));
+        Assert.Equal(105, FideRatingList.SearchXml(xml, "Player", 105).Count);
+    }
+
+    [Fact]
+    public void AllAccountsKeepsAliasesAndSkipsConflictsWithoutExpandingTheDefault()
+    {
+        var entry = new ChessFideLinkEntry { FideId = "8000103", ChessCom = "primary", Lichess = "first" };
+        entry.Accounts.AddRange([new("chesscom","primary",false),new("lichess","first",false),
+            new("lichess","second",false),new("lichess","disputed",true)]);
+        var links = new Dictionary<string,ChessFideLinkEntry> { [entry.FideId] = entry };
+        Assert.Equal("primary", Assert.Single(FideLabRunners.EligibleAccounts(links,entry.FideId,"auto",false)).User);
+        Assert.Equal(3, FideLabRunners.EligibleAccounts(links,entry.FideId,"auto",true).Count);
+        Assert.Equal(new[]{"first","second"}, FideLabRunners.EligibleAccounts(links,entry.FideId,"lichess",true).Select(a=>a.User));
+        Assert.Empty(FideLabRunners.EligibleAccounts(links,"8000104","auto",true));
+        Assert.Throws<ArgumentException>(() => FideLabRunners.RosterScope(new Dictionary<string,string>{{"population","invalid"}}));
+    }
+
+    [Fact]
     public void RosterCanContinueBeyondTheFirstHundred()
     {
         using var xml = new MemoryStream(BuildEstate(107, 102));

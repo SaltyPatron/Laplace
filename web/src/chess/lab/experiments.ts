@@ -165,11 +165,10 @@ export const LAB_EXPERIMENTS: LabExperiment[] = [
   {
     kind: 'fide-roster',
     title: 'Browse & seed FIDE top players',
-    tagline: 'Admin curated corpus operation (ingestion.manage) — official FIDE Top N with verified Chess.com & Lichess handles and one-click seeding.',
-    description:
-      'ADMIN CURATED CORPUS OPERATION (requires ingestion.manage). Reads an official FIDE ranking cohort enriched with verified Chess.com and Lichess handles from the Wikidata crosswalk. Browse the table to click individual rows, or enable “Seed linked players now” to batch-ingest the cohort.',
-    expect: ['Official ranked player table with Chess.com and Lichess handles', 'Actions for each linked account', 'Batch seeding progress when enabled'],
-    tips: ['Requires ingestion.manage permission.', 'Leave “Seed linked players now” off to browse first, or enable it with 100–200 games/player for a fast GM corpus seed.'],
+    tagline: 'Choose a ranking and eligible accounts, preview the roster, then import games.',
+    description: 'Top ranked includes players without accounts. Top with eligible accounts applies the provider filter first and keeps the official rank. All with eligible accounts covers the selected active ranking.',
+    expect: ['Player ranks and linked accounts', 'Individual imports with the displayed game scope', 'Progress by account for a batch import'],
+    tips: ['Preview with seeding off. Table filters only change what you see.', 'Choose Every eligible account and Auto to include aliases on both sites. Conflicting links are excluded.'],
     category: 'import',
     recordsLive: false,
   },

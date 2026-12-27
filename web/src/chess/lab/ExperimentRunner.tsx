@@ -71,6 +71,7 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
   if (online) params.site = preferredProvider;
   const writes = params.ingest === 'true';
   const fields = (JOB_FIELDS[kind] ?? []).filter(f =>
+    !(kind === 'fide-roster' && params.population === 'all-linked' && f.key === 'limit') &&
     !(params.all === 'true' && (f.key === 'max' || f.key === 'maxPerPlayer')) &&
     !(kind === 'fide-profile' && !writes && ['all','max','site'].includes(f.key)));
   const importSource = kind.startsWith('fide-') ? 'fide' : (params.site === 'lichess' ? 'lichess' : 'chesscom');
@@ -83,7 +84,6 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
     setPreferredProvider(provider);
     const nextKind = kind === 'player-games-fetch' || kind === 'player-profile' ? kind : 'player-profile';
     setKind(nextKind);
-
   };
 
   const engines = catalog?.engines ?? {};
@@ -115,6 +115,8 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
     : importSurface ? 'Import games' : 'Start experiment';
   const blockedReason = importSurface && kind !== 'fide-search' && !canIngest
     ? 'This operation requires ingestion management access.'
+    : kind === 'fide-roster' && activeSpec && !activeSpec.default?.population
+      ? 'The server does not support roster selection yet. Update Chess Lab before importing.'
     : !activeSpec ? 'Waiting for a supported operation from the server.'
     : badNumber ? `Enter a valid whole number for ${badNumber.label}.`
     : online && !params.user?.trim() ? 'Enter a provider username.'
@@ -333,6 +335,12 @@ export function ExperimentRunner({ categories, initialKind }: ExperimentRunnerPr
           </div>
         )}
         <div className={styles.actions}>
+          {kind === 'fide-roster' && <Muted>
+            {writes ? 'Write games' : 'Preview only'} · {params.population === 'all-linked' ? 'all eligible ranked players'
+              : `top ${params.limit} ${params.population === 'linked' ? 'with eligible accounts' : 'ranked'}`} · {params.everyAccount === 'true'
+              ? params.site === 'auto' ? 'every account on both sites' : 'every matching account' : 'one preferred account per player'} · {params.all === 'true'
+              ? 'full available archives' : `up to ${params.maxPerPlayer} games per account, oldest first`}
+          </Muted>}
           <Button onClick={() => void startJob()} disabled={!!blockedReason || starting || activeRunning} loading={starting}>
             {starting ? 'Starting…' : activeRunning ? 'Running…' : actionText}
           </Button>
