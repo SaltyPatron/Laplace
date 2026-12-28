@@ -604,10 +604,16 @@ internal static class ChessEndpoints
         }
     }
 
+    internal static bool ValidChessPage(int? limit, int? offset, int? opponents = null) =>
+        limit is not (< 1 or > 200) && offset is not < 0 && opponents is not (< 0 or > 200);
+
+    internal static bool ValidAuditLimit(int? limit) => limit is not (< 1 or > 100);
+
     private static void MapChessDbEndpoints(WebApplication app)
     {
         static bool IsId(string? id) => id is { Length: 32 } && id.All(Uri.IsHexDigit);
-        static int ClampPage(int? value, int fallback, int max) => Math.Clamp(value ?? fallback, 0, max);
+        static IResult InvalidPage() =>
+            Results.BadRequest(new { error = "limit must be 1..200, offset nonnegative and opponents 0..200" });
         static IResult NativeAnswer(JsonElement answer) =>
             answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty("error", out _)
                 ? Results.BadRequest(answer)
@@ -663,24 +669,27 @@ internal static class ChessEndpoints
             var q = (search ?? "").Trim();
             if (q.Length > 200)
                 return Results.BadRequest(new { error = "search: up to 200 characters" });
+            if (!ValidChessPage(limit, offset)) return InvalidPage();
             return NativeAnswer(await native.ReadAsync("/v1/chess_players",
-                new { search = q, limit = Math.Max(1, ClampPage(limit, 25, 200)), offset = ClampPage(offset, 0, 1 << 30) }, ct));
+                new { search = q, limit = limit ?? 25, offset = offset ?? 0 }, ct));
         }).WithTags("chess");
 
         app.MapGet("/chess/db/player", async (string? name, int? limit, int? offset, int? opponents, NativeChessReaderService native, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(name) || name.Length > 400)
                 return Results.BadRequest(new { error = "name: as a White or Black tag writes it, up to 400 characters" });
+            if (!ValidChessPage(limit, offset, opponents)) return InvalidPage();
             return NativeAnswer(await native.ReadAsync("/v1/chess_player",
-                new { name, limit = Math.Max(1, ClampPage(limit, 25, 200)), offset = ClampPage(offset, 0, 1 << 30), opponents = ClampPage(opponents, 25, 200) }, ct));
+                new { name, limit = limit ?? 25, offset = offset ?? 0, opponents = opponents ?? 25 }, ct));
         }).WithTags("chess");
 
         app.MapGet("/chess/db/games", async (string? witness, int? limit, int? offset, NativeChessReaderService native, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(witness) || witness.Length > 200)
                 return Results.BadRequest(new { error = "witness: a source's witness, as its recipe names it" });
+            if (!ValidChessPage(limit, offset)) return InvalidPage();
             return NativeAnswer(await native.ReadAsync("/v1/chess_games",
-                new { witness = witness.Trim(), limit = Math.Max(1, ClampPage(limit, 25, 200)), offset = ClampPage(offset, 0, 1 << 30) }, ct));
+                new { witness = witness.Trim(), limit = limit ?? 25, offset = offset ?? 0 }, ct));
         }).WithTags("chess");
 
         app.MapGet("/chess/db/fide/search", async (string? q, int? limit, CancellationToken ct) =>
@@ -743,8 +752,9 @@ internal static class ChessEndpoints
         {
             if (string.IsNullOrWhiteSpace(name) || name.Length > 400)
                 return Results.BadRequest(new { error = "name: player handle or FIDE ID, up to 400 characters" });
+            if (!ValidAuditLimit(limit)) return Results.BadRequest(new { error = "limit must be 1..100" });
             return NativeAnswer(await native.ReadAsync("/v1/chess_player_audit",
-                new { name = name.Trim(), limit = Math.Clamp(limit ?? 25, 1, 100) }, ct));
+                new { name, limit = limit ?? 25 }, ct));
         }).WithTags("chess");
     }
 

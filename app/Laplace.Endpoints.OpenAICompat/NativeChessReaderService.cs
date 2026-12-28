@@ -56,6 +56,11 @@ internal sealed class NativeChessReaderService : IDisposable
 
     public NativeChessReaderService(ILogger<NativeChessReaderService> logger) => _logger = logger;
 
+    // A career is a user-requested analysis of the full record. Its lifetime
+    // follows the host/caller cancellation token, including on external workers.
+    internal static TimeSpan ReadTimeout(string path) =>
+        path == "/v1/chess_player_audit" ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(1);
+
     public async Task<JsonElement> ReadAsync(string path, object? body, CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -65,7 +70,7 @@ internal sealed class NativeChessReaderService : IDisposable
             var extToken = ReadExternalToken()
                 ?? throw new SubstrateUnavailableException("The external native reader token is unavailable.");
             using var extBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            extBudget.CancelAfter(TimeSpan.FromSeconds(60));
+            extBudget.CancelAfter(ReadTimeout(path));
             return await SendRequestAsync(external, extToken, path, body, null, extBudget.Token, ct).ConfigureAwait(false);
         }
 
@@ -102,7 +107,7 @@ internal sealed class NativeChessReaderService : IDisposable
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            budget.CancelAfter(TimeSpan.FromSeconds(60));
+            budget.CancelAfter(ReadTimeout(path));
             var token = budget.Token;
 
             await EnsureWorkerStartedAsync(slot, token).ConfigureAwait(false);
@@ -134,9 +139,15 @@ internal sealed class NativeChessReaderService : IDisposable
             using var doc = JsonDocument.Parse(text);
             return doc.RootElement.Clone();
         }
-        catch (OperationCanceledException ex) when (!callerToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (callerToken.IsCancellationRequested)
         {
-            _logger.LogWarning(ex, "Native chess reader timed out on {Path} after 60s", path);
+            // Only an exclusively leased local worker belongs to this request.
+            localSlot?.Stop();
+            throw;
+        }
+        catch (OperationCanceledException ex)
+        {
+            _logger.LogWarning(ex, "Native chess reader timed out on {Path}", path);
             localSlot?.Stop();
             throw new SubstrateUnavailableException("The native chess reader timed out on this query.", ex);
         }
