@@ -12,8 +12,8 @@ run-name: "Deliver — ${{ github.event_name == 'push' && 'production' || inputs
 # native closure. Its declared substrate connection selects hart-server or hart-cloud;
 # application promotion does not start a database host or change that selection.
 # hart-cloud is started only by an explicitly requested isolated qualification.
-# Serialize complete promotions so two revisions cannot interleave shared staging
-# artifacts or overwrite each other's cloud lease while waiting on later hosts.
+# Seal and upload under the staging host lock. Production reviews wait on
+# immutable run-specific packages and never reserve the staging host.
 #
 # Explicit full and competitive qualification use the same site lifecycle and host reservation.
 # Windows-only deployment controls are qualified by windows-operations.yml.
@@ -87,6 +87,7 @@ on:
       - "!vault-data-directories.list"
       # Re-include this workflow and the component action it uses.
       - ".github/workflows/laplace.yml"
+      - ".github/workflows/promote-product.yml"
       - ".github/actions/components/**"
       - ".github/actions/documentation/**"
       - ".github/actions/storage/**"
@@ -103,10 +104,10 @@ env:
   LAPLACE_HOST_LOCK_WAIT_SECONDS: ${{ vars.LAPLACE_HOST_LOCK_WAIT_SECONDS || 'wait' }}
 
 concurrency:
-  group: laplace-promotion
+  # Only explicit cloud qualifications share a lease across jobs. Ordinary
+  # deliveries use the per-host groups below, including production review.
+  group: ${{ inputs.qualify_cloud && 'laplace-cloud-qualification' || format('laplace-delivery-{0}', github.run_id) }}
   cancel-in-progress: false
-  # Finish the active promotion; only the newest pending revision still needs
-  # delivery. Per-host maintenance jobs retain their own explicit queues.
   queue: single
 
 # Host groups also coordinate jobs with other workflows. Status and verification
@@ -117,7 +118,6 @@ jobs:
     outputs:
       operations-revision: ${{ steps.component-lock.outputs.operations-revision }}
       bundle-id: ${{ steps.bundle.outputs.identity }}
-      bundle-path: ${{ steps.bundle.outputs.path }}
       bundle-sha256: ${{ steps.bundle.outputs.sha256 }}
     name: Staging — build, migrate, publish, read back on hart-server
     concurrency:
@@ -197,6 +197,44 @@ jobs:
         id: bundle
         run: deploy/linux/site.sh bundle
 
+      # The local sealed archive is shared. Publish it before relinquishing
+      # laplace-site-hart-server so a following staging run cannot replace it.
+      - name: Verify retained staging archive before transfer
+        if: steps.bundle.outcome == 'success'
+        env:
+          ARCHIVE: ${{ steps.bundle.outputs.path }}
+          DIGEST: ${{ steps.bundle.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^[0-9a-f]{64}$ && -f "$ARCHIVE" && ! -L "$ARCHIVE" ]]
+          printf '%s  %s\n' "$DIGEST" "$ARCHIVE" | sha256sum --check -
+      - name: Retain the verified production package
+        if: steps.bundle.outcome == 'success' && vars.LAPLACE_ARTIFACT_UPLOAD == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.bundle.outputs.identity }}
+          path: ${{ steps.bundle.outputs.path }}
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
+      - name: Publish verified production bundle via release fallback when artifact storage is full
+        if: steps.bundle.outcome == 'success' && vars.LAPLACE_ARTIFACT_UPLOAD != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE: ${{ steps.bundle.outputs.path }}
+          TAG: promotion-${{ steps.bundle.outputs.identity }}
+        run: |
+          set -euo pipefail
+          if target=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish); then
+            [[ "$target" == "$GITHUB_SHA" ]]
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease \
+              --target "$GITHUB_SHA" --title "$TAG" --notes "Staging bundle for $GITHUB_SHA"
+          fi
+          gh release upload "$TAG" "$ARCHIVE" --repo "$GITHUB_REPOSITORY" --clobber
+
       - name: Clean staging scratch after sealing the verified package
         if: always()
         uses: ./.github/actions/storage
@@ -211,52 +249,6 @@ jobs:
           path: ${{ runner.temp }}/storage.json
           if-no-files-found: warn
           retention-days: 14
-
-  # Retry only this job after a network interruption. The same host keeps
-  # one sealed archive outside stage/ and bundle/ until the next promotion.
-  transfer:
-    name: Transfer verified staging archive
-    needs: deliver
-    if: github.event_name == 'push' || inputs.promote
-    runs-on: [self-hosted, laplace, Laplace, staging]
-    concurrency:
-      group: laplace-site-hart-server
-      cancel-in-progress: false
-      queue: max
-    env:
-      ARCHIVE: ${{ needs.deliver.outputs.bundle-path }}
-      DIGEST: ${{ needs.deliver.outputs.bundle-sha256 }}
-    steps:
-      - name: Verify retained staging archive before transfer
-        run: |
-          set -euo pipefail
-          [[ "$DIGEST" =~ ^[0-9a-f]{64}$ && -f "$ARCHIVE" && ! -L "$ARCHIVE" ]]
-          printf '%s  %s\n' "$DIGEST" "$ARCHIVE" | sha256sum --check -
-      - name: Retain the verified production package
-        if: vars.LAPLACE_ARTIFACT_UPLOAD == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: ${{ needs.deliver.outputs.bundle-id }}
-          path: ${{ needs.deliver.outputs.bundle-path }}
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
-          overwrite: true
-      - name: Publish verified production bundle via release fallback when artifact storage is full
-        if: vars.LAPLACE_ARTIFACT_UPLOAD != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: promotion-${{ needs.deliver.outputs.bundle-id }}
-        run: |
-          set -euo pipefail
-          if target=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish); then
-            [[ "$target" == "$GITHUB_SHA" ]]
-          else
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease \
-              --target "$GITHUB_SHA" --title "$TAG" --notes "Staging bundle for $GITHUB_SHA"
-          fi
-          gh release upload "$TAG" "$ARCHIVE" --repo "$GITHUB_REPOSITORY" --clobber
 
   cloud-host:
     name: Cloud qualification — start the explicitly requested host
@@ -391,106 +383,21 @@ jobs:
           service-account: ${{ env.LAPLACE_GCP_SERVICE_ACCOUNT }}
 
   production:
-    environment: production
-    name: Production — received, published and restarted on the hosting host (hart-prod)
-    needs: [deliver, transfer, production-build]
+    needs: [deliver, production-build]
     if: >-
       ${{ !cancelled() && needs.deliver.result == 'success' &&
-      needs.transfer.result == 'success' &&
+      (github.event_name == 'push' || inputs.promote) && needs.deliver.outputs.bundle-id != '' &&
       (inputs.qualify_cloud != true || needs.production-build.result == 'success') }}
-    runs-on: [self-hosted, laplace, Laplace, production]
-    timeout-minutes: 120
+    # Queue only the handoff. A subsequent build can stage and seal its
+    # own bundle during a review, without overtaking an active promotion.
     concurrency:
-      group: laplace-site-hart-prod
+      group: laplace-promotion
       cancel-in-progress: false
-      queue: max
-    env:
-      LAPLACE_OPERATIONS_REVISION: ${{ needs.deliver.outputs.operations-revision }}
-      LAPLACE_DELIVERY_ENVIRONMENT: production
-      LAPLACE_BUNDLE_SHA256: ${{ needs.deliver.outputs.bundle-sha256 }}
-      LAPLACE_WORKLOAD_POLICY_FILE: /etc/laplace/workloads.json
-      LAPLACE_CONNINFO: ""
-      LAPLACE_NATIVE: ${{ github.workspace }}/.ci-dependencies/Laplace-Native
-      LAPLACE_OPERATIONS: ${{ github.workspace }}/.ci-dependencies/Laplace-Operations
-      LAPLACE_RECIPE_ENGINE_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-Engine
-      LAPLACE_POSTGRES_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-postgres
-      LAPLACE_MCP_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-MCP
-      LAPLACE_UCI_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-UCI
-    steps:
-      - name: Check out the exact revision
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-
-      - name: Verify the production workload before receiving or changing the runtime
-        run: python3 scripts/verify-application-release.py --check-identity --base http://127.0.0.1:5187
-
-      - name: Own received production work until readback
-        uses: ./.github/actions/storage
-        with:
-          checkout-token: ${{ secrets.LAPLACE_CHECKOUT }}
-          operation: begin
-
-      - name: Where the bundle goes
-        id: bundle
-        run: |
-          b="${LAPLACE_SITE_WORK:-${LAPLACE_WORK:-/repos/work}/mono-site}/bundle"; rm -rf "$b"; mkdir -p "$b"
-          echo "path=$b" >> "$GITHUB_OUTPUT"
-
-      - name: Receive the verified bundle from hart-server
-        if: vars.LAPLACE_ARTIFACT_UPLOAD == 'true'
-        id: download_bundle
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: ${{ needs.deliver.outputs.bundle-id }}
-          path: ${{ steps.bundle.outputs.path }}
-
-      - name: Receive verified bundle from release fallback
-        if: vars.LAPLACE_ARTIFACT_UPLOAD != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUNDLE_DIR: ${{ steps.bundle.outputs.path }}
-          TAG: promotion-${{ needs.deliver.outputs.bundle-id }}
-        run: |
-          set -euo pipefail
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern laplace-site.tar.gz --dir "$BUNDLE_DIR"
-
-      - name: Receive, migrate application database, publish, restart
-        run: deploy/linux/site.sh receive migrate_app publish restart
-
-      - name: Publish the UCI connector on hart-prod
-        run: |
-          set -euo pipefail
-          c="${LAPLACE_APP_DIR:-/opt/laplace/app}/uci-connector"
-          [[ -x "$c/laplace-uci-connect" ]] || { echo "::error::the release carries no UCI connector"; exit 1; }
-          python3 "$c/setup.py" --publish "$c/installations/hart-prod.json" --source "$c" --revision "$(cat "$c/revision.txt")"
-
-      - name: Read back
-        run: deploy/linux/site.sh smoke
-
-      - name: Retain installed target after failed readback
-        if: failure()
-        run: deploy/linux/site.sh status
-
-      - name: Remove the transient release after successful production readback
-        if: success() && vars.LAPLACE_ARTIFACT_UPLOAD != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: promotion-${{ needs.deliver.outputs.bundle-id }}
-        run: gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
-
-      - name: Clean received production package after readback
-        if: always()
-        uses: ./.github/actions/storage
-        with:
-          checkout-token: ${{ secrets.LAPLACE_CHECKOUT }}
-          receipt: ${{ runner.temp }}/storage.json
-      - name: Retain production cleanup receipt
-        if: always() && vars.LAPLACE_ARTIFACT_UPLOAD == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: storage-production-${{ github.run_id }}
-          path: ${{ runner.temp }}/storage.json
-          if-no-files-found: warn
-          retention-days: 14
+      queue: single
+    uses: ./.github/workflows/promote-product.yml
+    with:
+      operations-revision: ${{ needs.deliver.outputs.operations-revision }}
+      bundle-id: ${{ needs.deliver.outputs.bundle-id }}
+      bundle-sha256: ${{ needs.deliver.outputs.bundle-sha256 }}
+    secrets:
+      LAPLACE_CHECKOUT: ${{ secrets.LAPLACE_CHECKOUT }}
