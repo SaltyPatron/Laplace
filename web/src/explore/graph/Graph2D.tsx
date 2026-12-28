@@ -9,6 +9,8 @@ const ForceGraph2D = lazy(() => import('react-force-graph-2d').then((m) => ({ de
 
 export type Fg2dApi = {
   zoomToFit: (ms?: number) => void;
+  zoom: (scale: number, ms?: number) => void;
+  centerAt: (x: number, y: number, ms?: number) => void;
   d3Force?: (name: string, force?: unknown) => unknown;
 };
 

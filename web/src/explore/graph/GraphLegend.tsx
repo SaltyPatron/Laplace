@@ -167,11 +167,10 @@ export function GraphLegend({
             {isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
           </ToggleButton>
         ) : null}
-        <Muted className={styles.legend}>
+        {expanded && <Muted className={styles.legend}>
           {`${nodeLabel} · ${linkLabel} · reaches ${maxHop} ${maxHop === 1 ? 'hop' : 'hops'} out`}
           {orphanCount > 0 ? ` · ${orphanCount.toLocaleString()} disconnected ${orphanMode === 'ghost' ? 'ghosted' : 'hidden'}` : ''}
-          {expanded ? '' : ' · expand to walk further'}
-        </Muted>
+        </Muted>}
       </div>
       {(totalN > 1 || availableTiers.length > 0 || hasNullBelief) ? (
         <div className={styles.clientFilters} role="group" aria-label="Client-side view filters">

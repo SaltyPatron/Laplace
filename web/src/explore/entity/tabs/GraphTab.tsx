@@ -103,6 +103,10 @@ export function GraphTab({
   const [dim, setDim] = useState<'belief' | '2d' | '3d'>('2d');
   const [web, setWeb] = useState<WebGraph | null>(null);
   const [busy, setBusy] = useState(false);
+  const [stopped, setStopped] = useState(false);
+  const [lastWalk, setLastWalk] = useState<{
+    hops:number; fanout:number; nodeCapacity:number; filter:ExploreGraphWalkFilter;
+  } | null>(null);
   const [needsGate, setNeedsGate] = useState(false);
   const [receipt, setReceipt] = useState<BillingReceipt | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -128,16 +132,20 @@ export function GraphTab({
   const direct = useMemo(() => visible?.rows.filter(e =>
     e.source_id_hex === centerId || e.target_id_hex === centerId) ?? [], [centerId, visible]);
 
-  async function expand(overrideFamilies?: GraphEdgeFamily[]) {
+  async function expand(overrideFamilies?: GraphEdgeFamily[], retry = false) {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
+    setStopped(false);
+    setNeedsGate(false);
     setErr(null);
-    const filter = buildFilter(overrideFamilies);
+    const scope = retry && lastWalk ? lastWalk : {hops,fanout,nodeCapacity,filter:buildFilter(overrideFamilies)};
+    setLastWalk(scope);
+    const {filter} = scope;
     try {
       const res = await exploreConsensusGraph(
-        centerId, hops, fanout, nodeCapacity,
+        centerId, scope.hops, scope.fanout, scope.nodeCapacity,
         { tenant, quoteId: useExploreStore.getState().quoteId || quoteId, signal: controller.signal },
         filter,
       );
@@ -216,8 +224,9 @@ export function GraphTab({
     setEdges(null);
     setNeedsGate(false);
     setReceipt(null);
-    void expand();
-    return () => request.current?.abort();
+    let cancelled = false;
+    queueMicrotask(() => { if (!cancelled) void expand(); });
+    return () => { cancelled = true; request.current?.abort(); };
   }, [centerId, tenant]);
 
   const familySummary = families.length === ALL_FAMILIES.length ? 'all planes' : families.join('+');
@@ -230,7 +239,7 @@ export function GraphTab({
           label="Explore paths, witnesses and consensus."
           units={Math.max(1, Math.min(nodeCapacity, hops * fanout))}
           receipt={receipt}
-          onReady={() => void expand()}
+          onReady={() => void expand(undefined, true)}
         />
       ) : null}
       <div className={styles.graphBody}>
@@ -259,6 +268,29 @@ export function GraphTab({
           onDimChange={setDim}
           toolbar={
             <div className={styles.actions}>
+              <div className={styles.walkStatus} role="status" aria-live="polite">
+                {busy ? <LoadingText>Walking the web…</LoadingText>
+                  : stopped ? 'Walk stopped. Coverage is unknown.'
+                  : err ? <ErrorText>Walk failed. {err}</ErrorText>
+                  : needsGate ? 'Waiting for authorization.'
+                  : visible ? visible.boundary
+                  : starEdges.length ? `${starEdges.length} direct links from entity detail` : 'Subject only. No traversal displayed.'}
+                {(busy || stopped || err || needsGate) && lastWalk && <>
+                  <span>Requested {lastWalk.hops} hops · fanout {lastWalk.fanout} · {lastWalk.nodeCapacity} nodes · {lastWalk.filter.families?.join(', ') ?? 'all planes'}</span>
+                  {visible && <strong>Previous walk · {visible.boundary}</strong>}
+                </>}
+              </div>
+              {busy && <Button size="sm" onClick={() => {
+                request.current?.abort();
+                setStopped(true);
+                setBusy(false);
+              }}>Stop walk</Button>}
+              {(err || stopped) && <>
+                <Button size="sm" onClick={() => void expand(undefined,true)}>Retry same walk</Button>
+                <details><summary>Walk diagnostic</summary>
+                  <pre tabIndex={0}>{JSON.stringify({subject:centerId, ...lastWalk, error:err ?? 'stopped'}, null, 2)}</pre>
+                </details>
+              </>}
               <select className={styles.reading} aria-label="Filter returned graph links" value={reading}
                 onChange={e => {
                   const nextReading = graphReading(e.target.value);
@@ -377,27 +409,23 @@ export function GraphTab({
           }
         />
         {web && visible ? <>
-          <Muted className={styles.note}>{visible.boundary}</Muted>
           {reading !== 'all' && visible.rows.length === 0 &&
             <Muted>No matching relations in this walk. Show all links or widen the walk in Graph settings.</Muted>}
           <details>
             <summary>Inspect and export returned links</summary>
             <ResultWorkspace compact scopeKey={visible.id} label="Graph links" snapshot={visible}
               columns={[
-                {key:'source_id_hex',label:'From',render:row => <Button variant="ghost" title={row.source_id_hex} onClick={() => onNodeClick(row.source_id_hex)}>{names.get(row.source_id_hex) || row.source_id_hex}</Button>},
+                {key:'source_id_hex',label:'From',render:row => <Button variant="ghost" title={row.source_id_hex} aria-label={[names.get(row.source_id_hex), row.source_id_hex].filter(Boolean).join(' · ')} onClick={() => onNodeClick(row.source_id_hex)}>{names.get(row.source_id_hex) || row.source_id_hex}</Button>},
                 {key:'kind',label:'Link'},
                 {key:'type',label:'Relation'},
-                {key:'target_id_hex',label:'To',render:row => <Button variant="ghost" title={row.target_id_hex} onClick={() => onNodeClick(row.target_id_hex)}>{names.get(row.target_id_hex) || row.target_id_hex}</Button>},
+                {key:'target_id_hex',label:'To',render:row => <Button variant="ghost" title={row.target_id_hex} aria-label={[names.get(row.target_id_hex), row.target_id_hex].filter(Boolean).join(' · ')} onClick={() => onNodeClick(row.target_id_hex)}>{names.get(row.target_id_hex) || row.target_id_hex}</Button>},
                 {key:'hop',label:'Hop'}, {key:'ordinal',label:'Position'}, {key:'run_length',label:'Run'},
                 {key:'witnesses',label:'Witnesses',render:row => row.kind === 'path' ? '—' : row.witnesses},
                 {key:'matches',label:'Matches'},
                 {key:'claim_id_hex',label:'Claim',render:row => row.claim_id_hex ? <Link to={graphLink(row.claim_id_hex)}>{row.claim_id_hex}</Link> : '—'},
               ]} />
           </details>
-        </> : reading === 'all' && !busy && !err && !needsGate && starEdges.length > 0 &&
-          <Muted className={styles.note}>{starEdges.length} direct links returned</Muted>}
-        {busy && !web ? <LoadingText>Walking the web…</LoadingText> : null}
-        {err ? <ErrorText>{web ? 'Showing the previous graph. ' : ''}{err}</ErrorText> : null}
+        </> : null}
       </div>
     </Panel>
   );
