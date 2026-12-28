@@ -50,7 +50,7 @@ internal static class EnvelopeBudgetPolicy
         if (openaiMaxTokens is <= 0)
             return Invalid("invalid_request_error", "max_tokens must be >= 1 when specified.");
 
-        var baseEnv = PresetEnvelope(preset);
+        var baseEnv = LaplaceNative.lp_envelope_preset(preset);
 
         ulong effWall = MinNonZero(baseEnv.max_wall_us, maxWallUs);
         ulong effProbes = MinNonZero(baseEnv.max_db_probes, maxDbProbes);
@@ -123,53 +123,18 @@ internal static class EnvelopeBudgetPolicy
         return Math.Max(1L, Math.Max(tokenUnits, probeUnits));
     }
 
-    private static lp_envelope PresetEnvelope(int preset)
-    {
-        ulong minWall = preset switch
-        {
-            PresetFast => 1_000_000UL,
-            PresetDeep => 20_000_000UL,
-            PresetUnlimited => 0UL,
-            _ => 8_000_000UL,
-        };
-        try
-        {
-            var env = LaplaceNative.lp_envelope_preset(preset);
-            if (minWall > 0 && env.max_wall_us > 0 && env.max_wall_us < minWall)
-                env.max_wall_us = minWall;
-            return env;
-        }
-        catch (DllNotFoundException)
-        {
-            return preset switch
-            {
-                PresetFast => new lp_envelope { max_wall_us = 1_000_000, max_db_probes = 16, max_rows_scanned = 8_192, max_bytes_alloc = 16UL << 20, max_hops = 2, max_tokens_out = 128, preset = PresetFast },
-                PresetDeep => new lp_envelope { max_wall_us = 20_000_000, max_db_probes = 256, max_rows_scanned = 262_144, max_bytes_alloc = 256UL << 20, max_hops = 6, max_tokens_out = 2048, preset = PresetDeep },
-                PresetUnlimited => new lp_envelope { max_wall_us = 0, max_db_probes = 0, max_rows_scanned = 0, max_bytes_alloc = 0, max_hops = 16, max_tokens_out = 0, preset = PresetUnlimited },
-                _ => new lp_envelope { max_wall_us = 8_000_000, max_db_probes = 64, max_rows_scanned = 65_536, max_bytes_alloc = 64UL << 20, max_hops = 4, max_tokens_out = 512, preset = PresetStandard },
-            };
-        }
-    }
-
     private static unsafe ulong EstimateBudgetUs(lp_envelope env)
     {
-        try
+        var planned = new lp_work_counters
         {
-            var planned = new lp_work_counters
-            {
-                db_probes = Math.Min(env.max_db_probes == 0 ? 16UL : env.max_db_probes, 16UL),
-                rows_scanned = Math.Min(env.max_rows_scanned == 0 ? 4096UL : env.max_rows_scanned, 4096UL),
-                bytes_alloc = 1024UL * 1024UL,
-                hops = env.max_hops == 0 ? 4u : Math.Min(env.max_hops, 4u),
-                tokens_out = env.max_tokens_out == 0 ? 128u : Math.Min(env.max_tokens_out, 256u),
-            };
-            var weights = LaplaceNative.lp_work_weights_default();
-            return LaplaceNative.lp_envelope_estimate_us(&env, &planned, &weights);
-        }
-        catch (DllNotFoundException)
-        {
-            return env.max_wall_us > 0 ? env.max_wall_us : 1_000_000UL;
-        }
+            db_probes = Math.Min(env.max_db_probes == 0 ? 16UL : env.max_db_probes, 16UL),
+            rows_scanned = Math.Min(env.max_rows_scanned == 0 ? 4096UL : env.max_rows_scanned, 4096UL),
+            bytes_alloc = 1024UL * 1024UL,
+            hops = env.max_hops == 0 ? 4u : Math.Min(env.max_hops, 4u),
+            tokens_out = env.max_tokens_out == 0 ? 128u : Math.Min(env.max_tokens_out, 256u),
+        };
+        var weights = LaplaceNative.lp_work_weights_default();
+        return LaplaceNative.lp_envelope_estimate_us(&env, &planned, &weights);
     }
 
     private static ulong MinNonZero(ulong presetVal, ulong? reqVal)
