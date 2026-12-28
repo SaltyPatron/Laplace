@@ -280,6 +280,23 @@ function Get-IisEnvironment($c,$records) {
     return $values
 }
 function New-IisRuntimeConfig([string]$Release,[string]$StateDirectory,[string[]]$Readers) {
+    if ($env:LAPLACE_IIS_READER -and $Readers) {
+        # Grant execute access only to the verified package's public binary
+        # directory. Its configuration and client credentials stay private.
+        $bin=Split-Path -Parent $env:LAPLACE_IIS_READER
+        $package=Get-Content -LiteralPath (Join-Path (Split-Path -Parent $bin) 'package.json') -Raw | ConvertFrom-Json
+        if ($package.schema -cne 'laplace.modular-package/v1' -or (Split-Path -Leaf $bin) -ine 'bin' -or
+            (Split-Path -Leaf $env:LAPLACE_IIS_READER) -ine 'lpm.exe') {throw 'Invalid IIS reader selection'}
+        foreach ($binary in Get-ChildItem -LiteralPath $bin -Force) {
+            $member='bin/'+$binary.Name
+            if ($binary.PSIsContainer -or ($binary.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                $binary.Extension -notin '.exe','.dll' -or
+                (Get-FileHash -LiteralPath $binary.FullName -Algorithm SHA256).Hash -ine $package.files.$member) {
+                throw "Unverified IIS reader binary: $member"
+            }
+        }
+        Grant-IisRuntimeReaders $bin $Readers -Recurse
+    }
     # Keep non-secret paths beside the service state. Switching web.config
     # selects the executable and its configuration together, including rollback.
     $root=[IO.Path]::GetFullPath($Release)

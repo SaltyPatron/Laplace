@@ -443,8 +443,13 @@ public static class LaplaceInstall
     {
         var exeName = OperatingSystem.IsWindows() ? "lpm.exe" : "lpm";
         var explicitExe = TryGetProcessOrMachineSetting("LAPLACE_MCP_EXE");
-        if (!string.IsNullOrWhiteSpace(explicitExe) && File.Exists(explicitExe.Trim()))
-            return Path.GetFullPath(explicitExe.Trim());
+        if (!string.IsNullOrWhiteSpace(explicitExe))
+        {
+            var selected = Path.GetFullPath(explicitExe.Trim());
+            if (!File.Exists(selected))
+                throw new FileNotFoundException("The configured native MCP executable is missing or inaccessible.", selected);
+            return selected;
+        }
 
         var candidates = new List<string>
         {
