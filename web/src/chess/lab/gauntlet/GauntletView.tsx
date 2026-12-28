@@ -17,7 +17,7 @@ import { type LabBoardState } from '../LiveBoard';
 import { Terminal } from '../Terminal';
 import { streamLabEvents, type LabCatalog, type LabEvent, type LabJob } from '../sse';
 import { normalizeKind } from '../experiments';
-import { DEFAULT_SETUP, ENGINES, RUNNING, type GameRow, type Preview, type Setup } from './gauntletSetup';
+import { DEFAULT_SETUP, ENGINES, RUNNING, matchOptions, matchProblem, type GameRow, type Preview, type Setup } from './gauntletSetup';
 import { GauntletSetupForm } from './GauntletSetupForm';
 import { GauntletWatch, stateClass } from './GauntletParts';
 import styles from './GauntletView.module.css';
@@ -26,7 +26,10 @@ export function GauntletView() {
   const [engines, setEngines] = useState<LabCatalog['engines']>({});
   const [connections, setConnections] = useState<NonNullable<LabCatalog['connections']>>([]);
   const [setup, setSetup] = useState<Setup>(DEFAULT_SETUP);
-  const [preview, setPreview] = useState<Preview | null>(null);
+  const problem = matchProblem(setup);
+  const [resolved, setResolved] = useState<{ setup: Setup; preview?: Preview; error?: string } | null>(null);
+  const preview = resolved?.setup === setup ? resolved.preview : null;
+  const previewError = resolved?.setup === setup ? resolved.error : null;
   const [jobs, setJobs] = useState<LabJob[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [logs, setLogs] = useState<{ level: string; message: string }[]>([]);
@@ -82,29 +85,17 @@ export function GauntletView() {
   // The command preview comes from the server so it shows resolved binary paths and cannot
   // drift from CutechessRunner.BuildArguments. Debounced — the sliders move continuously.
   useEffect(() => {
-    const q = new URLSearchParams({
-      laplaceProfile: setup.laplaceProfile,
-      stockfishProfile: setup.stockfishProfile,
-      conductor: setup.conductor,
-      ...(setup.variant !== 'standard' ? { variant: setup.variant } : {}),
-      rounds: setup.rounds || '2',
-      depth: setup.clock === 'depth' ? setup.depth || '1' : '0',
-      st: setup.clock === 'seconds' ? setup.st || '1' : '0',
-      elo: setup.elo || '2000',
-      limitStrength: String(setup.limitStrength),
-      concurrency: setup.concurrency || '1',
-      stockfishThreads: setup.stockfishThreads,
-      stockfishHashMb: setup.stockfishHashMb,
-      stockfishNumaPolicy: setup.stockfishNumaPolicy,
-      stockfishSyzygyPath: setup.stockfishSyzygyPath,
-    });
+    if (problem) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const q = new URLSearchParams(matchOptions(setup));
     const timer = setTimeout(() => {
-      void apiGet<Preview>(`/chess/lab/cutechess/preview?${q}`)
-        .then(setPreview)
-        .catch((e) => { setPreview(null); setErr(e instanceof Error ? e.message : String(e)); });
+      void apiGet<Preview>(`/chess/lab/cutechess/preview?${q}`, { signal })
+        .then(value => { if (!signal.aborted) setResolved({ setup, preview: value }); })
+        .catch(e => { if (!signal.aborted) setResolved({ setup, error: e instanceof Error ? e.message : String(e) }); });
     }, 180);
-    return () => clearTimeout(timer);
-  }, [setup]);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [setup, problem]);
 
   const openJob = useCallback((jobId: string) => {
     setActiveId(jobId);
@@ -162,42 +153,16 @@ export function GauntletView() {
   }, [refresh]);
 
   const start = async () => {
-    if (busy || running || missing.length > 0) return;
+    if (busy || running || missing.length > 0 || problem || !preview?.ready) return;
     const rounds = Number(setup.rounds);
     if (!Number.isInteger(rounds) || rounds < 2 || rounds % 2 !== 0) {
       setErr('Games must be an even number of at least 2 so every opening is played once from each color.');
       return;
     }
-    for (const [label, value] of [
-      ['Stockfish threads', setup.stockfishThreads],
-      ['Stockfish hash', setup.stockfishHashMb],
-    ]) {
-      if (value.trim() && (!Number.isInteger(Number(value)) || Number(value) < 1)) {
-        setErr(`${label} must be a positive whole number, or blank to use the engine default.`);
-        return;
-      }
-    }
     setBusy(true);
     setErr(null);
     try {
-      const config: Record<string, string> = {
-        laplaceProfile: setup.laplaceProfile,
-        stockfishProfile: setup.stockfishProfile,
-        conductor: setup.conductor,
-        ...(setup.variant !== 'standard' ? { variant: setup.variant } : {}),
-        rounds: setup.rounds,
-        elo: setup.elo || '2000',
-        limitStrength: String(setup.limitStrength),
-        concurrency: setup.concurrency || '1',
-        stockfishThreads: setup.stockfishThreads,
-        stockfishHashMb: setup.stockfishHashMb,
-        stockfishNumaPolicy: setup.stockfishNumaPolicy,
-        stockfishSyzygyPath: setup.stockfishSyzygyPath,
-        ingest: String(setup.ingest),
-        // Exactly one shared match budget reaches both engines.
-        depth: setup.clock === 'depth' ? setup.depth || '1' : '0',
-        st: setup.clock === 'seconds' ? setup.st || '1' : '0',
-      };
+      const config = { ...matchOptions(setup), ingest: String(setup.ingest) };
       const r = await apiPost<{ jobId: string }>('/chess/lab/start', { kind: 'cutechess', config });
       openJob(r.jobId);
       await refresh();
@@ -289,7 +254,7 @@ export function GauntletView() {
               </Button>
             </div>
             <code className={styles.command}>
-              {preview ? preview.commandLine : 'resolving binaries…'}
+              {problem ?? previewError ?? preview?.commandLine ?? 'Resolving binaries…'}
             </code>
             {preview && <Muted className={styles.cwd}>cwd {preview.workingDirectory}</Muted>}
           </div>

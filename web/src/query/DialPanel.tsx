@@ -83,6 +83,7 @@ export function DialPanel({ shape, shapes, idPrefix = 'dial', dials, onChange }:
           );
         }
 
+        const value = Number.isFinite(dials[key]) ? String(dials[key]) : '';
         return (
           <Field
             key={key}
@@ -90,15 +91,15 @@ export function DialPanel({ shape, shapes, idPrefix = 'dial', dials, onChange }:
             help={spec.help}
             htmlFor={id}
             layout="row"
-            valueDisplay={String(dials[key])}
+            valueDisplay={value}
           >
             <SliderField
               label={spec.label}
               min={spec.min ?? 1}
               max={spec.max ?? 100}
               step={spec.step ?? 1}
-              value={String(dials[key])}
-              onChange={(v) => set(key, (spec.step ? Number(v) : Math.round(Number(v))) as QueryDials[typeof key])}
+              value={value}
+              onChange={v => set(key, v === '' ? Number.NaN : Number(v))}
             />
           </Field>
         );

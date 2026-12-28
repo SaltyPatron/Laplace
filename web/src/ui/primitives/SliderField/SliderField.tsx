@@ -1,4 +1,5 @@
-import { forwardRef, type ChangeEvent } from 'react';
+import { forwardRef, useId } from 'react';
+import { sliderValue } from './sliderValue';
 import { cn } from '../../lib/cn';
 import styles from './SliderField.module.css';
 
@@ -18,25 +19,8 @@ export const SliderField = forwardRef<HTMLDivElement, SliderFieldProps>(function
   { min, max, step = 1, value, onChange, className, disabled, label },
   ref,
 ) {
-  const clamp = (n: number) => Math.min(max, Math.max(min, n));
-
-  // Snap to the control's own step precision, so a fractional step (0.1) keeps its
-  // decimals when the paired number box is edited.
-  const decimals = (String(step).split('.')[1] ?? '').length;
-  const snap = (n: number) => (decimals > 0 ? Number(n.toFixed(decimals)) : Math.round(n));
-
-  const set = (raw: string) => {
-    if (raw === '') {
-      onChange('');
-      return;
-    }
-    const n = Number(raw);
-    onChange(Number.isFinite(n) ? String(clamp(snap(n))) : raw);
-  };
-
-  const onRange = (e: ChangeEvent<HTMLInputElement>) => onChange(e.target.value);
-  const onNumber = (e: ChangeEvent<HTMLInputElement>) => set(e.target.value);
-  const onBlur = (e: ChangeEvent<HTMLInputElement>) => set(e.target.value || String(min));
+  const { valid, increment, numberStep, problem } = sliderValue(value, min, max, step);
+  const errorId = useId();
 
   return (
     <div ref={ref} className={cn(styles.root, className)}>
@@ -45,10 +29,11 @@ export const SliderField = forwardRef<HTMLDivElement, SliderFieldProps>(function
         className={styles.range}
         min={min}
         max={max}
-        step={step}
-        value={value === '' ? min : value}
-        disabled={disabled}
-        onChange={onRange}
+        step={increment}
+        value={valid ? value : min}
+        disabled={disabled || !valid}
+        aria-hidden={!valid}
+        onChange={event => onChange(event.currentTarget.value)}
         aria-label={label}
       />
       <input
@@ -56,13 +41,16 @@ export const SliderField = forwardRef<HTMLDivElement, SliderFieldProps>(function
         className={styles.number}
         min={min}
         max={max}
-        step={step}
+        step={numberStep}
         value={value}
+        required
+        aria-invalid={!valid}
+        aria-describedby={problem ? errorId : undefined}
         disabled={disabled}
-        onChange={onNumber}
-        onBlur={onBlur}
+        onChange={event => onChange(event.currentTarget.value)}
         aria-label={label ? `${label} value` : undefined}
       />
+      {problem && <span role="alert" id={errorId} className={styles.problem}>{problem}</span>}
     </div>
   );
 });

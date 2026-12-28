@@ -108,7 +108,7 @@ export function GauntletSetupForm({
               <Input
                 type="number"
                 min={100}
-                step={50}
+                step={1}
                 value={setup.elo}
                 disabled={!setup.limitStrength}
                 aria-label="Stockfish Elo cap"

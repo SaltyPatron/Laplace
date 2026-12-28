@@ -46,6 +46,35 @@ test.describe('chess UI', () => {
     await expect(startButton).toBeEnabled();
     await expect(limitStrength).toBeChecked();
 
+    const seconds = page.getByRole('spinbutton', { name: 'Seconds per move value' });
+    const thumb = page.getByRole('slider', { name: 'Seconds per move' });
+    await expect(thumb).toHaveValue('1');
+    await thumb.press('Home');
+    await expect(seconds).toHaveValue('0.1');
+    await thumb.press('ArrowRight');
+    await expect(seconds).toHaveValue('0.2');
+    await thumb.press('End');
+    await expect(seconds).toHaveValue('10');
+    await seconds.fill('');
+    await seconds.blur();
+    await expect(seconds).toHaveValue('');
+    await expect(seconds).toHaveAttribute('aria-invalid', 'true');
+    await expect(startButton).toBeDisabled();
+    await seconds.fill('10.1');
+    await expect(startButton).toBeDisabled();
+    await seconds.fill('0.7');
+    await expect(thumb).toHaveValue('0.7');
+    await expect.poll(() => previews.at(-1)?.searchParams.get('st')).toBe('0.7');
+    await page.getByRole('radio', {name:'depth',exact:true}).click();
+    const depth = page.getByRole('spinbutton',{name:'Search depth value'});
+    await depth.fill('7.5');
+    await expect(depth).toHaveAttribute('aria-invalid', 'true');
+    await expect(startButton).toBeDisabled();
+    await depth.fill('12');
+    await expect(page.getByRole('slider',{name:'Search depth'})).toHaveValue('12');
+    await expect.poll(() => previews.at(-1)?.searchParams.get('depth')).toBe('12');
+    expect(starts).toHaveLength(0);
+
     const elo = page.getByRole('spinbutton', { name: 'Stockfish Elo cap' });
     await expect(elo).toHaveValue('2000');
     await elo.fill('2300');
@@ -53,7 +82,7 @@ test.describe('chess UI', () => {
     await expect.poll(() => previews.at(-1)?.searchParams.get('elo')).toBe('2300');
     await startButton.click();
     await expect.poll(() => starts.length).toBe(1);
-    expect(starts[0].config).toMatchObject({ elo: '2300', limitStrength: 'true' });
+    expect(starts[0].config).toMatchObject({ elo: '2300', limitStrength: 'true', depth: '12', st: '0' });
     expect(startOperatorHeaders[0]).toBeUndefined();
 
     await limitStrength.click();
@@ -353,11 +382,14 @@ test.describe('chess UI', () => {
     await expect(page).toHaveURL(/\/lab\/lichess$/);
   });
 
-  test('lab tab completes a read-only job', async ({ page }) => {
+  test('lab dispatches the advertised ladder parameters and observes completion', async ({ page }) => {
     let started = false;
     await page.route((url) => url.pathname.startsWith('/chess/lab/'), async (route) => {
       const url = new URL(route.request().url());
-      if (url.pathname.endsWith('/catalog')) return route.fulfill({ json: { jobs: [], engines: {} } });
+      if (url.pathname.endsWith('/catalog')) return route.fulfill({ json: {
+        jobs: [{kind:'ladder', label:'Eval overlay ladder', default:{ games:'20', depth:'4', maxPlies:'160', concurrency:'0' }}],
+        engines: {},
+      } });
       if (url.pathname.endsWith('/jobs')) {
         return route.fulfill({ json: started
           ? [{ id: 'ui-only-job', kind: 'ladder', state: 'Completed', summary: { done: 1, total: 1 }, artifacts: {} }]
@@ -377,12 +409,21 @@ test.describe('chess UI', () => {
     await page.getByRole('link', { name: 'Lab', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Chess Lab' })).toBeVisible({ timeout: 15_000 });
     await page.getByRole('option', { name: /Eval overlay ladder/ }).click();
+    const plies = page.getByRole('spinbutton', {name:'Max plies value'});
+    await expect(plies).toHaveValue('160');
+    await plies.fill('');
+    await plies.blur();
+    await expect(page.getByRole('button', {name:'Start experiment'})).toBeDisabled();
+    await plies.fill('221');
+    await expect(page.getByRole('slider', {name:'Max plies'})).toHaveValue('221');
+    expect(started).toBe(false);
 
     const responsePromise = page.waitForResponse((response) =>
       response.url().endsWith('/chess/lab/start') && response.request().method() === 'POST');
     await page.getByRole('button', { name: 'Start experiment', exact: true }).click();
     const response = await responsePromise;
     await expectOk(response);
+    expect(response.request().postDataJSON()).toMatchObject({kind:'ladder',config:{maxPlies:'221'}});
 
     await expect(page.getByText('Completed', { exact: true }).first()).toBeVisible({ timeout: 15_000 });
   });

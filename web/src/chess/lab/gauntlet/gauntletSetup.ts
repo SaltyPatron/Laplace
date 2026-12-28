@@ -15,6 +15,44 @@ export interface Preview {
   missing: { name: string; hint: string; looked: string | null; source: string }[];
 }
 
+export function matchProblem(setup: Setup) {
+  const whole = (value: string, min: number, max = 2147483647) =>
+    /^\d+$/.test(value) && Number(value) >= min && Number(value) <= max;
+  if (setup.clock === 'depth' && !whole(setup.depth, 1, 20)) return 'Enter a search depth from 1 to 20.';
+  if (setup.clock === 'seconds' && !(Number(setup.st) >= 0.1 && Number(setup.st) <= 10))
+    return 'Enter seconds per move from 0.1 to 10.';
+  if (!whole(setup.rounds, 2)) return 'Enter a whole number of games, at least 2.';
+  if (!whole(setup.concurrency, 1)) return 'Games in flight must be a positive whole number.';
+  if (setup.limitStrength && !whole(setup.elo, 100)) return 'Enter a whole Elo cap of at least 100.';
+  for (const [label, value] of [
+    ['Stockfish threads', setup.stockfishThreads],
+    ['Stockfish hash', setup.stockfishHashMb],
+  ]) {
+    if (value.trim() && !whole(value, 1)) return `${label} must be a positive whole number, or blank to use the engine default.`;
+  }
+  return null;
+}
+
+/** Keep the command preview and the actual start request on identical parameters. */
+export function matchOptions(setup: Setup): Record<string, string> {
+  return {
+    laplaceProfile: setup.laplaceProfile,
+    stockfishProfile: setup.stockfishProfile,
+    conductor: setup.conductor,
+    ...(setup.variant !== 'standard' ? { variant: setup.variant } : {}),
+    rounds: setup.rounds,
+    depth: setup.clock === 'depth' ? setup.depth : '0',
+    st: setup.clock === 'seconds' ? setup.st : '0',
+    elo: setup.elo,
+    limitStrength: String(setup.limitStrength),
+    concurrency: setup.concurrency,
+    stockfishThreads: setup.stockfishThreads,
+    stockfishHashMb: setup.stockfishHashMb,
+    stockfishNumaPolicy: setup.stockfishNumaPolicy,
+    stockfishSyzygyPath: setup.stockfishSyzygyPath,
+  };
+}
+
 export type ChessVariant = 'standard' | 'chess960';
 
 export interface Setup {

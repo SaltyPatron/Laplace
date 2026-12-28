@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Button, Checkbox, cn, ErrorText, Field, Muted, Panel, SliderField } from '@ui';
 import shared from './playShared.module.css';
 import styles from './GameControls.module.css';
@@ -93,17 +94,20 @@ export interface EngineSettingsProps {
 }
 
 export function EngineSettings(p: EngineSettingsProps) {
+  const [invalidDepth, setInvalidDepth] = useState<string | null>(null);
   return (
     <Panel title="Search &amp; Substrate">
       <div className={styles.settingsStack}>
-        <Field label="Search depth" layout="row" valueDisplay={String(p.searchDepth)}>
+        <Field label="Search depth" layout="row" valueDisplay={invalidDepth === null ? String(p.searchDepth) : `Active depth · ${p.searchDepth}`}>
           <SliderField
             min={1}
             max={12}
-            value={String(p.searchDepth)}
+            value={invalidDepth ?? String(p.searchDepth)}
             onChange={(v) => {
-              const n = parseInt(v, 10);
-              if (!Number.isNaN(n)) p.onDepth(Math.min(12, Math.max(1, n)));
+              const n = Number(v);
+              if (!Number.isInteger(n) || n < 1 || n > 12) return setInvalidDepth(v);
+              setInvalidDepth(null);
+              p.onDepth(n);
             }}
             disabled={p.busy}
             label="Search depth"
