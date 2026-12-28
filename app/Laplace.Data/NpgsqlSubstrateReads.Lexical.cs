@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Laplace.Engine.Core;
 using Npgsql;
 using NpgsqlTypes;
@@ -141,13 +140,13 @@ public static partial class NpgsqlSubstrateReads
         const string sql = """
             SELECT ($1::bytea[])[c.occ],
                    public.blake3_send(c.entity),
-                   public.laplace_confidence(c.rating, c.deviation, 2)
-            FROM public.laplace_couple(
+                   c.confidence
+            FROM public.laplace_strand_peers(
                 ARRAY(SELECT public.blake3_from_bytea(u) FROM unnest($1::bytea[]) AS u),
-                $2::integer::bigint, '{}'::public.blake3[], -1::smallint, 0.0, 0,
+                $2::integer::bigint, '{}'::public.blake3[],
                 NULL::public.blake3[], 2::double precision, NULL::public.blake3,
                 NULL::smallint, NULL::smallint, NULL::smallint[], NULL::smallint[]) c
-            WHERE c.route = 0
+            ORDER BY c.occ, c.confidence DESC, c.claim
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new WordPeerIdRow((byte[])r[0], (byte[])r[1], r.GetDouble(2)),
@@ -158,8 +157,6 @@ public static partial class NpgsqlSubstrateReads
             }, ct: ct, label: "word_peer_ids_batch", onError: onError);
     }
 
-    private static readonly ConcurrentDictionary<Hash128, Hash128[]> SemanticPeerCache = new();
-
     public static async Task<IReadOnlyDictionary<Hash128, Hash128[]>?> ResolveSemanticPeersAsync(
         NpgsqlDataSource? dataSource, IEnumerable<Hash128> wordIds,
         CancellationToken ct = default, int limitPerWord = 24)
@@ -167,46 +164,16 @@ public static partial class NpgsqlSubstrateReads
         ct.ThrowIfCancellationRequested();
         if (dataSource is null) return null;
 
-        var result = new Dictionary<Hash128, Hash128[]>();
-        var missing = new List<Hash128>();
-        foreach (var wid in wordIds)
-        {
-            if (wid == default) continue;
-            if (SemanticPeerCache.TryGetValue(wid, out var cached))
-            {
-                if (cached.Length > 0) result[wid] = cached;
-            }
-            else
-            {
-                missing.Add(wid);
-            }
-        }
-
-        if (missing.Count > 0)
-        {
-            await using var conn = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-            var queryBytes = missing.Select(static id => id.ToBytes()).ToArray();
-            var rows = await WordPeerIdsBatchAsync(conn, queryBytes, limitPerWord, ct).ConfigureAwait(false);
-            var grouped = new Dictionary<Hash128, List<Hash128>>(missing.Count);
-            foreach (var m in missing) grouped[m] = [];
-            foreach (var row in rows)
-            {
-                if (row.WordId is { Length: 16 } && row.PeerId is { Length: 16 })
-                {
-                    var wid = Hash128.FromBytes(row.WordId);
-                    var pid = Hash128.FromBytes(row.PeerId);
-                    if (grouped.TryGetValue(wid, out var list)) list.Add(pid);
-                }
-            }
-            if (SemanticPeerCache.Count >= 4096) SemanticPeerCache.Clear();
-            foreach (var (wid, peers) in grouped)
-            {
-                var distinct = peers.Distinct().ToArray();
-                SemanticPeerCache.TryAdd(wid, distinct);
-                if (distinct.Length > 0) result[wid] = distinct;
-            }
-        }
-        return result;
+        // Witness and standing changes can alter the prefix without changing
+        // any word IDs. Share work only within this statement's snapshot.
+        var inputs = wordIds.Where(static id => id != default).Distinct().ToArray();
+        if (inputs.Length == 0) return new Dictionary<Hash128, Hash128[]>();
+        await using var conn = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        var rows = await WordPeerIdsBatchAsync(conn, inputs.Select(static id => id.ToBytes()).ToArray(),
+            limitPerWord, ct).ConfigureAwait(false);
+        return rows.GroupBy(static row => Hash128.FromBytes(row.WordId))
+            .ToDictionary(static g => g.Key,
+                static g => g.Select(static row => Hash128.FromBytes(row.PeerId)).ToArray());
     }
 
     public readonly record struct MatchupSenseRow(

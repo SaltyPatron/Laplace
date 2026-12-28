@@ -54,6 +54,38 @@ public sealed class LiveSubstrateQueriesTests
     }
 
     [SkippableFact]
+    public async Task PeerPrefixesFollowTheRequestedLimitAndExploreUsesTheFilteredProjection()
+    {
+        await using var ds = await TryOpenLiveDataSourceAsync();
+        Skip.If(ds is null, "Live laplace PostgreSQL database not reachable.");
+        await using var conn = await ds!.OpenConnectionAsync();
+        var id = await ResolveTextIdAsync(conn, "Paris");
+        var word = Hash128.FromBytes(id);
+        var small = await NpgsqlSubstrateReads.ResolveSemanticPeersAsync(ds, [word], limitPerWord: 1);
+        var large = await NpgsqlSubstrateReads.ResolveSemanticPeersAsync(ds, [word, word], limitPerWord: 8);
+        var empty = await NpgsqlSubstrateReads.ResolveSemanticPeersAsync(ds, [word], limitPerWord: 0);
+        Assert.Single(small![word]);
+        Assert.Equal(8, large![word].Distinct().Count());
+        Assert.Equal(large[word][0], small[word][0]);
+        Assert.Empty(empty!);
+
+        var raw = await NpgsqlSubstrateReads.SalientFactsAsync(conn, id, 12, default);
+        var semantic = await NpgsqlSubstrateReads.SalientFactsAsync(conn, id, 12, default, filterMeta: true);
+        Assert.NotEmpty(semantic);
+        Assert.False(raw.SequenceEqual(semantic));
+        await using var cmd = new NpgsqlCommand("""
+            SELECT relation_label, object_label, confidence::numeric, witnesses
+            FROM public.laplace_entity_claims(ARRAY[$1::bytea], 1::smallint, 12, true, false, 160)
+            """, conn);
+        cmd.Parameters.AddWithValue(id);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        var expected = new List<NpgsqlSubstrateReads.SalientFactRow>();
+        while (await reader.ReadAsync())
+            expected.Add(new(reader.GetString(0), reader.GetString(1), reader.GetDecimal(2), reader.GetInt64(3)));
+        Assert.Equal(expected, semantic);
+    }
+
+    [SkippableFact]
     public async Task CoreReadMethods_ExecuteWithoutSqlErrorsOnLiveDatabase()
     {
         await using var ds = await TryOpenLiveDataSourceAsync();

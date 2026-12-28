@@ -17,29 +17,31 @@ public static partial class NpgsqlSubstrateReads
                object_label,
                confidence::numeric,
                witnesses
-        FROM public.laplace_entity_claims(ARRAY[$1::bytea], 1::smallint, greatest(0, $2), false, false, 160)
+        FROM public.laplace_entity_claims(ARRAY[$1::bytea], 1::smallint, greatest(0, $2), $3, false, 160)
         """;
 
     public static Task<IReadOnlyList<SalientFactRow>> SalientFactsAsync(
         NpgsqlDataSource dataSource, byte[] id, int limit, CancellationToken ct,
-        NpgsqlRead.ErrorTranslator? onError = null) =>
+        NpgsqlRead.ErrorTranslator? onError = null, bool filterMeta = false) =>
         NpgsqlRead.ReadRowsAsync(dataSource, SalientFactsSql,
             static r => new SalientFactRow(r.GetString(0), r.GetString(1), r.GetDecimal(2), r.GetInt64(3)),
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id });
                 p.AddWithValue(limit);
+                p.AddWithValue(filterMeta);
             }, ct: ct, label: "salient_facts", onError: onError);
 
     public static Task<IReadOnlyList<SalientFactRow>> SalientFactsAsync(
         NpgsqlConnection conn, byte[] id, int limit, CancellationToken ct,
-        NpgsqlRead.ErrorTranslator? onError = null) =>
+        NpgsqlRead.ErrorTranslator? onError = null, bool filterMeta = false) =>
         NpgsqlRead.ReadRowsAsync(conn, SalientFactsSql,
             static r => new SalientFactRow(r.GetString(0), r.GetString(1), r.GetDecimal(2), r.GetInt64(3)),
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id });
                 p.AddWithValue(limit);
+                p.AddWithValue(filterMeta);
             }, ct: ct, label: "salient_facts", onError: onError);
 
     public static async Task<(long Confirmed, long Contested, long Refuted, long Thin)> EntityRecordAsync(
