@@ -93,12 +93,28 @@ test('billing page lists the plans with a subscribe action each', async ({ page 
   await expect(page.getByRole('button', { name: /^Subscribe/ })).toHaveCount(3, { timeout: 10_000 });
 });
 
-// The API's own 404 contract needs a real endpoint behind the dev server's /v1 proxy.
-test('unknown api route stays JSON', async ({ request }) => {
+// Authentication runs before route fallback on the desktop deployment.
+test('unknown api route stays JSON', async ({ request, baseURL }) => {
   test.skip(!process.env.LAPLACE_E2E_LIVE, 'requires a live API endpoint (set LAPLACE_E2E_LIVE=1)');
-  const res = await request.get('/v1/definitely/not/a/route');
-  expect(res.status()).toBe(404);
+  const path = '/v1/definitely/not/a/route';
+  const res = await request.get(path, { maxRedirects: 0 });
   expect(res.headers()['content-type']).toContain('application/json');
+  if (baseURL && new URL(baseURL).origin === 'https://dev.hartonomous.com') {
+    expect(res.status()).toBe(401);
+    expect((await res.json()).error.code).toBe('authentication_required');
+    const key = process.env.LAPLACE_DESKTOP_MCP_KEY;
+    if (!key) throw new Error('Set LAPLACE_DESKTOP_MCP_KEY for the authenticated desktop route check.');
+    // Keep the credential outside browser contexts, Playwright traces and redirects.
+    const authenticated = await fetch(new URL(path, 'https://dev.hartonomous.com'), {
+      headers: { Authorization: 'Bearer ' + key }, redirect: 'error',
+    });
+    expect(authenticated.status).toBe(404);
+    expect(authenticated.headers.get('content-type')).toContain('application/json');
+    expect((await authenticated.json()).error.code).toBe('unknown_route');
+  } else {
+    expect(res.status()).toBe(404);
+    expect((await res.json()).error.code).toBe('unknown_route');
+  }
 });
 
 for (const [width,count] of [[1280,39],[1280,40],[1280,43],[390,43]]) {
