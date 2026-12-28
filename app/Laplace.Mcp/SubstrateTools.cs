@@ -236,6 +236,15 @@ public sealed partial class SubstrateTools : IMcpTools
                 ("documents", "array", "array of candidate strings", true),
                 ("top_n", "integer", "max results", false)),
             (s, a) => s.Rerank(a)),
+        new("contrast", "Compare attested outcomes and identify missing experiments.",
+            "Select witnesses and a relation/object pair or directly attested subjects. Returns controls, scoped requirements, alternatives and an unverified proposal.",
+            () => Schema(
+                ("witness_ids", "string", "comma-separated witness trunk IDs", true),
+                ("relation", "string", "outcome relation, with object", false),
+                ("object", "string", "outcome object, with relation", false),
+                ("subject_ids", "string", "optional comma-separated state IDs", false),
+                ("paths", "boolean", "inspect ordered native child IDs instead of Unicode spans", false)),
+            (s, a) => s.Contrast(a, null)),
         new("code_search", "Search recorded files in native match order, or explicitly select local workspace files.",
             "Substrate scores report distinct query key coverage across the recorded file. Peers are separate from ranked rows.",
             () => Schema(
@@ -255,6 +264,21 @@ public sealed partial class SubstrateTools : IMcpTools
             () => Schema(("name", "string", "tool name for full detail", false)),
             (_, a) => Help(a)),
     ];
+
+    internal (string Text, bool IsError) Contrast(JsonObject? args, EngineAuthorityScope? authority)
+    {
+        if (_owner is not null && authority is null) return ("A hosted contrast requires read authority.", true);
+        if (args is null || args.Any(p => p.Key is not ("witness_ids" or "relation" or "object" or "subject_ids" or "paths")))
+            return ("Unsupported contrast argument.", true);
+        foreach (var (key, value) in args)
+            if (value is not JsonValue scalar ||
+                (key == "paths" ? !scalar.TryGetValue<bool>(out _) : !scalar.TryGetValue<string>(out _)))
+                return ($"Invalid contrast argument {key}.", true);
+        if (args["witness_ids"]?.GetValue<string>() is not { Length: > 0 } ids)
+            return ("contrast requires witness_ids.", true);
+        return (_engine.Value.Contrast(ids, args["relation"]?.GetValue<string>(), args["object"]?.GetValue<string>(),
+                args["subject_ids"]?.GetValue<string>(), args["paths"]?.GetValue<bool>() ?? false, authority), false);
+    }
 
     public JsonArray ListTools() => new(
         ToolCatalog.Select(t => (JsonNode)Tool(t.Name, t.Summary, t.BuildSchema())).ToArray());

@@ -41,6 +41,19 @@ internal static partial class McpEndpoints
         var tenant = owner.Kind is "operator" or "mcp"
             ? new TenantContext(owner.Workspace, owner.Kind, TenantContext.NoClaims)
             : await context.RequestServices.GetRequiredService<ITenantResolver>().ResolveAsync(context, ct);
+        if (name == "contrast")
+        {
+            var read = AuthorityScopePolicy.Resolve(context.Request, tenant, (uint)LaplaceNative.LP_CAP_READ, false);
+            if (!read.Allowed) return Refuse(read.ErrorCode!);
+            if (session.Substrate is not { } substrate) return Refuse("Substrate comparison is unavailable.");
+            try
+            {
+                var result = await Task.Run(() => substrate.Contrast(args, read.Scope), ct);
+                return (true, ToolResultReply(id, result.Text, isError: result.IsError));
+            }
+            catch (InvalidOperationException comparisonError) { return Refuse(comparisonError.Message); }
+            catch (EntryPointNotFoundException) { return Refuse("The installed engine lacks contrast support."); }
+        }
         bool attests = name is "feedback" or "witness";
         if (name != "chat")
         {

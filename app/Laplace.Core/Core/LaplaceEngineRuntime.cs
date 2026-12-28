@@ -608,6 +608,18 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime
         }
     }
 
+    public string Contrast(string witnesses, string? relation, string? target, string? subjects,
+                           bool paths, EngineAuthorityScope? authority = null)
+    {
+        _disposeLock.EnterReadLock();
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed || _handle == nint.Zero, this);
+            return LaplaceEngineAbi.Contrast(_handle, witnesses, relation, target, subjects, paths, authority);
+        }
+        finally { _disposeLock.ExitReadLock(); }
+    }
+
     public void Dispose()
     {
         _disposeLock.EnterWriteLock();

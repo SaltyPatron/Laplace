@@ -360,6 +360,47 @@ public static unsafe class LaplaceEngineAbi
         return _moldCheckpoint(h, req, @out);
     }
 
+    internal static string Contrast(nint handle, string witnesses, string? relation, string? target,
+                                    string? subjects, bool paths, EngineAuthorityScope? authority)
+    {
+        EnsureLoaded();
+        var compare = (delegate* unmanaged[Cdecl]<nint, byte*, byte*, byte*, byte*, int,
+            LpEngineAuthorityScope*, byte**, byte*, nuint, int>)NativeLibrary.GetExport(Handle.Value, "lp_engine_contrast");
+        var release = (delegate* unmanaged[Cdecl]<byte*, void>)NativeLibrary.GetExport(Handle.Value, "lp_engine_contrast_free");
+        static byte[]? Utf8(string? s)
+        {
+            if (s?.Contains('\0') == true) throw new ArgumentException("NUL in contrast input.");
+            return s is null ? null : Encoding.UTF8.GetBytes(s + '\0');
+        }
+        byte* json = null;
+        byte* error = stackalloc byte[512];
+        var allowed = authority?.Witnesses?.Select(id => id.ToNative()).ToArray();
+        fixed (lp_id* ids = allowed)
+        fixed (byte* w = Utf8(witnesses), r = Utf8(relation), o = Utf8(target), s = Utf8(subjects))
+        {
+            var auth = new LpEngineAuthorityScope();
+            if (authority is not null)
+            {
+                auth.witnesses = ids;
+                auth.nwitnesses = (uint)(allowed?.Length ?? 0);
+                auth.scoped = authority.Scoped ? 1 : 0;
+                auth.capabilities = authority.Capabilities;
+                auth.disposition = authority.Disposition;
+                auth.min_trust = authority.MinTrust;
+            }
+            try
+            {
+                int rc = compare(handle, w, r, o, s, paths ? 1 : 0, authority is null ? null : &auth, &json, error, 512);
+                if (rc != 0) throw new InvalidOperationException(ReadFixedUtf8(error, 512));
+                return Marshal.PtrToStringUTF8((nint)json) ?? throw new InvalidOperationException("Missing contrast receipt.");
+            }
+            finally
+            {
+                if (json != null) release(json);
+            }
+        }
+    }
+
     public static void lp_engine_free(nint h)
     {
         EnsureLoaded();

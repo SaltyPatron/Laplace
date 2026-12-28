@@ -335,6 +335,9 @@ public sealed class HttpTransportTests
         var rerankTool = catalog.First(t => (string?)t?["name"] == "rerank")!;
         Assert.Equal("array", (string?)embedTool["inputSchema"]?["properties"]?["inputs"]?["type"]);
         Assert.Equal("array", (string?)rerankTool["inputSchema"]?["properties"]?["documents"]?["type"]);
+        Assert.Contains(catalog, t => (string?)t?["name"] == "contrast");
+        Assert.True(tools.Call("contrast", new JsonObject { ["paths"] = true }).IsError);
+        Assert.True(tools.Call("contrast", new JsonObject { ["witness_ids"] = "invalid", ["file"] = "state" }).IsError);
         Assert.Contains(catalog, t => (string?)t?["name"] == "code_search");
         Assert.Contains(catalog, t => (string?)t?["name"] == "reindex");
 

@@ -14,6 +14,7 @@ public sealed class McpSession(IMcpTools tools, McpSessionOwner? owner = null)
 {
     public string Id { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     internal McpSessionOwner? Owner { get; } = owner;
+    internal SubstrateTools? Substrate => tools as SubstrateTools;
     public McpServer Server { get; } = new(tools);
     public SemaphoreSlim Gate { get; } = new(1, 1);
     public bool Closed { get; private set; }
