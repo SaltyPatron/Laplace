@@ -34,11 +34,11 @@ const neighbors = { neighbors: { id_hex: DOG, semantic: [], structural: [
   { neighbor: 'dot', geodesic: 0.002, frechet: 0.21, axis: 'all', neighbor_id_hex: id(300) },
   { neighbor: 'dig', geodesic: 0.003, frechet: 0.25, axis: 'all', neighbor_id_hex: id(301) },
 ] } };
-const nextTo = { id_hex: DOG, items: [
-  { peer_id_hex: id(400), peer_label: 'begging', direction: 'precedes', occurrences: 5 },
-  { peer_id_hex: id(401), peer_label: 'barks', direction: 'follows', occurrences: 3 },
+const nextTo = { id_hex: DOG, offset: 0, precedes_more: false, follows_more: false, items: [
+  { peer_id_hex: id(400), peer_label: 'begging', direction: 'precedes', occurrences: 5, paths: 3 },
+  { peer_id_hex: id(401), peer_label: 'barks', direction: 'follows', occurrences: 3, paths: 2 },
 ] };
-const occursWith = { id_hex: DOG, items: [
+const occursWith = { id_hex: DOG, offset: 0, has_more: false, items: [
   { peer_id_hex: id(500), peer_label: 'cat', co_paths: 12 },
 ] };
 
@@ -77,16 +77,16 @@ await check('unnamed relation types read as words, never as their ID', async () 
   if (text.includes('2a30eca0f0e2bb66df1e900832701046')) throw new Error('relation ID shown');
 });
 await check('thin vs confirmed states', async () => { await page.getByText('Confirmed').first().waitFor(); await page.getByText('Thin evidence').first().waitFor(); });
-await check('appears-in lens lists sentences', async () => { await page.getByRole('tab', { name: 'Appears in' }).click(); await page.getByText('PersonX tries to save a dog').waitFor({ timeout: 5000 }); });
+await check('appears-in lens lists sentences', async () => { await page.locator('[data-inspector]').getByRole('combobox', { name: 'Views of this subject' }).selectOption({label: 'Appears in'}); await page.getByText('PersonX tries to save a dog').waitFor({ timeout: 5000 }); });
 await check('appears-in marks the word in each container', async () => {
   const mark = page.locator('[data-inspector] mark').first();
   await mark.waitFor({ timeout: 5000 });
   if ((await mark.innerText()).toLowerCase() !== 'dog') throw new Error(`marked ${await mark.innerText()}`);
 });
-await check('made-of lens', async () => { await page.getByRole('tab', { name: 'Made of' }).click(); await page.getByRole('button', { name: 'o', exact: true }).waitFor({ timeout: 5000 }); });
-await check('next-to lists trajectory adjacency', async () => { await page.getByRole('tab', { name: 'Next to' }).click(); await page.getByText('begging').waitFor({ timeout: 5000 }); await page.getByText('barks').waitFor({ timeout: 5000 }); });
+await check('made-of lens', async () => { await page.locator('[data-inspector]').getByRole('combobox', { name: 'Views of this subject' }).selectOption({label: 'Made of'}); await page.getByRole('button', { name: 'o', exact: true }).waitFor({ timeout: 5000 }); });
+await check('next-to lists trajectory adjacency', async () => { await page.locator('[data-inspector]').getByRole('combobox', { name: 'Views of this subject' }).selectOption({label: 'Next to'}); await page.getByText('begging').waitFor({ timeout: 5000 }); await page.getByText('barks').waitFor({ timeout: 5000 }); });
 await check('chip re-centres drawer', async () => {
-  await page.getByRole('tab', { name: 'Appears in' }).click();
+  await page.locator('[data-inspector]').getByRole('combobox', { name: 'Views of this subject' }).selectOption({label: 'Appears in'});
   await page.getByRole('button', { name: /PersonX tries to save a dog/ }).click();
   await page.waitForURL(/peek=0+c9/, { timeout: 5000 });
 });

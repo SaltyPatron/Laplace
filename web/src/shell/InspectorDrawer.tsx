@@ -18,15 +18,25 @@ export function InspectorDrawer({overlay, inactive}: {overlay:boolean; inactive:
   const closeRef = useRef(close);
   closeRef.current = close;
   const visible = !!current;
+  // On narrow screens the shell becomes inert before this effect runs.
+  // Remember the actual occurrence while it still has keyboard focus.
+  const origin = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    if (!visible) return;
-    const previous = document.activeElement;
+    if (!visible) {
+      const remember = (event: FocusEvent) => {
+        if (event.target instanceof HTMLElement) origin.current = event.target;
+      };
+      document.addEventListener('focusin', remember);
+      return () => document.removeEventListener('focusin', remember);
+    }
+    const previous = origin.current ?? document.activeElement;
     panel.current?.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented && !panel.current?.inert &&
       !document.querySelector('[role="dialog"][aria-modal="true"]:not([data-inspector])')) closeRef.current(); };
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
+      origin.current = null;
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
     };
   }, [visible]);

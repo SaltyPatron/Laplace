@@ -155,3 +155,82 @@ test('full export refuses missing coverage and bounded downloads keep the exact 
   await expect(page.getByText(/0 member links \(complete\).*0 peer links \(partial\)/)).toBeVisible();
   expect(requests).toMatchObject([{full:true,members_limit:-1,peers_limit:-1},{full:false,members_limit:101,peers_limit:0}]);
 });
+
+// Optional sanitized Explore snapshot for replay without giving the browser an API key.
+const snapshot = process.env.LAPLACE_E2E_LOOKUP_SNAPSHOT
+  ? JSON.parse(process.env.LAPLACE_E2E_LOOKUP_SNAPSHOT) : null;
+for (const filtered of [false, true]) for (const width of [1798, 1440, 899, 390]) {
+  test('inspection adapts to available width and retains the selected occurrence at '+width+(filtered?' filtered':' unfiltered'), async ({page}) => {
+    await page.setViewportSize({width,height:width===899?604:1208});
+    const subject = snapshot?.subject.id_hex ?? id;
+    const child = snapshot?.child.id_hex ?? hex(303);
+    const word = 'cumulonimbus';
+    const parts = Array.from(word,(letter,i)=>({ordinal:i+1,child_id_hex:i?hex(400+i):child,
+      child_label:letter,run_length:1,flags:0}));
+    const hits = Array.from({length:50}, (_,i) => ({
+      id_hex:i ? hex(500+i) : id,label:i ? word+' '+i : word,tier:1,type:i?'text':'word',match_kind:i?'name':'exact',
+    }));
+    await page.route('**/v1/explore/browse?**', r => r.fulfill({json:snapshot?.browse ?? {
+      query:word,hits,receipt:{candidate_truncated:false,candidate_names:50,matched_entities:50,returned:50,offset:0,limit:50},
+    }}));
+    await page.route(url => url.pathname === '/v1/explore/entities/'+subject, r => r.fulfill({json:{entity:{
+      ...entity,label:word,physicalities:[{tier:1,n_constituents:parts.length}],constituents:parts,...snapshot?.subject,
+    }}}));
+    await page.route(url => url.pathname === '/v1/explore/entities/'+child, r => r.fulfill({json:{entity:{
+      ...entity,id_hex:child,label:'c',...snapshot?.child,
+    }}}));
+    await page.goto('/explore?q='+word+'&method=entities'+(filtered?'&type=word':''));
+    const master = page.locator('[data-collection-master]');
+    await master.getByRole('link',{name:word,exact:true}).click();
+    await expect(page).toHaveURL(new RegExp('selected='+subject));
+    const detail = page.locator('[data-collection-detail]');
+    const picker = (parent: typeof detail) => parent.getByRole('combobox',{name:'Views of this subject'});
+    const strip = detail.getByRole('tablist',{name:'Views of this subject'});
+    await expect(picker(detail).or(strip)).toHaveCount(1);
+    if (await picker(detail).isVisible()) await picker(detail).selectOption('made-of');
+    else await strip.getByRole('tab',{name:'Made of',exact:true}).click();
+    const first = detail.getByRole('button',{name:'c',exact:true}).first();
+    await expect(first).toBeVisible();
+    const checkViews = async (parent: typeof detail, name: string) => {
+      await expect.poll(() => parent.evaluate((root, active) => {
+        // Width can change during the frame that closes the inspector.
+        const controls = [...root.querySelectorAll<HTMLElement>('[aria-label="Views of this subject"]')]
+          .filter(element => element.offsetWidth > 0);
+        if (controls.length !== 1) return false;
+        const control = controls[0];
+        if (control instanceof HTMLSelectElement) {
+          return control.value === active && control.options.length > 5 &&
+            control.getBoundingClientRect().right <= root.getBoundingClientRect().right + 1;
+        }
+        const buttons = [...control.querySelectorAll<HTMLElement>('[role="tab"]')];
+        const selected = buttons.find(b => b.getAttribute('aria-selected') === 'true');
+        if (!selected || !selected.id.endsWith('-' + active)) return false;
+        const rect = selected.getBoundingClientRect();
+        const rail = control.getBoundingClientRect();
+        return rect.left >= rail.left - 1 && rect.right <= rail.right + 1 && buttons.length > 5 &&
+          buttons.every((b,i) => b.scrollWidth <= b.clientWidth + 1 &&
+            (!i || buttons[i-1].getBoundingClientRect().right <= b.getBoundingClientRect().left + 1));
+      }, name)).toBe(true);
+    };
+    await checkViews(detail,'made-of');
+    await first.press('Enter');
+    const drawer = page.locator('[data-inspector]');
+    await expect(picker(drawer)).toBeVisible();
+    await picker(drawer).selectOption('made-of');
+    await expect(page).toHaveURL(/peekLens=made-of/);
+    await checkViews(drawer,'made-of');
+    await page.keyboard.press('Escape');
+    await expect(drawer).toHaveCount(0);
+    await expect(first).toBeFocused();
+    expect(new URL(page.url()).searchParams.get('type')).toBe(filtered?'word':null);
+    await checkViews(detail,'made-of');
+    await first.click();
+    await drawer.getByRole('button',{name:'Open as a full page'}).click();
+    await expect(page).toHaveURL(new RegExp('/explore/entity/'+child));
+    await page.goBack();
+    await expect(drawer).toBeVisible();
+    await drawer.getByRole('button',{name:'Close inspector'}).click();
+    await expect(first).toBeVisible();
+    await expect(page).toHaveURL(/presentation=made-of/);
+  });
+}

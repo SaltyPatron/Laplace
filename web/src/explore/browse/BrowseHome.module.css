@@ -118,7 +118,21 @@
 }
 
 .subjectHeader { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
-.subjectHeader h2 { margin: 0; }
+.subjectHeader h2 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+@container master-detail (min-width: 52.01rem) {
+  .subjectHeader {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 4;
+    background: var(--color-bg-panel);
+    height: 3rem;
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+  .subjectHeader h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .subjectHeader a { flex: none; }
+  .subjectHeader ~ * { --subject-top: 3rem; }
+}
 @layer components {
   .starts { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); font-size: var(--text-sm); }
 }

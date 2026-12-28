@@ -161,9 +161,12 @@ try {
   await page.locator('[data-collection-master]').getByRole('link', { name: 'Entity 1', exact: true }).click();
   const detail = page.locator('[data-collection-detail]');
   await expect(detail.getByRole('heading', { name: 'Entity 1', exact: true })).toBeVisible();
-  // The selected result is shown through the standard lenses: one row, Means first, with sources.
-  await expect(detail.getByRole('tablist', { name: 'Views of this subject' })).toHaveCount(1);
-  await expect(detail.getByRole('tab', { name: 'Means', exact: true })).toHaveAttribute('aria-selected', 'true');
+  // A single view chooser fits the selected record, with Means selected first.
+  const chooser = detail.getByRole('combobox', { name: 'Views of this subject' });
+  const presentations = detail.getByRole('tablist', { name: 'Views of this subject' });
+  await expect(chooser.or(presentations)).toHaveCount(1);
+  if (await chooser.isVisible()) await expect(chooser).toHaveValue('means');
+  else await expect(presentations.getByRole('tab', { name: 'Means', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(detail.getByRole('heading', { name: /is a …/ })).toBeVisible();
   await detail.getByRole('button', { name: /1 source · 2 games/ }).click();
   await expect(detail.getByText('Fixture source')).toBeVisible();
@@ -244,19 +247,26 @@ try {
   assert.equal(new URL(page.url()).searchParams.get('epoch'), '2026');
   assert.equal(new URL(page.url()).searchParams.get('world'), 'language');
   await page.locator('[data-collection-master]').getByRole('link', { name: 'Entity 1', exact: true }).click();
-  const presentations = page.locator('[data-collection-detail]').getByRole('tablist', { name: 'Views of this subject' });
-  await presentations.getByRole('tab', { name: 'Classification', exact: true }).click();
+  await expect(chooser.or(presentations)).toHaveCount(1);
+  if (await chooser.isVisible()) await chooser.selectOption({label: 'Classification'});
+  else await presentations.getByRole('tab', { name: 'Classification', exact: true }).click();
   await page.getByRole('link', { name: 'Broader fixture class', exact: true }).click();
   assert.equal(new URL(page.url()).searchParams.get('selected'), ids[1]);
   assert.equal(new URL(page.url()).searchParams.get('presentation'), 'classification');
   assert.equal(new URL(page.url()).searchParams.get('rank'), 'confidence');
   await expect(page.locator('[data-collection-master] tbody tr')).toHaveCount(3);
-  for (const label of ['Web', 'Placement', 'Made of', 'Appears in']) await expect(presentations.getByRole('tab', { name: label, exact: true })).toBeVisible();
+  for (const label of ['Web', 'Placement', 'Made of', 'Appears in']) {
+    if (await chooser.isVisible()) await expect(chooser.getByRole('option', { name: label, exact: true })).toHaveCount(1);
+    else await expect(presentations.getByRole('tab', { name: label, exact: true })).toBeVisible();
+  }
   await expect(page.locator('[data-collection-detail]').getByRole('link', { name: 'Open as a page', exact: true })).toBeVisible();
-  await presentations.getByRole('tab', { name: 'Made of', exact: true }).click();
+  if (await chooser.isVisible()) await chooser.selectOption({label: 'Made of'});
+  else await presentations.getByRole('tab', { name: 'Made of', exact: true }).click();
   assert.equal(new URL(page.url()).searchParams.get('presentation'), 'made-of');
   await page.reload();
-  await expect(presentations.getByRole('tab', { name: 'Made of', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(chooser.or(presentations)).toHaveCount(1);
+  if (await chooser.isVisible()) await expect(chooser).toHaveValue('made-of');
+  else await expect(presentations.getByRole('tab', { name: 'Made of', exact: true })).toHaveAttribute('aria-selected', 'true');
   mark('Band and execution controls reach native query bodies; peer coordinates, classification pivots and the selected lens survive reload');
 
   await page.goto(base + scopeAddress + `&selected=${ids[0]}&presentation=comparison&other=second`);
@@ -306,7 +316,7 @@ try {
   const headerObservation = '  header observation  ';
   // The header search is the command palette (Ctrl+K); "Search for …" opens full results.
   await page.getByRole('button', { name: 'Search (Ctrl+K)', exact: true }).click();
-  await page.getByRole('combobox').fill(headerObservation);
+  await page.getByRole('combobox', { name: /Search anything/ }).fill(headerObservation);
   await page.getByRole('option', { name: /Search for “header observation”/ }).click();
   assert.equal(new URL(page.url()).searchParams.get('q'), headerObservation);
   assert.equal(new URL(page.url()).searchParams.get('epoch'), '2026');

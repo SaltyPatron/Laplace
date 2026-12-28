@@ -28,7 +28,7 @@ function SelectedSubject({ id, label, lens, onLensChange }: { id: string; label?
   const known = useEntityLabels((s) => s.labels[id.toLowerCase()]);
   return <Suspense fallback={<LoadingText>Loading knowledge…</LoadingText>}>
     <header className={styles.subjectHeader}>
-      <h2>{label ?? known ?? id}</h2>
+      <h2 title={label ?? known ?? id}>{label ?? known ?? id}</h2>
       <Link to={`/explore/entity/${id}${lens !== 'means' ? `?lens=${lens}` : ''}`}>Open as a page</Link>
     </header>
     {/* Inside the collection, subject links select within the search instead of leaving it. */}

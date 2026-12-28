@@ -1,6 +1,6 @@
 import { ClaimFeedback } from './ClaimFeedback';
 import { vertexContext } from '../data/occurrence';
-import { lazy, Suspense, useId, useMemo, useState } from 'react';
+import { lazy, Suspense, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
 import { PaymentRequiredError, plainMessage, requestIdOf } from '../api/client';
 import { GatePrompt } from '../explore/components/GatePrompt';
@@ -11,6 +11,7 @@ import { useAppStore } from '../store';
 import { useReadResource } from '../ui/hooks/useReadResource';
 import { ErrorText, LoadingText } from '../ui/primitives/Text';
 import { Button } from '../ui/primitives/Button';
+import { Select } from '../ui/primitives/Select';
 import { Tab, TabList } from '../ui/primitives/Tabs';
 import { UnstyledButton } from '../ui/primitives/UnstyledButton';
 import { useEntityLabels } from '../shell/inspector';
@@ -166,6 +167,24 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
   const current = lenses.find((l) => l.id === active) ?? lenses[0];
   const choose = (next: string) => { if (onLensChange) onLensChange(next); else setOwn(next); };
   const tabsId = useId();
+  const tabList = useRef<HTMLDivElement>(null);
+  const showViews = !identity.data || identity.data.exists;
+  useLayoutEffect(() => {
+    const rail = tabList.current;
+    if (!rail) return;
+    function revealSelected() {
+      const activeTab = rail?.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (!rail || !activeTab || !rail.clientWidth) return;
+      const bounds = rail.getBoundingClientRect();
+      const tab = activeTab.getBoundingClientRect();
+      if (tab.left < bounds.left) rail.scrollLeft += tab.left - bounds.left;
+      else if (tab.right > bounds.right) rail.scrollLeft += tab.right - bounds.right;
+    }
+    const observer = new ResizeObserver(revealSelected);
+    observer.observe(rail);
+    revealSelected();
+    return () => observer.disconnect();
+  }, [showViews, current.id, lenses.length]);
   const stmt = identity.data?.statement;
   const bankEntries = Object.entries(identity.data?.banks ?? {});
   const unwitnessedQuery = identity.data?.ref.label && !identity.data.ref.label.startsWith('Entity · ')
@@ -241,11 +260,27 @@ export function SubjectView({ id, initialLens = 'means', lens: controlled, onLen
       void identity.reload();
       setRetry(value => value + 1);
     }}>Try again</UnstyledButton></ErrorText>}
-    {(!identity.data || identity.data.exists) && <>
-      <TabList aria-label="Views of this subject" className={styles.tabs}>
+    {showViews && <>
+      <div className={styles.switcher}>
+        <label className={styles.compact}>View
+          <Select aria-label="Views of this subject" value={current.id} aria-controls={`${tabsId}-panel`}
+            onChange={e => choose(e.target.value)}>
+            {lenses.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
+          </Select>
+        </label>
+        <TabList ref={tabList} aria-label="Views of this subject" className={styles.tabs} onKeyDown={event => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+          event.preventDefault();
+          const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+          const index = buttons.indexOf(event.target as HTMLButtonElement);
+          const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+            : (index + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length;
+          buttons[next].focus();
+        }}>
         {lenses.map((l) => <Tab key={l.id} id={`${tabsId}-${l.id}`} selected={l.id === current.id}
           aria-controls={`${tabsId}-panel`} className={styles.tab} onClick={() => choose(l.id)} title={l.question}>{l.label}</Tab>)}
-      </TabList>
+        </TabList>
+      </div>
       <section role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${current.id}`} aria-label={current.label} className={styles.panel}>
         <p className={styles.question}>{current.question}</p>
         {current.id === 'made-of' && <StoredBranch key={id} id={id} />}
