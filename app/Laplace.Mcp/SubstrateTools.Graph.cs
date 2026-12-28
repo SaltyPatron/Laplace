@@ -151,7 +151,7 @@ public sealed partial class SubstrateTools
         return (root.ToJsonString(), false);
     }
 
-    private static (string, bool) McpRuntime()
+    private (string, bool) McpRuntime()
     {
         var obj = new JsonObject
         {
@@ -159,6 +159,7 @@ public sealed partial class SubstrateTools
             ["binary"] = Environment.ProcessPath ?? AppContext.BaseDirectory,
             ["framework"] = Environment.Version.ToString(),
             ["machine"] = Environment.MachineName,
+            ["service_readers"] = _serviceReaders?.Invoke() ?? new JsonArray(),
         };
         return (obj.ToJsonString(), false);
     }

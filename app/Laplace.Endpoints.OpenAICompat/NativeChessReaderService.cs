@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Laplace.Engine.Core;
 
 namespace Laplace.Endpoints.OpenAICompat;
@@ -26,6 +27,7 @@ internal sealed class NativeChessReaderService : IDisposable
     {
         public readonly SemaphoreSlim Gate = new(1, 1);
         public Process? Process;
+        public volatile JsonObject? Identity;
         public Uri? Origin;
         public string Token = "";
 
@@ -33,6 +35,7 @@ internal sealed class NativeChessReaderService : IDisposable
 
         public void Stop()
         {
+            Identity = null;
             Origin = null;
             Token = "";
             if (Process is null) return;
@@ -55,6 +58,19 @@ internal sealed class NativeChessReaderService : IDisposable
     private bool _disposed;
 
     public NativeChessReaderService(ILogger<NativeChessReaderService> logger) => _logger = logger;
+
+    // Report only directly owned children. Never publish process arguments,
+    // connection strings, loopback tokens or installation paths.
+    internal JsonArray ActiveReaders()
+    {
+        var readers = new JsonArray();
+        foreach (var slot in _workers)
+        {
+            var identity = slot.Identity;
+            if (identity is not null) readers.Add(identity.DeepClone());
+        }
+        return readers;
+    }
 
     // Every read follows the request lifetime. Closing the HTTP connection
     // lets the native reader cancel and drain its own PostgreSQL command.
@@ -265,41 +281,55 @@ internal sealed class NativeChessReaderService : IDisposable
             && Directory.Exists(syzygyDir.Trim()))
             psi.Environment["LAPLACE_SYZYGY"] = Path.GetFullPath(syzygyDir.Trim());
 
+        using var image = File.OpenRead(lpmExe);
+        var executableHash = Convert.ToHexStringLower(SHA256.HashData(image));
         var proc = Process.Start(psi)
             ?? throw new SubstrateUnavailableException("The installed native reader (lpm) could not be started.");
-        proc.OutputDataReceived += (_, _) => { };
-        proc.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) _logger.LogDebug("lpm: {Line}", e.Data); };
-        proc.BeginOutputReadLine();
-        proc.BeginErrorReadLine();
-
-        var origin = new Uri($"http://127.0.0.1:{port}");
-        var deadline = DateTime.UtcNow.AddSeconds(15);
-        while (DateTime.UtcNow < deadline)
+        slot.Process = proc;
+        try
         {
-            if (proc.HasExited)
+            slot.Identity = new JsonObject
             {
-                var code = proc.ExitCode;
-                proc.Dispose();
-                throw new SubstrateUnavailableException($"The native chess reader exited during startup (code {code}).");
-            }
-            try
-            {
-                using var check = await _http.GetAsync(new Uri(origin, "/health"), ct).ConfigureAwait(false);
-                if (check.IsSuccessStatusCode)
-                {
-                    slot.Process = proc;
-                    slot.Origin = origin;
-                    slot.Token = secret;
-                    return;
-                }
-            }
-            catch (HttpRequestException) { }
-            await Task.Delay(100, ct).ConfigureAwait(false);
-        }
+                ["pid"] = proc.Id, ["parent_pid"] = Environment.ProcessId,
+                ["started_utc"] = proc.StartTime.ToUniversalTime().ToString("O"),
+                ["executable_sha256"] = executableHash,
+                ["release"] = Path.GetFileName(releaseRoot),
+            };
+            proc.OutputDataReceived += (_, _) => { };
+            proc.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) _logger.LogDebug("lpm: {Line}", e.Data); };
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
 
-        try { proc.Kill(entireProcessTree: true); } catch { }
-        proc.Dispose();
-        throw new SubstrateUnavailableException("The native chess reader did not answer /health within 15 seconds.");
+            var origin = new Uri($"http://127.0.0.1:{port}");
+            var deadline = DateTime.UtcNow.AddSeconds(15);
+            while (DateTime.UtcNow < deadline)
+            {
+                if (proc.HasExited)
+                {
+                    var code = proc.ExitCode;
+                    throw new SubstrateUnavailableException($"The native chess reader exited during startup (code {code}).");
+                }
+                try
+                {
+                    using var check = await _http.GetAsync(new Uri(origin, "/health"), ct).ConfigureAwait(false);
+                    if (check.IsSuccessStatusCode)
+                    {
+                        slot.Origin = origin;
+                        slot.Token = secret;
+                        return;
+                    }
+                }
+                catch (HttpRequestException) { }
+                await Task.Delay(100, ct).ConfigureAwait(false);
+            }
+
+            throw new SubstrateUnavailableException("The native chess reader did not answer /health within 15 seconds.");
+        }
+        catch
+        {
+            slot.Stop();
+            throw;
+        }
     }
 
     private static string? ResolveLpmBinary() => LaplaceInstall.TryResolveNativeMcpExecutable();

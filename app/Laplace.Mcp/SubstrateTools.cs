@@ -14,6 +14,7 @@ namespace Laplace.Mcp;
 public sealed partial class SubstrateTools : IMcpTools
 {
     private readonly McpSessionOwner? _owner;
+    private readonly Func<JsonArray>? _serviceReaders;
     private string McpTenant => _owner?.Participant ?? "mcp-local";
     private const string FeedbackTrustClass = "UserPromptContent";
 
@@ -39,9 +40,11 @@ public sealed partial class SubstrateTools : IMcpTools
             LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
-    public SubstrateTools(NpgsqlDataSource db, NpgsqlDataSource dbReadOnly, McpSessionOwner? owner = null)
+    public SubstrateTools(NpgsqlDataSource db, NpgsqlDataSource dbReadOnly, McpSessionOwner? owner = null,
+        Func<JsonArray>? serviceReaders = null)
     {
         _owner = owner;
+        _serviceReaders = serviceReaders;
         ArgumentNullException.ThrowIfNull(db);
         ArgumentNullException.ThrowIfNull(dbReadOnly);
         _explicitConnectionString = db.ConnectionString;
@@ -184,7 +187,7 @@ public sealed partial class SubstrateTools : IMcpTools
         new("mcp_runtime", "Identity of the deployed MCP process.",
             "Returns PID, binary path, and .NET runtime identity.",
             () => Schema(),
-            (_, _) => McpRuntime()),
+            (s, _) => s.McpRuntime()),
         new("source_status", "Is a source ingested, and how do we know.",
             "Counts stored testimony by registered witness. A registration alone has no evidence. Filter by source name or witness ID.",
             () => Schema(("source", "string", "declared source name; omit for all sources", false)),

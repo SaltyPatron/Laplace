@@ -99,7 +99,8 @@ internal static class AppComposition
             var sc = sp.GetRequiredService<SubstrateClient>();
             var options = McpHttpOptions.FromEnvironment();
             return new McpSessions(options, owner =>
-                new SubstrateTools(sc.DataSource, sc.ChessReadOnlyDataSource, owner));
+                new SubstrateTools(sc.DataSource, sc.ChessReadOnlyDataSource, owner,
+                    sp.GetRequiredService<NativeChessReaderService>().ActiveReaders));
         });
         services.AddSingleton<EngineRuntimeService>();
         services.AddSingleton<MachineCostWitnessService>();

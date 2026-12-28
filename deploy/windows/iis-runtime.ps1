@@ -316,6 +316,9 @@ function Get-IisWebConfig([string]$Revision,[string]$StateDirectory,[string]$Run
     $log=[Security.SecurityElement]::Escape((Join-Path $StateDirectory 'logs/iis'))
     $policy=[Security.SecurityElement]::Escape((Join-Path $StateDirectory 'workloads.json'))
     $selection=if($RuntimeConfig){'<environmentVariable name="LAPLACE_CONFIG" value="'+[Security.SecurityElement]::Escape($RuntimeConfig)+'" />'}else{''}
+    if ($env:LAPLACE_IIS_READER) {
+        $selection+='<environmentVariable name="LAPLACE_MCP_EXE" value="'+[Security.SecurityElement]::Escape($env:LAPLACE_IIS_READER)+'" />'
+    }
     # A browser may still be running the preceding entry point. Only successful
     # publications with retained assets are eligible to serve its lazy imports.
     $root=Split-Path $StateDirectory -Parent
