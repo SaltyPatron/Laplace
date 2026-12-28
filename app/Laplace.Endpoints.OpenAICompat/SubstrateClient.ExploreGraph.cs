@@ -318,7 +318,7 @@ internal sealed partial class SubstrateClient
     private static async Task<IReadOnlyList<SalientFactRow>> ReadSalientFactsAsync(
         NpgsqlConnection conn, byte[] id, int limit, CancellationToken ct)
     {
-        var facts = await NpgsqlSubstrateReads.SalientFactsAsync(conn, id, limit, ct);
+        var facts = await NpgsqlSubstrateReads.SalientFactsAsync(conn, id, limit, ct, filterMeta: true);
         return [.. facts.Select(f => new SalientFactRow(f.Type, f.Fact, f.EffMu, f.Witnesses))];
     }
 
