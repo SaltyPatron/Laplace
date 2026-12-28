@@ -68,7 +68,8 @@ function realtimeGapMs(clocks: (number | null)[], i: number): number {
  * when every ply has one.
  */
 /** `openingsAt(ply)`: the named openings holding the position shown at that ply (0 = start), once read. */
-export function GameBoard({ game, openingsAt, initialPly=0 }: {
+export function GameBoard({ game, openingsAt, initialPly=0, active=true }: {
+  active?: boolean;
   initialPly?:number; game: ChessGameResponse; openingsAt?: (ply: number) => OpeningLine[] | undefined;
 }) {
   const { plies } = game;
@@ -96,11 +97,12 @@ export function GameBoard({ game, openingsAt, initialPly=0 }: {
   );
 
   useEffect(() => {
+    if (!active) { setPlaying(false); return; }
     if (!playing || atEnd) { if (atEnd) setPlaying(false); return; }
     const delay = speed === 'clock' ? realtimeGapMs(clocks, ply) : FIXED_MS[speed];
     const t = setTimeout(() => setPly((p) => p + 1), delay);
     return () => clearTimeout(t);
-  }, [playing, ply, atEnd, speed, clocks]);
+  }, [active, playing, ply, atEnd, speed, clocks]);
 
   // Scroll only the move list; the page's own scroll position is never moved by a ply change.
   useEffect(() => {

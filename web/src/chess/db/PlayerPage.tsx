@@ -6,7 +6,7 @@ import { useAccess } from '../../auth/access';
 import { StatCard } from '../../explore/components/StatCard';
 import { chessGame, chessPlayer, linkChessPlayerFide, playerPath, searchFidePlayers } from './api';
 import { GameBoard } from './GameBoard';
-import { PlayerAuditPanel } from './PlayerAuditPanel';
+import { isAuditTab, PlayerAuditPanel, type AuditTab } from './PlayerAuditPanel';
 import { OutcomeChip, RecordCell, recordText, scoreText } from './RecordBar';
 import type {
   ChessFideLinkReceipt,
@@ -38,7 +38,33 @@ function aliasKindLabel(kind: ChessPlayerAlias['kind']): string {
  */
 export function PlayerPage() {
   const { name } = useParams();
+  return <PlayerRecord key={name} name={name} />;
+}
+
+function PlayerRecord({ name }: { name?: string }) {
   const [params, setParams] = useSearchParams();
+  const requested = params.get('analysis');
+  const mode = isAuditTab(requested) ? requested : null;
+  const [lastMode, setLastMode] = useState<AuditTab | null>(mode);
+  useEffect(() => { if (mode) setLastMode(mode); }, [mode]);
+  const setMode = (tab: AuditTab | null) => {
+    const next = new URLSearchParams(params);
+    if (tab) next.set('analysis', tab); else next.delete('analysis');
+    setParams(next, { preventScrollReset: true });
+  };
+  const [section, setSection] = useState<string | null>(null);
+  const jump = (id: string) => {
+    setSection(id);
+    if (requested !== null) setMode(null);
+  };
+  useEffect(() => {
+    // Wait for the route to commit so the target is no longer hidden.
+    if (requested !== null || !section) return;
+    const target = document.getElementById(section);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'start' });
+    setSection(null);
+  }, [requested, section]);
   const access = useAccess();
   const canManageIngest = !access.error
     && (access.data?.platform.permissions.includes('ingestion.manage') ?? false);
@@ -55,14 +81,15 @@ export function PlayerPage() {
   // One read gives the record, ratings, opponents and this page of games.
   useEffect(() => {
     if (!name) return;
+    const controller = new AbortController();
     let stale = false;
     setErr(null);
     // Paging keeps the record on screen; another player clears it.
     setPlayer((current) => (current?.name === name ? current : null));
-    chessPlayer(name, { limit: PAGE, offset })
+    chessPlayer(name, { limit: PAGE, offset }, { signal: controller.signal })
       .then((p) => { if (!stale) setPlayer(p); })
       .catch((e) => { if (!stale) setErr(e instanceof Error ? e.message : String(e)); });
-    return () => { stale = true; };
+    return () => { stale = true; controller.abort(); };
   }, [name, offset, refreshTick]);
 
   const games = player && player.offset === offset ? player.games : null;
@@ -74,10 +101,11 @@ export function PlayerPage() {
     setLatest(null);
     setLatestErr(null);
     if (!latestGame) return () => { stale = true; };
-    chessGame(latestGame.id)
+    const controller = new AbortController();
+    chessGame(latestGame.id, { signal: controller.signal })
       .then((g) => { if (!stale) setLatest(g); })
       .catch((e) => { if (!stale) setLatestErr(e instanceof Error ? e.message : String(e)); });
-    return () => { stale = true; };
+    return () => { stale = true; controller.abort(); };
   }, [latestGame?.id]);
 
   if (err) return <ErrorText>{err}</ErrorText>;
@@ -107,215 +135,238 @@ export function PlayerPage() {
               : 'No recorded games under this name.'
             : `${player.overall.games.toLocaleString()} recorded games under this name`}
         </Muted>
+        {player.overall.games > 0 && (
+          <nav className={styles.auditControls} aria-label="Player sections">
+            <Button variant={mode ? 'ghost' : 'primary'} aria-pressed={!mode} onClick={() => setMode(null)}>Profile</Button>
+            {latestGame && <Button variant="ghost" onClick={() => jump('player-replay')}>Replay latest game</Button>}
+            <Button variant="ghost" onClick={() => jump('player-games')}>Browse games</Button>
+            <Button variant={mode ? 'primary' : 'ghost'} aria-pressed={!!mode} onClick={() => setMode(mode ?? lastMode ?? 'signatures')}>
+              Career analysis
+            </Button>
+          </nav>
+        )}
       </header>
 
-      {player.fide ? (
-        <FideProfilePanel key={player.fide.id} fide={player.fide} aliases={player.aliases ?? []} currentName={player.name}
-          canImport={canManageIngest} onImported={() => setRefreshTick(tick => tick + 1)} />
-      ) : null}
-
-      {canManageIngest ? (
-        <details>
-          <summary>Manage linked accounts</summary>
-          <AdminFideLinkPanel
-          key={`${player.name}:${player.fide?.id ?? ''}`}
-          playerName={player.name}
-          initialFideId={player.fide?.id ?? ''}
-          onLinked={() => setRefreshTick((value) => value + 1)}
-          />
-        </details>
-      ) : null}
-
-      {player.overall.games === 0 ? (
-        <Panel title="No recorded games">
-          <div className={styles.emptyResult}>
-            {player.fide ? (
-              <>
-                <strong>No recorded games are linked to this FIDE profile yet.</strong>
-                <Muted>
-                  Link a Chess.com or Lichess handle or ingest PGN games played by{' '}
-                  {player.fide.name ?? player.name} to populate game statistics.
-                </Muted>
-              </>
-            ) : (
-              <>
-                <strong>Nobody played a recorded game under this name.</strong>
-                <Muted>
-                  A player is the name exactly as a game writes it. <Link to="/chess">Search the players</Link> to
-                  find the spelling the games use.
-                </Muted>
-              </>
-            )}
-          </div>
-        </Panel>
-      ) : (
-        <>
-          <div className={styles.statGrid}>
-            <StatCard label="Games" value={player.overall.games.toLocaleString()} />
-            <StatCard label="Record (W–L–D)" value={recordText(player.overall)} />
-            <StatCard label="Score" value={scoreText(player.overall)} />
-            <StatCard
-              label="Peak rating"
-              value={player.peak_rating != null ? String(player.peak_rating) : '—'}
-              sub={player.peak_rating != null ? 'highest Elo a game tagged' : 'no rating tags recorded'}
-            />
-          </div>
-
-          <Panel title="By colour">
-            <Table>
-              <thead>
-                <tr>
-                  <Th>Side</Th>
-                  <Th>Games</Th>
-                  <Th>W–L–D</Th>
-                  <Th>Score</Th>
-                </tr>
-              </thead>
-              <tbody>
-                <ColourRow side="As White" record={player.as_white} />
-                <ColourRow side="As Black" record={player.as_black} />
-                <ColourRow side="Overall" record={player.overall} />
-              </tbody>
-            </Table>
-          </Panel>
-
-          <PlayerAuditPanel playerName={player.name} />
-
-          {latestGame ? (
-            <Panel title="Latest recorded game">
-              <div className={styles.latestGameHeading}>
-                <div>
-                  <strong>{latestGame.white ?? 'unknown'} {latestGame.result ?? 'vs'} {latestGame.black ?? 'unknown'}</strong>
-                  <Muted>
-                    {[latestGame.date, latestGame.event, latestGame.eco].filter(Boolean).join(' · ') || 'undated'}
-                  </Muted>
-                </div>
-                <Link className={styles.playerLink} to={`/chess/games/${latestGame.id}`}>open full game ›</Link>
-              </div>
-              {latestErr ? <ErrorText>{latestErr}</ErrorText> : null}
-              {!latestErr && latest === null ? <LoadingText>Replaying latest game…</LoadingText> : null}
-              {latest ? <GameBoard game={latest} /> : null}
-            </Panel>
+      {requested !== null && !mode && <ErrorText>Unknown analysis view. Choose a player section above.</ErrorText>}
+      {player.overall.games > 0 && (mode || lastMode) && (
+        <div hidden={!mode}>
+          <PlayerAuditPanel playerName={player.name} recorded={player.overall.games} revision={refreshTick}
+            tab={mode ?? lastMode!} setTab={setMode} />
+        </div>
+      )}
+      <div hidden={!!mode}>
+        <Stack gap={4}>
+          {player.fide ? (
+            <FideProfilePanel key={player.fide.id} fide={player.fide} aliases={player.aliases ?? []} currentName={player.name}
+              canImport={canManageIngest} onImported={() => setRefreshTick(tick => tick + 1)} />
           ) : null}
 
-          <Panel title="Games">
-            {games === null ? <LoadingText>Loading games…</LoadingText> : null}
-            {games && games.length === 0 ? (
-              <Muted>No games on this page.</Muted>
-            ) : null}
-            {games && games.length > 0 ? (
-              <>
+          {canManageIngest ? (
+            <details>
+              <summary>Manage linked accounts</summary>
+              <AdminFideLinkPanel
+                key={`${player.name}:${player.fide?.id ?? ''}`}
+                playerName={player.name}
+                initialFideId={player.fide?.id ?? ''}
+                onLinked={() => setRefreshTick((value) => value + 1)}
+              />
+            </details>
+          ) : null}
+
+          {player.overall.games === 0 ? (
+            <Panel title="No recorded games">
+              <div className={styles.emptyResult}>
+                {player.fide ? (
+                  <>
+                    <strong>No recorded games are linked to this FIDE profile yet.</strong>
+                    <Muted>
+                      Link a Chess.com or Lichess handle or ingest PGN games played by{' '}
+                      {player.fide.name ?? player.name} to populate game statistics.
+                    </Muted>
+                  </>
+                ) : (
+                  <>
+                    <strong>Nobody played a recorded game under this name.</strong>
+                    <Muted>
+                      A player is the name exactly as a game writes it. <Link to="/chess">Search the players</Link> to
+                      find the spelling the games use.
+                    </Muted>
+                  </>
+                )}
+              </div>
+            </Panel>
+          ) : (
+            <>
+              <div className={styles.statGrid}>
+                <StatCard label="Games" value={player.overall.games.toLocaleString()} />
+                <StatCard label="Record (W–L–D)" value={recordText(player.overall)} />
+                <StatCard label="Score" value={scoreText(player.overall)} />
+                <StatCard
+                  label="Peak rating"
+                  value={player.peak_rating != null ? String(player.peak_rating) : '—'}
+                  sub={player.peak_rating != null ? 'highest Elo a game tagged' : 'no rating tags recorded'}
+                />
+              </div>
+
+              <Panel title="By colour">
                 <Table>
                   <thead>
                     <tr>
-                      <Th>Date</Th>
-                      <Th>Colour</Th>
-                      <Th>Opponent</Th>
-                      <Th>Result</Th>
-                      <Th>Event</Th>
-                      <Th>ECO</Th>
-                      <Th title="The deepest named opening this game follows, read from the substrate">Opening</Th>
+                      <Th>Side</Th>
+                      <Th>Games</Th>
+                      <Th>W–L–D</Th>
+                      <Th>Score</Th>
                     </tr>
                   </thead>
                   <tbody>
-                    {games.map((g) => {
-                      const bothSides = g.both_sides === true || (g.white != null && g.black != null && g.white === g.black);
-                      return (
-                      <tr key={`${g.id}-${bothSides ? 'both' : g.as_white ? 'w' : 'b'}`}>
-                        <Td>
-                          <Link className={styles.playerLink} to={`/chess/games/${g.id}`}>
-                            {g.date ?? 'undated'}
-                          </Link>
-                        </Td>
-                        <Td>{bothSides ? 'White & Black' : g.as_white ? 'White' : 'Black'}</Td>
-                        <Td>
-                          {g.opponent ? (
-                            <Link className={styles.playerLink} to={playerPath(g.opponent)}>
-                              {g.opponent}
-                            </Link>
-                          ) : '—'}
-                        </Td>
-                        <Td>
-                          <OutcomeChip outcome={g.outcome} />{' '}
-                          <span className={styles.resultToken}>{g.result ?? ''}</span>
-                        </Td>
-                        <Td>{g.event ?? '—'}</Td>
-                        <Td>{g.eco ?? '—'}</Td>
-                        <Td><DeepestOpeningCell id={g.id} openings={deepest} /></Td>
-                      </tr>
-                      );
-                    })}
+                    <ColourRow side="As White" record={player.as_white} />
+                    <ColourRow side="As Black" record={player.as_black} />
+                    <ColourRow side="Overall" record={player.overall} />
                   </tbody>
                 </Table>
-                <div className={styles.pager}>
-                  <Button variant="ghost" disabled={offset <= 0}
-                    onClick={() => movePage(Math.max(0, offset - PAGE))}>‹ Newer</Button>
-                  <Muted>
-                    {offset + 1}–{offset + games.length} of {player.total.toLocaleString()}
-                  </Muted>
-                  <Button variant="ghost" disabled={offset + games.length >= player.total}
-                    onClick={() => movePage(offset + PAGE)}>Older ›</Button>
+              </Panel>
+
+              {latestGame ? (
+                <div id="player-replay" tabIndex={-1}>
+                  <Panel title="Latest recorded game">
+                    <div className={styles.latestGameHeading}>
+                      <div>
+                        <strong>{latestGame.white ?? 'unknown'} {latestGame.result ?? 'vs'} {latestGame.black ?? 'unknown'}</strong>
+                        <Muted>
+                          {[latestGame.date, latestGame.event, latestGame.eco].filter(Boolean).join(' · ') || 'undated'}
+                        </Muted>
+                      </div>
+                      <Link className={styles.playerLink} to={`/chess/games/${latestGame.id}`}>open full game ›</Link>
+                    </div>
+                    {latestErr ? <ErrorText>{latestErr}</ErrorText> : null}
+                    {!latestErr && latest === null ? <LoadingText>Replaying latest game…</LoadingText> : null}
+                    {latest ? <GameBoard game={latest} active={!mode} /> : null}
+                  </Panel>
                 </div>
-              </>
-            ) : null}
-          </Panel>
+              ) : null}
 
-          {player.opponents.length > 0 ? (
-            <Panel title="Head to head">
-              <Muted className={styles.lede}>
-                {player.opponents.length < player.opponents_total
-                  ? `The ${player.opponents.length.toLocaleString()} most played of ${player.opponents_total.toLocaleString()} opponents. `
-                  : 'Opponents, most games first. '}
-                Wins and losses are those of {player.name}.
-              </Muted>
-              <Table>
-                <thead>
-                  <tr>
-                    <Th>Opponent</Th>
-                    <Th>Games</Th>
-                    <Th>W–L–D</Th>
-                    <Th>Score</Th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {player.opponents.map((o) => (
-                    <tr key={o.name}>
-                      <Td>
-                        <Link className={styles.playerLink} to={playerPath(o.name)}>{o.name}</Link>
-                      </Td>
-                      <Td>{o.games.toLocaleString()}</Td>
-                      <Td><RecordCell record={o} /></Td>
-                      <Td>{scoreText(o)}</Td>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-            </Panel>
-          ) : null}
+              <div id="player-games" tabIndex={-1}>
+                <Panel title="Games">
+                  {games === null ? <LoadingText>Loading games…</LoadingText> : null}
+                  {games && games.length === 0 ? (
+                    <Muted>No games on this page.</Muted>
+                  ) : null}
+                  {games && games.length > 0 ? (
+                    <>
+                      <Table>
+                        <thead>
+                          <tr>
+                            <Th>Date</Th>
+                            <Th>Colour</Th>
+                            <Th>Opponent</Th>
+                            <Th>Result</Th>
+                            <Th>Event</Th>
+                            <Th>ECO</Th>
+                            <Th title="The deepest named opening this game follows, read from the substrate">Opening</Th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {games.map((g) => {
+                            const bothSides = g.both_sides === true || (g.white != null && g.black != null && g.white === g.black);
+                            return (
+                            <tr key={`${g.id}-${bothSides ? 'both' : g.as_white ? 'w' : 'b'}`}>
+                              <Td>
+                                <Link className={styles.playerLink} to={`/chess/games/${g.id}`}>
+                                  {g.date ?? 'undated'}
+                                </Link>
+                              </Td>
+                              <Td>{bothSides ? 'White & Black' : g.as_white ? 'White' : 'Black'}</Td>
+                              <Td>
+                                {g.opponent ? (
+                                  <Link className={styles.playerLink} to={playerPath(g.opponent)}>
+                                    {g.opponent}
+                                  </Link>
+                                ) : '—'}
+                              </Td>
+                              <Td>
+                                <OutcomeChip outcome={g.outcome} />{' '}
+                                <span className={styles.resultToken}>{g.result ?? ''}</span>
+                              </Td>
+                              <Td>{g.event ?? '—'}</Td>
+                              <Td>{g.eco ?? '—'}</Td>
+                              <Td><DeepestOpeningCell id={g.id} openings={deepest} /></Td>
+                            </tr>
+                            );
+                          })}
+                        </tbody>
+                      </Table>
+                      <div className={styles.pager}>
+                        <Button variant="ghost" disabled={offset <= 0}
+                          onClick={() => movePage(Math.max(0, offset - PAGE))}>‹ Newer</Button>
+                        <Muted>
+                          {offset + 1}–{offset + games.length} of {player.total.toLocaleString()}
+                        </Muted>
+                        <Button variant="ghost" disabled={offset + games.length >= player.total}
+                          onClick={() => movePage(offset + PAGE)}>Older ›</Button>
+                      </div>
+                    </>
+                  ) : null}
+                </Panel>
+              </div>
 
-          {player.ratings.length > 0 ? (
-            <Panel title="Source ratings">
-              <Muted className={styles.lede}>
-                Elo as the games tagged it for this player: a spread, not a single number.
-                These are the sources' own ratings; Laplace assigns a player none.
-              </Muted>
-              <Table>
-                <thead>
-                  <tr><Th>Rating</Th><Th>Games</Th></tr>
-                </thead>
-                <tbody>
-                  {player.ratings.slice(0, 25).map((r) => (
-                    <tr key={r.rating}>
-                      <Td>{r.rating}</Td>
-                      <Td>{r.games.toLocaleString()}</Td>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-            </Panel>
-          ) : null}
-        </>
-      )}
+              {player.opponents.length > 0 ? (
+                <Panel title="Head to head">
+                  <Muted className={styles.lede}>
+                    {player.opponents.length < player.opponents_total
+                      ? `The ${player.opponents.length.toLocaleString()} most played of ${player.opponents_total.toLocaleString()} opponents. `
+                      : 'Opponents, most games first. '}
+                    Wins and losses are those of {player.name}.
+                  </Muted>
+                  <Table>
+                    <thead>
+                      <tr>
+                        <Th>Opponent</Th>
+                        <Th>Games</Th>
+                        <Th>W–L–D</Th>
+                        <Th>Score</Th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {player.opponents.map((o) => (
+                        <tr key={o.name}>
+                          <Td>
+                            <Link className={styles.playerLink} to={playerPath(o.name)}>{o.name}</Link>
+                          </Td>
+                          <Td>{o.games.toLocaleString()}</Td>
+                          <Td><RecordCell record={o} /></Td>
+                          <Td>{scoreText(o)}</Td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </Table>
+                </Panel>
+              ) : null}
+
+              {player.ratings.length > 0 ? (
+                <Panel title="Source ratings">
+                  <Muted className={styles.lede}>
+                    Elo as the games tagged it for this player: a spread, not a single number.
+                    These are the sources' own ratings; Laplace assigns a player none.
+                  </Muted>
+                  <Table>
+                    <thead>
+                      <tr><Th>Rating</Th><Th>Games</Th></tr>
+                    </thead>
+                    <tbody>
+                      {player.ratings.map((r) => (
+                        <tr key={r.rating}>
+                          <Td>{r.rating}</Td>
+                          <Td>{r.games.toLocaleString()}</Td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </Table>
+                </Panel>
+              ) : null}
+            </>
+          )}
+        </Stack>
+      </div>
     </Stack>
   );
 }

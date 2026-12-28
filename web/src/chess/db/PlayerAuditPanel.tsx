@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Alert, Badge, Button, ErrorText, LoadingText, Muted, Panel, Select, Stack, Table, Td, Th, useReadResource } from '@ui';
+import { Alert, Badge, Button, Muted, Panel, ReadStatus, Select, Stack, Table, Td, Th, useReadResource } from '@ui';
 import { StatCard } from '../../explore/components/StatCard';
 import { chessPlayerAudit, playerPath } from './api';
 import type { ChessAuditedGameRow, ChessPhaseStats } from './types';
@@ -16,14 +16,40 @@ const LENS_META: Record<string, { title: string; badge: string }> = {
 };
 
 type SortKey = 'mutual' | 'blunders' | 'opp_elo' | 'craft' | 'punish' | 'comeback' | 'endgame' | 'salience';
-type AuditTab = 'signatures' | 'repertoire' | 'style' | 'corpus';
+const modes = {
+  signatures: 'Best & Signature Games',
+  repertoire: 'Opening Repertoire',
+  style: '4D Style & GM Kinship',
+  corpus: 'Cross-Corpus',
+};
+export type AuditTab = keyof typeof modes;
+export function isAuditTab(tab: string | null): tab is AuditTab {
+  return tab !== null && Object.hasOwn(modes, tab);
+}
+
+const RANKED_ROWS = 60;
+
+function WaitingTime() {
+  const [start] = useState(() => performance.now());
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setElapsed(Math.floor((performance.now() - start) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, [start]);
+  return <Muted>Waiting {elapsed}s. Stopping the wait or leaving this player may leave the calculation running on the server.</Muted>;
+}
 
 function pct(rate: number): string {
   return `${(rate * 100).toFixed(1)}%`;
 }
 
-export function PlayerAuditPanel({ playerName }: { playerName: string }) {
-  const [tab, setTab] = useState<AuditTab>('signatures');
+export function PlayerAuditPanel({ playerName, recorded, revision, tab, setTab }: {
+  playerName: string;
+  recorded: number;
+  revision: number;
+  tab: AuditTab;
+  setTab: (mode: AuditTab) => void;
+}) {
   const [sortBy, setSortBy] = useState<SortKey>('mutual');
   const [paretoOnly, setParetoOnly] = useState(false);
   const [colorFilter, setColorFilter] = useState<'all' | 'white' | 'black'>('all');
@@ -32,8 +58,9 @@ export function PlayerAuditPanel({ playerName }: { playerName: string }) {
   const [repSide, setRepSide] = useState<'all' | 'white' | 'black'>('all');
 
   const audit = useReadResource({
-    key: JSON.stringify(['chess-player-audit', playerName]),
-    read: (signal) => chessPlayerAudit(playerName, 60, { signal }),
+    key: JSON.stringify(['chess-player-audit', playerName, recorded, revision, RANKED_ROWS]),
+    staleMs: 30_000,
+    read: (signal) => chessPlayerAudit(playerName, RANKED_ROWS, { signal }),
   });
 
   const availableSpeeds = useMemo(() => {
@@ -93,17 +120,56 @@ export function PlayerAuditPanel({ playerName }: { playerName: string }) {
     });
   }, [audit.data, repSide]);
 
-  return (
-    <Panel title="Multi-Plane Career Audit — Best Games, Repertoire & 4D Kinship">
-      <Stack gap={3}>
-        <Muted>
-          Evaluates every recorded game natively across all four Laplace planes: verified uncompensated blunders vs forcing
-          sacrifices, tactical punishment rate, phase-by-phase discipline, full opening repertoire, GIN salience originality,
-          4D B⁴ trajectory centroids &amp; Grandmaster kinship, and cross-corpus testimony.
-        </Muted>
+  const coverage = audit.data?.coverage;
+  const profile = audit.data?.corpus_profile;
 
-        {audit.error ? <ErrorText>{audit.error.message}</ErrorText> : null}
-        {!audit.data && !audit.error ? <LoadingText>Auditing every game across all four Laplace planes…</LoadingText> : null}
+  return (
+    <Panel title="Career analysis">
+      <Stack gap={3}>
+        <div className={styles.auditControls} role="group" aria-label="Analysis views">
+          {(Object.keys(modes) as AuditTab[]).map(mode => (
+            <Button key={mode} variant={tab === mode ? 'primary' : 'ghost'}
+              aria-pressed={tab === mode} onClick={() => setTab(mode)}>{modes[mode]}</Button>
+          ))}
+        </div>
+        <Muted>
+          {playerName} · {recorded.toLocaleString()} games on this profile. Each ranked list requests up to {RANKED_ROWS} wins.
+          {' '}Sorting and filters apply to the returned lists.
+        </Muted>
+        <ReadStatus label="career analysis" resource={audit} />
+        {audit.busy && <WaitingTime />}
+        {audit.status === 'cancelled' && <Muted>Server cancellation is unconfirmed.</Muted>}
+        {profile && (!coverage || coverage.recorded !== recorded || profile.total_games !== recorded) && (
+          <Alert>Analysis reports {profile.total_games.toLocaleString()} games. Full coverage of the current profile is unverified.</Alert>
+        )}
+        {coverage && profile && (
+          <div>
+            <strong>{coverage.evaluated.toLocaleString()} of {coverage.recorded.toLocaleString()} games evaluated</strong>
+            <Muted>
+              {profile.wins.toLocaleString()} wins · {profile.losses.toLocaleString()} losses · {profile.draws.toLocaleString()} draws · {coverage.unscored.toLocaleString()} unscored
+            </Muted>
+            <details>
+              <summary>What counts toward each result?</summary>
+              <p>{coverage.invalid_ids} games lacked valid identifiers and {coverage.missing_paths} lacked a playable line.
+                {' '}{coverage.incomplete_masks} had gaps in move data. Rates use {coverage.rate_games.toLocaleString()} games with moves from both sides.
+                {' '}Style uses {profile.style_4d?.games_mapped.toLocaleString() ?? 'an unreported number of'} mapped lines.</p>
+              {coverage.missing_path_games.length > 0 && (
+                <ul>
+                  {coverage.missing_path_games.map(game => (
+                    <li key={game.id}>
+                      <Link className={styles.playerLink} title={game.id} to={`/chess/games/${game.id}`}>Inspect game {game.id.slice(0, 12)}…</Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p>Of {coverage.evaluated_wins.toLocaleString()} evaluated wins, {coverage.short_wins} were short,
+                {' '}{profile.untimed_wins} untimed and {profile.flag_while_down_wins} won on time while behind. These groups can overlap.
+                {' '}{profile.used_timed_filter ? 'Ranking requires a competitive timed win.' : 'Untimed wins are allowed when no competitive timed wins qualify.'}</p>
+              <p>{coverage.eligible.toLocaleString()} wins qualified, including {coverage.frontier.toLocaleString()} on the Pareto frontier.
+                {' '}Originality uses a shortlist of {coverage.shortlisted}. Individual twin searches cover {coverage.twin_probes} of these games. The repertoire includes {coverage.repertoire_rows} opening and side combinations.</p>
+            </details>
+          </div>
+        )}
 
         {audit.data ? (
           <>
@@ -149,21 +215,6 @@ export function PlayerAuditPanel({ playerName }: { playerName: string }) {
               </Stack>
             ) : null}
 
-            <div className={styles.auditControls}>
-              <Button variant={tab === 'signatures' ? 'primary' : 'ghost'} onClick={() => setTab('signatures')}>
-                Best &amp; Signature Games ({audit.data.signature_games.length})
-              </Button>
-              <Button variant={tab === 'repertoire' ? 'primary' : 'ghost'} onClick={() => setTab('repertoire')}>
-                Opening Repertoire ({audit.data.repertoire?.length ?? 0})
-              </Button>
-              <Button variant={tab === 'style' ? 'primary' : 'ghost'} onClick={() => setTab('style')}>
-                Plane 3 · 4D Style &amp; GM Kinship ({audit.data.career_style_twins?.length ?? 0})
-              </Button>
-              <Button variant={tab === 'corpus' ? 'primary' : 'ghost'} onClick={() => setTab('corpus')}>
-                Plane 4 · Cross-Corpus ({audit.data.cross_corpus?.length ?? 0})
-              </Button>
-            </div>
-
             {tab === 'signatures' ? (
               <Stack gap={3}>
                 {audit.data.signature_games.length > 0 ? (
@@ -180,8 +231,8 @@ export function PlayerAuditPanel({ playerName }: { playerName: string }) {
                   <div className={styles.auditToolbar}>
                     <strong>
                       {paretoOnly
-                        ? `Pareto Frontier (${rows.length} of ${audit.data.pareto_frontier.length} non-dominated wins)`
-                        : `Audited Candidate Wins (${rows.length})`}
+                        ? `Pareto Frontier (${rows.length} of ${audit.data.pareto_frontier.length} returned${coverage ? `, ${coverage.frontier} total` : ''})`
+                        : `Candidate wins (${rows.length} of ${audit.data.candidates.length} returned${coverage ? `, ${coverage.eligible} eligible` : ''})`}
                     </strong>
                     <div className={styles.auditFilterBar}>
                       <Select

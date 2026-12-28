@@ -422,6 +422,24 @@ export interface ChessCareerStyleTwin {
 
 export interface ChessPlayerAuditResponse {
   name: string;
+  coverage?: {
+    recorded: number;
+    invalid_ids: number;
+    missing_paths: number;
+    missing_path_games: { id: string; line: string }[];
+    twin_probes: number;
+    evaluated: number;
+    evaluated_wins: number;
+    short_wins: number;
+    unscored: number;
+    incomplete_masks: number;
+    rate_games: number;
+    eligible: number;
+    frontier: number;
+    output_limit: number;
+    shortlisted: number;
+    repertoire_rows: number;
+  };
   fide?: ChessFideProfile | null;
   aliases?: ChessPlayerAlias[];
   corpus_profile: {
