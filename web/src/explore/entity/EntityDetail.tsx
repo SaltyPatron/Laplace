@@ -17,9 +17,7 @@ import {
   exploreEntity,
   exploreExport,
   type ExploreExportRequestBody,
-  exploreMembers,
   exploreNeighbors,
-  explorePeers,
   explorePreview,
 } from '../api';
 import { GatePrompt } from '../components/GatePrompt';
@@ -40,9 +38,16 @@ import { decomposableSurface, decompositionMatchesEntity } from './decomposeSurf
 import type { EntityTab, NeighborMode } from './tabs/types';
 import { EntityTabPanel, TAB_IDS, TAB_PREFETCH } from './EntityTabPanel';
 
-export function EntityDetail({ selectedId, selectedLabel, selectedType }: { selectedId?: string; selectedLabel?: string; selectedType?: string } = {}) {
+type EntityProps = { selectedId?: string; selectedLabel?: string; selectedType?: string };
+
+export function EntityDetail(props: EntityProps = {}) {
   const { idHex: routeId = '' } = useParams();
-  const idHex = selectedId ?? routeId;
+  const idHex = props.selectedId ?? routeId;
+  const scope = useAppStore(s => JSON.stringify([s.tenant, s.authorityRevision, idHex]));
+  return <EntityInspection key={scope} {...props} idHex={idHex} />;
+}
+
+function EntityInspection({ idHex, selectedLabel, selectedType }: EntityProps & { idHex: string }) {
   const nav = useNavigate();
   const location = useLocation();
   const [params, setParams] = useSearchParams();
@@ -63,11 +68,10 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
   const [exportReceipt, setExportReceipt] = useState<BillingReceipt | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
-  const [linksUnlocked, setLinksUnlocked] = useState(false);
+  const [expand, setExpand] = useState(false);
+  const [exportSummary, setExportSummary] = useState<string | null>(null);
   const [neighborsUnlocked, setNeighborsUnlocked] = useState(false);
   const [neighborMode, setNeighborMode] = useState<NeighborMode>('structural');
-  const [members, setMembers] = useState<Awaited<ReturnType<typeof exploreMembers>>['members'] | null>(null);
-  const [peers, setPeers] = useState<Awaited<ReturnType<typeof explorePeers>>['peers'] | null>(null);
   const [neighbors, setNeighbors] = useState<Awaited<ReturnType<typeof exploreNeighbors>>['neighbors'] | null>(null);
   const [decomposeNodes, setDecomposeNodes] = useState<Awaited<ReturnType<typeof exploreDecompose>>['nodes'] | null>(null);
   const [decomposeBusy, setDecomposeBusy] = useState(false);
@@ -103,24 +107,6 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
   }, [idHex, tenant, quote, lexiconAttempt, presentation.id]);
 
   useEffect(() => {
-    setEntity(null);
-    setUnlocked(false);
-    setPreview(null);
-    setPreviewError(null);
-    setInspectReceipt(null);
-    setExportReceipt(null);
-    setErr(null);
-    setLinksUnlocked(false);
-    setNeighborsUnlocked(false);
-    setMembers(null);
-    setPeers(null);
-    setNeighbors(null);
-    setDecomposeNodes(null);
-    setDetailLoading(false);
-    setNeedsGate(false);
-  }, [idHex, selectedId, setBreadcrumb]);
-
-  useEffect(() => {
     if (preview || (selectedLabel && !inspectOpen)) return;
     const controller = new AbortController();
     explorePreview(idHex, { tenant, signal: controller.signal }).then(p => {
@@ -136,51 +122,33 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
 
   useEffect(() => {
     if (!inspectOpen || unlocked || detailLoading || needsGate || err) return;
-    setDetailLoading(true);
-    void exploreEntity(idHex, { tenant, quoteId: quote })
-      .then((res) => {
-        setEntity(res.entity);
-        setInspectReceipt(res.billing ?? null);
-        setUnlocked(true);
-      })
-      .catch((e) => {
-        if (e instanceof PaymentRequiredError) {
-          setNeedsGate(true);
-          return;
-        }
-        setErr(e instanceof Error ? e.message : String(e));
-      })
-      .finally(() => setDetailLoading(false));
+    void loadDetail(false);
   }, [inspectOpen, unlocked, detailLoading, needsGate, err, idHex, tenant, quote]);
 
-  async function loadFull() {
+  async function loadDetail(all: boolean) {
     if (detailLoading) return;
     setDetailLoading(true);
     setErr(null);
     try {
-      const res = await exploreEntity(idHex, { tenant, quoteId: quote });
+      const quoteId = useExploreStore.getState().quoteId || useAppStore.getState().quoteId;
+      const res = await exploreEntity(idHex, { tenant, quoteId },
+        all ? { consensus_limit: -1, evidence_limit: -1 } : undefined);
+      if (res.entity.id_hex.toLowerCase() !== idHex.toLowerCase())
+        throw new Error('The inspection returned a different entity.');
+      const scan = res.entity.scan;
+      if (all && (!scan || scan.consensus_in_truncated !== false || scan.consensus_out_truncated !== false
+        || scan.evidence_truncated !== false))
+        throw new Error('The server could not confirm a complete read. Your previous results are still shown.');
       setEntity(res.entity);
       setInspectReceipt(res.billing ?? null);
+      setNeedsGate(false);
       setUnlocked(true);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      if (!all && e instanceof PaymentRequiredError) setNeedsGate(true);
+      else setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setDetailLoading(false);
-    }
-  }
-
-  async function loadLinks() {
-    setErr(null);
-    try {
-      const [m, p] = await Promise.all([
-        exploreMembers(idHex, 100, { tenant, quoteId: quote }),
-        explorePeers(idHex, 100, { tenant, quoteId: quote }),
-      ]);
-      setMembers(m.members);
-      setPeers(p.peers);
-      setLinksUnlocked(true);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setExpand(false);
     }
   }
 
@@ -219,7 +187,9 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
   }
 
   async function downloadExport(options?: ExploreExportRequestBody) {
+    if (exportBusy) return;
     setExportBusy(true);
+    setExportSummary(null);
     setErr(null);
     try {
       const res = await exploreExport(
@@ -230,6 +200,17 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
       if (res.export.id_hex.toLowerCase() !== idHex.toLowerCase())
         throw new Error('Export identity mismatch. Download stopped.');
       setExportReceipt(res.billing ?? null);
+      const { scan, members, peers } = res.export;
+      if (!scan || scan.members_loaded !== members.length || scan.peers_loaded !== peers.length
+        || typeof scan.members_truncated !== 'boolean' || typeof scan.peers_truncated !== 'boolean' || !scan.peer_scope)
+        throw new Error('The server did not confirm member and peer coverage. Download stopped.');
+      if ((options?.full ?? true) && (!scan.full || scan.members_truncated || scan.peers_truncated ||
+        scan.peers_limit !== -1 || scan.members_limit !== -1 || scan.consensus_in_truncated !== false ||
+        scan.consensus_out_truncated !== false || scan.evidence_truncated !== false))
+        throw new Error('The full export was incomplete. Download stopped.');
+      setExportSummary(`Export · ${members.length.toLocaleString()} member links (${scan.members_truncated ? 'partial' : 'complete'}) · ` +
+        `${peers.length.toLocaleString()} peer links (${scan.peers_truncated ? 'partial' : 'complete'}). ${scan.peer_scope}.` +
+        (scan.graph_truncated ? ' Graph traversal was partial.' : ''));
       const blob = new Blob([JSON.stringify(res.export, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -286,7 +267,7 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
         unlocked={unlocked}
         exportBusy={exportBusy}
         onCopyId={copyId}
-        onExport={() => void downloadExport()}
+        onExport={() => setTab('export')}
         onAskSubstrate={askSubstrate}
       /> : <header className={styles.header}><div><h2 title={idHex}>{selectedLabel ?? knownLabel ?? entity?.label ?? (previewError ? idHex : 'Loading…')}</h2><Button variant="ghost" size="sm" onClick={copyId}>{copied ? 'Reference copied' : 'Copy reference'}</Button></div><div className={styles.actions}><Button asChild variant="ghost" size="sm"><RouterLink to={`/explore/entity/${idHex}`}>Full entity</RouterLink></Button><Button variant="ghost" onClick={askSubstrate}>Ask substrate</Button></div></header>}
 
@@ -300,17 +281,17 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
         : lexiconGated ? <GatePrompt serviceId="inspect" label="Read recorded meanings, usage and relationships." onReady={() => setLexiconAttempt(value => value + 1)} />
           : <LexiconEntry key={idHex} field={lexicon} error={lexiconError} onRetry={() => setLexiconAttempt(value => value + 1)} />}
 
-      {(preview || selectedLabel) && <NavTabs
+      <NavTabs
         label="Entity inspection views"
         tabs={TAB_IDS.map((t) => ({
           id: t,
-          label: t,
+          label: t[0].toUpperCase() + t.slice(1),
           active: inspectOpen && tab === t,
           href: `${location.pathname}?${changeWorld(params, { detail: t === 'overview' ? null : t, inspect: '1' })}`,
           onIntent: () => { void TAB_PREFETCH[t](); },
           onClick: () => setTab(t),
         }))}
-      />}
+      />
 
       <details className={styles.inspector} open={inspectOpen} onToggle={event => {
         const open = event.currentTarget.open;
@@ -334,12 +315,12 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
           {needsGate ? (
             <GatePrompt
               serviceId="inspect"
-              label="Payment required for full glass-box detail — consensus neighborhood, geometry, evidence, and training export."
+              label="Inspect relationships, geometry and evidence."
               receipt={inspectReceipt}
-              onReady={() => void loadFull()}
+              onReady={() => void loadDetail(false)}
             />
           ) : err ? (
-            <Button onClick={() => void loadFull()}>Retry entity detail</Button>
+            <Button onClick={() => void loadDetail(false)}>Retry entity detail</Button>
           ) : detailLoading ? null : (
             <Muted>Loading entity detail…</Muted>
           )}
@@ -348,6 +329,15 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
 
       {inspectOpen && unlocked && show ? (
         <>
+          {(tab === 'overview' || tab === 'provenance') && entity &&
+            (!entity.scan || (tab === 'overview'
+              ? entity.scan.consensus_in_truncated || entity.scan.consensus_out_truncated
+              : entity.scan.evidence_truncated)) && (
+            expand ? <GatePrompt serviceId="inspect" label="Read all incoming and outgoing claims and testimony."
+              onReady={() => loadDetail(true)} />
+              : <Button variant="ghost" onClick={() => setExpand(true)}>Load all claims and testimony</Button>
+          )}
+          {tab === 'export' && exportSummary && <p role="status">{exportSummary}</p>}
           <div className={fillTab ? styles.tabFill : undefined}>
             <EntityTabPanel
               tab={tab}
@@ -364,10 +354,6 @@ export function EntityDetail({ selectedId, selectedLabel, selectedType }: { sele
               decomposeNodes={decomposeNodes}
               decomposeBusy={decomposeBusy}
               onDecompose={() => void runDecompose()}
-              linksUnlocked={linksUnlocked}
-              members={members}
-              peers={peers}
-              onLoadLinks={() => void loadLinks()}
               exportBusy={exportBusy}
               onExport={(opts) => void downloadExport(opts)}
               exportReceipt={exportReceipt}

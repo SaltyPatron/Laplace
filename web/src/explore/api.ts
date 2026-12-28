@@ -2,6 +2,7 @@ import { apiGet, apiGetArrayBuffer, apiPost, type ApiOptions, type PreflightQuot
 import type {
   BillingReceipt,
   ExploreAdjacencyResponse,
+  ExplorePeer,
   ExploreCatalogResponse,
   ExploreCooccurrenceResponse,
   ExploreEntityDetailResponse,
@@ -180,7 +181,10 @@ export function explorePeers(idHex: string, limit = 100, opts: ApiOptions = {}) 
   return apiGet<{
     peers: {
       id_hex: string;
-      peers: { peer: string; kind: string; strength: number }[];
+      peers: ExplorePeer[];
+      peer_scope?: string | null;
+      truncated?: boolean | null;
+      limit?: number | null;
     };
     billing?: BillingReceipt | null;
   }>(`/v1/explore/entities/${idHex}/peers?limit=${limit}`, opts);
@@ -190,6 +194,8 @@ export function exploreMembers(idHex: string, limit = 100, opts: ApiOptions = {}
   return apiGet<{
     members: {
       id_hex: string;
+      truncated?: boolean | null;
+      limit?: number | null;
       members: { member_id_hex: string; member_label: string; kind: string; eff_mu: number; witnesses: number }[];
     };
     billing?: BillingReceipt | null;
@@ -305,12 +311,12 @@ export function exploreUnicodePoint(codepoint: number, opts: ApiOptions = {}) { 
 
 export function exploreUnicodePositions(receipt: string, opts: ApiOptions = {}) { return apiGetArrayBuffer(`/v1/explore/unicode/positions/${encodeURIComponent(receipt)}.bin`, opts); }
 
-export function exploreNextTo(idHex: string, limit = 24, opts: ApiOptions = {}) {
-  return apiGet<ExploreAdjacencyResponse>(`/v1/explore/entities/${idHex}/next-to?limit=${limit}`, opts);
+export function exploreNextTo(idHex: string, limit = 24, opts: ApiOptions = {}, offset = 0) {
+  return apiGet<ExploreAdjacencyResponse>(`/v1/explore/entities/${idHex}/next-to?limit=${limit}&offset=${offset}`, opts);
 }
 
-export function exploreOccursWith(idHex: string, limit = 24, opts: ApiOptions = {}) {
-  return apiGet<ExploreCooccurrenceResponse>(`/v1/explore/entities/${idHex}/occurs-with?limit=${limit}`, opts);
+export function exploreOccursWith(idHex: string, limit = 24, opts: ApiOptions = {}, offset = 0) {
+  return apiGet<ExploreCooccurrenceResponse>(`/v1/explore/entities/${idHex}/occurs-with?limit=${limit}&offset=${offset}`, opts);
 }
 
 export function exploreHighway(division?: string | null, limit = 50, offset = 0, opts: ApiOptions = {}) {

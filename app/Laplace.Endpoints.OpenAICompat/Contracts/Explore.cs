@@ -229,7 +229,14 @@ public sealed record ExploreScanMetadata(
     [property: JsonPropertyName("consensus_out_truncated")] bool ConsensusOutTruncated,
     [property: JsonPropertyName("consensus_in_truncated")] bool ConsensusInTruncated,
     [property: JsonPropertyName("evidence_truncated")] bool EvidenceTruncated,
-    [property: JsonPropertyName("graph_truncated")] bool GraphTruncated);
+    [property: JsonPropertyName("graph_truncated")] bool GraphTruncated,
+    [property: JsonPropertyName("members_truncated")] bool? MembersTruncated = null,
+    [property: JsonPropertyName("peers_truncated")] bool? PeersTruncated = null,
+    [property: JsonPropertyName("members_limit")] int? MembersLimit = null,
+    [property: JsonPropertyName("peers_limit")] int? PeersLimit = null,
+    [property: JsonPropertyName("members_loaded")] int? MembersLoaded = null,
+    [property: JsonPropertyName("peers_loaded")] int? PeersLoaded = null,
+    [property: JsonPropertyName("peer_scope")] string? PeerScope = null);
 
 public sealed record ExploreEntityResponse(
     [property: JsonPropertyName("id_hex")] string IdHex,
@@ -291,7 +298,9 @@ public sealed record ExploreNeighborsDetailResponse(
 
 public sealed record ExploreMembersResponse(
     [property: JsonPropertyName("id_hex")] string IdHex,
-    [property: JsonPropertyName("members")] IReadOnlyList<ExploreMemberRow> Members);
+    [property: JsonPropertyName("members")] IReadOnlyList<ExploreMemberRow> Members,
+    [property: JsonPropertyName("truncated")] bool? Truncated = null,
+    [property: JsonPropertyName("limit")] int? Limit = null);
 
 public sealed record ExploreMembersDetailResponse(
     [property: JsonPropertyName("id")] string Id,
@@ -302,12 +311,18 @@ public sealed record ExploreMembersDetailResponse(
 
 public sealed record ExplorePeersResponse(
     [property: JsonPropertyName("id_hex")] string IdHex,
-    [property: JsonPropertyName("peers")] IReadOnlyList<ExplorePeerRow> Peers);
+    [property: JsonPropertyName("peers")] IReadOnlyList<ExplorePeerRow> Peers,
+    [property: JsonPropertyName("truncated")] bool? Truncated = null,
+    [property: JsonPropertyName("limit")] int? Limit = null,
+    [property: JsonPropertyName("peer_scope")] string? PeerScope = null);
 
 public sealed record ExplorePeerRow(
     [property: JsonPropertyName("peer")] string Peer,
     [property: JsonPropertyName("kind")] string Kind,
-    [property: JsonPropertyName("strength")] double Strength);
+    [property: JsonPropertyName("strength")] double? Strength,
+    [property: JsonPropertyName("peer_id_hex")] string? PeerIdHex = null,
+    [property: JsonPropertyName("relation_id_hex")] string? RelationIdHex = null,
+    [property: JsonPropertyName("route")] short? Route = null);
 
 public sealed record ExplorePeersDetailResponse(
     [property: JsonPropertyName("id")] string Id,
@@ -572,7 +587,10 @@ public sealed record ExploreAdjacencyRow(
 
 public sealed record ExploreAdjacencyResponse(
     [property: JsonPropertyName("id_hex")] string IdHex,
-    [property: JsonPropertyName("items")] IReadOnlyList<ExploreAdjacencyRow> Items);
+    [property: JsonPropertyName("items")] IReadOnlyList<ExploreAdjacencyRow> Items,
+    [property: JsonPropertyName("offset")] int Offset = 0,
+    [property: JsonPropertyName("precedes_more")] bool PrecedesMore = false,
+    [property: JsonPropertyName("follows_more")] bool FollowsMore = false);
 
 public sealed record ExploreCooccurrenceRow(
     [property: JsonPropertyName("peer_id_hex")] string PeerIdHex,
@@ -582,7 +600,9 @@ public sealed record ExploreCooccurrenceRow(
 
 public sealed record ExploreCooccurrenceResponse(
     [property: JsonPropertyName("id_hex")] string IdHex,
-    [property: JsonPropertyName("items")] IReadOnlyList<ExploreCooccurrenceRow> Items);
+    [property: JsonPropertyName("items")] IReadOnlyList<ExploreCooccurrenceRow> Items,
+    [property: JsonPropertyName("offset")] int Offset = 0,
+    [property: JsonPropertyName("has_more")] bool HasMore = false);
 
 public sealed record ExploreHighwayDivisionSummary(
     [property: JsonPropertyName("division")] string Division,

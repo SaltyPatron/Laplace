@@ -62,6 +62,8 @@ export interface Strand {
   distances?: { geodesic?: number | null; frechet?: number | null };
   /** Consensus rating or structural occurrence count. */
   strength: number | null;
+  paths?: number;
+  occurrences?: number;
   /** Consensus deviation for attested strands; null otherwise. */
   uncertainty: number | null;
   state: StrandState;
@@ -80,6 +82,10 @@ export type FacetName = 'made-of' | 'appears-in' | 'next-to' | 'occurs-with' | '
 
 export interface Facet<T = Strand> {
   canReadAll?: boolean;
+  relationPage?: {
+    offset: number;
+    groups: { label: string; count: number; more: boolean }[];
+  };
   entity: EntityRef;
   facet: FacetName;
   items: T[];

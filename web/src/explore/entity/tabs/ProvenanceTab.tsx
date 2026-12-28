@@ -35,17 +35,24 @@ function groupEvidence(items: LabeledEvidenceItem[]) {
 export function ProvenanceTab({ entity }: { entity: ExploreEntityResponse }) {
   const grouped = useMemo(() => groupEvidence(entity.evidence), [entity.evidence]);
 
-  if (entity.evidence.length === 0) {
-    return <Muted>No provenance-backed claims recorded.</Muted>;
-  }
+  const distinct = useMemo(() => {
+    const ids = entity.evidence.map(row => row.claim_id);
+    return ids.every(Boolean) ? new Set(ids).size : null;
+  }, [entity.evidence]);
+  const more = entity.scan?.evidence_truncated;
 
   return (
     <div className={evidenceStyles.evidence}>
+      <Muted>Testimony · {entity.evidence.length.toLocaleString()} of {entity.evidence_count?.toLocaleString() ?? 'unknown'} rows loaded
+        {more == null ? ' · coverage unknown' : more ? ' · more available' : ' · complete'}</Muted>
+      <Muted>{entity.scan && entity.scan.evidence_limit != null ? 'Outgoing testimony' : entity.scan ? 'Both directions' : 'Direction unknown'}
+        {distinct != null && ` · ${distinct.toLocaleString()} distinct claims loaded`}</Muted>
+      {!entity.evidence.length && <Muted>No testimony loaded.</Muted>}
       {grouped.map(([relation, items]) => (
         <section key={relation} className={evidenceStyles.group}>
           <h4 className={evidenceStyles.groupTitle}>
             {relation}
-            <span className={evidenceStyles.groupCount}>{items.length}</span>
+            <span className={evidenceStyles.groupCount}>{items.length} loaded</span>
           </h4>
           <Table className={evidenceStyles.table}>
             <thead>

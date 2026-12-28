@@ -4,7 +4,7 @@ import { LoadingText } from '@ui';
 import type { GlomeNode } from '../glome/GlomeCanvas';
 import type { WalkPathNode } from '../store';
 import type { BillingReceipt, ExploreEntityPreviewResponse, ExploreEntityResponse } from '../types';
-import type { exploreDecompose, exploreMembers, explorePeers, ExploreExportRequestBody } from '../api';
+import type { exploreDecompose, ExploreExportRequestBody } from '../api';
 import type { EntityTab, NeighborMode } from './tabs/types';
 
 const loadOverviewTab = () => import('./tabs/OverviewTab');
@@ -50,10 +50,6 @@ export function EntityTabPanel({
   decomposeNodes,
   decomposeBusy,
   onDecompose,
-  linksUnlocked,
-  members,
-  peers,
-  onLoadLinks,
   exportBusy,
   onExport,
   exportReceipt,
@@ -72,10 +68,6 @@ export function EntityTabPanel({
   decomposeNodes: Awaited<ReturnType<typeof exploreDecompose>>['nodes'] | null;
   decomposeBusy: boolean;
   onDecompose: () => void;
-  linksUnlocked: boolean;
-  members: Awaited<ReturnType<typeof exploreMembers>>['members'] | null;
-  peers: Awaited<ReturnType<typeof explorePeers>>['peers'] | null;
-  onLoadLinks: () => void;
   exportBusy: boolean;
   onExport: (options?: ExploreExportRequestBody) => void;
   exportReceipt: BillingReceipt | null;
@@ -113,14 +105,7 @@ export function EntityTabPanel({
         onDecompose={onDecompose}
       />
     ) : null}
-    {tab === 'links' ? (
-      <LinksTab
-        linksUnlocked={linksUnlocked}
-        members={members}
-        peers={peers}
-        onLoadLinks={onLoadLinks}
-      />
-    ) : null}
+    {tab === 'links' ? <LinksTab idHex={show.id_hex} /> : null}
     {tab === 'provenance' ? <ProvenanceTab entity={show} /> : null}
     {tab === 'export' ? (
       <ExportTab

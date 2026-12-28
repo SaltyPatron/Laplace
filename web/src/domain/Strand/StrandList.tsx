@@ -44,6 +44,10 @@ function StrandRow({ strand, side, highlight }: { strand: Strand; side: 'to' | '
   return <li className={styles.row}>
     <div className={styles.main}>
       <EntityChip id={other.id} label={other.label} highlight={highlight} />
+      {strand.paths != null && <span className={styles.muted}>
+        {strand.occurrences != null && `${strand.occurrences.toLocaleString()} ${strand.occurrences === 1 ? 'occurrence' : 'occurrences'} · `}
+        {strand.paths.toLocaleString()} {strand.paths === 1 ? 'path' : 'paths'}
+      </span>}
       {strand.position != null && <span className={styles.muted}>{strand.pathTier != null && <>Tier {strand.pathTier} · </>}Vertex {strand.position}</span>}
       {strand.distances && <span className={styles.muted}>Derived distances · Geodesic {strand.distances.geodesic ?? 'unavailable'} · Fréchet {strand.distances.frechet ?? 'unavailable'}</span>}
       {strand.kind.startsWith('attested:') && !strand.spiders.length && <span className={styles.muted}>Source details unavailable</span>}

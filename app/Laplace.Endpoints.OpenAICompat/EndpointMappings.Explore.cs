@@ -274,8 +274,8 @@ internal static partial class ExploreEndpoints
             IBillingOrchestrator billing,
             CancellationToken ct) =>
         {
-            if (consensus_limit < -1 || evidence_limit < -1)
-                return EndpointJson.BadRequest("invalid_request_error", "Limits must be >= 0 or -1 for unbounded full scan.");
+            if (!ExploreWindow.Valid(consensus_limit) || !ExploreWindow.Valid(evidence_limit))
+                return EndpointJson.BadRequest("invalid_request_error", "Limits must be -1 for all rows or between 0 and 2147483646.");
             if (lexicon_rounds is < 1)
                 return EndpointJson.BadRequest("invalid_request_error", "Lexicon rounds must be positive.");
             if (hops < 0 || fanout < 1 || max_nodes < 0)
@@ -432,8 +432,9 @@ internal static partial class ExploreEndpoints
             var payload = await EndpointJson.ReadJsonAsync<ExploreTrainingExportRequest>(request, ct)
                 ?? new ExploreTrainingExportRequest();
 
-            if (payload.ConsensusLimit < -1 || payload.EvidenceLimit < -1 || payload.MembersLimit < -1 || payload.PeersLimit < -1)
-                return EndpointJson.BadRequest("invalid_request_error", "Export limits must be >= 0 or -1 for unbounded full scan.");
+            if (!ExploreWindow.Valid(payload.ConsensusLimit) || !ExploreWindow.Valid(payload.EvidenceLimit)
+                || !ExploreWindow.Valid(payload.MembersLimit) || !ExploreWindow.Valid(payload.PeersLimit))
+                return EndpointJson.BadRequest("invalid_request_error", "Export limits must be -1 for all rows or between 0 and 2147483646.");
             if (payload.Hops < 0 || payload.Fanout < 1 || payload.MaxNodes < 0)
                 return EndpointJson.BadRequest("invalid_request_error", "Hops and max_nodes must be nonnegative. Lexicon fanout must be positive.");
             if (!TryParseGraphWalkOptions(payload.Families, payload.MinTier, payload.MaxTier, payload.MinWitnesses, out var graphOptions, out var graphError))
@@ -519,6 +520,8 @@ internal static partial class ExploreEndpoints
             IBillingOrchestrator billing,
             CancellationToken ct) =>
         {
+            if (!ExploreWindow.Valid(limit))
+                return EndpointJson.BadRequest("invalid_request_error", "Use -1 for all links or a nonnegative limit below 2147483647.");
             return await RunGatedExploreAsync(request, billing, "visualization.deep_export", ct, async gateQuote =>
             {
                 var members = await substrate.ExploreMembersAsync(idHex, limit ?? 100, ct);
@@ -548,6 +551,8 @@ internal static partial class ExploreEndpoints
             IBillingOrchestrator billing,
             CancellationToken ct) =>
         {
+            if (!ExploreWindow.Valid(limit))
+                return EndpointJson.BadRequest("invalid_request_error", "Use -1 for all links or a nonnegative limit below 2147483647.");
             return await RunGatedExploreAsync(request, billing, "visualization.deep_export", ct, async gateQuote =>
             {
                 var peers = await substrate.ExplorePeersAsync(idHex, limit ?? 48, ct);
@@ -692,14 +697,17 @@ internal static partial class ExploreEndpoints
         app.MapGet("/v1/explore/entities/{idHex}/next-to", async (
             string idHex,
             int? limit,
+            int? offset,
             ISubstrateClient substrate,
             CancellationToken ct) =>
         {
-            if (limit < 1) return EndpointJson.BadRequest("invalid_request_error", "Limit must be positive.");
-            var result = await substrate.ExploreAdjacencyAsync(idHex, limit ?? 24, ct);
+            var page = new ExploreWindow(limit ?? 24, offset ?? 0);
+            if (!page.CanPage)
+                return EndpointJson.BadRequest("invalid_request_error", "Use a positive limit and nonnegative offset with room for one more row.");
+            var result = await substrate.ExploreAdjacencyAsync(idHex, page.Probe, ct);
             if (result is null)
                 return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");
-            return Results.Json(result);
+            return Results.Json(page.Page(result));
         })
         .RequireRateLimiting("public-query")
         .WithTags("explore")
@@ -710,14 +718,17 @@ internal static partial class ExploreEndpoints
         app.MapGet("/v1/explore/entities/{idHex}/occurs-with", async (
             string idHex,
             int? limit,
+            int? offset,
             ISubstrateClient substrate,
             CancellationToken ct) =>
         {
-            if (limit < 1) return EndpointJson.BadRequest("invalid_request_error", "Limit must be positive.");
-            var result = await substrate.ExploreCooccurrenceAsync(idHex, limit ?? 24, ct);
+            var page = new ExploreWindow(limit ?? 24, offset ?? 0);
+            if (!page.CanPage)
+                return EndpointJson.BadRequest("invalid_request_error", "Use a positive limit and nonnegative offset with room for one more row.");
+            var result = await substrate.ExploreCooccurrenceAsync(idHex, page.Probe, ct);
             if (result is null)
                 return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");
-            return Results.Json(result);
+            return Results.Json(page.Page(result));
         })
         .RequireRateLimiting("public-query")
         .WithTags("explore")

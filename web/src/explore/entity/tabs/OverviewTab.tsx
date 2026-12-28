@@ -39,6 +39,11 @@ export function OverviewTab({ entity }: { entity: ExploreEntityResponse }) {
   const filteredIn = useMemo(() => filterRows(entity.consensus_in), [entity.consensus_in, entity.type, hiddenPredicates, minWitnesses, needle]);
   const totalCount = entity.consensus_out.length + entity.consensus_in.length;
   const visibleCount = filteredOut.length + filteredIn.length;
+  const claimCount = useMemo(() => {
+    const claims = [...entity.consensus_out, ...entity.consensus_in].map(row => row.claim_id_hex);
+    return claims.every(Boolean) ? new Set(claims).size : null;
+  }, [entity.consensus_out, entity.consensus_in]);
+  const coverage = (more?: boolean) => more == null ? 'coverage unknown' : more ? 'more available' : 'complete';
 
   function togglePredicate(rel: string) {
     setHiddenPredicates((prev) => {
@@ -51,8 +56,11 @@ export function OverviewTab({ entity }: { entity: ExploreEntityResponse }) {
   return (
     <>
       <Panel title="Recorded relations">
+        <Muted>Outgoing · {entity.consensus_out.length} loaded · {coverage(entity.scan?.consensus_out_truncated)}</Muted>
+        <Muted>Incoming · {entity.consensus_in.length} loaded · {coverage(entity.scan?.consensus_in_truncated)}</Muted>
+        {claimCount != null && <Muted>{claimCount.toLocaleString()} distinct claims loaded</Muted>}
         {!hasRelations ? (
-          <Muted>No consensus relations recorded.</Muted>
+          <Muted>No consensus relations loaded.</Muted>
         ) : (
           <>
             {totalCount > 4 ? (
@@ -81,7 +89,7 @@ export function OverviewTab({ entity }: { entity: ExploreEntityResponse }) {
                       setMinWitnesses(0);
                       setQuery('');
                     }}>
-                      Reset ({visibleCount}/{totalCount})
+                      Reset ({visibleCount}/{totalCount} loaded)
                     </Button>
                   ) : (
                     <Muted>{visibleCount.toLocaleString()} shown</Muted>
@@ -110,7 +118,7 @@ export function OverviewTab({ entity }: { entity: ExploreEntityResponse }) {
               <RelationTable title="Incoming" rows={filteredIn} entityType={entity.type} />
             ) : null}
             {filteredOut.length === 0 && filteredIn.length === 0 ? (
-              <Muted>No recorded relations match the current client filters.</Muted>
+              <Muted>No loaded relations match these filters.</Muted>
             ) : null}
           </>
         )}
@@ -197,7 +205,7 @@ function RelationTable({
 
   return (
     <>
-      <h3 className={styles.sectionTitle}>{title} ({rows.length})</h3>
+      <h3 className={styles.sectionTitle}>{title} ({rows.length} matching)</h3>
       <Table>
         <thead>
           <tr>
@@ -218,7 +226,7 @@ function RelationTable({
                       variant="ghost"
                       onClick={() => setExpandedGroups((prev) => new Set(prev).add(entry.rel))}
                     >
-                      Show {entry.hidden} more “{entry.rel}” rows ({entry.total} total)
+                      Show {entry.hidden} more “{entry.rel}” rows ({entry.total} matching)
                     </Button>
                   </Td>
                 </tr>

@@ -53,24 +53,30 @@ function FacetBody({ id, lens, identityError }: {
   const [params, setParams] = useSearchParams();
   const [localCursor, setLocalCursor] = useState<string | null>(null);
   const [complete, setComplete] = useState(false);
-  // Only direct parent offsets are shareable. Opaque cursors stay in this view.
   const isParent = lens.facet === 'appears-in';
-  const offset = params.get('parentOffset');
-  const page = isParent && params.get('parentOf') === id && offset && /^[1-9]\d{0,9}$/.test(offset) && Number(offset) <= 2147483597 ? offset : null;
+  const isRelation = lens.facet === 'next-to' || lens.facet === 'occurs-with';
+  const limit = isParent ? 50 : 100;
+  const offsetKey = isParent ? 'parentOffset' : 'relationOffset';
+  const subjectKey = isParent ? 'parentOf' : 'relationOf';
+  const offset = params.get(offsetKey);
+  const page = (isParent || (isRelation && params.get('relation') === lens.facet))
+    && params.get(subjectKey) === id && offset && /^[1-9]\d{0,9}$/.test(offset)
+    && Number(offset) <= 2147483647 - limit - Number(isRelation) ? offset : null;
   const cursor = localCursor ?? page;
   function goToOffset(value: number) {
     const next = new URLSearchParams(params);
     if (value > 0) {
-      next.set('parentOf', id);
-      next.set('parentOffset', String(value));
+      next.set(subjectKey, id);
+      next.set(offsetKey, String(value));
+      if (isRelation) next.set('relation', lens.facet);
     } else {
-      next.delete('parentOf');
-      next.delete('parentOffset');
+      next.delete(subjectKey);
+      next.delete(offsetKey);
+      if (isRelation) next.delete('relation');
     }
     setParams(next);
   }
   const [prevCursors, setPrevCursors] = useState<(string | null)[]>([]);
-  const limit = lens.facet === 'appears-in' ? 50 : 100;
   const read = useReadResource({
     key: JSON.stringify(['facet', id, lens.facet, cursor, tenant, quoteId, complete]),
     read: (signal) => complete ? readCompleteMeanings(id, { tenant, quoteId, signal }, 1)
@@ -81,7 +87,8 @@ function FacetBody({ id, lens, identityError }: {
   if (read.error) {
     const request = requestIdOf(read.error);
     if (read.error === identityError || (request && request === requestIdOf(identityError))) return null;
-    return <ErrorText requestId={request}>{plainMessage(read.error)} <UnstyledButton className={styles.link} onClick={() => void read.reload()}>Try again</UnstyledButton></ErrorText>;
+    return <ErrorText requestId={request}>{plainMessage(read.error)}
+      {page && <UnstyledButton className={styles.link} onClick={() => goToOffset(Number(page) - limit)}>Previous page</UnstyledButton>}  <UnstyledButton className={styles.link} onClick={() => void read.reload()}>Try again</UnstyledButton></ErrorText>;
   }
   if (!read.data) {
     if (read.status === 'cancelled') return <p className={styles.note}>Read stopped. <UnstyledButton className={styles.link} onClick={() => void read.reload()}>Read again</UnstyledButton></p>;
@@ -91,7 +98,11 @@ function FacetBody({ id, lens, identityError }: {
   const hasPaging = page != null || prevCursors.length > 0 || facet.cursor != null;
   return <>
     <p className={styles.summary}>
-      {facet.total != null ? `${facet.total.toLocaleString()} ${facet.total === 1 ? 'result' : 'results'}` : `${facet.items.length.toLocaleString()}+ results`}
+      {facet.relationPage ? facet.relationPage.groups.map(({ label, count, more }) => {
+        const start = facet.relationPage!.offset;
+        if (!count) return start ? `${label} · no further peers` : `${label} · 0 peers`;
+        return `${label} · ${start + 1}–${start + count} ${more ? 'of unknown total' : 'of ' + (start + count)} peers`;
+      }).join('  /  ') : facet.total != null ? `${facet.total.toLocaleString()} ${facet.total === 1 ? 'result' : 'results'}` : `${facet.items.length.toLocaleString()}+ results`}
       {facet.sources.length > 0 && ` · from ${facet.sources.length} ${facet.sources.length === 1 ? 'source' : 'sources'}`}
     </p>
     {lens.facet === 'appears-in' && <p className={styles.note}>Direct parents · one hop · {limit} per page</p>}
@@ -109,7 +120,7 @@ function FacetBody({ id, lens, identityError }: {
       }}>Previous</Button>
       <Button variant="ghost" disabled={!facet.cursor} onClick={() => {
         if (!facet.cursor) return;
-        if (isParent && !localCursor && facet.cursor === String(Number(page) + limit))
+        if ((isParent || isRelation) && !localCursor && facet.cursor === String(Number(page) + limit))
           return goToOffset(Number(facet.cursor));
         setPrevCursors((stack) => [...stack, localCursor]);
         setLocalCursor(facet.cursor);

@@ -28,6 +28,8 @@ export function ExportPanel({
   const [full, setFull] = useState(true);
   const [consensusLimit, setConsensusLimit] = useState('');
   const [evidenceLimit, setEvidenceLimit] = useState('');
+  const [membersLimit, setMembersLimit] = useState('');
+  const [peersLimit, setPeersLimit] = useState('');
   const [hops, setHops] = useState('0');
   const [fanout, setFanout] = useState('24');
   const [maxNodes, setMaxNodes] = useState('');
@@ -36,6 +38,11 @@ export function ExportPanel({
   const [maxTier, setMaxTier] = useState('');
   const [minWitnesses, setMinWitnesses] = useState('');
   const parsedHops = parseOptionalInt(hops) ?? 0;
+
+  const invalidLimit = !full && [consensusLimit, evidenceLimit, membersLimit, peersLimit].some(s => {
+    const n = parseOptionalInt(s);
+    return !!s && (n == null || n < -1 || n >= 2147483647);
+  });
 
   function toggleFamily(fam: GraphEdgeFamily) {
     setFamilies((prev) => {
@@ -50,8 +57,8 @@ export function ExportPanel({
       full,
       consensus_limit: full ? -1 : parseOptionalInt(consensusLimit),
       evidence_limit: full ? -1 : parseOptionalInt(evidenceLimit),
-      members_limit: full ? -1 : undefined,
-      peers_limit: full ? -1 : undefined,
+      members_limit: full ? -1 : parseOptionalInt(membersLimit),
+      peers_limit: full ? -1 : parseOptionalInt(peersLimit),
       include_members: true,
       include_peers: true,
       include_graph: parsedHops > 0,
@@ -78,8 +85,9 @@ export function ExportPanel({
       ) : null}
       <label className={styles.toggle}>
         <input type="checkbox" checked={full} onChange={(e) => setFull(e.target.checked)} />
-        Full scan (unbounded — export every claim, spider, and witness row without top-k caps)
+        Full scan of claims, testimony, member links and peer links
       </label>
+      <Muted>Peers include attested links ranked by confidence, followed by unscored containers. Tree limits apply separately.</Muted>
       <div className={styles.controls}>
         {!full && (
           <>
@@ -89,10 +97,16 @@ export function ExportPanel({
             <Field label="Evidence limit (-1 = all)">
               <Input type="number" min={-1} value={evidenceLimit} placeholder="80" onChange={(e) => setEvidenceLimit(e.target.value)} />
             </Field>
+            <Field label="Member links (-1 = all)">
+              <Input type="number" min={-1} value={membersLimit} placeholder="100" onChange={(e) => setMembersLimit(e.target.value)} />
+            </Field>
+            <Field label="Peer links (-1 = all)">
+              <Input type="number" min={-1} value={peersLimit} placeholder="48" onChange={(e) => setPeersLimit(e.target.value)} />
+            </Field>
           </>
         )}
-        <Field label="Tree hops (0–8)">
-          <Input type="number" min={0} max={8} value={hops} placeholder="0" onChange={(e) => setHops(e.target.value)} />
+        <Field label="Tree hops">
+          <Input type="number" min={0} value={hops} placeholder="0" onChange={(e) => setHops(e.target.value)} />
         </Field>
         <Field label="Fanout / subject">
           <Input type="number" min={1} value={fanout} placeholder="24" onChange={(e) => setFanout(e.target.value)} />
@@ -127,12 +141,18 @@ export function ExportPanel({
           </label>
         </div>
       )}
+      {invalidLimit && <Muted>Use −1 for all rows or a whole number from 0 to 2147483646.</Muted>}
       {!confirmed ? (
-        <Button variant="ghost" onClick={() => setConfirmed(true)}>Review export estimate</Button>
+        <Button variant="ghost" onClick={() => setConfirmed(true)}>Review export scope</Button>
       ) : (
-        <Button disabled={busy} loading={busy} onClick={() => onExport(buildBody())}>
-          {busy ? 'Exporting…' : 'Confirm download (recipe.export)'}
-        </Button>
+        <>
+          <Muted>{full ? 'All claims, testimony and links.' :
+            `Requested limits · ${consensusLimit || '120'} claims per direction · ${evidenceLimit || '80'} outgoing testimony rows · ${membersLimit || '100'} member links · ${peersLimit || '48'} peer links. −1 includes all rows.`}
+            {parsedHops ? ` Tree walk · ${parsedHops} hops.` : ' No tree walk.'}</Muted>
+          <Button disabled={busy || invalidLimit} loading={busy} onClick={() => onExport(buildBody())}>
+            {busy ? 'Exporting…' : 'Confirm download (recipe.export)'}
+          </Button>
+        </>
       )}
       {receipt ? (
         <Muted>

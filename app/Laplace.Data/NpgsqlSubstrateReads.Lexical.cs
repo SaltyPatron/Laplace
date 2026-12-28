@@ -103,7 +103,9 @@ public static partial class NpgsqlSubstrateReads
             }, ct: ct, label: "concept_members", onError: onError);
     }
 
-    public readonly record struct ConceptPeerRow(string Peer, string Kind, double Strength);
+    public readonly record struct ConceptPeerRow(
+        string Peer, string Kind, double? Strength, string PeerIdHex,
+        string? RelationIdHex, short Route);
 
     public static Task<IReadOnlyList<ConceptPeerRow>> ConceptPeersAsync(
         NpgsqlConnection conn, byte[] id, int limit, CancellationToken ct,
@@ -112,8 +114,10 @@ public static partial class NpgsqlSubstrateReads
         const string sql = """
             SELECT coalesce(public.laplace_label_text(public.blake3_send(c.entity), false), encode(public.blake3_send(c.entity), 'hex')),
                    coalesce(public.laplace_label_text(public.blake3_send(c.rel), false), 'peer'),
-                   public.laplace_confidence(c.rating, c.deviation, 2::double precision)
-            FROM public.laplace_couple(ARRAY[public.blake3_from_bytea($1)], $2::integer::bigint,
+                   public.laplace_confidence(c.rating, c.deviation, 2::double precision),
+                   encode(public.blake3_send(c.entity), 'hex'),
+                   encode(public.blake3_send(c.rel), 'hex'), c.route
+            FROM public.laplace_couple(ARRAY[public.blake3_from_bytea($1)], -1::bigint,
                 '{}'::public.blake3[], 0::smallint, 0.0, 0,
                 NULL::public.blake3[], 2::double precision, NULL::public.blake3,
                 NULL::smallint, NULL::smallint, NULL::smallint[], NULL::smallint[]) c
@@ -121,7 +125,9 @@ public static partial class NpgsqlSubstrateReads
             LIMIT CASE WHEN $2 < 0 THEN NULL ELSE $2 END
             """;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
-            static r => new ConceptPeerRow(r.GetString(0), r.GetString(1), r.GetDouble(2)),
+            static r => new ConceptPeerRow(
+                r.GetString(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetDouble(2),
+                r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4), r.GetInt16(5)),
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id });

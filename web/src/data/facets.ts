@@ -274,7 +274,12 @@ async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptio
       return envelope(from, facet, items, read.neighbors.structural.length >= (q.limit ?? 12) || items.length < read.neighbors.structural.length);
     }
     case 'next-to': {
-      const [e, read] = await Promise.all([entity(id, opts), exploreNextTo(id, q.limit ?? 24, opts)]);
+      const limit = q.limit ?? 24;
+      const offset = Number(q.cursor ?? 0);
+      const [e, read] = await Promise.all([entity(id, opts), exploreNextTo(id, limit, opts, offset)]);
+      if (read.id_hex.toLowerCase() !== id.toLowerCase() || read.offset !== offset
+        || typeof read.precedes_more !== 'boolean' || typeof read.follows_more !== 'boolean')
+        throw new Error('The server did not confirm this relationship page.');
       const from = ref(e.id_hex, e.label, e.tier ?? 0, e.category ?? e.type);
       const items = read.items.map<Strand>((item) => {
         const peer = ref(item.peer_id_hex, item.peer_label);
@@ -283,27 +288,43 @@ async function adapt(id: string, facet: FacetName, q: FacetQuery, opts: ApiOptio
           from: precedes ? peer : from,
           to: precedes ? from : peer,
           kind: precedes ? 'precedes' : 'follows',
-          strength: item.occurrences,
+          strength: null,
+          occurrences: item.occurrences,
+          paths: item.paths,
           uncertainty: null,
           state: 'structural',
           spiders: [],
         };
       });
-      return envelope(from, facet, items);
+      const more = read.precedes_more || read.follows_more;
+      const groups = [
+        { label: 'Before', count: items.filter(s => s.kind === 'precedes').length, more: read.precedes_more },
+        { label: 'After', count: items.filter(s => s.kind === 'follows').length, more: read.follows_more },
+      ];
+      return { ...envelope(from, facet, items, more, null), relationPage: { offset, groups },
+        cursor: more ? String(offset + limit) : null };
     }
     case 'occurs-with': {
-      const [e, read] = await Promise.all([entity(id, opts), exploreOccursWith(id, q.limit ?? 24, opts)]);
+      const limit = q.limit ?? 24;
+      const offset = Number(q.cursor ?? 0);
+      const [e, read] = await Promise.all([entity(id, opts), exploreOccursWith(id, limit, opts, offset)]);
+      if (read.id_hex.toLowerCase() !== id.toLowerCase() || read.offset !== offset
+        || typeof read.has_more !== 'boolean')
+        throw new Error('The server did not confirm this relationship page.');
       const from = ref(e.id_hex, e.label, e.tier ?? 0, e.category ?? e.type);
       const items = read.items.map<Strand>((item) => ({
         from,
         to: ref(item.peer_id_hex, item.peer_label),
         kind: 'co-occurs',
-        strength: item.co_paths,
+        strength: null,
+        paths: item.co_paths,
         uncertainty: null,
         state: 'structural',
         spiders: [],
       }));
-      return envelope(from, facet, items);
+      const groups = [{ label: 'Peers', count: items.length, more: read.has_more }];
+      return { ...envelope(from, facet, items, read.has_more, read.has_more ? null : offset + items.length),
+        relationPage: { offset, groups }, cursor: read.has_more ? String(offset + limit) : null };
     }
   }
 }

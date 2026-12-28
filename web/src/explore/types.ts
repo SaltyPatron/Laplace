@@ -347,6 +347,13 @@ export interface ExploreScanMetadata {
   consensus_in_truncated: boolean;
   evidence_truncated: boolean;
   graph_truncated: boolean;
+  members_truncated?: boolean | null;
+  peers_truncated?: boolean | null;
+  members_limit?: number | null;
+  peers_limit?: number | null;
+  members_loaded?: number | null;
+  peers_loaded?: number | null;
+  peer_scope?: string | null;
 }
 
 export interface ExploreEntityResponse {
@@ -388,6 +395,9 @@ export interface ExploreAdjacencyRow {
 export interface ExploreAdjacencyResponse {
   id_hex: string;
   items: ExploreAdjacencyRow[];
+  offset: number;
+  precedes_more: boolean;
+  follows_more: boolean;
 }
 
 export interface ExploreCooccurrenceRow {
@@ -400,6 +410,8 @@ export interface ExploreCooccurrenceRow {
 export interface ExploreCooccurrenceResponse {
   id_hex: string;
   items: ExploreCooccurrenceRow[];
+  offset: number;
+  has_more: boolean;
 }
 
 export interface ExploreHighwayDivisionSummary {
@@ -440,6 +452,15 @@ export interface ExploreEntityDetailResponse {
   entity: ExploreEntityResponse;
   billing?: BillingReceipt | null;
 }
+export interface ExplorePeer {
+  peer: string;
+  kind: string;
+  strength: number | null;
+  peer_id_hex?: string | null;
+  relation_id_hex?: string | null;
+  route?: number | null;
+}
+
 export interface ExploreTrainingExportDetailResponse {
   id: string;
   export: {
@@ -450,7 +471,7 @@ export interface ExploreTrainingExportDetailResponse {
     consensus_rows: number;
     entity: ExploreEntityResponse;
     members: { member_id_hex: string; member_label: string; kind: string; eff_mu: number; witnesses: number; }[];
-    peers: { peer: string; kind: string; strength: number; }[];
+    peers: ExplorePeer[];
     graph?: ExploreGraphResponse | null;
     scan?: ExploreScanMetadata | null;
   };

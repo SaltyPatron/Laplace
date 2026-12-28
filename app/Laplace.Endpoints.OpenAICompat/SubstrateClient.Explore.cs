@@ -529,8 +529,10 @@ internal sealed partial class SubstrateClient
         if (id is null) return null;
 
         bool full = options.Full;
-        int consensusLimit = full ? -1 : (options.ConsensusLimit < 0 ? -1 : options.ConsensusLimit);
-        int evidenceLimit = full ? -1 : (options.EvidenceLimit < 0 ? -1 : options.EvidenceLimit);
+        int consensusLimit = full ? -1 : options.ConsensusLimit;
+        int evidenceLimit = full ? -1 : options.EvidenceLimit;
+        var claims = new ExploreWindow(consensusLimit);
+        ArgumentOutOfRangeException.ThrowIfLessThan(evidenceLimit, -1);
         ArgumentOutOfRangeException.ThrowIfNegative(options.Hops);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.Fanout);
         ArgumentOutOfRangeException.ThrowIfNegative(options.MaxNodes ?? 0);
@@ -568,8 +570,8 @@ internal sealed partial class SubstrateClient
 
             var physicalities = await ReadPhysicalitiesAsync(conn, id, ct);
 
-            var consensusOut = await ReadConsensusAsync(conn, id, "out", consensusLimit, ct);
-            var consensusIn = await ReadConsensusAsync(conn, id, "in", consensusLimit, ct);
+            var (consensusOut, moreOut) = claims.Slice(await ReadConsensusAsync(conn, id, "out", claims.Probe, ct));
+            var (consensusIn, moreIn) = claims.Slice(await ReadConsensusAsync(conn, id, "in", claims.Probe, ct));
             var senses = await ReadSensesAsync(conn, id, ct);
             var lexicon = await ReadLexiconEntryAsync(conn, id, preferredLang, fanout, lexiconRounds, ct);
             var trajectory = await NpgsqlSubstrateReads.TrajectoryAsync(conn, id, ct);
@@ -662,9 +664,9 @@ internal sealed partial class SubstrateClient
                 Hops: hops,
                 Fanout: fanout,
                 MaxNodes: hops > 0 ? resolvedMaxNodes : null,
-                ConsensusOutTruncated: consensusLimit >= 0 && consensusOut.Count >= consensusLimit,
-                ConsensusInTruncated: consensusLimit >= 0 && consensusIn.Count >= consensusLimit,
-                EvidenceTruncated: evidenceLimit >= 0 && evidence.Count < evidenceCount,
+                ConsensusOutTruncated: moreOut,
+                ConsensusInTruncated: moreIn,
+                EvidenceTruncated: evidence.Count < evidenceCount,
                 GraphTruncated: graph?.Truncated ?? false);
 
             IReadOnlyList<SalientFactRow> exactFacts =
@@ -728,20 +730,14 @@ internal sealed partial class SubstrateClient
         var entity = await ExploreEntityAsync(idHex, options, ct);
         if (entity is null) return null;
 
-        IReadOnlyList<ExploreMemberRow> members = Array.Empty<ExploreMemberRow>();
-        IReadOnlyList<ExplorePeerRow> peers = Array.Empty<ExplorePeerRow>();
-
-        if (includeMembers)
-        {
-            var m = await ExploreMembersAsync(idHex, options.Full ? -1 : membersLimit, ct);
-            members = m?.Members ?? Array.Empty<ExploreMemberRow>();
-        }
-
-        if (includePeers)
-        {
-            var p = await ExplorePeersAsync(idHex, options.Full ? -1 : peersLimit, ct);
-            peers = p?.Peers ?? Array.Empty<ExplorePeerRow>();
-        }
+        var members = includeMembers
+            ? await ExploreMembersAsync(idHex, options.Full ? -1 : membersLimit, ct)
+                ?? throw new SubstrateUnavailableException("Export could not read members.")
+            : null;
+        var peers = includePeers
+            ? await ExplorePeersAsync(idHex, options.Full ? -1 : peersLimit, ct)
+                ?? throw new SubstrateUnavailableException("Export could not read peers.")
+            : null;
 
         // EvidenceCount is the exact number of attestation rows for this entity.
         // ObservationCount is multiplicity carried by those rows, not additional rows.
@@ -755,10 +751,16 @@ internal sealed partial class SubstrateClient
             WitnessRows: witnessRows,
             ConsensusRows: consensusRows,
             Entity: entity,
-            Members: members,
-            Peers: peers,
+            Members: members?.Members ?? [],
+            Peers: peers?.Peers ?? [],
             Graph: entity.Graph,
-            Scan: entity.Scan);
+            Scan: entity.Scan is { } scan ? scan with
+            {
+                MembersTruncated = members?.Truncated, MembersLimit = members?.Limit,
+                MembersLoaded = members?.Members.Count,
+                PeersTruncated = peers?.Truncated, PeersLimit = peers?.Limit,
+                PeersLoaded = peers?.Peers.Count, PeerScope = peers?.PeerScope
+            } : null);
     }
 
     public async Task<ExploreNeighborsResponse?> ExploreNeighborsAsync(string idHex, int k, CancellationToken ct)
@@ -811,14 +813,15 @@ internal sealed partial class SubstrateClient
     {
         var id = TryParseIdHex(idHex);
         if (id is null) return null;
-        if (limit < -1) limit = -1;
+        var window = new ExploreWindow(limit);
 
         try
         {
             await using var conn = await _dataSource.OpenConnectionAsync(ct);
             if (await ReadLabelAsync(conn, id, ct) is null) return null;
 
-            var memberRows = await NpgsqlSubstrateReads.ConceptMembersAsync(conn, id, limit, ct);
+            var (memberRows, more) = window.Slice(
+                await NpgsqlSubstrateReads.ConceptMembersAsync(conn, id, window.Probe, ct));
             var missingIds = memberRows
                 .Where(r => string.IsNullOrWhiteSpace(r.Label)
                          || LooksLikeEntityHex(r.Label)
@@ -834,7 +837,7 @@ internal sealed partial class SubstrateClient
                     r.IdHex, DisplayLabel(labels, r.IdHex, r.Label), r.Kind, r.EffMu, r.Witnesses))
                 .ToList();
 
-            return new ExploreMembersResponse(idHex.ToLowerInvariant(), members);
+            return new ExploreMembersResponse(idHex.ToLowerInvariant(), members, more, limit);
         }
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
         {
@@ -846,18 +849,21 @@ internal sealed partial class SubstrateClient
     {
         var id = TryParseIdHex(idHex);
         if (id is null) return null;
-        if (limit < -1) limit = -1;
+        var window = new ExploreWindow(limit);
 
         try
         {
             await using var conn = await _dataSource.OpenConnectionAsync(ct);
             if (await ReadLabelAsync(conn, id, ct) is null) return null;
 
-            var peers = (await NpgsqlSubstrateReads.ConceptPeersAsync(conn, id, limit, ct))
-                .Select(r => new ExplorePeerRow(r.Peer, r.Kind, r.Strength))
+            var (rows, more) = window.Slice(
+                await NpgsqlSubstrateReads.ConceptPeersAsync(conn, id, window.Probe, ct));
+            var peers = rows.Select(r => new ExplorePeerRow(r.Peer, r.Kind, r.Strength,
+                    r.PeerIdHex, r.RelationIdHex, r.Route))
                 .ToList();
 
-            return new ExplorePeersResponse(idHex.ToLowerInvariant(), peers);
+            return new ExplorePeersResponse(idHex.ToLowerInvariant(), peers, more, limit,
+                "Attested links ranked by confidence, then unscored containers");
         }
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
         {
