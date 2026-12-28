@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { test, expect } from '@playwright/test';
+import { test, expect, type Locator } from '@playwright/test';
 import { stubApi } from './fixtures/api';
 
 // Optional captures come from the read-only Laplace-MCP tests/chess-career.py check.
@@ -22,6 +22,17 @@ const sample = {
 };
 const { profile, replay, audit } = capture ? JSON.parse(readFileSync(capture, 'utf8')) : sample;
 const url = '/chess/players/' + encodeURIComponent(profile.name);
+
+async function checkPages(region: Locator, count: number) {
+  await expect(region.locator('caption')).toContainText(`of ${count} matching in ${count} received`);
+  await region.getByLabel('Rows', { exact: true }).selectOption('200');
+  for (let i = 0; i < count; i += 200) {
+    if (i) await region.getByRole('button', { name: 'Next rows' }).click();
+    await expect(region.locator('caption')).toContainText(`rows ${i + 1}–${Math.min(count, i + 200)} of ${count}`);
+    await expect(region.locator('tbody tr')).toHaveCount(Math.min(count - i, 200));
+  }
+  await expect(region.getByRole('button', { name: 'Next rows' })).toBeDisabled();
+}
 
 test.beforeEach(async ({ page }) => {
   await stubApi(page);
@@ -64,7 +75,7 @@ test('a late career result preserves game position, ply, keyboard navigation and
   if (capture) {
     await expect(page.getByText(/games evaluated/)).toContainText(audit.coverage.evaluated.toLocaleString('en-US'));
     const analysis = page.getByRole('region', { name: 'Career analysis' });
-    await expect(analysis.locator('tbody tr')).toHaveCount(audit.repertoire.length);
+    await checkPages(analysis.getByRole('region', { name: 'Opening families', exact: true }), audit.repertoire.length);
     await analysis.getByText('What counts toward each result?').click();
     const excluded = analysis.getByRole('link', { name: /^Inspect game / });
     await expect(excluded).toHaveCount(audit.coverage.missing_paths);
@@ -81,6 +92,13 @@ test('a late career result preserves game position, ply, keyboard navigation and
   await nav.getByRole('button', { name: 'Replay latest game' }).click();
   await expect(page.locator('#player-replay')).toBeFocused();
   await expect(ply).toHaveValue('1');
+  if (capture) {
+    const ratings = page.getByRole('region', { name: 'Recorded Elo', exact: true });
+    await checkPages(ratings, profile.ratings.length);
+    const rating = String(profile.ratings.at(-1).rating);
+    await ratings.getByRole('searchbox', { name: 'Find' }).fill(rating);
+    await expect(ratings.locator('tbody')).toContainText(rating);
+  }
   expect(requests).toBe(1);
 });
 

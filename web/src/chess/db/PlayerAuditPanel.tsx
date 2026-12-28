@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert, Badge, Button, Muted, Panel, ReadStatus, Select, Stack, Table, Td, Th, useReadResource } from '@ui';
+import { ResultWorkspace } from '../../ui/composites/ResultWorkspace/ResultWorkspace';
+import { captureRows } from '../../ui/lib/resultRows';
 import { StatCard } from '../../explore/components/StatCard';
 import { chessPlayerAudit, playerPath } from './api';
 import type { ChessAuditedGameRow, ChessPhaseStats } from './types';
@@ -120,6 +122,9 @@ export function PlayerAuditPanel({ playerName, recorded, revision, tab, setTab }
     });
   }, [audit.data, repSide]);
 
+  const openings = useMemo(() => captureRows(repRows,
+    'Opening families by side returned by career analysis.', { player: playerName, side: repSide }),
+    [playerName, repRows, repSide]);
   const coverage = audit.data?.coverage;
   const profile = audit.data?.corpus_profile;
 
@@ -364,44 +369,25 @@ export function PlayerAuditPanel({ playerName, recorded, revision, tab, setTab }
                 {repRows.length === 0 ? (
                   <Muted>No named opening book matches found across recorded games.</Muted>
                 ) : (
-                  <Table>
-                    <thead>
-                      <tr>
-                        <Th>Side</Th>
-                        <Th>Opening Family</Th>
-                        <Th>Games</Th>
-                        <Th>W–D–L</Th>
-                        <Th>Score</Th>
-                        <Th>Avg Opp Elo</Th>
-                        <Th>Blunder %</Th>
-                        <Th>Avg Book</Th>
-                        <Th>Best Game</Th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {repRows.map((r) => (
-                        <tr key={`${r.as_white ? 'W' : 'B'}:${r.name}`}>
-                          <Td><Badge>{r.as_white ? 'White' : 'Black'}</Badge></Td>
-                          <Td>
-                            <strong>{r.eco ? `${r.eco} · ` : ''}{r.name}</strong>
-                          </Td>
-                          <Td>{r.games.toLocaleString()}</Td>
-                          <Td>{r.wins}–{r.draws}–{r.losses}</Td>
-                          <Td><strong>{(r.score * 100).toFixed(1)}%</strong></Td>
-                          <Td>{r.avg_opp_elo > 0 ? r.avg_opp_elo : '—'}</Td>
-                          <Td>{pct(r.avg_blunder_rate)}</Td>
-                          <Td>{r.avg_book_plies.toFixed(1)}p</Td>
-                          <Td>
-                            {r.best_game ? (
-                              <Link className={styles.playerLink} to={`/chess/games/${r.best_game.id}`}>
-                                vs {r.best_game.opponent} ({r.best_game.opp_elo || '—'}) ›
-                              </Link>
-                            ) : '—'}
-                          </Td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </Table>
+                  <ResultWorkspace compact selectable={false} label="Opening families"
+                    scopeKey={JSON.stringify([playerName, repSide])} snapshot={openings}
+                    columns={[
+                      { key: 'as_white', label: 'Side', render: r => <Badge>{r.as_white ? 'White' : 'Black'}</Badge> },
+                      { key: 'name', label: 'Opening family', render: r => <strong>{r.eco ? `${r.eco} · ` : ''}{r.name}</strong> },
+                      { key: 'games', label: 'Games' },
+                      { key: 'wins', label: 'Wins' },
+                      { key: 'draws', label: 'Draws' },
+                      { key: 'losses', label: 'Losses' },
+                      { key: 'score', label: 'Score', render: r => r.wins + r.draws + r.losses > 0 ? pct(r.score) : '—' },
+                      { key: 'avg_opp_elo', label: 'Avg opp Elo', render: r => r.avg_opp_elo > 0 ? r.avg_opp_elo : '—' },
+                      { key: 'avg_blunder_rate', label: 'Blunder %', render: r => pct(r.avg_blunder_rate) },
+                      { key: 'avg_book_plies', label: 'Avg book', render: r => r.avg_book_plies.toFixed(1) + 'p' },
+                      { key: 'best_game', label: 'Best game', render: r => r.best_game ? (
+                        <Link className={styles.playerLink} to={`/chess/games/${r.best_game.id}`}>
+                          vs {r.best_game.opponent} ({r.best_game.opp_elo || '—'}) ›
+                        </Link>
+                      ) : '—' },
+                    ]} />
                 )}
               </Stack>
             ) : null}

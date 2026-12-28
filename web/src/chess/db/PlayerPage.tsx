@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Button, ErrorText, Input, LoadingText, Muted, Panel, ReadStatus, Select, Stack, Table, Td, Th } from '@ui';
 import { LinkedGameImport, useImportJobs } from '../LinkedGameImport';
 import { useAccess } from '../../auth/access';
+import { ResultWorkspace } from '../../ui/composites/ResultWorkspace/ResultWorkspace';
+import { captureRows } from '../../ui/lib/resultRows';
 import { StatCard } from '../../explore/components/StatCard';
 import { chessGame, chessPlayer, linkChessPlayerFide, playerPath, searchFidePlayers } from './api';
 import { GameBoard } from './GameBoard';
@@ -92,6 +94,8 @@ function PlayerRecord({ name }: { name?: string }) {
     return () => { stale = true; controller.abort(); };
   }, [name, offset, refreshTick]);
 
+  const ratings = useMemo(() => player && captureRows(player.ratings,
+    'Elo tags recorded in games for this player.', { player: player.name }), [player]);
   const games = player && player.offset === offset ? player.games : null;
   const latestGame = offset === 0 && games && games.length > 0 ? games[0] : null;
   // One batched opening read for the page of games.
@@ -342,25 +346,11 @@ function PlayerRecord({ name }: { name?: string }) {
                 </Panel>
               ) : null}
 
-              {player.ratings.length > 0 ? (
+              {ratings && ratings.rows.length > 0 ? (
                 <Panel title="Source ratings">
-                  <Muted className={styles.lede}>
-                    Elo as the games tagged it for this player: a spread, not a single number.
-                    These are the sources' own ratings; Laplace assigns a player none.
-                  </Muted>
-                  <Table>
-                    <thead>
-                      <tr><Th>Rating</Th><Th>Games</Th></tr>
-                    </thead>
-                    <tbody>
-                      {player.ratings.map((r) => (
-                        <tr key={r.rating}>
-                          <Td>{r.rating}</Td>
-                          <Td>{r.games.toLocaleString()}</Td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </Table>
+                  <ResultWorkspace compact selectable={false} scopeKey={player.name}
+                    label="Recorded Elo" snapshot={ratings}
+                    columns={[{ key: 'rating', label: 'Rating' }, { key: 'games', label: 'Games' }]} />
                 </Panel>
               ) : null}
             </>
