@@ -9,7 +9,7 @@ export interface PairingInfo { id: string; title: string; summary: string }
 export interface Formats { free_entrants: number; max_entrants: number; host_service: string; session_hours: number; formats: FormatInfo[]; pairings: PairingInfo[] }
 /** One occasion holding several events; one hosting fee covers them all while `covered_until` is ahead. */
 export interface EventSession { id: string; title: string; created_at: string; covered_until: string | null }
-export interface EventSummary { id: string; title: string; format: string; status: EventStatus; created_at: string; entrants: number; session: string | null }
+export interface EventSummary { id: string; title: string; format: string; status: EventStatus; created_at: string; entrants: number; session: string | null; session_title?: string | null; session_linked?: boolean }
 export type EventStatus = 'registration' | 'running';
 /** `frozen`: the workspace's plan ended, so its events are read-only. `delete_on`: when the event is deleted, or null while a plan keeps it. */
 export interface Retention { frozen: boolean; delete_on: string | null }
@@ -26,7 +26,17 @@ export interface HostedEvent extends Competition {
 }
 
 export const readFormats = (signal?: AbortSignal) => apiGet<Formats>('/v1/competitions/formats', { signal });
-export const readEvents = (signal?: AbortSignal) => apiGet<{ competitions: EventSummary[]; retention: Retention }>('/v1/competitions', { signal });
+export interface HostPage { offset: number; page_size: number; has_more: boolean }
+
+async function hostPage<T>(url: string, offset: number, signal?: AbortSignal) {
+  const data = await apiGet<HostPage & T>(offset ? `${url}?offset=${offset}` : url, { signal });
+  if (data.offset !== offset || !Number.isSafeInteger(data.page_size) || data.page_size < 1 || typeof data.has_more !== 'boolean')
+    throw new Error('The server did not confirm the requested page.');
+  return data;
+}
+
+export const readEvents = (offset: number, signal?: AbortSignal) =>
+  hostPage<{ competitions: EventSummary[]; retention: Retention }>('/v1/competitions', offset, signal);
 
 export async function readEvent(id: string, signal?: AbortSignal): Promise<HostedEvent> {
   const event = await apiGet<HostedEvent>(`/v1/competitions/${encodeURIComponent(id)}`, { signal });
@@ -34,7 +44,8 @@ export async function readEvent(id: string, signal?: AbortSignal): Promise<Hoste
   return { ...event, stages: event.stages ?? [], standings: event.standings ?? [] };
 }
 
-export const readSessions = (signal?: AbortSignal) => apiGet<{ sessions: EventSession[] }>('/v1/competitions/sessions', { signal });
+export const readSessions = (offset: number, signal?: AbortSignal) =>
+  hostPage<{ sessions: EventSession[] }>('/v1/competitions/sessions', offset, signal);
 export const createSession = (title: string) => apiPost<{ id: string; title: string }>('/v1/competitions/sessions', { title });
 export const createEvent = (title: string, format: string, session?: string) =>
   apiPost<{ id: string }>('/v1/competitions', { title, format, session: session ?? null });

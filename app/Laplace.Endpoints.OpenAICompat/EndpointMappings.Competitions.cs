@@ -19,6 +19,14 @@ internal static class CompetitionEndpoints
     public const int MaxEntrants = 256;
     /// <summary>How long one hosting payment covers the other events in the same session.</summary>
     public const int SessionHours = 24;
+    internal const int PageSize = 200;
+
+    internal static bool TrimPage<T>(List<T> rows)
+    {
+        if (rows.Count <= PageSize) return false;
+        rows.RemoveRange(PageSize, rows.Count - PageSize);
+        return true;
+    }
 
     /// <summary>The two routes a visitor with only the link may use: read the event, and register for it.</summary>
     public static bool IsPublic(HttpRequest request, string path)
@@ -44,12 +52,15 @@ internal static class CompetitionEndpoints
             pairings = Pairings.All.Select(pairing => new { id = pairing.Id, title = pairing.Title, summary = pairing.Summary }),
         })).WithTags("competitions");
 
-        app.MapGet("/v1/competitions", async (HttpContext http, ITenantResolver resolver,
+        app.MapGet("/v1/competitions", async (HttpContext http, int? offset, ITenantResolver resolver,
             [FromKeyedServices(AppComposition.ApplicationDatabaseKey)] Npgsql.NpgsqlDataSource application, CancellationToken ct) =>
         {
             var tenant = (await resolver.ResolveAsync(http, ct)).TenantId;
+            int start = offset ?? 0;
+            if (start < 0 || start > int.MaxValue - PageSize)
+                return EndpointJson.BadRequest("invalid_request_error", "Invalid competitions offset.");
             var competitions = new List<object>();
-            await using var command = NpgsqlCatalog.Command(application, "competition.list", tenant);
+            await using var command = NpgsqlCatalog.Command(application, "competition.list", tenant, PageSize + 1, start);
             await using var reader = await command.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
                 competitions.Add(new
@@ -57,17 +68,23 @@ internal static class CompetitionEndpoints
                     id = reader.GetGuid(0), title = reader.GetString(1), format = reader.GetString(2), status = reader.GetString(3),
                     created_at = reader.GetFieldValue<DateTimeOffset>(4), entrants = reader.GetInt64(5),
                     session = reader.IsDBNull(6) ? (Guid?)null : reader.GetGuid(6),
+                    session_title = reader.IsDBNull(7) ? null : reader.GetString(7),
+                    session_linked = reader.GetBoolean(8),
                 });
+            await reader.CloseAsync();
             var retention = await CompetitionRetention.OfWorkspaceAsync(application, tenant, ct);
-            return Results.Ok(new { competitions, retention = new { frozen = retention.Frozen, delete_on = retention.Frozen ? retention.DeleteOn : null } });
+            return Results.Ok(new { competitions, offset = start, page_size = PageSize, has_more = TrimPage(competitions), retention = new { frozen = retention.Frozen, delete_on = retention.Frozen ? retention.DeleteOn : null } });
         }).WithTags("competitions");
 
-        app.MapGet("/v1/competitions/sessions", async (HttpContext http, ITenantResolver resolver,
+        app.MapGet("/v1/competitions/sessions", async (HttpContext http, int? offset, ITenantResolver resolver,
             [FromKeyedServices(AppComposition.ApplicationDatabaseKey)] Npgsql.NpgsqlDataSource application, CancellationToken ct) =>
         {
             var tenant = (await resolver.ResolveAsync(http, ct)).TenantId;
+            int start = offset ?? 0;
+            if (start < 0 || start > int.MaxValue - PageSize)
+                return EndpointJson.BadRequest("invalid_request_error", "Invalid sessions offset.");
             var sessions = new List<object>();
-            await using var command = NpgsqlCatalog.Command(application, "competition.sessions", tenant);
+            await using var command = NpgsqlCatalog.Command(application, "competition.sessions", tenant, PageSize + 1, start);
             await using var reader = await command.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
                 sessions.Add(new
@@ -75,7 +92,7 @@ internal static class CompetitionEndpoints
                     id = reader.GetGuid(0), title = reader.GetString(1), created_at = reader.GetFieldValue<DateTimeOffset>(2),
                     covered_until = reader.IsDBNull(3) ? (DateTimeOffset?)null : reader.GetFieldValue<DateTimeOffset>(3),
                 });
-            return Results.Ok(new { sessions });
+            return Results.Ok(new { sessions, offset = start, page_size = PageSize, has_more = TrimPage(sessions) });
         }).WithTags("competitions");
 
         app.MapPost("/v1/competitions/sessions", async (HttpContext http, NewSession request, ITenantResolver resolver,

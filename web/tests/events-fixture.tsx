@@ -57,7 +57,7 @@ window.fetch = async (input, init) => {
       { id: 'list', title: 'As listed', summary: '1 plays 2, 3 plays 4.' },
     ] });
   }
-  if (path === '/v1/competitions/sessions' && method === 'GET') return json({ sessions });
+  if (path === '/v1/competitions/sessions' && method === 'GET') return json({ sessions, offset: 0, page_size: 200, has_more: false });
   if (path === '/v1/competitions/sessions' && method === 'POST') {
     const session = { id: `s${next++}`, title: body.title as string, created_at: '2026-11-15T12:00:00Z', covered_until: null };
     sessions.push(session);
@@ -65,7 +65,7 @@ window.fetch = async (input, init) => {
   }
   if (path === '/v1/billing/preflight') return json({ quote_id: 'q_fixture', stripe_checkout_url: null });
   if (path === '/v1/competitions' && method === 'GET') {
-    return json({ competitions: [...events.values()].map((e) => ({ id: e.id, title: e.title, format: e.format, status: e.status, created_at: '2026-11-15T12:00:00Z', entrants: e.entrants.length, session: e.session ?? null })), retention });
+    return json({ competitions: [...events.values()].map((e) => ({ id: e.id, title: e.title, format: e.format, status: e.status, created_at: '2026-11-15T12:00:00Z', entrants: e.entrants.length, session: e.session ?? null, session_title: sessions.find(s => s.id === e.session)?.title ?? null, session_linked: !!e.session })), retention, offset: 0, page_size: 200, has_more: false });
   }
   if (frozen && method !== 'GET') return refuse(403, 'account_frozen', 'This workspace’s plan has ended, so its events are read-only.');
   if (path === '/v1/competitions' && method === 'POST') {

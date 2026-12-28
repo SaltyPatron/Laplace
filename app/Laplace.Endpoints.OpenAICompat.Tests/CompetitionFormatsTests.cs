@@ -5,6 +5,18 @@ namespace Laplace.Endpoints.OpenAICompat.Tests;
 
 public sealed class CompetitionFormatsTests
 {
+    [Theory]
+    [InlineData(199, false)]
+    [InlineData(200, false)]
+    [InlineData(201, true)]
+    public void OnlyOverflowConfirmsAnotherHostPage(int count, bool more)
+    {
+        var ids = Entrants(count);
+        var page = ids.ToList();
+        Assert.Equal(more, CompetitionEndpoints.TrimPage(page));
+        Assert.Equal(ids.Take(200), page);
+    }
+
     private static Guid[] Entrants(int count) =>
         Enumerable.Range(1, count).Select(seed => new Guid(seed, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)).ToArray();
 
