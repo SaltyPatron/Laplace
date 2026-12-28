@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useCodeWorkspace } from './CodeWorkspace';
+import { EntityChip } from '../domain/EntityChip/EntityChip';
 import {
   Badge,
   Button,
@@ -18,7 +19,7 @@ import {
 import { describeFailure } from '../api/client';
 import { EntityLink } from '../explore/components/EntityLink';
 import { useAppStore } from '../store';
-import { completeCode, searchCode, type CodeCompletionResponse, type CodeSearchResult } from './api';
+import { completeCode, searchCode, type CodeSearchResult } from './api';
 import styles from './CodeView.module.css';
 
 const CODE_LANGUAGES = [
@@ -44,32 +45,35 @@ const CODE_LANGUAGES = [
 
 export function CodeView() {
   const { tenant, quoteId } = useAppStore();
-  const [prompt, setPrompt] = useState('');
-  const [language, setLanguage] = useState<string>('c');
-  const [maxAttempts, setMaxAttempts] = useState('4');
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [result, setResult] = useState<CodeCompletionResponse | null>(null);
+  const {
+    prompt, setPrompt, language, setLanguage, maxAttempts, setMaxAttempts, busy, setBusy,
+    err, setErr, result, setResult, status, setStatus, submitted, setSubmitted,
+    searchQuery, setSearchQuery, searchPath, setSearchPath, offset, setOffset,
+    searchBusy, setSearchBusy, searchErr, setSearchErr, searchData, setSearchData,
+  } = useCodeWorkspace();
+  const validAttempts = /^[1-8]$/.test(maxAttempts);
+  const changed = submitted && (submitted.prompt !== prompt || submitted.language !== language ||
+    submitted.maxAttempts !== maxAttempts);
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchPath, setSearchPath] = useState('');
-  const [offset,setOffset]=useState(0);
-  const [status,setStatus]=useState<number>();
-  const [searchBusy, setSearchBusy] = useState(false);
-  const [searchErr, setSearchErr] = useState<string | null>(null);
-  const [searchData, setSearchData] = useState<CodeSearchResult | null>(null);
+  function insertSnippet(hit: CodeSearchResult['rows'][number]) {
+    if (!hit.snippet || !hit.unit_id || busy) return;
+    const source = [hit.path, 'File ' + hit.file_id, 'Unit ' + hit.unit_id, hit.snippet].join('\n');
+    setPrompt(prompt ? prompt + '\n\n' + source : source);
+    document.getElementById('code-specification')?.focus();
+  }
 
   async function runCodeOoda() {
-    if (!prompt.trim() || busy) return;
+    if (!prompt.trim() || !validAttempts || busy) return;
     setBusy(true);
     setResult(null);
+    setSubmitted({ prompt, language, maxAttempts });
     setErr(null);
     try {
       const { status: httpStatus,data } = await completeCode({
         model: 'laplace-code-001',
         prompt,
         code_language: language,
-        max_attempts: Math.min(8, Math.max(1, Number(maxAttempts) || 4)),
+        max_attempts: Number(maxAttempts),
       }, { tenant, quoteId });
       setStatus(httpStatus);
       setResult(data);
@@ -83,7 +87,6 @@ export function CodeView() {
   async function runCodeSearch(start=0) {
     if (!searchQuery.trim() || searchBusy) return;
     setSearchBusy(true);
-    setSearchData(null);
     setSearchErr(null);
     try {
       const data = await searchCode({
@@ -105,7 +108,7 @@ export function CodeView() {
 
   const hits = searchData?.rows ?? [];
   const verified=status===200 && result?.verified && !!result.candidate_id && result.attempts.some(
-    a=>a.candidate_id===result.candidate_id && a.verified && a.tool_available && !a.timed_out && Number(a.exit_code)===0);
+    a=>a.candidate_id===result.candidate_id && a.verified && a.tool_available && !a.timed_out && a.exit_code === 0);
   function editQuery(){
     setSearchData(null);setSearchErr(null);setOffset(0);
   }
@@ -123,11 +126,11 @@ export function CodeView() {
       </header>
 
       <div className={styles.grid}>
-        <Panel title="Toolchain-verified code generation">
+        <Panel title="Code generation and verification">
           <div className={styles.stack}>
             <div className={styles.row2}>
               <Field label="Tree-sitter language">
-                <Select aria-label="Tree-sitter language" value={language} disabled={busy} onChange={(e) => {setResult(null);setLanguage(e.target.value)}}>
+                <Select aria-label="Tree-sitter language" value={language} disabled={busy} onChange={(e) => setLanguage(e.target.value)}>
                   {CODE_LANGUAGES.map((lang) => (
                     <option key={lang} value={lang}>{lang}</option>
                   ))}
@@ -139,23 +142,29 @@ export function CodeView() {
                   min={1}
                   max={8}
                   value={maxAttempts}
-                  disabled={busy} onChange={(e) => {setResult(null);setMaxAttempts(e.target.value)}}
+                  disabled={busy} onChange={(e) => setMaxAttempts(e.target.value)}
                 />
               </Field>
             </div>
-            <Field label="Code prompt / specification">
+            {!validAttempts && <ErrorText>Enter a whole number of attempts from 1 to 8.</ErrorText>}
+            <Field label="Code prompt / specification" htmlFor="code-specification">
               <TextArea
+                id="code-specification"
                 rows={6}
                 value={prompt}
                 placeholder="Write a bounded-memory ring buffer in C…"
-                disabled={busy} onChange={(e) => {setResult(null);setPrompt(e.target.value)}}
+                disabled={busy} onChange={(e) => setPrompt(e.target.value)}
               />
             </Field>
             <div>
-              <Button onClick={() => void runCodeOoda()} loading={busy} disabled={busy || !prompt.trim()}>
+              <Button onClick={() => void runCodeOoda()} loading={busy} disabled={busy || !validAttempts || !prompt.trim()}>
                 Run Code OODA pass
               </Button>
             </div>
+            {result && changed && submitted && <details>
+              <summary>Last receipt is for an earlier draft · {submitted.language} · {submitted.maxAttempts} attempts requested</summary>
+              <pre className={styles.toolLog}>{submitted.prompt}</pre>
+            </details>}
             {err && <ErrorText role="alert">{err}</ErrorText>}
 
             {result && (
@@ -193,7 +202,7 @@ export function CodeView() {
                           <tr key={`${a.attempt}:${a.candidate_id}`}>
                             <Td>{a.attempt}</Td>
                             <Td>
-                              {a.timed_out ? 'TIMEOUT' : !a.tool_available ? 'NO TOOL' : a.verified && Number(a.exit_code)===0 ? 'PASS' : 'FAIL'}
+                              {a.timed_out ? 'TIMEOUT' : !a.tool_available ? 'NO TOOL' : a.verified && a.exit_code === 0 ? 'PASS' : 'FAIL'}
                             </Td>
                             <Td><code>{a.tool}</code></Td>
                             <Td>{a.exit_code}</Td>
@@ -244,9 +253,12 @@ export function CodeView() {
               {hits.length===0 ? <Muted>No code matches on this page.</Muted> : <TableScroll><Table>
                 <thead><tr><Th>Recorded unit</Th><Th>Source file</Th><Th>Page ranking</Th></tr></thead>
                 <tbody>{hits.map((m,i)=><tr key={m.file_id+':'+m.unit_id+':'+i}>
-                  <Td>{m.unit_id ? <EntityLink idHex={m.unit_id} label={m.unit_id}/> : 'Unit ID unavailable'}
+                  <Td>{m.unit_id ? <EntityChip id={m.unit_id} label={m.unit_id}/> : 'Unit ID unavailable'}
                     <p>{m.kind} · {m.language}</p>
-                    {m.snippet && <pre className={styles.toolLog}>{m.snippet}</pre>}</Td>
+                    {m.snippet && <pre className={styles.toolLog}>{m.snippet}</pre>}
+                    {m.snippet && m.unit_id && <Button variant="ghost" disabled={busy} onClick={() => insertSnippet(m)}>
+                      Insert snippet and source IDs into prompt
+                    </Button>}</Td>
                   <Td><EntityLink idHex={m.file_id} label={m.path || m.name || m.file_id}/><br/><code>{m.file_id}</code></Td>
                   <Td>Matched keys {m.matched_key_count ?? '—'}<br/>Word overlap {m.word_overlap ?? '—'}<br/>Fréchet {m.frechet_distance ?? '—'}<br/>Centroid {m.centroid_distance ?? '—'}</Td>
                 </tr>)}</tbody>

@@ -5,6 +5,7 @@ import { useExploreStore } from './explore/store';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Link as RouterLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Button, ErrorText, LoadingText, Panel, TenantField } from '@ui';
+import { CodeWorkspace } from './code/CodeWorkspace';
 import { AppShell } from './shell/AppShell';
 import { ChessSection } from './chess/ChessSection';
 import { DataActivity, UploadProvider } from './data/UploadProvider';
@@ -136,6 +137,7 @@ function Shell() {
     </>}>
       <ViewErrorBoundary resetKey={JSON.stringify([viewScope, location.key])}>
         <Suspense fallback={<LoadingText>Loading workspace…</LoadingText>}>
+        <CodeWorkspace key={viewScope}>
         <Routes key={viewScope}>
           <Route path="/" element={<Navigate to="/explore" replace />} />
           <Route path="/chat" element={<ChatView />} />
@@ -163,6 +165,7 @@ function Shell() {
           <Route path="/operator" element={<AdminView />} />
           <Route path="*" element={<Panel title="Page not found"><p>This address does not match a page. Use the navigation or search (Ctrl K).</p><RouterLink to="/">Go to Look up</RouterLink></Panel>} />
         </Routes>
+        </CodeWorkspace>
         </Suspense>
       </ViewErrorBoundary>
   </AppShell></UploadProvider></AccessOwner.Provider>;
