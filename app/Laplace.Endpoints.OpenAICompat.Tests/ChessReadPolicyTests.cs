@@ -26,9 +26,9 @@ public class ChessReadPolicyTests
         Assert.Equal(expected, ChessEndpoints.ValidAuditLimit(limit));
 
     [Fact]
-    public void FullCareerUsesRequestLifetime()
+    public void AllNativeChessReadsUseRequestLifetime()
     {
-        Assert.Equal(Timeout.InfiniteTimeSpan, NativeChessReaderService.ReadTimeout("/v1/chess_player_audit"));
-        Assert.Equal(TimeSpan.FromMinutes(1), NativeChessReaderService.ReadTimeout("/v1/chess_player"));
+        using var http = NativeChessReaderService.CreateReaderClient();
+        Assert.Equal(Timeout.InfiniteTimeSpan, http.Timeout);
     }
 }

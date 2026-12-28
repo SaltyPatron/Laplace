@@ -49,17 +49,16 @@ internal sealed class NativeChessReaderService : IDisposable
     }
 
     private readonly WorkerSlot[] _workers = Enumerable.Range(0, MaxWorkers).Select(_ => new WorkerSlot()).ToArray();
-    private readonly HttpClient _http = new() { Timeout = Timeout.InfiniteTimeSpan };
+    private readonly HttpClient _http = CreateReaderClient();
     private readonly ILogger<NativeChessReaderService> _logger;
     private int _nextOverflowSlot;
     private bool _disposed;
 
     public NativeChessReaderService(ILogger<NativeChessReaderService> logger) => _logger = logger;
 
-    // A career is a user-requested analysis of the full record. Its lifetime
-    // follows the host/caller cancellation token, including on external workers.
-    internal static TimeSpan ReadTimeout(string path) =>
-        path == "/v1/chess_player_audit" ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(1);
+    // Every read follows the request lifetime. Closing the HTTP connection
+    // lets the native reader cancel and drain its own PostgreSQL command.
+    internal static HttpClient CreateReaderClient() => new() { Timeout = Timeout.InfiniteTimeSpan };
 
     public async Task<JsonElement> ReadAsync(string path, object? body, CancellationToken ct)
     {
@@ -69,9 +68,7 @@ internal sealed class NativeChessReaderService : IDisposable
         {
             var extToken = ReadExternalToken()
                 ?? throw new SubstrateUnavailableException("The external native reader token is unavailable.");
-            using var extBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            extBudget.CancelAfter(ReadTimeout(path));
-            return await SendRequestAsync(external, extToken, path, body, null, extBudget.Token, ct).ConfigureAwait(false);
+            return await SendRequestAsync(external, extToken, path, body, null, ct).ConfigureAwait(false);
         }
 
         // Prefer an idle warm worker (already holding the opening-book cache), then an unstarted slot,
@@ -106,12 +103,8 @@ internal sealed class NativeChessReaderService : IDisposable
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            budget.CancelAfter(ReadTimeout(path));
-            var token = budget.Token;
-
-            await EnsureWorkerStartedAsync(slot, token).ConfigureAwait(false);
-            return await SendRequestAsync(slot.Origin!, slot.Token, path, body, slot, token, ct).ConfigureAwait(false);
+            await EnsureWorkerStartedAsync(slot, ct).ConfigureAwait(false);
+            return await SendRequestAsync(slot.Origin!, slot.Token, path, body, slot, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -121,7 +114,7 @@ internal sealed class NativeChessReaderService : IDisposable
 
     private async Task<JsonElement> SendRequestAsync(
         Uri origin, string bearerToken, string path, object? body,
-        WorkerSlot? localSlot, CancellationToken budgetToken, CancellationToken callerToken)
+        WorkerSlot? localSlot, CancellationToken callerToken)
     {
         try
         {
@@ -129,8 +122,8 @@ internal sealed class NativeChessReaderService : IDisposable
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
             if (body is not null)
                 req.Content = new StringContent(JsonSerializer.Serialize(body, Json), Encoding.UTF8, "application/json");
-            using var resp = await _http.SendAsync(req, budgetToken).ConfigureAwait(false);
-            var text = await resp.Content.ReadAsStringAsync(budgetToken).ConfigureAwait(false);
+            using var resp = await _http.SendAsync(req, callerToken).ConfigureAwait(false);
+            var text = await resp.Content.ReadAsStringAsync(callerToken).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
                 _logger.LogWarning("Native chess reader {Path} returned HTTP {Status}", path, (int)resp.StatusCode);
@@ -141,8 +134,7 @@ internal sealed class NativeChessReaderService : IDisposable
         }
         catch (OperationCanceledException) when (callerToken.IsCancellationRequested)
         {
-            // Only an exclusively leased local worker belongs to this request.
-            localSlot?.Stop();
+            // Keep the worker alive to send cancellation and drain the result.
             throw;
         }
         catch (OperationCanceledException ex)
