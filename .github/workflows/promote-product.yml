@@ -1,0 +1,128 @@
+name: Promote verified product
+
+# Called only after the staging upload. The caller owns the promotion
+# queue while this job waits for review and then holds the site lock.
+on:
+  workflow_call:
+    inputs:
+      operations-revision:
+        required: true
+        type: string
+      bundle-id:
+        required: true
+        type: string
+      bundle-sha256:
+        required: true
+        type: string
+    secrets:
+      LAPLACE_CHECKOUT:
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+  id-token: write
+
+env:
+  LAPLACE_HOST_LOCK_WAIT_SECONDS: ${{ vars.LAPLACE_HOST_LOCK_WAIT_SECONDS || 'wait' }}
+
+jobs:
+  production:
+    environment: production
+    name: Production — received, published and restarted on the hosting host (hart-prod)
+    runs-on: [self-hosted, laplace, Laplace, production]
+    timeout-minutes: 120
+    concurrency:
+      group: laplace-site-hart-prod
+      cancel-in-progress: false
+      queue: max
+    env:
+      LAPLACE_OPERATIONS_REVISION: ${{ inputs.operations-revision }}
+      LAPLACE_DELIVERY_ENVIRONMENT: production
+      LAPLACE_BUNDLE_SHA256: ${{ inputs.bundle-sha256 }}
+      LAPLACE_WORKLOAD_POLICY_FILE: /etc/laplace/workloads.json
+      LAPLACE_CONNINFO: ""
+      LAPLACE_NATIVE: ${{ github.workspace }}/.ci-dependencies/Laplace-Native
+      LAPLACE_OPERATIONS: ${{ github.workspace }}/.ci-dependencies/Laplace-Operations
+      LAPLACE_RECIPE_ENGINE_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-Engine
+      LAPLACE_POSTGRES_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-postgres
+      LAPLACE_MCP_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-MCP
+      LAPLACE_UCI_SOURCE: ${{ github.workspace }}/.ci-dependencies/Laplace-UCI
+    steps:
+      - name: Check out the exact revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Verify the production workload before receiving or changing the runtime
+        run: python3 scripts/verify-application-release.py --check-identity --base http://127.0.0.1:5187
+
+      - name: Own received production work until readback
+        uses: ./.github/actions/storage
+        with:
+          checkout-token: ${{ secrets.LAPLACE_CHECKOUT }}
+          operation: begin
+
+      - name: Where the bundle goes
+        id: bundle
+        run: |
+          b="${LAPLACE_SITE_WORK:-${LAPLACE_WORK:-/repos/work}/mono-site}/bundle"; rm -rf "$b"; mkdir -p "$b"
+          echo "path=$b" >> "$GITHUB_OUTPUT"
+
+      - name: Receive the verified bundle from hart-server
+        if: vars.LAPLACE_ARTIFACT_UPLOAD == 'true'
+        id: download_bundle
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.bundle-id }}
+          path: ${{ steps.bundle.outputs.path }}
+
+      - name: Receive verified bundle from release fallback
+        if: vars.LAPLACE_ARTIFACT_UPLOAD != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE_DIR: ${{ steps.bundle.outputs.path }}
+          TAG: promotion-${{ inputs.bundle-id }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern laplace-site.tar.gz --dir "$BUNDLE_DIR"
+
+      - name: Receive, migrate application database, publish, restart
+        run: deploy/linux/site.sh receive migrate_app publish restart
+
+      - name: Publish the UCI connector on hart-prod
+        run: |
+          set -euo pipefail
+          c="${LAPLACE_APP_DIR:-/opt/laplace/app}/uci-connector"
+          [[ -x "$c/laplace-uci-connect" ]] || { echo "::error::the release carries no UCI connector"; exit 1; }
+          python3 "$c/setup.py" --publish "$c/installations/hart-prod.json" --source "$c" --revision "$(cat "$c/revision.txt")"
+
+      - name: Read back
+        run: deploy/linux/site.sh smoke
+
+      - name: Retain installed target after failed readback
+        if: failure()
+        run: deploy/linux/site.sh status
+
+      - name: Remove the transient release after successful production readback
+        if: success() && vars.LAPLACE_ARTIFACT_UPLOAD != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: promotion-${{ inputs.bundle-id }}
+        run: gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+
+      - name: Clean received production package after readback
+        if: always()
+        uses: ./.github/actions/storage
+        with:
+          checkout-token: ${{ secrets.LAPLACE_CHECKOUT }}
+          receipt: ${{ runner.temp }}/storage.json
+      - name: Retain production cleanup receipt
+        if: always() && vars.LAPLACE_ARTIFACT_UPLOAD == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: storage-production-${{ github.run_id }}
+          path: ${{ runner.temp }}/storage.json
+          if-no-files-found: warn
+          retention-days: 14

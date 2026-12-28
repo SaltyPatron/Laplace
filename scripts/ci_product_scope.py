@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import fnmatch
 
-PRODUCT_INPUT_FILES = frozenset({".github/workflows/laplace.yml"})
+PRODUCT_INPUT_FILES = frozenset({".github/workflows/laplace.yml", ".github/workflows/promote-product.yml"})
 
 PRODUCT_IGNORED_PREFIXES = (
     ".github/",
