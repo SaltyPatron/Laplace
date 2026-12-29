@@ -116,6 +116,7 @@ export interface ExploreEntityPreviewResponse {
   banks?: Record<string, string> | null;
   hilbert?: string | null;
   entity_mask?: number | null;
+  path_mask?: string | null;
   statement?: ExploreStatementView | null;
 }
 export interface DecomposeNodeRow {
@@ -379,6 +380,7 @@ export interface ExploreEntityResponse {
   banks?: Record<string, string> | null;
   hilbert?: string | null;
   entity_mask?: number | null;
+  path_mask?: string | null;
   statement?: ExploreStatementView | null;
   graph?: ExploreGraphResponse | null;
   scan?: ExploreScanMetadata | null;

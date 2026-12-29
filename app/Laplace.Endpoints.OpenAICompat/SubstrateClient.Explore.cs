@@ -452,7 +452,7 @@ internal sealed partial class SubstrateClient
             bool exists = detail?.Present ?? false;
             short? tier = detail?.Tier;
             string? category = detail?.Category;
-            long? entityMask = detail is { } dm ? (dm.EntityMask | dm.PathMask) : null;
+            long? entityMask = detail?.EntityMask;
 
             var evidenceCount = await ReadEvidenceCountAsync(conn, id, ct);
             var facts = exists ? await ReadPreviewFactsAsync(conn, id, ct) : [];
@@ -471,6 +471,7 @@ internal sealed partial class SubstrateClient
                 Banks: detail is { } db ? ParseFacetBanks(db.BanksJson) : null,
                 Hilbert: FormatHilbertHex(detail?.Hilbert),
                 EntityMask: entityMask,
+                PathMask: detail?.PathMask,
                 Statement: detail is { } ds ? ParseFacetStatement(ds) : null);
         }
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
@@ -582,7 +583,7 @@ internal sealed partial class SubstrateClient
             bool exists = detail?.Present ?? false;
             short? tier = detail?.Tier;
             string? category = detail?.Category;
-            long? entityMask = detail is { } dm ? (dm.EntityMask | dm.PathMask) : null;
+            long? entityMask = detail?.EntityMask;
 
             var evidenceCount = await ReadEvidenceCountAsync(conn, id, ct);
 
@@ -715,6 +716,7 @@ internal sealed partial class SubstrateClient
                 Banks: detail is { } db ? ParseFacetBanks(db.BanksJson) : null,
                 Hilbert: FormatHilbertHex(detail?.Hilbert),
                 EntityMask: entityMask,
+                PathMask: detail?.PathMask,
                 Statement: detail is { } ds ? ParseFacetStatement(ds) : null,
                 Graph: graph,
                 Scan: scan);

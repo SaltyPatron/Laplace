@@ -98,6 +98,7 @@ public sealed record ExploreEntityPreviewResponse(
     [property: JsonPropertyName("banks"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? Banks = null,
     [property: JsonPropertyName("hilbert"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Hilbert = null,
     [property: JsonPropertyName("entity_mask"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? EntityMask = null,
+    [property: JsonPropertyName("path_mask"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PathMask = null,
     [property: JsonPropertyName("statement"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExploreStatementView? Statement = null);
 
 // A reference whose content id was never witnessed (exists=false). Its coordinate,
@@ -261,6 +262,7 @@ public sealed record ExploreEntityResponse(
     [property: JsonPropertyName("banks"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? Banks = null,
     [property: JsonPropertyName("hilbert"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Hilbert = null,
     [property: JsonPropertyName("entity_mask"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? EntityMask = null,
+    [property: JsonPropertyName("path_mask"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PathMask = null,
     [property: JsonPropertyName("statement"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExploreStatementView? Statement = null,
     [property: JsonPropertyName("graph"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExploreGraphResponse? Graph = null,
     [property: JsonPropertyName("scan"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExploreScanMetadata? Scan = null);

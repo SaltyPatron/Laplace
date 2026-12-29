@@ -25,6 +25,7 @@ public sealed class LiveRecordReaderTests(ITestOutputHelper output)
         Assert.True(entity.Exists);
         Assert.Equal(id, entity.IdHex);
         Assert.NotEmpty(entity.Senses);
+        Assert.Matches("^[a-f0-9]{64}$", entity.PathMask);
         Assert.Equal(new[] { "d", "o", "g" }.Select(s => Hash128.Text(s).ToHex()),
             entity.Constituents.Select(c => c.ChildIdHex));
     }

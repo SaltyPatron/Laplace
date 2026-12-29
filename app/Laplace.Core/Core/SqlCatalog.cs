@@ -758,7 +758,7 @@ public static class SqlCatalog
             SELECT f.present,
                    f.tier,
                    f.entity_mask,
-                   f.path_mask,
+                   f.path_mask::text,
                    f.category,
                    f.highway_list,
                    f.highway_say,
