@@ -61,25 +61,25 @@ internal static partial class IngestAdminEndpoints
                 "Separate category of normative, hate-speech, bias, toxicity, and prosocial dialogue corpora (never included in Foundation)."),
             ["geography"] = (
                 "Geography & Cartography",
-                "Natural Earth boundaries followed by the GeoNames global gazetteer — ordered smallest to largest to reuse country/language entities."),
+                "Natural Earth boundaries in core; GeoNames global gazetteer available as an opt-in expansion."),
             ["models"] = (
                 "Models & Tokenizers",
                 "Conventional model tokenizer vocabularies and cross-model anchor vocabularies."),
             ["mathematics"] = (
                 "Mathematics & Formal Proofs",
-                "Unicode Math, OpenMath, LaTeX notation, Wikidata math cartridges, Metamath, Lean 4 Mathlib4, OEIS, and research preprints."),
+                "Unicode Math, OpenMath, LaTeX notation, Wikidata math cartridges, Metamath, Lean 4 Mathlib4, OEIS, TheAlgorithms, and research formalizations."),
             ["chess"] = (
                 "Chess",
-                "ECO opening lines, FIDE player identities, curated handle links, study books, games, and Syzygy tablebases (identities & openings first)."),
+                "ECO opening lines, systems, FIDE identities, curated handle links, study books, TWIC, Lumbras OTB Elite (2400+), and Syzygy tablebases (bulk online/historical PGN archives are opt-in)."),
             ["media"] = (
                 "Media & Visual Assets",
-                "Reference media assets and COCO visual dataset."),
+                "Reference media assets in core; COCO validation images available as an opt-in expansion."),
             ["reference"] = (
-                "Reference, Dictionaries & Usage",
-                "Historical dictionaries, encyclopedias, literature, WSD corpora, Universal Dependencies treebanks, Wiktionary, ConceptNet, Tatoeba, and OpenSubtitles."),
+                "World Knowledge, Commonsense & Reference",
+                "Wikidata property catalog, CILI world and world-core cartridges, ConceptNet, ATOMIC, FrameBase, curated dictionaries, Britannica, Gutenberg, Brown, and WSD (bulk Wiktionary, Tatoeba, OpenSubtitles, and full dumps are opt-in)."),
             ["opt-in"] = (
-                "Opt-in & Local / Personal",
-                "Personal agent transcripts, local workspace repositories, operational seeds, and validated slices. Strictly excluded from Foundation and bulk sweeps — select individually only."),
+                "Opt-in, Bulk Expansions & Local",
+                "Bulk-scale corpora (Wiktionary, Tatoeba, OpenSubtitles, GeoNames, Civil Comments, bulk Lumbras/Chess.com, COCO, UD docs) plus local/personal sources. Excluded from Foundation and bare default ingest — select explicitly."),
         };
 
     private static (string Label, string Description) DescribeCategory(string slug) =>

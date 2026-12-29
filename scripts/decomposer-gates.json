@@ -470,9 +470,6 @@
     "social-chemistry-101": {
       "native": true
     },
-    "social-chemistry-101-validated": {
-      "native": true
-    },
     "toxigen": {
       "native": true
     },
@@ -539,7 +536,13 @@
     "twic": {
       "native": true
     },
-    "twic-validated": {
+    "lumbras-otb-elite": {
+      "native": true
+    },
+    "lumbras-otb": {
+      "native": true
+    },
+    "lumbras-online": {
       "native": true
     },
     "lumbras-gigabase": {

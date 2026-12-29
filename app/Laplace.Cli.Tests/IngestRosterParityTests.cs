@@ -122,19 +122,34 @@ public sealed class IngestRosterParityTests
         Assert.True(byName["natural-earth"].Name == catalog.Sources[catalog.Sources.ToList().FindIndex(static s => s.Category == "geography")].Name);
 
         var foundation = catalog.Sources.Where(static s => s.Foundation).ToArray();
-        Assert.Equal(18, foundation.Length);
+        Assert.Equal(17, foundation.Length);
         Assert.Contains(foundation, static s => s.Name == "universal-dependencies-tools");
-        Assert.Contains(foundation, static s => s.Name == "universal-dependencies-documentation");
         Assert.Contains(foundation, static s => s.Name == "universal-dependencies");
+        Assert.DoesNotContain(foundation, static s => s.Name == "universal-dependencies-documentation");
+        Assert.True(byName["universal-dependencies-documentation"].OptIn);
         Assert.DoesNotContain(foundation, static s => s.Category == "social");
         Assert.DoesNotContain(foundation, static s => s.Name == "openings");
         Assert.DoesNotContain(foundation, static s => s.Name == "laplace-operational");
         Assert.DoesNotContain(foundation, static s => s.Name == "agent-transcripts");
 
+        Assert.Equal("reference", byName["wikidata-catalog"].Category);
+        Assert.Equal("reference", byName["wikidata-cili-world"].Category);
+        Assert.Equal("reference", byName["wikidata-world-core"].Category);
+        Assert.Equal("chess", byName["lumbras-otb-elite"].Category);
+        Assert.False(byName["lumbras-otb-elite"].OptIn);
+        Assert.True(byName["wiktionary"].OptIn);
+        Assert.True(byName["wiktionary-kaikki"].OptIn);
+        Assert.True(byName["opensubtitles"].OptIn);
+
+        int lastCore = catalog.Sources.ToList().FindLastIndex(static s => !s.OptIn);
+        int firstOpt = catalog.Sources.ToList().FindIndex(static s => s.OptIn);
+        Assert.True(lastCore < firstOpt, $"Core sources must precede opt-in sources in recipes/order (lastCore={lastCore}, firstOpt={firstOpt}).");
+
         Assert.Equal("social", byName["hatecheck"].Category);
         Assert.False(byName["hatecheck"].Foundation);
         Assert.Equal("social", byName["civil-comments"].Category);
         Assert.False(byName["civil-comments"].Foundation);
+        Assert.True(byName["civil-comments"].OptIn);
 
         Assert.True(byName["agent-transcripts"].OptIn);
         Assert.Equal("opt-in", byName["agent-transcripts"].Category);

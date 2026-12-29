@@ -9,7 +9,7 @@ on:
         type: choice
         required: true
         default: foundation
-        options: [foundation, lexical, social, geography, models, mathematics, chess, media, reference]
+        options: [foundation, lexical, reference, mathematics, chess, geography, social, models, media]
       database:
         description: "Target database"
         type: choice
