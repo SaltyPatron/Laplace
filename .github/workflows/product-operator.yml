@@ -16,6 +16,10 @@ on:
         required: true
         default: staging
         options: [staging, production, cloud]
+      qualify_cloud:
+        description: "Also qualify the same release on hart-cloud before promotion"
+        type: boolean
+        default: false
       access_request:
         description: "Optional access or persistent installation owner request file (default owners are seeded by SQL migration)"
         type: string
@@ -278,6 +282,7 @@ jobs:
     uses: ./.github/workflows/laplace.yml
     with:
       promote: ${{ inputs.target == 'production' }}
+      qualify_cloud: ${{ inputs.qualify_cloud }}
     secrets: inherit
 
   qualify-cloud:

@@ -142,10 +142,30 @@ jobs:
           python3 deploy/linux/deduplicate-release.py inventory "${LAPLACE_APP_DIR:-$prefix/app}" \
             "$prefix/share/laplace" >> "$GITHUB_OUTPUT"
 
+  components:
+    name: Resolve the verified release inputs
+    runs-on: [self-hosted, laplace, Laplace, staging]
+    timeout-minutes: 480
+    outputs:
+      operations: ${{ steps.select.outputs.operations }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          clean: false
+      - name: Check activation before changing the shared database
+        run: bash deploy/linux/check-publisher.sh
+      - name: Qualify components or reuse the verified lock
+        id: select
+        env:
+          GH_TOKEN: ${{ secrets.LAPLACE_CHECKOUT }}
+          OPERATIONS_REVISION: ${{ inputs.operations_revision }}
+        run: bash deploy/linux/select-components.sh
+
   deliver:
-    needs: inventory
+    needs: [inventory, components]
     if: >-
-      ${{ !cancelled() && (needs.inventory.result == 'success' ||
+      ${{ !cancelled() && needs.components.result == 'success' && (needs.inventory.result == 'success' ||
           (github.event_name != 'push' && !inputs.promote && needs.inventory.result == 'skipped')) }}
     environment: staging
     outputs:
@@ -184,11 +204,14 @@ jobs:
       - name: Verify the staging workload before preparing or changing the runtime
         run: python3 scripts/verify-application-release.py --check-identity --base http://127.0.0.1:5187
 
+      - name: Check staging connector publication rights
+        run: bash deploy/linux/check-publisher.sh
+
       - name: Check out the verified component closure
         id: component-lock
         uses: ./.github/actions/components
         with:
-          operations-revision: ${{ inputs.operations_revision }}
+          operations-revision: ${{ needs.components.outputs.operations }}
           token: ${{ secrets.LAPLACE_CHECKOUT }}
 
       - name: Provide the pinned Rust compiler for the Tree-sitter generator
@@ -405,6 +428,13 @@ jobs:
 
       - name: Stage and exercise the native CLI with its published dependencies
         run: deploy/linux/site.sh app
+      - name: Verify hardware AVX-512 paths against scalar reference on the installed release
+        run: |
+          set -euo pipefail
+          lscpu | grep -E '^(Architecture|Model name|CPU\(s\)):'
+          bash "$LAPLACE_OPERATIONS/acceptance/isa_bench.sh" | tee "$RUNNER_TEMP/isa.csv"
+          grep -q ',avx512,' "$RUNNER_TEMP/isa.csv" || { echo "::error::No AVX-512 measurements on hart-cloud"; exit 1; }
+          cat "$RUNNER_TEMP/isa.csv" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean qualification work before cloud lease release
         if: always()
