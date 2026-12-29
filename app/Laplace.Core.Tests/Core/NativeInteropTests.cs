@@ -27,9 +27,9 @@ public class NativeInteropTests
         using var ast = LaplaceEngineAbi.ParseAst(bytes, grammar);
         Assert.True(ast.Diagnostics.SyntaxComplete);
         Assert.Equal(GrammarAst.Root, ast.GetNode(0).Parent);
-        var node = Assert.Single(Enumerable.Range(1, ast.NodeCount - 1).Select(ast.GetNode).Where(n =>
+        var node = Assert.Single(Enumerable.Range(1, ast.NodeCount - 1).Select(ast.GetNode), n =>
             ast.NodeTypeName(n.NodeTypeId) == symbol &&
-            System.Text.Encoding.UTF8.GetString(bytes, (int)n.StartByte, (int)(n.EndByte - n.StartByte)) == token));
+            System.Text.Encoding.UTF8.GetString(bytes, (int)n.StartByte, (int)(n.EndByte - n.StartByte)) == token);
         Assert.Equal(parent, ast.NodeTypeName(ast.GetNode((int)node.Parent).NodeTypeId));
     }
 
