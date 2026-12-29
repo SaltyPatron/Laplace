@@ -7,6 +7,43 @@ namespace Laplace.Engine.Core.Tests;
 public class NativeInteropTests
 {
     [Fact]
+    public void SyntaxLayouts()
+    {
+        Assert.Equal(32, Marshal.SizeOf<LaplaceEngineAbi.NativeAstNode>());
+        Assert.Equal(20, Marshal.OffsetOf<LaplaceEngineAbi.NativeAstNode>("parent").ToInt32());
+        Assert.Equal(24, Marshal.OffsetOf<LaplaceEngineAbi.NativeAstNode>("error").ToInt32());
+        Assert.Equal(32, Marshal.SizeOf<LaplaceEngineAbi.NativeAst>());
+        Assert.Equal(24, Marshal.OffsetOf<LaplaceEngineAbi.NativeAst>("rootError").ToInt32());
+        Assert.Equal(20, Marshal.SizeOf<LaplaceAstNode>());
+    }
+
+    [Theory]
+    [InlineData("pgn", "[Event \"棋\"]\n\n1. e4 (1. d4) c5 *", "san", "d4", "variation")]
+    [InlineData("json", "{\"é\":\"犬\"}", "string", "\"犬\"", "pair")]
+    [InlineData("c", "int example(void) { return 3; }", "identifier", "example", "function_declarator")]
+    public void SyntaxByteOffsets(string grammar, string source, string symbol, string token, string parent)
+    {
+        byte[] bytes = System.Text.Encoding.UTF8.GetBytes(source);
+        using var ast = LaplaceEngineAbi.ParseAst(bytes, grammar);
+        Assert.True(ast.Diagnostics.SyntaxComplete);
+        Assert.Equal(GrammarAst.Root, ast.GetNode(0).Parent);
+        var node = Assert.Single(Enumerable.Range(1, ast.NodeCount - 1).Select(ast.GetNode).Where(n =>
+            ast.NodeTypeName(n.NodeTypeId) == symbol &&
+            System.Text.Encoding.UTF8.GetString(bytes, (int)n.StartByte, (int)(n.EndByte - n.StartByte)) == token));
+        Assert.Equal(parent, ast.NodeTypeName(ast.GetNode((int)node.Parent).NodeTypeId));
+    }
+
+    [Fact]
+    public void SyntaxErrorsArePreserved()
+    {
+        using var broken = LaplaceEngineAbi.ParseAst("{\"word\":"u8, "json");
+        Assert.False(broken.Diagnostics.SyntaxComplete);
+        Assert.True(broken.Diagnostics.ErrorNodeCount + broken.Diagnostics.MissingNodeCount > 0);
+        Assert.False(LaplaceEngineAbi.HasGrammar("../json"));
+        Assert.Throws<InvalidDataException>(() => LaplaceEngineAbi.ParseAst("{}"u8, "../json"));
+    }
+
+    [Fact]
     public void ExplorerLayouts()
     {
         Assert.Equal(32, Marshal.SizeOf<LaplaceEngineAbi.NativeLabel>());
