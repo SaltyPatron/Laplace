@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/../deploy/windows/iis-runtime.ps1"
 $work=Join-Path ([IO.Path]::GetTempPath()) ('iis-cache-closure-'+[Guid]::NewGuid().ToString('N'))
 $files=@()
-$names=@('tier0.bin','tier0.flags','tier0.flags.layout','tier0.highway','tier0.chess')
+$names=@('tier0.bin','tier0.flags','tier0.flags.layout','tier0.highway','tier0.chess','tier0.math')
 foreach($component in @('','cli','uci','migrations')) {
     $share=Join-Path (Join-Path $work $component) 'share/laplace'
     $null=New-Item -ItemType Directory -Path $share -Force
@@ -37,4 +37,4 @@ foreach($component in 'cli','uci','migrations') {
   }
 }
 Test-IisCacheClosure $work
-Write-Host 'API, CLI, UCI and migrations must carry identical Tier-0, highway and chess caches.'
+Write-Host 'API, CLI, UCI and migrations must carry identical Tier-0, highway, chess and math caches.'

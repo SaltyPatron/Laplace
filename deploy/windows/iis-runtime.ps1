@@ -164,7 +164,7 @@ function Get-IisPageAssets([string]$Html) {
 }
 function Test-IisCacheClosure([string]$Path,[hashtable]$Digests) {
     $highway=if(Test-Path -LiteralPath (Join-Path $Path 'share/laplace/tier0.highway')){'tier0.highway'}else{'highway.bin'}
-    foreach($name in 'tier0.bin','tier0.flags','tier0.flags.layout',$highway,'tier0.chess') {
+    foreach($name in 'tier0.bin','tier0.flags','tier0.flags.layout',$highway,'tier0.chess','tier0.math') {
         $expected=$null
         foreach($component in @('','cli','uci','migrations')) {
             $file=Join-Path (Join-Path $Path $component) ('share/laplace/'+$name)

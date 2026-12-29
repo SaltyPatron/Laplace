@@ -182,6 +182,7 @@
       <_LaplacePerfcacheFile Include="$(_PerfcacheCandidate)/tier0.highway" Condition="Exists('$(_PerfcacheCandidate)/tier0.highway')" />
       <_LaplacePerfcacheFile Include="$(_PerfcacheCandidate)/highway.bin" Condition="!Exists('$(_PerfcacheCandidate)/tier0.highway') And Exists('$(_PerfcacheCandidate)/highway.bin')" />
       <_LaplacePerfcacheFile Include="$(_PerfcacheCandidate)/tier0.chess" Condition="Exists('$(_PerfcacheCandidate)/tier0.chess')" />
+      <_LaplacePerfcacheFile Include="$(_PerfcacheCandidate)/tier0.math" Condition="Exists('$(_PerfcacheCandidate)/tier0.math')" />
     </ItemGroup>
 
     <ItemGroup Condition="'@(_LaplacePerfcacheFile)' != ''">
