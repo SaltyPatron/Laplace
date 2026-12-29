@@ -421,7 +421,7 @@ phase_install() {
   compgen -G "$grammar_dir/*.so*" >/dev/null || grammar_dir="$engine_pkg/lib/grammars"
   compgen -G "$grammar_dir/*.so*" >/dev/null || grammar_dir="$grammars"
   cp -fL "$grammar_dir"/*.so* "$stage$LAPLACE_INSTALL_PREFIX/lib/grammars/"
-  cp -fL "$grammar_dir"/*.so* "$stage$LAPLACE_INSTALL_PREFIX/bin/grammars/"
+  ln "$stage$LAPLACE_INSTALL_PREFIX/lib/grammars/"*.so* "$stage$LAPLACE_INSTALL_PREFIX/bin/grammars/"
   if [[ -f "$recipe_engine/recipes/pdf.recipe" ]]; then
     [[ -s "$grammar_dir/pdfium.so" && -s "$grammar_dir/pdfium-LICENSES.txt" ]] ||
       fail "PDF recipe runtime or redistribution notices missing from $grammar_dir"
@@ -430,7 +430,7 @@ phase_install() {
       install -m 0644 "$grammar_dir/pdfium-LICENSES.txt" "$stage$LAPLACE_INSTALL_PREFIX/$dest/grammars/"
     done
   fi
-  chmod 0775 "$stage$LAPLACE_INSTALL_PREFIX/lib/grammars"/*.so* "$stage$LAPLACE_INSTALL_PREFIX/bin/grammars"/*.so*
+  chmod 0775 "$stage$LAPLACE_INSTALL_PREFIX/lib/grammars"/*.so*
   for f in tier0.bin tier0.flags tier0.flags.layout highway.bin tier0.chess; do
     [[ ! -s "$SITE_BUILD/share/laplace/$f" ]] || install -D -m 0664 "$SITE_BUILD/share/laplace/$f" "$stage$LAPLACE_INSTALL_PREFIX/share/laplace/$f"
   done
@@ -651,6 +651,18 @@ recreate_substrate() {
 }
 
 # ------------------------------------------------------------------------------------------------ app + publish
+# Each companion runs independently and resolves parsers from its own
+# directory. Link only within this release, never to mutable build outputs
+# or the currently installed site. Both rsync -H and tar retain these links.
+stage_companion() {
+  local app=$1 project=$2 dest="$1/$3"
+  local parsers="$app/grammars"
+  dotnet_app publish "$ROOT/app/$project/$project.csproj" -c Release --no-self-contained \
+    -o "$dest" -v minimal --nologo -p:LaplaceStagedGrammarRoot="$parsers"
+  mkdir -p "$dest/grammars"
+  ln "$parsers/"*.so* "$dest/grammars/"
+}
+
 # Everything is built and staged before the serving copy is touched (publish building before copy): the API with its
 # native closure, the SPA, the migrations; then one sync into the app directory and a restart.
 phase_app() {
@@ -658,7 +670,7 @@ phase_app() {
   local stage="$SITE_WORK/stage"
   rm -rf "$stage"; mkdir -p "$stage"
   dotnet_app publish "$ROOT/app/Laplace.Endpoints.OpenAICompat/Laplace.Endpoints.OpenAICompat.csproj" -c Release --no-self-contained -o "$stage/app" -v minimal --nologo
-  dotnet_app publish "$ROOT/app/Laplace.Migrations/Laplace.Migrations.csproj" -c Release --no-self-contained -o "$stage/app/migrations" -v minimal --nologo
+  stage_companion "$stage/app" Laplace.Migrations migrations
   mkdir -p "$stage/app/migrations/db/schema"
   cp -a "$ROOT/db/schema/." "$stage/app/migrations/db/schema/"
   # Runtime verification travels with the release; an installed host needs no
@@ -690,12 +702,12 @@ phase_app() {
     --require-version "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$ROOT/deploy/zstd-release.json")"
   [[ -f "$stage/app/Laplace.Endpoints.OpenAICompat.dll" ]] || fail "API not staged"
   # the MCP server (laplace-mcp.service) in its own directory of the app, with the same native closure beside it
-  dotnet_app publish "$ROOT/app/Laplace.Endpoints.Mcp/Laplace.Endpoints.Mcp.csproj" -c Release --no-self-contained -o "$stage/app/mcp-runtime" -v minimal --nologo
+  stage_companion "$stage/app" Laplace.Endpoints.Mcp mcp-runtime
   for f in "$stage/app"/lib*.so*; do [[ -e "$f" ]] && cp -fL "$f" "$stage/app/mcp-runtime/"; done
   [[ -f "$stage/app/mcp-runtime/Laplace.Endpoints.Mcp.dll" ]] || fail "MCP server not staged"
   # Chess entry points belong to the same monorepo release and native closure.
-  dotnet_app publish "$ROOT/app/Laplace.Chess.Uci/Laplace.Chess.Uci.csproj" -c Release --no-self-contained -o "$stage/app/uci" -v minimal --nologo
-  dotnet_app publish "$ROOT/app/Laplace.Endpoints.Lichess/Laplace.Endpoints.Lichess.csproj" -c Release --no-self-contained -o "$stage/app/lichess-runtime" -v minimal --nologo
+  stage_companion "$stage/app" Laplace.Chess.Uci uci
+  stage_companion "$stage/app" Laplace.Endpoints.Lichess lichess-runtime
   for f in "$stage/app"/lib*.so*; do
     [[ -e "$f" ]] || continue
     cp -fL "$f" "$stage/app/uci/"
@@ -712,7 +724,7 @@ phase_app() {
   [[ -x "$stage/app/uci-connector/laplace-uci-connect" ]] || fail "UCI connector not staged"
   # Both API and MCP launch the same installed CLI. A serving host must not
   # depend on a runner checkout or an old in-repository build directory.
-  dotnet_app publish "$ROOT/app/Laplace.Cli/Laplace.Cli.csproj" -c Release --no-self-contained -o "$stage/app/cli" -v minimal --nologo
+  stage_companion "$stage/app" Laplace.Cli cli
   for f in "$stage/app"/lib*.so*; do [[ -e "$f" ]] && cp -fL "$f" "$stage/app/cli/"; done
   # Each entry point can compose identities during assembly initialization,
   # before its host reads environment files. Ship its canonical floor alongside
@@ -734,9 +746,7 @@ phase_app() {
   install -D -m 0775 "$mcp_pkg/bin/lpm" "$stage/app/bin/lpm"
   for f in "$mcp_pkg"/lib/*.so*; do [[ -e "$f" ]] && cp -fL "$f" "$stage/app/"; done
   ( cd "$stage/app" && LD_LIBRARY_PATH="$stage/app" ldd bin/lpm | grep -q 'not found' ) && fail "staged lpm has unresolved libraries"
-  mkdir -p "$stage/app/cli/grammars"
-  cp -fL "$LAPLACE_INSTALL_PREFIX/lib/grammars/"*.so* "$stage/app/cli/grammars/"
-  if [[ -e "$LAPLACE_INSTALL_PREFIX/lib/grammars/pdfium.so" ]]; then
+  if [[ -e "$stage/app/grammars/pdfium.so" ]]; then
     install -m 0644 "$LAPLACE_INSTALL_PREFIX/lib/grammars/pdfium-LICENSES.txt" "$stage/app/cli/grammars/"
   fi
   if [[ -f "$LAPLACE_DATA/ISO639/iso-639-3_Name_Index.tab" ]]; then
