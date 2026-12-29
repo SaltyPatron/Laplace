@@ -2,6 +2,7 @@ using Laplace.Api.Contracts;
 using Laplace.Chess.Service;
 using Laplace.Engine.Core;
 using Laplace.Data;
+using Snapshot = Laplace.Engine.Core.LaplaceEngineAbi.EntitySnapshot;
 
 namespace Laplace.Endpoints.OpenAICompat;
 
@@ -22,6 +23,11 @@ internal sealed partial class SubstrateClient
         if (_engineRuntime.Runtime is not IExplorerReader reader)
             throw new IOException("Native leaderboard reader unavailable.");
         var claims = reader.BandLeaders(bands, perBand, preferredLang, null, ct);
+        return Task.FromResult(ProjectLeaders(claims));
+    }
+
+    internal static IReadOnlyList<BandLeaders> ProjectLeaders(IEnumerable<NamedLeader> claims)
+    {
         var groups = claims.GroupBy(r => new { r.Band, r.BandName }).OrderBy(g => g.Key.Band)
             .Select(g =>
             {
@@ -55,37 +61,53 @@ internal sealed partial class SubstrateClient
 
                 return new BandLeaders(g.Key.Band, g.Key.BandName, edgeRows, claimRows);
             }).ToList();
-        return Task.FromResult<IReadOnlyList<BandLeaders>>(groups);
+        return groups;
     }
 
     /// <summary>
     /// The entity's edges counted by verdict class. epistemic_status assigns the classes
     /// and groups the counts server-side; nothing is re-derived from μ here.
     /// </summary>
-    public async Task<EntityRecordResponse?> EntityRecordAsync(string idHex, CancellationToken ct)
+    public Task<EntityRecordResponse?> EntityRecordAsync(string idHex, CancellationToken ct) =>
+        Task.FromResult(TryParseIdHex(idHex) is { } id
+            ? ReadSnapshot(v => Record(v, idHex.ToLowerInvariant(), id), ct) : null);
+
+    public Task<MatchupResponse?> MatchupAsync(string xRef, string yRef, CancellationToken ct) =>
+        Task.FromResult(ReadSnapshot(view => Matchup(view, ResolvePair(view, [xRef, yRef])), ct));
+
+    internal static (byte[] Id, string Label)?[] ResolvePair(Snapshot view, string[] references)
     {
-        if (TryParseIdHex(idHex) is not { } id) return null;
-        var (c, x, f, t) = await NpgsqlSubstrateReads.EntityRecordAsync(_dataSource, id, ct, TranslateSubstrateError);
-        return new EntityRecordResponse("entity.record", idHex.ToLowerInvariant(), c, x, f, t);
+        var prepared = references.Select(value =>
+        {
+            if (ChessPositionRef.TryComposeId(value, out var position)) return (Id: position.ToBytes(), Text: (string?)null, Position: true);
+            if (Hash128.TryParseHex(value, out var id)) return (Id: id.ToBytes(), Text: (string?)null, Position: false);
+            return (Id: Hash128.Text(value).ToBytes(), Text: (string?)value, Position: false);
+        }).ToArray();
+        var rows = view.Read(EntitySection.ResolveRefs, prepared.Select(x => x.Id).ToArray(),
+            static r => (Ordinal: r.GetInt64(0), Id: r.Id(1), Label: r.GetString(2), Present: r.GetBoolean(3)),
+            terms: prepared.Select(x => x.Text).ToArray());
+        if (rows.Length != references.Length) throw new InvalidDataException("Missing resolved reference.");
+        var result = new (byte[] Id, string Label)?[rows.Length];
+        for (int i = 0; i < rows.Length; i++)
+        {
+            if (rows[i].Ordinal != i + 1) throw new InvalidDataException("Invalid reference position.");
+            if (prepared[i].Position) result[i] = (prepared[i].Id, Convert.ToHexStringLower(prepared[i].Id));
+            else if (rows[i].Present) result[i] = (rows[i].Id, rows[i].Label);
+        }
+        return result;
     }
 
-    /// <summary>The fast half of a matchup: both cards plus a type-appropriate tape.</summary>
-    public async Task<MatchupResponse?> MatchupAsync(string xRef, string yRef, CancellationToken ct)
+    internal static MatchupResponse? Matchup(Snapshot view, (byte[] Id, string Label)?[] pair)
     {
-        var resolved = await ResolveTopicsAsync([xRef, yRef], ct).ConfigureAwait(false);
-        var x = resolved[0];
-        var y = resolved[1];
-        if (x is null || y is null) return null;
-
-        var xHex = Convert.ToHexString(x.Value.Id).ToLowerInvariant();
-        var yHex = Convert.ToHexString(y.Value.Id).ToLowerInvariant();
-
-        var tapeTask = TapeAsync(x.Value.Id, y.Value.Id, ct);
-        var xSideTask = SideAsync(xHex, x.Value.Id, x.Value.Label, ct);
-        var ySideTask = SideAsync(yHex, y.Value.Id, y.Value.Label, ct);
-        await Task.WhenAll(tapeTask, xSideTask, ySideTask).ConfigureAwait(false);
-
-        return new MatchupResponse("matchup", xSideTask.Result, ySideTask.Result, tapeTask.Result);
+        if (pair[0] is not { } x || pair[1] is not { } y) return null;
+        MatchupSide Side((byte[] Id, string Label) item)
+        {
+            string hex = Convert.ToHexStringLower(item.Id);
+            return new MatchupSide(hex, item.Label, Record(view, hex, item.Id), SalientFacts(view, item.Id, 6, false));
+        }
+        var tape = view.Read(EntitySection.Contrast, [x.Id, y.Id], static r =>
+            new TapeRow(r.GetString(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetDecimal(3)), 60);
+        return new MatchupResponse("matchup", Side(x), Side(y), tape);
     }
 
     public Task<ResponseFieldResponse?> ResponseFieldAsync(
@@ -112,67 +134,51 @@ internal sealed partial class SubstrateClient
         "example", "examples", "example sentence"
     ];
 
-    private async Task<IReadOnlyList<NpgsqlSubstrateReads.ResponseFieldRow>> ReadNativeFieldAsync(
-        global::Npgsql.NpgsqlConnection connection, IReadOnlyList<byte[]> ids, int? keep,
-        int rounds, int nearest, string? language, CancellationToken ct)
+    private Task<ResponseFieldResponse?> ReadComparisonAsync(
+        string xRef, string? yRef, int? fanout, int nearest, bool lexical, string? preferredLang, CancellationToken ct, int rounds = 2) =>
+        Task.FromResult(ReadSnapshot(view => Compare(view, ResolvePair(view, yRef is null ? [xRef] : [xRef, yRef]),
+            fanout, nearest, lexical, preferredLang, rounds), ct));
+
+    internal static ResponseFieldResponse? Compare(Snapshot view, (byte[] Id, string Label)?[] roots,
+        int? fanout, int nearest, bool lexical, string? language, int rounds)
     {
-        if (_engineRuntime?.Runtime is not IFieldReader reader)
-            throw new SubstrateUnavailableException(_engineRuntime?.Unavailable ?? "Engine field reader unavailable.");
-        var seeds = ids.Select(id => Hash128.FromBytes(id)).ToArray();
-        var snapshot = await NpgsqlSubstrateReads.ExportSnapshotAsync(connection, ct).ConfigureAwait(false);
-        try
-        {
-            var page = await Task.Run(() => reader.ReadField(seeds, keep, rounds, nearest, language, snapshot, ct), ct)
-                .ConfigureAwait(false);
-            return Array.ConvertAll(page, row => new NpgsqlSubstrateReads.ResponseFieldRow(
+        if (roots.Any(root => root is null)) return null;
+        return ReadFieldPage(view, roots.Select(root => root!.Value.Id).ToArray(),
+            lexical ? null : fanout, lexical ? 0 : nearest, lexical, language, rounds, fanout ?? 0);
+    }
+
+    private static ResponseFieldResponse ReadLexiconEntry(Snapshot view, byte[] id,
+        string? language, int fanout, int rounds) =>
+        ReadFieldPage(view, [id], fanout, 0, true, language, rounds, fanout);
+
+    private static ResponseFieldResponse ReadFieldPage(Snapshot view, byte[][] occurrences,
+        int? keep, int nearest, bool lexical, string? language, int rounds, int fanout)
+    {
+        var page = view.Field(occurrences.Select(id => Hash128.FromBytes(id)).ToArray(), keep, rounds, nearest, language);
+        IReadOnlyList<NpgsqlSubstrateReads.ResponseFieldRow> rows = Array.ConvertAll(page,
+            row => new NpgsqlSubstrateReads.ResponseFieldRow(
                 row.Round, row.Occurrence, row.Source, row.SourceLabel, row.Target, row.TargetLabel, row.Route,
                 row.Claim, row.Relation, row.RelationLabel, row.Rating, row.Deviation, row.Volatility,
                 row.Matches, row.Witnesses, row.Tier, row.Distance, row.Outbound, row.Origins, row.Targets,
                 row.Bindings, row.Origins, true, row.Origins));
-        }
-        catch (IOException ex) { throw new SubstrateUnavailableException(ex.Message); }
-    }
-
-    private async Task<ResponseFieldResponse?> ReadComparisonAsync(
-        string xRef, string? yRef, int? fanout, int nearest, bool lexical, string? preferredLang, CancellationToken ct, int rounds = 2)
-    {
-        var roots = await ResolveTopicsAsync(yRef is null ? [xRef] : [xRef,yRef], ct).ConfigureAwait(false);
-        if (roots.Any(root => root is null)) return null;
-        await using var connection = await _dataSourceReadOnly.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var snapshot = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct).ConfigureAwait(false);
-        var occurrences = roots.Select(root => root!.Value.Id).ToArray();
-        var rows = await ReadNativeFieldAsync(connection, occurrences, lexical ? null : fanout, rounds,
-            lexical ? 0 : nearest, preferredLang, ct).ConfigureAwait(false);
-        // These are query criteria over recorded predicate content. No corpus
-        // name, corpus identity, or corpus-specific traversal is selected here.
-        var relations = await NpgsqlSubstrateReads.LexiconRelationsAsync(connection,
-            rows.Where(row => row.Relation is not null).Select(row => row.Relation!)
-                .DistinctBy(id => Convert.ToHexStringLower(id)).ToArray(),
-            DescriptiveRelations, ct).ConfigureAwait(false);
-        IReadOnlyList<NpgsqlSubstrateReads.LexicalReadingRow>? directReadings = null;
+        var relationIds = rows.Where(row => row.Relation is not null).Select(row => row.Relation!)
+            .DistinctBy(Convert.ToHexStringLower).ToArray();
+        var relations = view.Read(EntitySection.LexiconRelations, relationIds, static r =>
+            new NpgsqlSubstrateReads.LexiconRelationRow(r.Id(0), r.Text(1), r.GetBoolean(2), r.GetBoolean(3), r.GetBoolean(4)),
+            terms: DescriptiveRelations);
+        IReadOnlyList<NpgsqlSubstrateReads.LexicalReadingRow>? readings = null;
         HashSet<string>? unresolved = null;
         if (lexical)
         {
-            directReadings = await NpgsqlSubstrateReads.LexiconReadingsAsync(
-                connection, occurrences, DescriptiveRelations, ct: ct, preferredLang: preferredLang).ConfigureAwait(false);
-            (rows, unresolved) = await DescribeLexiconReferencesAsync(
-                connection, rows, relations, directReadings, roots.Count == 1, ct).ConfigureAwait(false);
+            readings = view.Read(EntitySection.LexiconReadings, occurrences, static r =>
+                new NpgsqlSubstrateReads.LexicalReadingRow(r.GetInt32(0), r.GetInt32(1), r.Id(2), r.GetString(3),
+                    r.Id(4), r.GetString(5), r.Id(6), r.GetString(7), r.Id(8), r.IsDBNull(9) ? null : r.Id(9),
+                    r.GetDouble(10), r.GetDouble(11), r.GetInt64(12), r.GetInt64(13),
+                    System.Text.Json.JsonSerializer.Deserialize<string[]>(r.GetString(14))),
+                terms: DescriptiveRelations, language: language);
+            (rows, unresolved) = DescribeLexiconReferences(view, rows, relations, readings, occurrences.Length == 1);
         }
-        await snapshot.CommitAsync(ct).ConfigureAwait(false);
-        return ProjectLexiconField(rows, relations, lexical, fanout ?? 0, nearest, roots.Count == 1, unresolved, occurrences, directReadings, rounds);
-    }
-
-    private async Task<ResponseFieldResponse> ReadLexiconEntryAsync(
-        global::Npgsql.NpgsqlConnection connection, byte[] id, string? preferredLang,
-        int fanout, int rounds, CancellationToken ct)
-    {
-        var rows = await ReadNativeFieldAsync(connection, [id], fanout, rounds, 0, preferredLang, ct).ConfigureAwait(false);
-        var relations = await NpgsqlSubstrateReads.LexiconRelationsAsync(connection,
-            rows.Where(row => row.Relation is not null).Select(row => row.Relation!).DistinctBy(value => Convert.ToHexStringLower(value)).ToArray(),
-            DescriptiveRelations, ct).ConfigureAwait(false);
-        var directReadings = await NpgsqlSubstrateReads.LexiconReadingsAsync(connection, [id], DescriptiveRelations, null, ct, preferredLang).ConfigureAwait(false);
-        var (described, unresolved) = await DescribeLexiconReferencesAsync(connection, rows, relations, directReadings, true, ct).ConfigureAwait(false);
-        return ProjectLexiconField(described, relations, true, fanout, 0, true, unresolved, [id], directReadings, rounds);
+        return ProjectLexiconField(rows, relations, lexical, fanout, nearest, occurrences.Length == 1, unresolved, occurrences, readings, rounds);
     }
 
     // A native reading has already been qualified by its relation and path.
@@ -197,11 +203,11 @@ internal sealed partial class SubstrateClient
         => !string.IsNullOrWhiteSpace(label) && label.Any(char.IsLetter)
            && !IsEncodedLexiconReference(label,id);
 
-    private static async Task<(IReadOnlyList<NpgsqlSubstrateReads.ResponseFieldRow> Rows,HashSet<string> Unresolved)> DescribeLexiconReferencesAsync(
-        global::Npgsql.NpgsqlConnection connection,IReadOnlyList<NpgsqlSubstrateReads.ResponseFieldRow> rows,
+    private static (IReadOnlyList<NpgsqlSubstrateReads.ResponseFieldRow> Rows,HashSet<string> Unresolved) DescribeLexiconReferences(
+        Snapshot view, IReadOnlyList<NpgsqlSubstrateReads.ResponseFieldRow> rows,
         IReadOnlyList<NpgsqlSubstrateReads.LexiconRelationRow> relations,
         IReadOnlyList<NpgsqlSubstrateReads.LexicalReadingRow>? directReadings,
-        bool singleEntity,CancellationToken ct)
+        bool singleEntity)
     {
         var descriptive=relations.Where(row=>row.Descriptive).Select(row=>Convert.ToHexStringLower(row.Id)).ToHashSet();
         var labels=rows.Where(row=>row.Anchor is not null && row.Outbound==true && row.Textual && row.Matches>0 && row.Relation is not null
@@ -227,7 +233,12 @@ internal sealed partial class SubstrateClient
             .Where(item=>item.Id is not null && MayBeLexiconReference(item.Label,item.Id)
                 && !labels.ContainsKey(Convert.ToHexStringLower(item.Id)))
             .Select(item=>item.Id!).DistinctBy(Convert.ToHexStringLower).ToArray();
-        var descriptions=await NpgsqlSubstrateReads.LexiconDescriptionsAsync(connection,references,ct).ConfigureAwait(false);
+        string[] names = ["label", "rdfs:label", "name"];
+        string[] descriptionsCriteria = [.. names, "definition", "definitions", "definition of the synset",
+            "synset gloss", "skos:definition", "short definition", "gloss"];
+        var descriptions = view.Read(EntitySection.LexiconDescriptions, references, static r =>
+            new NpgsqlSubstrateReads.LexiconDescriptionRow(r.Id(0), r.Text(1), r.GetBoolean(2)),
+            names.Length, terms: descriptionsCriteria);
         var identifiers=descriptions.Where(row=>row.Identifier).Select(row=>Convert.ToHexStringLower(row.Id)).ToHashSet();
         foreach(var description in descriptions.Where(row=>IsReadableLexiconValue(row.Label,row.Id)))
             labels.TryAdd(Convert.ToHexStringLower(description.Id),description.Label!);
@@ -358,23 +369,6 @@ internal sealed partial class SubstrateClient
         }).ToArray(),readings,Evidence(direct),Evidence(compared.Where(row => !Direct(row))));
     }
 
-    private async Task<MatchupSide> SideAsync(
-        string hex, byte[] id, string label, CancellationToken ct)
-    {
-        var recordTask = EntityRecordAsync(hex, ct);
-        var factsTask = NpgsqlSubstrateReads.SalientFactsAsync(
-            _dataSource, id, 6, ct, TranslateSubstrateError);
-        await Task.WhenAll(recordTask, factsTask).ConfigureAwait(false);
-        return new MatchupSide(hex, label,
-            recordTask.Result ?? new EntityRecordResponse("entity.record", hex, 0, 0, 0, 0),
-            [.. factsTask.Result.Select(f => new SalientFactRow(f.Type, f.Fact, f.EffMu, f.Witnesses))]);
-    }
-
-    private async Task<IReadOnlyList<TapeRow>> TapeAsync(byte[] x, byte[] y, CancellationToken ct)
-    {
-        var rows = await NpgsqlSubstrateReads.ContrastAsync(_dataSource, x, y, 60, ct, TranslateSubstrateError);
-        return [.. rows.Select(r => new TapeRow(r.Holder, r.Type, r.Fact, r.Mu))];
-    }
 
     /// <summary>
     /// The relation verdict between two references, from relation_summary.

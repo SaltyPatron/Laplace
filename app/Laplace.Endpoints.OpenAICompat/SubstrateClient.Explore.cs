@@ -436,15 +436,14 @@ internal sealed partial class SubstrateClient
         return result;
     }
 
-    public async Task<ExploreEntityPreviewResponse?> ExploreEntityPreviewAsync(string idHex, CancellationToken ct)
+    public Task<ExploreEntityPreviewResponse?> ExploreEntityPreviewAsync(string idHex, CancellationToken ct)
     {
         var id = TryParseIdHex(idHex);
-        if (id is null) return null;
+        if (id is null) return Task.FromResult<ExploreEntityPreviewResponse?>(null);
 
-        try
+        return Task.FromResult(ReadSnapshot<ExploreEntityPreviewResponse?>(view =>
         {
-            await using var conn = await _dataSource.OpenConnectionAsync(ct);
-            var detail = await NpgsqlSubstrateReads.EntityFacetsDetailAsync(conn, id, ct);
+            var detail = Facets(view, id);
             var normHex = idHex.ToLowerInvariant();
             string label = detail is { } d
                 ? PreferredDisplayLabel(d.Label, normHex, d.Category)
@@ -454,8 +453,8 @@ internal sealed partial class SubstrateClient
             string? category = detail?.Category;
             long? entityMask = detail?.EntityMask;
 
-            var evidenceCount = await ReadEvidenceCountAsync(conn, id, ct);
-            var facts = exists ? await ReadPreviewFactsAsync(conn, id, ct) : [];
+            var evidenceCount = EvidenceCount(view, id);
+            var facts = exists ? PreviewFacts(view, id) : [];
 
             return new ExploreEntityPreviewResponse(
                 IdHex: normHex,
@@ -473,11 +472,7 @@ internal sealed partial class SubstrateClient
                 EntityMask: entityMask,
                 PathMask: detail?.PathMask,
                 Statement: detail is { } ds ? ParseFacetStatement(ds) : null);
-        }
-        catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
-        {
-            throw new SubstrateUnavailableException("Explore entity preview query failed.", ex);
-        }
+        }, ct));
     }
 
     // Neighbour search from a computed anchor (ExploreDecomposeService): the id has no
@@ -541,8 +536,12 @@ internal sealed partial class SubstrateClient
         string idHex, int consensusLimit, int evidenceLimit, string? preferredLang, CancellationToken ct) =>
         ExploreEntityAsync(idHex, new ExploreEntityReadOptions(consensusLimit, evidenceLimit, preferredLang), ct);
 
-    public async Task<ExploreEntityResponse?> ExploreEntityAsync(
+    public Task<ExploreEntityResponse?> ExploreEntityAsync(
         string idHex, ExploreEntityReadOptions options, CancellationToken ct)
+        => Task.FromResult(ReadSnapshot(view => EntityPage(view, idHex, options), ct));
+
+    internal static ExploreEntityResponse? EntityPage(LaplaceEngineAbi.EntitySnapshot view, string idHex,
+        ExploreEntityReadOptions options)
     {
         var id = TryParseIdHex(idHex);
         if (id is null) return null;
@@ -566,166 +565,151 @@ internal sealed partial class SubstrateClient
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(lexiconRounds);
         short evidenceDirection = (full || evidenceLimit < 0) ? (short)0 : (short)1;
 
-        try
+        var detail = Facets(view, id);
+        var normHex = idHex.ToLowerInvariant();
+        string label = detail is { } d
+            ? PreferredDisplayLabel(d.Label, normHex, d.Category)
+            : IdentityDisplayLabel(normHex);
+        bool exists = detail?.Present ?? false;
+        short? tier = detail?.Tier;
+        string? category = detail?.Category;
+        long? entityMask = detail?.EntityMask;
+
+        var evidenceCount = EvidenceCount(view, id);
+
+        var physicalities = Physicalities(view, id);
+
+        var (consensusOut, moreOut) = claims.Slice(ReadConsensus(view, id, "out", claims.Probe));
+        var (consensusIn, moreIn) = claims.Slice(ReadConsensus(view, id, "in", claims.Probe));
+        var senses = SenseRows(view.Senses(Hash128.FromBytes(id)));
+        var lexicon = ReadLexiconEntry(view, id, preferredLang, fanout, lexiconRounds);
+        var trajectory = Trajectory(view, id);
+        var constituents = trajectory.Select(v => new ExploreConstituentRow(
+            v.Ordinal, v.ChildIdHex, v.ChildLabel, v.RunLength, v.Flags)).ToArray();
+        if (physicalities.Count > 1)
         {
-            // Every section describes the same entity under one read snapshot.
-            // Borrowing eight more pooled connections while retaining this one
-            // both exhausted small pools and let concurrent ingestion make the
-            // count, evidence and graph sections disagree.
-            await using var conn = await _dataSourceReadOnly.OpenConnectionAsync(ct);
-            await using var transaction = await conn.BeginTransactionAsync(
-                System.Data.IsolationLevel.RepeatableRead, ct);
-            var detail = await NpgsqlSubstrateReads.EntityFacetsDetailAsync(conn, id, ct);
-            var normHex = idHex.ToLowerInvariant();
-            string label = detail is { } d
-                ? PreferredDisplayLabel(d.Label, normHex, d.Category)
-                : IdentityDisplayLabel(normHex);
-            bool exists = detail?.Present ?? false;
-            short? tier = detail?.Tier;
-            string? category = detail?.Category;
-            long? entityMask = detail?.EntityMask;
-
-            var evidenceCount = await ReadEvidenceCountAsync(conn, id, ct);
-
-            var physicalities = await ReadPhysicalitiesAsync(conn, id, ct);
-
-            var (consensusOut, moreOut) = claims.Slice(await ReadConsensusAsync(conn, id, "out", claims.Probe, ct));
-            var (consensusIn, moreIn) = claims.Slice(await ReadConsensusAsync(conn, id, "in", claims.Probe, ct));
-            var snapshot = await NpgsqlSubstrateReads.ExportSnapshotAsync(conn, ct);
-            var senses = ReadSenses(id, snapshot, ct);
-            var lexicon = await ReadLexiconEntryAsync(conn, id, preferredLang, fanout, lexiconRounds, ct);
-            var trajectory = await NpgsqlSubstrateReads.TrajectoryAsync(conn, id, ct);
-            var constituents = trajectory.Select(v => new ExploreConstituentRow(
-                v.Ordinal, v.ChildIdHex, v.ChildLabel, v.RunLength, v.Flags)).ToArray();
-            if (physicalities.Count > 1)
+            var labelsByChild = trajectory.ToLookup(v => v.ChildIdHex, v => v.ChildLabel);
+            var paths = view.Paths([Hash128.FromBytes(id)]).SelectMany(p =>
+                p.Vertices.Select((v, index) => new { p.Tier, Ordinal = index + 1, ChildId = v.ChildId.ToHex(), v.Run, v.StoredFlags }))
+                .ToLookup(v => v.Tier);
+            physicalities = physicalities.Select(p => p with
             {
-                var labelsByChild = trajectory.ToLookup(v => v.ChildIdHex, v => v.ChildLabel);
-                var paths = (await NpgsqlSubstrateReads.PathVerticesAsync(conn, id, ct)).ToLookup(v => v.Tier);
-                physicalities = physicalities.Select(p => p with
+                Vertices = p.Tier is short pathTier ? paths[pathTier].Select(v => new ExploreConstituentRow(
+                    v.Ordinal, v.ChildId, labelsByChild[v.ChildId].FirstOrDefault() ?? v.ChildId,
+                    v.Run, v.StoredFlags)).ToArray() : null
+            }).ToArray();
+        }
+        var packed = trajectory.Select(v => new ExplorePackedVertexRow(
+            v.Ordinal, v.CarrierX, v.CarrierY, v.CarrierZ, v.CarrierM,
+            v.ChildIdHex, v.RunLength, v.Flags)).ToArray();
+        var realized = trajectory.Select(v => new ExploreRealizedVertexRow(
+            v.Ordinal, v.X, v.Y, v.Z, v.M, v.ChildIdHex, v.ChildLabel, v.Radius)).ToArray();
+        var evidence = ReadEvidenceItems(view, id, evidenceLimit, evidenceDirection);
+
+        var claimHexSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in consensusOut)
+            if (!string.IsNullOrWhiteSpace(c.ClaimIdHex) && LooksLikeEntityHex(c.ClaimIdHex))
+                claimHexSet.Add(c.ClaimIdHex);
+        foreach (var c in consensusIn)
+            if (!string.IsNullOrWhiteSpace(c.ClaimIdHex) && LooksLikeEntityHex(c.ClaimIdHex))
+                claimHexSet.Add(c.ClaimIdHex);
+        if (lexicon?.Readings is { Count: > 0 } lexReadings)
+        {
+            foreach (var r in lexReadings)
+                if (r.ClaimId is { } cid && LooksLikeEntityHex(cid))
+                    claimHexSet.Add(cid);
+        }
+
+        if (claimHexSet.Count > 0)
+        {
+            var allClaimBytes = claimHexSet.Select(Convert.FromHexString).ToArray();
+            var spiderRows = Spiders(view, allClaimBytes);
+
+            var spidersByClaim = spiderRows
+                .GroupBy(static s => s.ClaimIdHex.ToLowerInvariant(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    static g => g.Key,
+                    static g => (IReadOnlyList<ExploreSpiderRow>)g
+                        .Select(static s => new ExploreSpiderRow(
+                            s.WitnessIdHex, s.WitnessLabel, s.Trust, s.Games, s.Score, s.LineageIdHex, s.Position))
+                        .ToArray(),
+                    StringComparer.OrdinalIgnoreCase);
+
+            consensusOut = consensusOut
+                .Select(c => c.ClaimIdHex is not null && spidersByClaim.TryGetValue(c.ClaimIdHex, out var sp)
+                    ? c with { Spiders = sp }
+                    : c)
+                .ToArray();
+            consensusIn = consensusIn
+                .Select(c => c.ClaimIdHex is not null && spidersByClaim.TryGetValue(c.ClaimIdHex, out var sp)
+                    ? c with { Spiders = sp }
+                    : c)
+                .ToArray();
+
+            if (lexicon?.Readings is { Count: > 0 } rdList)
+            {
+                var enrichedReadings = rdList.Select(rd =>
                 {
-                    Vertices = p.Tier is short pathTier ? paths[pathTier].Select(v => new ExploreConstituentRow(
-                        v.Ordinal, v.ChildId, labelsByChild[v.ChildId].FirstOrDefault() ?? v.ChildId,
-                        v.Run, v.StoredFlags)).ToArray() : null
+                    // A witness to a lexical binding need not have supplied
+                    // the definition. Its own claim stays in the path.
+                    return rd.ClaimId is { } cid && spidersByClaim.TryGetValue(cid, out var testimony)
+                        ? rd with { Spiders = testimony }
+                        : rd;
                 }).ToArray();
+                lexicon = lexicon with { Readings = enrichedReadings };
             }
-            var packed = trajectory.Select(v => new ExplorePackedVertexRow(
-                v.Ordinal, v.CarrierX, v.CarrierY, v.CarrierZ, v.CarrierM,
-                v.ChildIdHex, v.RunLength, v.Flags)).ToArray();
-            var realized = trajectory.Select(v => new ExploreRealizedVertexRow(
-                v.Ordinal, v.X, v.Y, v.Z, v.M, v.ChildIdHex, v.ChildLabel, v.Radius)).ToArray();
-            var evidence = await ReadEvidenceItemsAsync(conn, id, evidenceLimit, evidenceDirection, ct);
-
-            var claimHexSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var c in consensusOut)
-                if (!string.IsNullOrWhiteSpace(c.ClaimIdHex) && LooksLikeEntityHex(c.ClaimIdHex))
-                    claimHexSet.Add(c.ClaimIdHex);
-            foreach (var c in consensusIn)
-                if (!string.IsNullOrWhiteSpace(c.ClaimIdHex) && LooksLikeEntityHex(c.ClaimIdHex))
-                    claimHexSet.Add(c.ClaimIdHex);
-            if (lexicon?.Readings is { Count: > 0 } lexReadings)
-            {
-                foreach (var r in lexReadings)
-                    if (r.ClaimId is { } cid && LooksLikeEntityHex(cid))
-                        claimHexSet.Add(cid);
-            }
-
-            if (claimHexSet.Count > 0)
-            {
-                var allClaimBytes = claimHexSet.Select(Convert.FromHexString).ToArray();
-                var spiderRows = await NpgsqlSubstrateReads.ClaimSpidersByClaimsAsync(conn, allClaimBytes, -1, ct);
-
-                var spidersByClaim = spiderRows
-                    .GroupBy(static s => s.ClaimIdHex.ToLowerInvariant(), StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(
-                        static g => g.Key,
-                        static g => (IReadOnlyList<ExploreSpiderRow>)g
-                            .Select(static s => new ExploreSpiderRow(
-                                s.WitnessIdHex, s.WitnessLabel, s.Trust, s.Games, s.Score, s.LineageIdHex, s.Position))
-                            .ToArray(),
-                        StringComparer.OrdinalIgnoreCase);
-
-                consensusOut = consensusOut
-                    .Select(c => c.ClaimIdHex is not null && spidersByClaim.TryGetValue(c.ClaimIdHex, out var sp)
-                        ? c with { Spiders = sp }
-                        : c)
-                    .ToArray();
-                consensusIn = consensusIn
-                    .Select(c => c.ClaimIdHex is not null && spidersByClaim.TryGetValue(c.ClaimIdHex, out var sp)
-                        ? c with { Spiders = sp }
-                        : c)
-                    .ToArray();
-
-                if (lexicon?.Readings is { Count: > 0 } rdList)
-                {
-                    var enrichedReadings = rdList.Select(rd =>
-                    {
-                        // A witness to a lexical binding need not have supplied
-                        // the definition. Its own claim stays in the path.
-                        return rd.ClaimId is { } cid && spidersByClaim.TryGetValue(cid, out var testimony)
-                            ? rd with { Spiders = testimony }
-                            : rd;
-                    }).ToArray();
-                    lexicon = lexicon with { Readings = enrichedReadings };
-                }
-            }
-
-            await transaction.CommitAsync(ct);
-
-            ExploreGraphResponse? graph = null;
-            if (hops > 0)
-            {
-                graph = await ExploreConsensusGraphAsync(normHex, hops, fanout, resolvedMaxNodes, options.GraphOptions, ct);
-            }
-
-            var scan = new ExploreScanMetadata(
-                Full: full || (consensusLimit < 0 && evidenceLimit < 0),
-                ConsensusLimit: consensusLimit < 0 ? null : consensusLimit,
-                EvidenceLimit: evidenceLimit < 0 ? null : evidenceLimit,
-                Hops: hops,
-                Fanout: fanout,
-                MaxNodes: hops > 0 ? resolvedMaxNodes : null,
-                ConsensusOutTruncated: moreOut,
-                ConsensusInTruncated: moreIn,
-                EvidenceTruncated: evidence.Count < evidenceCount,
-                GraphTruncated: graph?.Truncated ?? false);
-
-            IReadOnlyList<SalientFactRow> exactFacts =
-            [
-                .. senses.Select(r=>new SalientFactRow("meaning",r.SynsetLabel,r.EffMu,r.Witnesses))
-            ];
-
-            return new ExploreEntityResponse(
-                IdHex: normHex,
-                Label: label,
-                Tier: tier,
-                Type: category,
-                Exists: exists,
-                EvidenceCount: evidenceCount,
-                Physicalities: physicalities,
-                SalientFacts: exactFacts,
-                ConsensusOut: consensusOut,
-                ConsensusIn: consensusIn,
-                Senses: senses,
-                Constituents: constituents,
-                PackedVertices: packed,
-                RealizedVertices: realized,
-                Evidence: evidence,
-                Lexicon: lexicon,
-                Category: category,
-                HighwayList: detail?.HighwayList,
-                HighwaySay: detail?.HighwaySay,
-                Banks: detail is { } db ? ParseFacetBanks(db.BanksJson) : null,
-                Hilbert: FormatHilbertHex(detail?.Hilbert),
-                EntityMask: entityMask,
-                PathMask: detail?.PathMask,
-                Statement: detail is { } ds ? ParseFacetStatement(ds) : null,
-                Graph: graph,
-                Scan: scan);
         }
-        catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
+
+        ExploreGraphResponse? graph = null;
+        if (hops > 0)
         {
-            throw new SubstrateUnavailableException("Explore entity query failed.", ex);
+            graph = ReadGraph(view, normHex, hops, fanout, resolvedMaxNodes, options.GraphOptions);
         }
+
+        var scan = new ExploreScanMetadata(
+            Full: full || (consensusLimit < 0 && evidenceLimit < 0),
+            ConsensusLimit: consensusLimit < 0 ? null : consensusLimit,
+            EvidenceLimit: evidenceLimit < 0 ? null : evidenceLimit,
+            Hops: hops,
+            Fanout: fanout,
+            MaxNodes: hops > 0 ? resolvedMaxNodes : null,
+            ConsensusOutTruncated: moreOut,
+            ConsensusInTruncated: moreIn,
+            EvidenceTruncated: evidence.Count < evidenceCount,
+            GraphTruncated: graph?.Truncated ?? false);
+
+        IReadOnlyList<SalientFactRow> exactFacts =
+        [
+            .. senses.Select(r=>new SalientFactRow("meaning",r.SynsetLabel,r.EffMu,r.Witnesses))
+        ];
+
+        return new ExploreEntityResponse(
+            IdHex: normHex,
+            Label: label,
+            Tier: tier,
+            Type: category,
+            Exists: exists,
+            EvidenceCount: evidenceCount,
+            Physicalities: physicalities,
+            SalientFacts: exactFacts,
+            ConsensusOut: consensusOut,
+            ConsensusIn: consensusIn,
+            Senses: senses,
+            Constituents: constituents,
+            PackedVertices: packed,
+            RealizedVertices: realized,
+            Evidence: evidence,
+            Lexicon: lexicon,
+            Category: category,
+            HighwayList: detail?.HighwayList,
+            HighwaySay: detail?.HighwaySay,
+            Banks: detail is { } db ? ParseFacetBanks(db.BanksJson) : null,
+            Hilbert: FormatHilbertHex(detail?.Hilbert),
+            EntityMask: entityMask,
+            PathMask: detail?.PathMask,
+            Statement: detail is { } ds ? ParseFacetStatement(ds) : null,
+            Graph: graph,
+            Scan: scan);
     }
 
     public Task<ExploreTrainingExportResponse?> ExploreTrainingExportAsync(

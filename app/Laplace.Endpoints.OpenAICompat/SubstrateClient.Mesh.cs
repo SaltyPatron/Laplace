@@ -1,5 +1,6 @@
 using Laplace.Api.Contracts;
 using Laplace.Data;
+using Laplace.Engine.Core;
 
 namespace Laplace.Endpoints.OpenAICompat;
 
@@ -10,13 +11,16 @@ namespace Laplace.Endpoints.OpenAICompat;
 /// </summary>
 internal sealed partial class SubstrateClient
 {
-    public async Task<MeshResponse?> MeshAsync(
-        string idHex, int relationLimit, int memberLimit, CancellationToken ct)
+    public Task<MeshResponse?> MeshAsync(string idHex, int relationLimit, int memberLimit, CancellationToken ct) =>
+        Task.FromResult(ReadSnapshot(view => Mesh(view, idHex, relationLimit, memberLimit), ct));
+
+    internal static MeshResponse? Mesh(LaplaceEngineAbi.EntitySnapshot view, string idHex, int relationLimit, int memberLimit)
     {
         if (TryParseIdHex(idHex) is not { } id) return null;
-
-        var rows = await NpgsqlSubstrateReads.MeshPositionAsync(
-            _dataSource, id, relationLimit, memberLimit, ct, TranslateSubstrateError);
+        var rows = view.Read(EntitySection.MeshPosition, [id], static r =>
+            new NpgsqlSubstrateReads.MeshPositionRow(r.GetString(0), r.Hex(1), r.Text(2) ?? "",
+                r.Text(3) ?? "", r.Text(4), r.IsDBNull(5) ? null : r.GetDecimal(5), r.IsDBNull(6) ? 0 : r.GetInt64(6)),
+            Math.Max(0, relationLimit), Math.Max(0, memberLimit));
 
         var self = rows.FirstOrDefault(r => r.Dir == "self");
         static MeshLink Link(NpgsqlSubstrateReads.MeshPositionRow r) =>

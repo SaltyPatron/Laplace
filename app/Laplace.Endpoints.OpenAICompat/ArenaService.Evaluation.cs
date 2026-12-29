@@ -1,5 +1,6 @@
 using Laplace.Api.Contracts;
 using Laplace.Engine.Core;
+using Snapshot = Laplace.Engine.Core.LaplaceEngineAbi.EntitySnapshot;
 
 namespace Laplace.Endpoints.OpenAICompat;
 
@@ -9,9 +10,9 @@ internal sealed partial class ArenaService
         CandidateEntity ClaimEntity,
         string ClaimSummary,
         EntityRecordResponse? Record,
-        RawWitnessSource TrueWitness,
+        ArenaWitnessShareView TrueWitness,
         IReadOnlyList<ArenaWitnessCandidate> Candidates,
-        IReadOnlyList<RawWitnessSource> AllWitnesses);
+        IReadOnlyList<ArenaWitnessShareView> AllWitnesses);
 
     private sealed record HighwaySelection(
         CandidateEntity Start,
@@ -21,31 +22,37 @@ internal sealed partial class ArenaService
         string? TargetHubType,
         int? HintHops);
 
-    public async Task<ArenaChallengeResponse> GetChallengeAsync(string? mode, string? seed, CancellationToken ct)
+    public Task<ArenaChallengeResponse> GetChallengeAsync(string? mode, string? seed, CancellationToken ct) =>
+        Task.FromResult(_substrate.ReadSnapshot(view => Challenge(view, mode, seed, ct), ct));
+
+    private ArenaChallengeResponse Challenge(Snapshot view, string? mode, string? seed, CancellationToken ct)
     {
         string normalizedMode = NormalizeMode(mode);
         string normalizedSeed = NormalizeSeed(seed);
         string token = ComputeChallengeToken(normalizedMode, normalizedSeed);
 
-        var pool = await LoadCandidatePoolAsync(ct).ConfigureAwait(false);
+        var pool = LoadCandidatePool(view);
         if (pool.Count == 0)
             throw new SubstrateUnavailableException("No substrate entities are available for an Arena challenge.");
 
         switch (normalizedMode)
         {
             case "highway_race":
-                return await BuildHighwayChallengeAsync(normalizedSeed, token, pool, ct).ConfigureAwait(false);
+                return BuildHighwayChallenge(view, normalizedSeed, token, pool, ct);
             case "graphle":
-                return await BuildGraphleChallengeAsync(normalizedSeed, token, pool, ct).ConfigureAwait(false);
+                return BuildGraphleChallenge(view, normalizedSeed, token, pool, ct);
             case "provenance_detective":
-                return await BuildProvenanceDetectiveChallengeAsync(normalizedSeed, token, pool, ct).ConfigureAwait(false);
+                return BuildProvenanceDetectiveChallenge(view, normalizedSeed, token, pool, ct);
             default:
                 throw new ArgumentException($"Unsupported arena challenge mode '{mode}'.", nameof(mode));
         }
     }
 
-    public async Task<ArenaVerifyResponse> VerifyChallengeAsync(
-        string mode, string? seed, string guess, CancellationToken ct, bool reveal = false)
+    public Task<ArenaVerifyResponse> VerifyChallengeAsync(
+        string mode, string? seed, string guess, CancellationToken ct, bool reveal = false) =>
+        Task.FromResult(_substrate.ReadSnapshot(view => Verify(view, mode, seed, guess, ct, reveal), ct));
+
+    private ArenaVerifyResponse Verify(Snapshot view, string mode, string? seed, string guess, CancellationToken ct, bool reveal)
     {
         string normalizedMode = NormalizeMode(mode);
         string normalizedSeed = NormalizeSeed(seed);
@@ -54,18 +61,18 @@ internal sealed partial class ArenaService
         if (!reveal && string.IsNullOrWhiteSpace(trimmedGuess))
             throw new ArgumentException("Field 'guess' is required unless 'reveal' is true.", nameof(guess));
 
-        var pool = await LoadCandidatePoolAsync(ct).ConfigureAwait(false);
+        var pool = LoadCandidatePool(view);
         if (pool.Count == 0)
             throw new SubstrateUnavailableException("No substrate entities are available for challenge verification.");
 
         if (normalizedMode == "provenance_detective")
         {
-            var selection = await SelectDetectiveAsync(normalizedSeed, pool, ct).ConfigureAwait(false);
+            var selection = SelectDetective(view, normalizedSeed, pool, ct);
             bool matched = !string.IsNullOrWhiteSpace(trimmedGuess) && (
                 string.Equals(trimmedGuess, selection.TrueWitness.WitnessId, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(trimmedGuess, selection.TrueWitness.Label, StringComparison.OrdinalIgnoreCase));
 
-            var shares = NormalizeShares(selection.AllWitnesses);
+            var shares = selection.AllWitnesses;
             bool disclose = matched || reveal;
             return new ArenaVerifyResponse(
                 Object: "laplace.arena.verify",
@@ -88,7 +95,7 @@ internal sealed partial class ArenaService
         }
         else
         {
-            var hw = await SelectHighwayChallengeAsync(normalizedSeed, pool, ct).ConfigureAwait(false);
+            var hw = SelectHighwayChallenge(view, normalizedSeed, pool, ct);
             target = hw.Target;
         }
 
@@ -99,13 +106,13 @@ internal sealed partial class ArenaService
             if (Hash128.TryParseHex(trimmedGuess, out var parsedGuess))
             {
                 guessIdHex = parsedGuess.ToHex();
-                var gEnt = await TrySubstrateAsync(() => _substrate.ExploreEntityAsync(guessIdHex, 4, 4, ct), ct).ConfigureAwait(false);
+                var gEnt = ReadEntity(view, guessIdHex, 4, 4);
                 if (gEnt?.Physicalities is { Count: > 0 } phys)
                     guessCoord = [phys[0].X, phys[0].Y, phys[0].Z, phys[0].M];
             }
             else
             {
-                var gSide = await ResolveSideAsync(trimmedGuess, ct).ConfigureAwait(false);
+                var gSide = ResolveSide(view, trimmedGuess, ct);
                 guessIdHex = gSide.IdHex;
                 guessCoord = gSide.Coord;
             }
@@ -116,13 +123,12 @@ internal sealed partial class ArenaService
             string.Equals(trimmedGuess, target.IdHex, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(guessIdHex, target.IdHex, StringComparison.OrdinalIgnoreCase));
 
-        var targetEntity = await TrySubstrateAsync(() => _substrate.ExploreEntityAsync(target.IdHex, 24, 24, ct), ct).ConfigureAwait(false);
-        var targetMesh = await TrySubstrateAsync(() => _substrate.MeshAsync(target.IdHex, 24, 24, ct), ct).ConfigureAwait(false);
+        var targetEntity = ReadEntity(view, target.IdHex, 24, 24);
 
-        double[] targetCoord = await ResolveTargetCoordAsync(target, targetEntity, ct).ConfigureAwait(false);
+        double[] targetCoord = ResolveTargetCoord(view, target, targetEntity);
         double? distance4d = guessCoord is not null ? Distance4d(guessCoord, targetCoord) : null;
 
-        var entityShares = BuildEntityShares(targetEntity, CombineMeshLinks(targetMesh));
+        var entityShares = BuildEntityShares(view, targetEntity);
         double rating = ComputeConsensusRating(target, targetEntity);
         bool showAnswer = correct || reveal;
 
@@ -140,11 +146,11 @@ internal sealed partial class ArenaService
             SharesTotalBp: showAnswer ? entityShares.Sum(static s => s.ShareBp) : 0);
     }
 
-    private async Task<HighwaySelection> SelectHighwayChallengeAsync(
-        string seed, IReadOnlyList<CandidateEntity> pool, CancellationToken ct)
+    private HighwaySelection SelectHighwayChallenge(
+        Snapshot view, string seed, IReadOnlyList<CandidateEntity> pool, CancellationToken ct)
     {
         var start = SelectDeterministic(pool, $"highway_race_start:{seed}");
-        var startMesh = await TrySubstrateAsync(() => _substrate.MeshAsync(start.IdHex, 40, 40, ct), ct).ConfigureAwait(false);
+        var startMesh = SubstrateClient.Mesh(view, start.IdHex, 40, 40);
         var startNeighbors = CombineMeshLinks(startMesh);
 
         CandidateEntity? chosenTarget = null;
@@ -163,7 +169,7 @@ internal sealed partial class ArenaService
         {
             var startNeighborIds = hop1Candidates.Select(l => l.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var hop1Pick = hop1Candidates[(int)(SeedHashU64($"highway_hop1:{seed}") % (ulong)hop1Candidates.Length)];
-            var hop1Mesh = await TrySubstrateAsync(() => _substrate.MeshAsync(hop1Pick.Id, 40, 40, ct), ct).ConfigureAwait(false);
+            var hop1Mesh = SubstrateClient.Mesh(view, hop1Pick.Id, 40, 40);
             var hop2Links = CombineMeshLinks(hop1Mesh)
                 .Where(l => !string.Equals(l.Id, start.IdHex, StringComparison.OrdinalIgnoreCase)
                          && !string.Equals(l.Id, hop1Pick.Id, StringComparison.OrdinalIgnoreCase))
@@ -211,10 +217,10 @@ internal sealed partial class ArenaService
         return new HighwaySelection(start, startMesh, startNeighbors, chosenTarget, targetHubType, hintHops);
     }
 
-    private async Task<ArenaChallengeResponse> BuildHighwayChallengeAsync(
-        string seed, string token, IReadOnlyList<CandidateEntity> pool, CancellationToken ct)
+    private ArenaChallengeResponse BuildHighwayChallenge(
+        Snapshot view, string seed, string token, IReadOnlyList<CandidateEntity> pool, CancellationToken ct)
     {
-        var hw = await SelectHighwayChallengeAsync(seed, pool, ct).ConfigureAwait(false);
+        var hw = SelectHighwayChallenge(view, seed, pool, ct);
 
         return new ArenaChallengeResponse(
             Object: "laplace.arena.challenge",
@@ -235,36 +241,23 @@ internal sealed partial class ArenaService
             OptimalHintHops: hw.HintHops);
     }
 
-    private async Task<ArenaChallengeResponse> BuildGraphleChallengeAsync(
-        string seed, string token, IReadOnlyList<CandidateEntity> pool, CancellationToken ct)
+    private ArenaChallengeResponse BuildGraphleChallenge(
+        Snapshot view, string seed, string token, IReadOnlyList<CandidateEntity> pool, CancellationToken ct)
     {
         var target = SelectGraphleTarget(seed, pool);
-        var entityTask = TrySubstrateAsync(() => _substrate.ExploreEntityAsync(target.IdHex, 24, 16, ct), ct);
-        var meshTask = TrySubstrateAsync(() => _substrate.MeshAsync(target.IdHex, 24, 24, ct), ct);
-        var recordTask = TrySubstrateAsync(() => _substrate.EntityRecordAsync(target.IdHex, ct), ct);
-        await Task.WhenAll(entityTask, meshTask, recordTask).ConfigureAwait(false);
+        var entity = ReadEntity(view, target.IdHex, 24, 16);
+        var mesh = SubstrateClient.Mesh(view, target.IdHex, 24, 24);
+        var record = ReadRecord(view, target.IdHex);
 
-        var entity = entityTask.Result;
-        var mesh = meshTask.Result;
-        var record = recordTask.Result;
-
-        double[] coord = await ResolveTargetCoordAsync(target, entity, ct).ConfigureAwait(false);
+        double[] coord = ResolveTargetCoord(view, target, entity);
         double radius = Norm4d(coord);
         string quadrant = FormatQuadrant(coord);
 
         short? tier = entity?.Tier;
         if (tier is null && !LooksLikeHex(target.Label))
         {
-            try
-            {
-                var dec = _decompose.Decompose(target.Label);
-                if (dec.Nodes.Count > 0)
-                    tier = dec.Nodes.Max(static n => n.Tier);
-            }
-            catch (InvalidOperationException)
-            {
-                // Perfcache unavailable; tier remains null.
-            }
+            var dec = _decompose.Decompose(target.Label);
+            if (dec.Nodes.Count > 0) tier = dec.Nodes.Max(static n => n.Tier);
         }
 
         var (maskU64, highwayBanks) = InspectHighwayMask(target.IdHex, entity, mesh);
@@ -311,10 +304,10 @@ internal sealed partial class ArenaService
                 RedactedNeighbors: redactedNeighbors));
     }
 
-    private async Task<ArenaChallengeResponse> BuildProvenanceDetectiveChallengeAsync(
-        string seed, string token, IReadOnlyList<CandidateEntity> pool, CancellationToken ct)
+    private ArenaChallengeResponse BuildProvenanceDetectiveChallenge(
+        Snapshot view, string seed, string token, IReadOnlyList<CandidateEntity> pool, CancellationToken ct)
     {
-        var selection = await SelectDetectiveAsync(seed, pool, ct).ConfigureAwait(false);
+        var selection = SelectDetective(view, seed, pool, ct);
         return new ArenaChallengeResponse(
             Object: "laplace.arena.challenge",
             Mode: "provenance_detective",
@@ -329,33 +322,17 @@ internal sealed partial class ArenaService
                 Candidates: selection.Candidates));
     }
 
-    private async Task<DetectiveSelection> SelectDetectiveAsync(
-        string seed, IReadOnlyList<CandidateEntity> pool, CancellationToken ct)
+    private DetectiveSelection SelectDetective(
+        Snapshot view, string seed, IReadOnlyList<CandidateEntity> pool, CancellationToken ct)
     {
         var claimEntity = SelectDeterministic(pool, $"provenance_detective_claim:{seed}");
-        var entityTask = TrySubstrateAsync(() => _substrate.ExploreEntityAsync(claimEntity.IdHex, 30, 30, ct), ct);
-        var meshTask = TrySubstrateAsync(() => _substrate.MeshAsync(claimEntity.IdHex, 30, 30, ct), ct);
-        var recordTask = TrySubstrateAsync(() => _substrate.EntityRecordAsync(claimEntity.IdHex, ct), ct);
-        var catalogTask = TrySubstrateAsync(() => _substrate.ExploreCatalogAsync(ct), ct);
-        await Task.WhenAll(entityTask, meshTask, recordTask, catalogTask).ConfigureAwait(false);
-
-        var entity = entityTask.Result;
-        var mesh = meshTask.Result;
-        var record = recordTask.Result;
-        var catalog = catalogTask.Result;
-
-        var realWitnesses = ExtractEntityWitnessSources(entity, CombineMeshLinks(mesh));
+        var entity = ReadEntity(view, claimEntity.IdHex, 30, 30);
+        var mesh = SubstrateClient.Mesh(view, claimEntity.IdHex, 30, 30);
+        var record = ReadRecord(view, claimEntity.IdHex);
+        var catalog = view.WitnessLabels();
+        var realWitnesses = FromAbiShares(EntityAttribution(view, entity), catalog);
         if (realWitnesses.Count == 0)
-        {
-            realWitnesses.Add(new RawWitnessSource(
-                WitnessId: claimEntity.IdHex,
-                Label: claimEntity.Label,
-                Trust: 0.75,
-                FisherInfo: claimEntity.Standing > 0 ? claimEntity.Standing : 1500.0,
-                Games: (ulong)Math.Max(1L, claimEntity.Witnesses),
-                Weight: Math.Max(1.0, claimEntity.Witnesses * 0.75)));
-        }
-
+            throw new SubstrateUnavailableException("The selected claim has no attributable witness.");
         var orderedReal = realWitnesses
             .OrderByDescending(static w => w.FisherInfo * Math.Max(0.1, w.Trust))
             .ThenByDescending(static w => w.Games)
@@ -370,19 +347,13 @@ internal sealed partial class ArenaService
         var usedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { trueWitness.WitnessId };
         var usedLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { trueWitness.Label };
 
-        if (catalog?.Sources is { Count: > 0 } catSources)
+        foreach (var (sid, name) in catalog.OrderBy(p => p.Value, StringComparer.Ordinal).ThenBy(p => p.Key, StringComparer.Ordinal))
         {
-            foreach (var src in catSources.OrderBy(static s => s.Key, StringComparer.Ordinal))
-            {
-                if (candidatePool.Count >= 4) break;
-                string sid = !string.IsNullOrWhiteSpace(src.IdHex) && Hash128.TryParseHex(src.IdHex, out _)
-                    ? src.IdHex.ToLowerInvariant()
-                    : DeterministicLabelIdHex(src.Key);
-                if (usedIds.Contains(sid) || usedLabels.Contains(src.Key)) continue;
-                usedIds.Add(sid);
-                usedLabels.Add(src.Key);
-                candidatePool.Add(new ArenaWitnessCandidate(sid, src.Key, "source"));
-            }
+            if (candidatePool.Count >= 4) break;
+            if (usedIds.Contains(sid) || usedLabels.Contains(name)) continue;
+            usedIds.Add(sid);
+            usedLabels.Add(name);
+            candidatePool.Add(new ArenaWitnessCandidate(sid, name, "source"));
         }
 
         foreach (var peer in orderedReal.Skip(1))
@@ -435,221 +406,41 @@ internal sealed partial class ArenaService
         return $"Attested substrate entity {claimEntity.Label} ({claimEntity.IdHex})";
     }
 
-    private static IReadOnlyList<ArenaWitnessShareView> BuildCombineShares(
-        IReadOnlyList<EngineWitnessShare>? turnShares,
-        IReadOnlyDictionary<string, string>? shareLabels,
-        ExploreEntityResponse? entityA,
-        ExploreEntityResponse? entityB,
-        IReadOnlyList<ArenaBridgeHopView> bridges,
-        MatchupResponse? matchup)
+    private static EngineWitnessShare[] EntityAttribution(Snapshot view, params ExploreEntityResponse?[] entities)
     {
-        _ = bridges;
-        _ = matchup;
-        if (turnShares is { Count: > 0 })
+        var claims = new HashSet<Hash128>();
+        void Add(string? hex)
         {
-            var abiNormalized = FromAbiShares(turnShares, shareLabels);
-            if (abiNormalized.Count > 0)
-                return abiNormalized;
+            if (hex != null) claims.Add(Hash128.ParseHex(hex));
         }
-
-        var raw = new List<RawWitnessSource>();
-        raw.AddRange(ExtractEntityWitnessSources(entityA, Array.Empty<MeshLink>()));
-        raw.AddRange(ExtractEntityWitnessSources(entityB, Array.Empty<MeshLink>()));
-
-        // Only real witness trunks (turn attribution or attested source trunks on entityA/entityB)
-        // participate in Fisher share_bp; bridge targets (ADJ, GB, US) and claim edges are content, never witnesses.
-        return NormalizeShares(raw);
+        foreach (var entity in entities)
+        {
+            if (entity == null) continue;
+            foreach (var item in entity.Evidence) Add(item.ClaimId);
+            foreach (var item in entity.ConsensusOut.Concat(entity.ConsensusIn)) Add(item.ClaimIdHex);
+            if (entity.Lexicon?.Readings is { } readings)
+                foreach (var item in readings) Add(item.ClaimId);
+        }
+        return claims.Count == 0 ? [] : view.Attribution(claims.OrderBy(id => id.ToHex(), StringComparer.Ordinal).ToArray());
     }
 
-    private static IReadOnlyList<ArenaWitnessShareView> BuildEntityShares(
-        ExploreEntityResponse? entity,
-        IReadOnlyList<MeshLink> links)
-    {
-        var raw = ExtractEntityWitnessSources(entity, links);
-        return NormalizeShares(raw);
-    }
-
-    private static List<RawWitnessSource> ExtractEntityWitnessSources(
-        ExploreEntityResponse? entity,
-        IReadOnlyList<MeshLink> links)
-    {
-        _ = links;
-        var raw = new List<RawWitnessSource>();
-        if (entity?.Evidence is { Count: > 0 } evidence)
-        {
-            foreach (var item in evidence)
-            {
-                if (string.IsNullOrWhiteSpace(item.SourceId) || !Hash128.TryParseHex(item.SourceId, out _))
-                    continue;
-                string srcId = item.SourceId.ToLowerInvariant();
-                string srcLabel = !string.IsNullOrWhiteSpace(item.SourceLabel)
-                    ? item.SourceLabel.Trim()
-                    : srcId;
-
-                double trust = item.Trust is { } t && double.IsFinite(t) ? Math.Clamp(t, 0.05, 1.0) : 0.6;
-                double fisher = item.EffMu > 0 ? (double)item.EffMu : 0.1;
-                ulong games = (ulong)Math.Max(1.0, item.Games ?? (double)(item.WitnessCount ?? 1L));
-                raw.Add(new RawWitnessSource(
-                    WitnessId: srcId,
-                    Label: srcLabel,
-                    Trust: trust,
-                    FisherInfo: fisher,
-                    Games: games,
-                    Weight: Math.Max(1e-6, fisher * trust * Math.Log2(games + 2.0))));
-            }
-        }
-
-        static void AddSpiders(List<RawWitnessSource> dst, IReadOnlyList<ExploreSpiderRow>? spiders, double effMu)
-        {
-            if (spiders is null) return;
-            foreach (var sp in spiders)
-            {
-                if (string.IsNullOrWhiteSpace(sp.WitnessIdHex) || !Hash128.TryParseHex(sp.WitnessIdHex, out _))
-                    continue;
-                string srcId = sp.WitnessIdHex.ToLowerInvariant();
-                string srcLabel = !string.IsNullOrWhiteSpace(sp.WitnessLabel) ? sp.WitnessLabel.Trim() : srcId;
-                double trust = double.IsFinite(sp.Trust) ? Math.Clamp(sp.Trust, 0.05, 1.0) : 0.6;
-                double fisher = effMu > 0 ? effMu : 0.5;
-                ulong games = (ulong)Math.Max(1.0, sp.Games);
-                dst.Add(new RawWitnessSource(
-                    WitnessId: srcId,
-                    Label: srcLabel,
-                    Trust: trust,
-                    FisherInfo: fisher,
-                    Games: games,
-                    Weight: Math.Max(1e-6, fisher * trust * Math.Log2(games + 2.0))));
-            }
-        }
-
-        if (entity?.ConsensusOut is { Count: > 0 } outRows)
-            foreach (var r in outRows)
-                AddSpiders(raw, r.Spiders, (double)r.EffMu);
-        if (entity?.ConsensusIn is { Count: > 0 } inRows)
-            foreach (var r in inRows)
-                AddSpiders(raw, r.Spiders, (double)r.EffMu);
-        if (entity?.Lexicon?.Readings is { Count: > 0 } readings)
-            foreach (var r in readings)
-                AddSpiders(raw, r.Spiders, Math.Max(0.1, r.Standing / 2000.0));
-
-        return raw;
-    }
+    private static IReadOnlyList<ArenaWitnessShareView> BuildEntityShares(Snapshot view, ExploreEntityResponse? entity) =>
+        FromAbiShares(EntityAttribution(view, entity), view.WitnessLabels());
 
     private static IReadOnlyList<ArenaWitnessShareView> FromAbiShares(
-        IReadOnlyList<EngineWitnessShare>? shares,
-        IReadOnlyDictionary<string, string>? witnessLabels = null)
+        IReadOnlyList<EngineWitnessShare>? shares, IReadOnlyDictionary<string, string>? labels = null)
     {
-        if (shares is null || shares.Count == 0)
-            return Array.Empty<ArenaWitnessShareView>();
-
-        static string LabelOf(string hex, IReadOnlyDictionary<string, string>? map) =>
-            map is not null && map.TryGetValue(hex, out var found) && !string.IsNullOrWhiteSpace(found)
-                ? found
-                : hex;
-
-        var raw = new List<RawWitnessSource>(shares.Count);
-        foreach (var s in shares)
+        if (shares == null || shares.Count == 0) return [];
+        if (shares.Any(s => s.Witness == Hash128.Zero || s.ShareBasisPoints < 0 ||
+            !double.IsFinite(s.Trust) || !double.IsFinite(s.FisherInfo)) ||
+            shares.Sum(s => s.ShareBasisPoints) != ShareBpTotal || shares.Select(s => s.Witness).Distinct().Count() != shares.Count)
+            throw new InvalidDataException("Invalid native witness attribution.");
+        return shares.Select(s =>
         {
-            if (s.Witness == Hash128.Zero) continue;
-            string hex = s.Witness.ToHex();
-            string lbl = LabelOf(hex, witnessLabels);
-            double trust = double.IsFinite(s.Trust) ? Math.Clamp(s.Trust, 0.0, 1.0) : 0.0;
-            double fisher = double.IsFinite(s.FisherInfo) && s.FisherInfo > 0.0 ? s.FisherInfo : 0.0;
-            double weight = fisher * trust;
-            if (weight <= 0.0 && s.ShareBasisPoints > 0)
-                weight = s.ShareBasisPoints;
-            raw.Add(new RawWitnessSource(hex, lbl, trust, fisher, s.Games, Math.Max(1e-6, weight)));
-        }
-
-        if (raw.Count == 0)
-            return Array.Empty<ArenaWitnessShareView>();
-
-        int suppliedSum = shares.Where(s => s.Witness != Hash128.Zero).Sum(s => Math.Max(0, s.ShareBasisPoints));
-        int uniqueCount = raw.Select(static r => r.WitnessId).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-        if (suppliedSum == ShareBpTotal && uniqueCount == raw.Count && shares.All(s => s.ShareBasisPoints >= 0))
-        {
-            return shares
-                .Where(s => s.Witness != Hash128.Zero)
-                .Select(s =>
-                {
-                    string hex = s.Witness.ToHex();
-                    return new ArenaWitnessShareView(
-                        WitnessId: hex,
-                        Label: LabelOf(hex, witnessLabels),
-                        Trust: double.IsFinite(s.Trust) ? s.Trust : 0.0,
-                        FisherInfo: double.IsFinite(s.FisherInfo) ? s.FisherInfo : 0.0,
-                        Games: s.Games,
-                        ShareBp: s.ShareBasisPoints);
-                })
-                .OrderByDescending(static s => s.ShareBp)
-                .ThenBy(static s => s.WitnessId, StringComparer.Ordinal)
-                .ToArray();
-        }
-
-        return NormalizeShares(raw);
-    }
-
-    /// <summary>
-    /// Largest-remainder (Hamilton) basis-point normalization guaranteeing Σ share_bp == 10000
-    /// whenever one or more contributing sources exist.
-    /// </summary>
-    private static IReadOnlyList<ArenaWitnessShareView> NormalizeShares(IReadOnlyList<RawWitnessSource> sources)
-    {
-        if (sources.Count == 0)
-            return Array.Empty<ArenaWitnessShareView>();
-
-        var grouped = sources
-            .Where(static s => !string.IsNullOrWhiteSpace(s.WitnessId))
-            .GroupBy(static s => s.WitnessId.ToLowerInvariant(), StringComparer.Ordinal)
-            .Select(static g => new RawWitnessSource(
-                WitnessId: g.Key,
-                Label: g.Select(static x => x.Label).FirstOrDefault(static l => !string.IsNullOrWhiteSpace(l)) ?? g.Key,
-                Trust: g.Max(static x => x.Trust),
-                FisherInfo: g.Max(static x => x.FisherInfo),
-                Games: g.Max(static x => x.Games),
-                Weight: g.Sum(static x => x.Weight > 0.0 && double.IsFinite(x.Weight) ? x.Weight : 0.0)))
-            .OrderBy(static s => s.WitnessId, StringComparer.Ordinal)
-            .ToArray();
-
-        if (grouped.Length == 0)
-            return Array.Empty<ArenaWitnessShareView>();
-
-        double totalWeight = grouped.Sum(static s => s.Weight);
-        bool fallbackEqual = totalWeight <= 0.0 || !double.IsFinite(totalWeight);
-        if (fallbackEqual) totalWeight = grouped.Length;
-
-        var raw = new double[grouped.Length];
-        var bp = new int[grouped.Length];
-        int floorSum = 0;
-        for (int i = 0; i < grouped.Length; i++)
-        {
-            double w = fallbackEqual ? 1.0 : grouped[i].Weight;
-            raw[i] = (w * ShareBpTotal) / totalWeight;
-            bp[i] = (int)Math.Floor(raw[i]);
-            floorSum += bp[i];
-        }
-
-        int rem = ShareBpTotal - floorSum;
-        if (rem > 0)
-        {
-            var remOrder = Enumerable.Range(0, grouped.Length)
-                .OrderByDescending(i => raw[i] - bp[i])
-                .ThenBy(i => grouped[i].WitnessId, StringComparer.Ordinal)
-                .ToArray();
-            for (int k = 0; k < rem && k < remOrder.Length; k++)
-                bp[remOrder[k]]++;
-        }
-
-        return grouped
-            .Select((s, i) => new ArenaWitnessShareView(
-                WitnessId: s.WitnessId,
-                Label: s.Label,
-                Trust: Math.Round(s.Trust, 4),
-                FisherInfo: Math.Round(s.FisherInfo, 4),
-                Games: s.Games,
-                ShareBp: bp[i]))
-            .OrderByDescending(static s => s.ShareBp)
-            .ThenBy(static s => s.WitnessId, StringComparer.Ordinal)
-            .ToArray();
+            string id = s.Witness.ToHex();
+            return new ArenaWitnessShareView(id, labels?.GetValueOrDefault(id) ?? id,
+                s.Trust, s.FisherInfo, s.Games, s.ShareBasisPoints);
+        }).OrderByDescending(s => s.ShareBp).ThenBy(s => s.WitnessId, StringComparer.Ordinal).ToArray();
     }
 
     private static (ulong Mask, IReadOnlyList<string> Banks) InspectHighwayMask(
@@ -658,17 +449,8 @@ internal sealed partial class ArenaService
         ulong mask = entity?.EntityMask is { } em ? (ulong)em : 0UL;
         if (mask == 0UL)
         {
-            try
-            {
-                if (!HighwayPerfcache.IsLoaded)
-                    HighwayPerfcache.LoadDefault();
-                if (Hash128.TryParseHex(idHex, out var id))
-                    mask = HighwayPerfcache.MaskForId(id);
-            }
-            catch
-            {
-                mask = 0UL;
-            }
+            if (!HighwayPerfcache.IsLoaded) HighwayPerfcache.LoadDefault();
+            if (Hash128.TryParseHex(idHex, out var id)) mask = HighwayPerfcache.MaskForId(id);
         }
 
         var banks = new List<string>();

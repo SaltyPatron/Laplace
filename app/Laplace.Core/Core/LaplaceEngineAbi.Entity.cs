@@ -13,6 +13,11 @@ public sealed record EntityProjection(EvidenceLabel Entity, short Tier, ulong Ma
     double Z, double M, EntityStanding? Standing, TrajectoryMask? PathMask, long VertexTotal, PhysicalVertex[] Vertices,
     PeerPage? Peers, EvidenceEdge[] Edges);
 
+public interface IEntitySnapshotReader
+{
+    T ReadSnapshot<T>(Func<LaplaceEngineAbi.EntitySnapshot, T> read, CancellationToken ct);
+}
+
 public interface IEntityReader
 {
     PeerPage Cooccurrence(PeerQuery query, string? snapshot, CancellationToken ct);

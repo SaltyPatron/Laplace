@@ -13,104 +13,108 @@ internal sealed partial class SubstrateClient
         string idHex, int hops, int fanout, int maxNodes, CancellationToken ct) =>
         ExploreConsensusGraphAsync(idHex, hops, fanout, maxNodes, null, ct);
 
-    public async Task<ExploreGraphResponse?> ExploreConsensusGraphAsync(
+    public Task<ExploreGraphResponse?> ExploreConsensusGraphAsync(
         string idHex, int hops, int fanout, int maxNodes,
-        ExploreGraphWalkOptions? options, CancellationToken ct)
+        ExploreGraphWalkOptions? options, CancellationToken ct) =>
+        Task.FromResult(ReadSnapshot(view => ReadGraph(view, idHex, hops, fanout, maxNodes, options), ct));
+
+    private static ExploreGraphResponse? ReadGraph(LaplaceEngineAbi.EntitySnapshot view,
+        string idHex, int hops, int fanout, int maxNodes, ExploreGraphWalkOptions? options)
     {
         var seed = TryParseIdHex(idHex);
-        if (seed is null) return null;
-
-        if (hops < 0 || fanout < 0 || maxNodes < 0) return null;
-        try
+        if (seed is null || hops < 0 || fanout < 0 || maxNodes < 0) return null;
+        var seedHex = idHex.ToLowerInvariant();
+        bool filtered = options?.Families is { Length: > 0 } || options?.MinTier != null ||
+            options?.MaxTier != null || options?.MinWitnesses > 0;
+        var rows = view.Read(filtered ? EntitySection.GraphWalkFiltered : EntitySection.GraphWalk, [seed],
+            static r => new NpgsqlSubstrateReads.GraphLink(
+                r.GetString(0), r.GetString(1), r.GetInt32(2), r.GetInt32(3), r.GetString(4),
+                r.IsDBNull(5) ? null : r.GetInt64(5), r.IsDBNull(6) ? null : r.GetInt64(6),
+                r.IsDBNull(7) ? null : r.GetInt32(7), r.Text(8), r.Text(9),
+                r.IsDBNull(10) ? 0 : r.GetDecimal(10), r.IsDBNull(11) ? 0 : r.GetDecimal(11),
+                r.IsDBNull(12) ? 0 : r.GetDecimal(12), r.IsDBNull(13) ? null : r.GetInt64(13),
+                r.IsDBNull(14) ? 0 : r.GetInt64(14), r.IsDBNull(15) ? 0 : r.GetDecimal(15),
+                r.IsDBNull(16) ? 0 : r.GetDouble(16), !r.IsDBNull(17) && r.GetBoolean(17), r.GetBoolean(18)),
+            hops, fanout, maxNodes, options?.Families, minimum: options?.MinTier,
+            maximum: options?.MaxTier, witnesses: options?.MinWitnesses ?? 0);
+        var depth = new Dictionary<string,int>(StringComparer.Ordinal) { [seedHex] = 0 };
+        var names = new HashSet<string>(StringComparer.Ordinal) { seedHex };
+        foreach (var row in rows)
         {
-            await using var conn = await _dataSourceReadOnly.OpenConnectionAsync(ct);
-            var seedHex = idHex.ToLowerInvariant();
-            var rows = await NpgsqlSubstrateReads.GraphWalkAsync(
-                conn, seed, hops, fanout, maxNodes,
-                options?.Families, options?.MinTier, options?.MaxTier, options?.MinWitnesses ?? 0, ct);
-            var depth = new Dictionary<string,int>(StringComparer.Ordinal) { [seedHex] = 0 };
-            var names = new HashSet<string>(StringComparer.Ordinal) { seedHex };
-            foreach (var row in rows)
-            {
-                depth[row.From] = row.FromHop;
-                depth[row.To] = row.ToHop;
-                names.Add(row.From);
-                names.Add(row.To);
-                if (row.Predicate is { } predicate) names.Add(predicate);
-            }
-            // No label or geometry participates in discovery. Resolve every node
-            // through native O(1) bounded preview labels (files, witness trunks,
-            // collections, large records, and holds blocks resolve structurally).
-            var keys = names.ToArray();
-            var handles = keys.Select(Convert.FromHexString).ToArray();
-            var points = (await NpgsqlSubstrateReads.GraphPointsAsync(conn, handles, ct))
-                .ToDictionary(p => p.Id, StringComparer.Ordinal);
-            var rawLabels = await NpgsqlSubstrateReads.PreviewLabelsAsync(conn, handles, 96, ct);
-            if (rawLabels.Count != keys.Length)
-                throw new InvalidOperationException("Preview labels lost input positions.");
-            var labels = new Dictionary<string, string?>(keys.Length, StringComparer.Ordinal);
-            for (int i = 0; i < keys.Length; i++)
-                labels[keys[i]] = rawLabels[i];
+            depth[row.From] = row.FromHop;
+            depth[row.To] = row.ToHop;
+            names.Add(row.From);
+            names.Add(row.To);
+            if (row.Predicate is { } predicate) names.Add(predicate);
+        }
+        // No label or geometry participates in discovery. Resolve every node
+        // through native O(1) bounded preview labels (files, witness trunks,
+        // collections, large records, and holds blocks resolve structurally).
+        var keys = names.ToArray();
+        var handles = keys.Select(Convert.FromHexString).ToArray();
+        var points = view.Read(EntitySection.GraphPoints, handles, static r => new NpgsqlSubstrateReads.GraphPoint(
+            r.GetString(0), r.IsDBNull(1) ? null : r.GetInt16(1), [r.GetDouble(2), r.GetDouble(3), r.GetDouble(4), r.GetDouble(5)]))
+            .ToDictionary(p => p.Id, StringComparer.Ordinal);
+        var rawLabels = view.Read(EntitySection.PreviewLabels, handles, static r => r.Text(0), 96);
+        if (rawLabels.Length != keys.Length)
+            throw new InvalidOperationException("Preview labels lost input positions.");
+        var labels = new Dictionary<string, string?>(keys.Length, StringComparer.Ordinal);
+        for (int i = 0; i < keys.Length; i++)
+            labels[keys[i]] = rawLabels[i];
 
-            string Display(string id) => labels[id] switch
+        string Display(string id) => labels[id] switch
+        {
+            " " => "␠",
+            "\n" => "↵",
+            "\t" => "⇥",
+            { Length: > 0 } text => TrimGraphLabel(text, id),
+            _ => IdentityDisplayLabel(id)
+        };
+        var label = Display(seedHex);
+        if (maxNodes == 0)
+            return new ExploreGraphResponse(seedHex, label, hops, fanout, [], [], true, 0);
+        var nodes = depth.ToDictionary(e => e.Key, e => new ExploreGraphNode(
+            e.Key, Display(e.Key), e.Value, points.GetValueOrDefault(e.Key).Tier), StringComparer.Ordinal);
+        var edges = rows.Select(row => new ExploreGraphEdge(
+            row.From, row.To, row.Kind switch
             {
-                " " => "␠",
-                "\n" => "↵",
-                "\t" => "⇥",
-                { Length: > 0 } text => TrimGraphLabel(text, id),
-                _ => IdentityDisplayLabel(id)
-            };
-            var label = Display(seedHex);
-            if (maxNodes == 0)
-                return new ExploreGraphResponse(seedHex, label, hops, fanout, [], [], true, 0);
-            var nodes = depth.ToDictionary(e => e.Key, e => new ExploreGraphNode(
-                e.Key, Display(e.Key), e.Value, points.GetValueOrDefault(e.Key).Tier), StringComparer.Ordinal);
-            var edges = rows.Select(row => new ExploreGraphEdge(
-                row.From, row.To, row.Kind switch
+                "path" => row.Said switch
                 {
-                    "path" => row.Said switch
+                    1 => "claim", 2 => "record", 3 => "tuple", 4 => "metadata",
+                    5 => "content", 6 => "voice", 7 => "dependence", _ => "constituent"
+                },
+                "attestation" => "attests",
+                "consensus" => row.Predicate is { } predicate ? Display(predicate) : "member",
+                _ => throw new InvalidOperationException("Unknown native graph link.")
+            }, row.Confidence, row.Witnesses, Math.Max(row.FromHop, row.ToHop),
+            row.Kind == "consensus" ? row.Weight : 0, row.Refuted, row.Rating,
+            row.Deviation, row.Volatility, row.Kind, row.Ordinal, row.Run,
+            row.Said, row.Claim, row.Predicate, row.Matches)).ToList();
+
+        var belief = BuildBeliefProjection(nodes.Values, edges, points);
+        if (belief is not null)
+            foreach (var (hex, xyz) in belief)
+                if (nodes.TryGetValue(hex, out var node))
+                    nodes[hex] = node with
                     {
-                        1 => "claim", 2 => "record", 3 => "tuple", 4 => "metadata",
-                        5 => "content", 6 => "voice", 7 => "dependence", _ => "constituent"
-                    },
-                    "attestation" => "attests",
-                    "consensus" => row.Predicate is { } predicate ? Display(predicate) : "member",
-                    _ => throw new InvalidOperationException("Unknown native graph link.")
-                }, row.Confidence, row.Witnesses, Math.Max(row.FromHop, row.ToHop),
-                row.Kind == "consensus" ? row.Weight : 0, row.Refuted, row.Rating,
-                row.Deviation, row.Volatility, row.Kind, row.Ordinal, row.Run,
-                row.Said, row.Claim, row.Predicate, row.Matches)).ToList();
+                        BeliefX = xyz.X,
+                        BeliefY = xyz.Y,
+                        BeliefZ = xyz.Z,
+                    };
 
-            var belief = BuildBeliefProjection(nodes.Values, edges, points);
-            if (belief is not null)
-                foreach (var (hex, xyz) in belief)
-                    if (nodes.TryGetValue(hex, out var node))
-                        nodes[hex] = node with
-                        {
-                            BeliefX = xyz.X,
-                            BeliefY = xyz.Y,
-                            BeliefZ = xyz.Z,
-                        };
-
-            return new ExploreGraphResponse(
-                IdHex: seedHex,
-                Label: label,
-                Hops: hops,
-                Fanout: fanout,
-                Nodes: nodes.Values.OrderBy(n => n.Hop).ThenBy(n => n.Label).ToList(),
-                Edges: edges,
-                Truncated: rows.Any(r => r.Truncated),
-                MaxNodes: maxNodes,
-                Families: options?.Families is { Length: > 0 } f ? f : null,
-                MinTier: options?.MinTier,
-                MaxTier: options?.MaxTier,
-                MinWitnesses: options is { MinWitnesses: > 0 } ? options.MinWitnesses : null);
-        }
-        catch (Exception ex) when (ex is NpgsqlException or TimeoutException or OperationCanceledException)
-        {
-            throw new SubstrateUnavailableException(
-                $"Explore consensus graph query failed: {ex.GetType().Name}: {ex.Message}", ex);
-        }
+        return new ExploreGraphResponse(
+            IdHex: seedHex,
+            Label: label,
+            Hops: hops,
+            Fanout: fanout,
+            Nodes: nodes.Values.OrderBy(n => n.Hop).ThenBy(n => n.Label).ToList(),
+            Edges: edges,
+            Truncated: rows.Any(r => r.Truncated),
+            MaxNodes: maxNodes,
+            Families: options?.Families is { Length: > 0 } f ? f : null,
+            MinTier: options?.MinTier,
+            MaxTier: options?.MaxTier,
+            MinWitnesses: options is { MinWitnesses: > 0 } ? options.MinWitnesses : null);
     }
 
     private static unsafe Dictionary<string, (double X, double Y, double Z)>? BuildBeliefProjection(
@@ -312,8 +316,6 @@ internal sealed partial class SubstrateClient
             : (PreferredDisplayLabel(display?.Label, idHex), display?.Tier, null, false);
     }
 
-    private static async Task<long> ReadEvidenceCountAsync(NpgsqlConnection conn, byte[] id, CancellationToken ct)
-        => await NpgsqlSubstrateReads.EvidenceCountAsync(conn, id, ct) ?? 0L;
 
     private static async Task<IReadOnlyList<SalientFactRow>> ReadSalientFactsAsync(
         NpgsqlConnection conn, byte[] id, int limit, CancellationToken ct)
@@ -322,47 +324,18 @@ internal sealed partial class SubstrateClient
         return [.. facts.Select(f => new SalientFactRow(f.Type, f.Fact, f.EffMu, f.Witnesses))];
     }
 
-    private static async Task<IReadOnlyList<ExplorePhysicalityRow>> ReadPhysicalitiesAsync(
-        NpgsqlConnection conn, byte[] id, CancellationToken ct)
-    {
-        var rows = await NpgsqlSubstrateReads.EntityPhysicalitiesAsync(conn, id, ct);
-        return [.. rows.Select(p => new ExplorePhysicalityRow(
-            Type: null, Tier: p.Tier, X: p.X, Y: p.Y, Z: p.Z, M: p.M,
-            Radius: p.Radius, Constituents: p.Constituents))];
-    }
+    private static IReadOnlyList<ExplorePhysicalityRow> Physicalities(LaplaceEngineAbi.EntitySnapshot view, byte[] id) =>
+        view.Read(EntitySection.EntityPhysicalities, [id], static r => new ExplorePhysicalityRow(
+            null, r.GetDouble(1), r.GetDouble(2), r.GetDouble(3), r.GetDouble(4), r.GetDouble(5), r.GetInt64(6), Tier: r.GetInt16(0)));
 
-    private static async Task<IReadOnlyList<ExploreConsensusRow>> ReadConsensusAsync(
-        NpgsqlConnection conn, byte[] id, string direction, int limit, CancellationToken ct)
+    private static IReadOnlyList<ExploreConsensusRow> ReadConsensus(
+        LaplaceEngineAbi.EntitySnapshot view, byte[] id, string direction, int limit)
     {
-        var rows = new List<ExploreConsensusRow>(limit > 0 ? Math.Min(limit, 1024) : 64);
-        if (direction == "out")
-        {
-            foreach (var c in await NpgsqlSubstrateReads.ConsensusOutLabeledAsync(conn, id, limit, ct))
-            {
-                rows.Add(new ExploreConsensusRow(
-                    Direction: "out",
-                    Type: c.TypeLabel,
-                    EntityIdHex: c.ObjectIdHex,
-                    EntityLabel: c.ObjectLabel,
-                    EffMu: c.EffMu,
-                    Witnesses: c.Witnesses,
-                    ClaimIdHex: c.ClaimIdHex));
-            }
-        }
-        else
-        {
-            foreach (var c in await NpgsqlSubstrateReads.ConsensusInLabeledAsync(conn, id, limit, ct))
-            {
-                rows.Add(new ExploreConsensusRow(
-                    Direction: "in",
-                    Type: c.TypeLabel,
-                    EntityIdHex: c.SubjectIdHex,
-                    EntityLabel: c.SubjectLabel,
-                    EffMu: c.EffMu,
-                    Witnesses: c.Witnesses,
-                    ClaimIdHex: c.ClaimIdHex));
-            }
-        }
+        var rows = (direction == "out"
+            ? view.Read(EntitySection.ConsensusOutLabeled, [id], static r => new ExploreConsensusRow(
+                "out", r.GetString(0), r.Hex(2), r.GetString(1), r.GetDecimal(3), r.GetInt64(4), ClaimIdHex: r.IsDBNull(5) ? null : r.Hex(5)), limit)
+            : view.Read(EntitySection.ConsensusInLabeled, [id], static r => new ExploreConsensusRow(
+                "in", r.GetString(1), r.Hex(0), r.GetString(2), r.GetDecimal(3), r.GetInt64(4), ClaimIdHex: r.IsDBNull(5) ? null : r.Hex(5)), limit)).ToList();
 
         if (rows.Count == 0)
             return rows;
@@ -375,9 +348,9 @@ internal sealed partial class SubstrateClient
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        var labels = needsLabelLookup.Count > 0
-            ? await ReadDisplayLabelsAsync(conn, needsLabelLookup, ct)
-            : new Dictionary<string, (string Label, short? Tier)>(StringComparer.OrdinalIgnoreCase);
+        var labels = view.Read(EntitySection.DisplayLabels, needsLabelLookup.Select(Convert.FromHexString).ToArray(),
+            static r => (Id: r.Hex(0), Label: r.GetString(1), Tier: r.IsDBNull(2) ? (short?)null : r.GetInt16(2)))
+            .ToDictionary(v => v.Id, v => (v.Label, v.Tier), StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < rows.Count; i++)
         {
             var r = rows[i];
@@ -419,6 +392,11 @@ internal sealed partial class SubstrateClient
         if (_engineRuntime.Runtime is not ILexicalReader reader)
             throw new IOException("Native lexical reader unavailable.");
         var rows = reader.LexicalSenses(Hash128.FromBytes(id), int.MaxValue, false, snapshot, ct);
+        return SenseRows(rows);
+    }
+
+    private static IReadOnlyList<ExploreSenseRow> SenseRows(IEnumerable<LexicalSense> rows)
+    {
         var result = rows.Select(s => new ExploreSenseRow(
             SenseIdHex: s.SenseIdHex,
             SynsetIdHex: s.SynsetIdHex,
@@ -434,10 +412,13 @@ internal sealed partial class SubstrateClient
         })];
     }
 
-    private static async Task<IReadOnlyList<LabeledEvidenceItem>> ReadEvidenceItemsAsync(
-        NpgsqlConnection conn, byte[] id, int limit, short direction, CancellationToken ct)
+    internal static IReadOnlyList<LabeledEvidenceItem> ReadEvidenceItems(
+        LaplaceEngineAbi.EntitySnapshot view, byte[] id, int limit, short direction)
     {
-        var rows = await NpgsqlSubstrateReads.EvidenceSeriesReceiptAsync(conn, id, limit, direction, ct);
+        var rows = view.Read(EntitySection.EvidenceSeriesReceipt, [id], static r => new NpgsqlSubstrateReads.EvidenceSeriesRow(
+            r.Hex(0), r.IsDBNull(1) ? null : r.Hex(1), r.Hex(2), r.GetString(3), r.GetString(4),
+            r.GetDecimal(5), r.Hex(6), r.GetString(7), r.GetDouble(8), r.GetDouble(9), r.GetDouble(10),
+            r.GetDouble(11), r.IsDBNull(12) ? null : r.Hex(12), r.IsDBNull(13) ? null : r.GetInt32(13)), limit, direction);
         var result = rows.Select(e => new LabeledEvidenceItem(
             TypeId: e.TypeId,
             TypeLabel: e.TypeLabel,

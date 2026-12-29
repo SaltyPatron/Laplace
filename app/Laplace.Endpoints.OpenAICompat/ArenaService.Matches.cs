@@ -14,30 +14,24 @@ internal sealed partial class ArenaService
         if (string.IsNullOrWhiteSpace(b))
             throw new ArgumentException("Concept B must be non-empty.", nameof(b));
 
-        var sideAInfo = await ResolveSideAsync(a, ct).ConfigureAwait(false);
-        var sideBInfo = await ResolveSideAsync(b, ct).ConfigureAwait(false);
+        var (sideAInfo, sideBInfo, matchup, field, meshA, meshB, entityA, entityB, recordA, recordB,
+            attributed, shareLabels) = _substrate.ReadSnapshot(view =>
+        {
+            var left = ResolveSide(view, a, ct);
+            var right = ResolveSide(view, b, ct);
+            var roots = SubstrateClient.ResolvePair(view, [a, b]);
+            var cards = SubstrateClient.Matchup(view, roots);
+            var comparison = SubstrateClient.Compare(view, roots, 256, 12, false, null, 2);
+            var leftMesh = SubstrateClient.Mesh(view, left.IdHex, 32, 32);
+            var rightMesh = SubstrateClient.Mesh(view, right.IdHex, 32, 32);
+            var leftEntity = ReadEntity(view, left.IdHex, 40, 20);
+            var rightEntity = ReadEntity(view, right.IdHex, 40, 20);
+            var leftRecord = cards?.X.Record ?? ReadRecord(view, left.IdHex);
+            var rightRecord = cards?.Y.Record ?? ReadRecord(view, right.IdHex);
+            return (left, right, cards, comparison, leftMesh, rightMesh, leftEntity, rightEntity,
+                leftRecord, rightRecord, EntityAttribution(view, leftEntity, rightEntity), view.WitnessLabels());
+        }, ct);
 
-        var matchupTask = TrySubstrateAsync(() => _substrate.MatchupAsync(a, b, ct), ct);
-        var fieldTask = TrySubstrateAsync(() => _substrate.ResponseFieldAsync(a, b, 256, 12, ct), ct);
-        var meshATask = TrySubstrateAsync(() => _substrate.MeshAsync(sideAInfo.IdHex, 32, 32, ct), ct);
-        var meshBTask = TrySubstrateAsync(() => _substrate.MeshAsync(sideBInfo.IdHex, 32, 32, ct), ct);
-        var entityATask = TrySubstrateAsync(() => _substrate.ExploreEntityAsync(sideAInfo.IdHex, 40, 20, ct), ct);
-        var entityBTask = TrySubstrateAsync(() => _substrate.ExploreEntityAsync(sideBInfo.IdHex, 40, 20, ct), ct);
-        var recordATask = TrySubstrateAsync(() => _substrate.EntityRecordAsync(sideAInfo.IdHex, ct), ct);
-        var recordBTask = TrySubstrateAsync(() => _substrate.EntityRecordAsync(sideBInfo.IdHex, ct), ct);
-
-        await Task.WhenAll(
-            matchupTask, fieldTask, meshATask, meshBTask,
-            entityATask, entityBTask, recordATask, recordBTask).ConfigureAwait(false);
-
-        var matchup = matchupTask.Result;
-        var field = fieldTask.Result;
-        var meshA = meshATask.Result;
-        var meshB = meshBTask.Result;
-        var entityA = entityATask.Result;
-        var entityB = entityBTask.Result;
-        var recordA = matchup?.X.Record ?? recordATask.Result;
-        var recordB = matchup?.Y.Record ?? recordBTask.Result;
 
         var coordA = SelectCoord(sideAInfo.Coord, entityA);
         var coordB = SelectCoord(sideBInfo.Coord, entityB);
@@ -71,55 +65,37 @@ internal sealed partial class ArenaService
         string? synthesisFirmware = null;
         IReadOnlyList<EngineWitnessShare>? turnShares = null;
 
-        if (_turns.Unavailable is null)
+        if (_turns.Unavailable is { } unavailable) throw new SubstrateUnavailableException(unavailable);
+        var synthPrompt = $"{labelA} {labelB}";
+        var turnReq = new EngineTurnRequest(
+            FirmwarePath: null,
+            ModelName: "constructive",
+            Prompt: synthPrompt,
+            Messages: null,
+            SystemPrompt: null,
+            User: "arena-combine",
+            Session: $"arena-combine-{sideAInfo.IdHex[..8]}-{sideBInfo.IdHex[..8]}",
+            ReadOnly: true,
+            MaxTokens: 160,
+            Temperature: 0.0,
+            StopSequences: null,
+            Seed: 0,
+            Authority: new EngineAuthorityScope(
+                Scoped: false,
+                Capabilities: (uint)LaplaceNative.LP_CAP_READ,
+                AllowWrite: false),
+            Envelope: null);
+
+        var receipt = await _turns.TurnAsync(turnReq, "fast", 150_000, null, ct).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(receipt.Response))
         {
-            var synthPrompt = $"{labelA} {labelB}";
-
-            try
-            {
-                var turnReq = new EngineTurnRequest(
-                    FirmwarePath: null,
-                    ModelName: "constructive",
-                    Prompt: synthPrompt,
-                    Messages: null,
-                    SystemPrompt: null,
-                    User: "arena-combine",
-                    Session: $"arena-combine-{sideAInfo.IdHex[..8]}-{sideBInfo.IdHex[..8]}",
-                    ReadOnly: true,
-                    MaxTokens: 160,
-                    Temperature: 0.0,
-                    StopSequences: null,
-                    Seed: 0,
-                    Authority: new EngineAuthorityScope(
-                        Scoped: false,
-                        Capabilities: (uint)LaplaceNative.LP_CAP_READ,
-                        AllowWrite: false),
-                    Envelope: null);
-
-                var receipt = await _turns.TurnAsync(turnReq, "fast", 150_000, null, ct).ConfigureAwait(false);
-                if (!string.IsNullOrWhiteSpace(receipt.Response))
-                {
-                    synthesisSummary = receipt.Response.Trim();
-                    synthesisFirmware = "constructive";
-                }
-                if (receipt.AbiResult?.Shares is { Count: > 0 } abiShares)
-                    turnShares = abiShares;
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or DllNotFoundException)
-            {
-                // Synthesis enrichment is optional when native turn execution is unavailable.
-            }
+            synthesisSummary = receipt.Response.Trim();
+            synthesisFirmware = "constructive";
         }
+        if (receipt.AbiResult?.Shares is { Count: > 0 } abiShares)
+            turnShares = abiShares;
 
-        IReadOnlyDictionary<string, string>? shareLabels = null;
-        if (turnShares is { Count: > 0 })
-        {
-            var wids = turnShares.Where(static s => s.Witness != Hash128.Zero).Select(static s => s.Witness.ToHex()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            if (wids.Length > 0)
-                shareLabels = await _substrate.ResolveWitnessLabelsAsync(wids, ct).ConfigureAwait(false);
-        }
-
-        var shares = BuildCombineShares(turnShares, shareLabels, entityA, entityB, bridges, matchup);
+        var shares = FromAbiShares(turnShares is { Count: > 0 } ? turnShares : attributed, shareLabels);
         int sharesTotalBp = shares.Sum(static s => s.ShareBp);
 
         var summaryA = new ArenaEntitySummary(
@@ -158,8 +134,12 @@ internal sealed partial class ArenaService
             SharesTotalBp: sharesTotalBp);
     }
 
-    public async Task<ArenaHighwayStepResponse> HighwayStepAsync(
-        string currentId, string nextId, string targetId, int stepCount, CancellationToken ct)
+    public Task<ArenaHighwayStepResponse> HighwayStepAsync(
+        string currentId, string nextId, string targetId, int stepCount, CancellationToken ct) =>
+        Task.FromResult(_substrate.ReadSnapshot(view => HighwayStep(view, currentId, nextId, targetId, stepCount), ct));
+
+    private static ArenaHighwayStepResponse HighwayStep(LaplaceEngineAbi.EntitySnapshot view,
+        string currentId, string nextId, string targetId, int stepCount)
     {
         if (!Hash128.TryParseHex(currentId?.Trim(), out var currentHash))
             throw new ArgumentException("Field 'current_id' must be a 32-hex entity id.", nameof(currentId));
@@ -173,7 +153,7 @@ internal sealed partial class ArenaService
         string targetHex = targetHash.ToHex();
         int safeSteps = Math.Max(0, stepCount);
 
-        var currentMesh = await _substrate.MeshAsync(currentHex, 80, 80, ct).ConfigureAwait(false);
+        var currentMesh = SubstrateClient.Mesh(view, currentHex, 80, 80);
         var currentNeighbors = CombineMeshLinks(currentMesh);
 
         bool isNeighbor = !string.Equals(currentHex, nextHex, StringComparison.OrdinalIgnoreCase)
@@ -201,7 +181,7 @@ internal sealed partial class ArenaService
                 Error: new ErrorBody("invalid_request_error", "invalid_highway_hop", msg));
         }
 
-        var nextMesh = await _substrate.MeshAsync(nextHex, 80, 80, ct).ConfigureAwait(false);
+        var nextMesh = SubstrateClient.Mesh(view, nextHex, 80, 80);
         var nextNeighbors = CombineMeshLinks(nextMesh);
         var nextEntityRef = new ArenaEntityRef(
             Id: nextHex,
@@ -215,12 +195,8 @@ internal sealed partial class ArenaService
 
         if (reachedTarget)
         {
-            var recordTask = TrySubstrateAsync(() => _substrate.EntityRecordAsync(targetHex, ct), ct);
-            var entityTask = TrySubstrateAsync(() => _substrate.ExploreEntityAsync(targetHex, 30, 30, ct), ct);
-            await Task.WhenAll(recordTask, entityTask).ConfigureAwait(false);
-
-            targetRecord = recordTask.Result;
-            shares = BuildEntityShares(entityTask.Result, nextNeighbors);
+            targetRecord = ReadRecord(view, targetHex);
+            shares = BuildEntityShares(view, ReadEntity(view, targetHex, 30, 30));
         }
 
         return new ArenaHighwayStepResponse(

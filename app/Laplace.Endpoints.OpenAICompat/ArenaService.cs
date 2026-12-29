@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Serialization;
 using Laplace.Api.Contracts;
 using Laplace.Engine.Core;
+using Snapshot = Laplace.Engine.Core.LaplaceEngineAbi.EntitySnapshot;
 
 namespace Laplace.Endpoints.OpenAICompat;
 
@@ -179,23 +180,12 @@ internal sealed partial class ArenaService
 {
     private const int ShareBpTotal = 10000;
 
-    private static readonly string[] FallbackProbeTerms =
-    [
-        "whale", "cetacean", "dog", "chess", "king",
-        "water", "light", "tree", "star", "music",
-    ];
-
-    private static readonly TimeSpan CandidatePoolTtl = TimeSpan.FromMinutes(5);
-    private readonly SemaphoreSlim _poolGate = new(1, 1);
-    private IReadOnlyList<CandidateEntity>? _cachedPool;
-    private DateTimeOffset _poolCachedAt;
-
-    private readonly ISubstrateClient _substrate;
+    private readonly SubstrateClient _substrate;
     private readonly ExploreDecomposeService _decompose;
     private readonly IConversationTurns _turns;
 
     public ArenaService(
-        ISubstrateClient substrate,
+        SubstrateClient substrate,
         ExploreDecomposeService decompose,
         IConversationTurns turns)
     {
@@ -215,30 +205,20 @@ internal sealed partial class ArenaService
         double[] Coord,
         IReadOnlyList<ArenaDecomposeNodeView> Nodes);
 
-    private sealed record RawWitnessSource(
-        string WitnessId,
-        string Label,
-        double Trust,
-        double FisherInfo,
-        ulong Games,
-        double Weight);
 
-    private async Task<ResolvedSide> ResolveSideAsync(string input, CancellationToken ct)
+    private ResolvedSide ResolveSide(Snapshot view, string input, CancellationToken ct)
     {
         if (Hash128.TryParseHex(input, out var hexId))
         {
             string hex = hexId.ToHex();
-            var entity = await TrySubstrateAsync(() => _substrate.ExploreEntityAsync(hex, 8, 8, ct), ct).ConfigureAwait(false);
-            double[] coord = entity?.Physicalities is { Count: > 0 } p
-                ? [p[0].X, p[0].Y, p[0].Z, p[0].M]
-                : [0.0, 0.0, 0.0, 0.0];
-            string label = BestLabel(entity?.Label, hex);
-            var nodes = new List<ArenaDecomposeNodeView>
-            {
-                new(0, hex, label, (byte)(entity?.Tier ?? 2))
-            };
-            return new ResolvedSide(input, hex, hexId, label, entity?.Tier, coord, nodes);
+            var entity = view.Entity(new(new(hexId, default, default, 0, 0, 0, 1), 0, 0, 0, 160))
+                ?? throw new ArgumentException("Unknown Arena entity.", nameof(input));
+            double[] coord = [entity.X, entity.Y, entity.Z, entity.M];
+            string label = BestLabel(entity.Entity.Text, hex);
+            return new ResolvedSide(input, hex, hexId, label, entity.Tier, coord,
+                [new ArenaDecomposeNodeView(0, hex, label, checked((byte)entity.Tier))]);
         }
+
 
         ct.ThrowIfCancellationRequested();
         var anchor = _decompose.ComputeAnchor(input);
@@ -251,32 +231,7 @@ internal sealed partial class ArenaService
             [anchor.Cx, anchor.Cy, anchor.Cz, anchor.Cm], decomposition);
     }
 
-    private async Task<IReadOnlyList<CandidateEntity>> LoadCandidatePoolAsync(CancellationToken ct)
-    {
-        if (_cachedPool is { Count: > 0 } cached && DateTimeOffset.UtcNow - _poolCachedAt < CandidatePoolTtl)
-            return cached;
-
-        await _poolGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            if (_cachedPool is { Count: > 0 } refilled && DateTimeOffset.UtcNow - _poolCachedAt < CandidatePoolTtl)
-                return refilled;
-
-            var loaded = await LoadCandidatePoolCoreAsync(ct).ConfigureAwait(false);
-            if (loaded.Count > 0)
-            {
-                _cachedPool = loaded;
-                _poolCachedAt = DateTimeOffset.UtcNow;
-            }
-            return loaded;
-        }
-        finally
-        {
-            _poolGate.Release();
-        }
-    }
-
-    private async Task<IReadOnlyList<CandidateEntity>> LoadCandidatePoolCoreAsync(CancellationToken ct)
+    private static IReadOnlyList<CandidateEntity> LoadCandidatePool(Snapshot view)
     {
         var map = new Dictionary<string, CandidateEntity>(StringComparer.OrdinalIgnoreCase);
 
@@ -297,11 +252,10 @@ internal sealed partial class ArenaService
             }
         }
 
-        var leadersTask = TrySubstrateAsync(() => _substrate.LeadersAsync([1, 2, 3, 4], 40, ct), ct);
-        var catalogTask = TrySubstrateAsync(() => _substrate.ExploreCatalogAsync(ct), ct);
-        await Task.WhenAll(leadersTask, catalogTask).ConfigureAwait(false);
-
-        if (leadersTask.Result is { } bands)
+        // The same band reader supplies the catalog's top relations. Retain
+        // the complete per-band pool under the request's substrate revision.
+        var bands = SubstrateClient.ProjectLeaders(view.Leaders([1, 2, 3, 4], 40, null));
+        if (bands.Count > 0)
         {
             foreach (var band in bands)
             {
@@ -324,47 +278,6 @@ internal sealed partial class ArenaService
             }
         }
 
-        if (catalogTask.Result is { } catalog)
-        {
-            foreach (var edge in catalog.TopRelations)
-            {
-                AddCandidate(edge.SubjectIdHex, edge.Subject, (double)edge.EffectiveMu, edge.Witnesses);
-                AddCandidate(edge.ObjectIdHex, edge.Object, (double)edge.EffectiveMu, edge.Witnesses);
-            }
-        }
-
-        // Thin DB fallback: decompose & probe curated/featured terms live through ExploreResolve / Mesh / EntityRecord.
-        if (map.Count < 4)
-        {
-            var probeTerms = (catalogTask.Result?.FeaturedRefs ?? Array.Empty<string>())
-                .Concat(FallbackProbeTerms)
-                .Distinct(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var term in probeTerms)
-            {
-                if (map.Count >= 12) break;
-                var resolved = await TrySubstrateAsync(() => _substrate.ExploreResolveAsync(term, ct), ct).ConfigureAwait(false);
-                if (resolved is not null)
-                {
-                    AddCandidate(resolved.IdHex, resolved.Label, resolved.Exists ? 1500.0 : 0.0, resolved.Exists ? 1 : 0);
-                    var mesh = await TrySubstrateAsync(() => _substrate.MeshAsync(resolved.IdHex, 16, 16, ct), ct).ConfigureAwait(false);
-                    foreach (var link in CombineMeshLinks(mesh))
-                        AddCandidate(link.Id, link.Label, (double)(link.EffMu ?? 0m), link.Witnesses);
-                    continue;
-                }
-
-                var side = await ResolveSideAsync(term, ct).ConfigureAwait(false);
-                var rec = await TrySubstrateAsync(() => _substrate.EntityRecordAsync(side.IdHex, ct), ct).ConfigureAwait(false);
-                var sideMesh = await TrySubstrateAsync(() => _substrate.MeshAsync(side.IdHex, 16, 16, ct), ct).ConfigureAwait(false);
-                long recTotal = rec is null ? 0 : rec.Confirmed + rec.Contested + rec.Refuted + rec.Thin;
-                if (recTotal > 0 || (sideMesh is not null && (sideMesh.BelongsTo.Count > 0 || sideMesh.Roster.Count > 0)))
-                {
-                    AddCandidate(side.IdHex, side.Label, 1500.0, Math.Max(1, recTotal));
-                    foreach (var link in CombineMeshLinks(sideMesh))
-                        AddCandidate(link.Id, link.Label, (double)(link.EffMu ?? 0m), link.Witnesses);
-                }
-            }
-        }
 
         // Prefer readable entities when enough exist; keep deterministic ordering by IdHex.
         var readable = map.Values
@@ -377,28 +290,21 @@ internal sealed partial class ArenaService
             : map.Values.OrderBy(static c => c.IdHex, StringComparer.Ordinal).ToArray();
     }
 
-    private async Task<double[]> ResolveTargetCoordAsync(
-        CandidateEntity target, ExploreEntityResponse? entity, CancellationToken ct)
+    private static double[] ResolveTargetCoord(Snapshot view, CandidateEntity target, ExploreEntityResponse? entity)
     {
         if (entity?.Physicalities is { Count: > 0 } p)
             return [p[0].X, p[0].Y, p[0].Z, p[0].M];
-
-        if (!LooksLikeHex(target.Label))
-        {
-            try
-            {
-                var anchor = _decompose.ComputeAnchor(target.Label);
-                return [anchor.Cx, anchor.Cy, anchor.Cz, anchor.Cm];
-            }
-            catch (InvalidOperationException)
-            {
-                // Fall back to resolved side below.
-            }
-        }
-
-        var side = await ResolveSideAsync(target.IdHex, ct).ConfigureAwait(false);
-        return side.Coord;
+        var id = Hash128.ParseHex(target.IdHex);
+        var point = view.Entity(new(new(id, default, default, 0, 0, 0, 1), 0, 0, 0, 160))
+            ?? throw new SubstrateUnavailableException("Missing coordinate for the Arena target.");
+        return [point.X, point.Y, point.Z, point.M];
     }
+
+    private static EntityRecordResponse ReadRecord(Snapshot view, string hex) =>
+        SubstrateClient.Record(view, hex, Convert.FromHexString(hex));
+
+    private static ExploreEntityResponse? ReadEntity(Snapshot view, string hex, int consensus, int evidence) =>
+        SubstrateClient.EntityPage(view, hex, new ExploreEntityReadOptions(consensus, evidence));
 
     private static CandidateEntity SelectDeterministic(IReadOnlyList<CandidateEntity> pool, string key)
     {
@@ -506,27 +412,4 @@ internal sealed partial class ArenaService
         return string.Empty;
     }
 
-    private static async Task<T?> TrySubstrateAsync<T>(Func<Task<T>> op, CancellationToken ct)
-    {
-        try
-        {
-            return await op().ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (SubstrateUnavailableException)
-        {
-            throw;
-        }
-        catch (SubstrateQueryException)
-        {
-            return default;
-        }
-        catch (NotSupportedException)
-        {
-            return default;
-        }
-    }
 }
