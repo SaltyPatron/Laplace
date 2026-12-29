@@ -12,8 +12,8 @@ run-name: "Deliver — ${{ github.event_name == 'push' && 'production' || inputs
 # native closure. Its declared substrate connection selects hart-server or hart-cloud;
 # application promotion does not start a database host or change that selection.
 # hart-cloud is started only by an explicitly requested isolated qualification.
-# Seal and upload under the staging host lock. Production reviews wait on
-# immutable run-specific packages and never reserve the staging host.
+# Seal and upload under the staging host lock. Promotion receives that
+# immutable package after readback and never reserves the staging host.
 #
 # Explicit full and competitive qualification use the same site lifecycle and host reservation.
 # Windows-only deployment controls are qualified by windows-operations.yml.
@@ -104,9 +104,14 @@ env:
   LAPLACE_HOST_LOCK_WAIT_SECONDS: ${{ vars.LAPLACE_HOST_LOCK_WAIT_SECONDS || 'wait' }}
 
 concurrency:
-  # Only explicit cloud qualifications share a lease across jobs. Ordinary
-  # deliveries use the per-host groups below, including production review.
-  group: ${{ inputs.qualify_cloud && 'laplace-cloud-qualification' || format('laplace-delivery-{0}', github.run_id) }}
+  # Main pushes and verified, cumulative component locks describe a full
+  # product. Keep the active delivery and only its newest pending successor.
+  # Explicit staging, operator and cloud work keep their own reservations.
+  group: >-
+    ${{ inputs.qualify_cloud && 'laplace-cloud-qualification' ||
+        (github.ref == 'refs/heads/main' &&
+         (github.event_name == 'push' || (inputs.promote && inputs.operations_revision != ''))) &&
+        'laplace-main-delivery' || format('laplace-delivery-{0}', github.run_id) }}
   cancel-in-progress: false
   queue: single
 
@@ -388,8 +393,7 @@ jobs:
       ${{ !cancelled() && needs.deliver.result == 'success' &&
       (github.event_name == 'push' || inputs.promote) && needs.deliver.outputs.bundle-id != '' &&
       (inputs.qualify_cloud != true || needs.production-build.result == 'success') }}
-    # Queue only the handoff. A subsequent build can stage and seal its
-    # own bundle during a review, without overtaking an active promotion.
+    # Serialize handoffs with explicit operator promotions.
     concurrency:
       group: laplace-promotion
       cancel-in-progress: false

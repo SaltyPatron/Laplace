@@ -1,7 +1,7 @@
 name: Promote verified product
 
-# Called only after the staging upload. The caller owns the promotion
-# queue while this job waits for review and then holds the site lock.
+# Called after staging readback and upload. Keep the production environment
+# and site lock whether or not the environment currently requires review.
 on:
   workflow_call:
     inputs:

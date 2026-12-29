@@ -1023,9 +1023,10 @@ verify_cli_package() {
     gdir="$(dirname "$engine")/grammars"
   fi
   [[ -x "$engine" && -s "$estate/firmware/program.firmware" ]] || { echo "CLI Native query compiler is missing" >&2; return 1; }
-  # The managed path composes the file bytes, including the last newline.
-  # The native path independently opens and decodes the pull program.
-  env -u LAPLACE_ENGINE_BUILD -u LAPLACE_INSTALL_PREFIX \
+  # The compiled image includes the ordered transitive include tree. Compare
+  # the readers on the same root bytes, including the final newline, and
+  # check the compiled image against the package's default selection.
+  env -u LAPLACE_ENGINE_BUILD -u LAPLACE_INSTALL_PREFIX -u LAPLACE_FIRMWARE \
     LD_LIBRARY_PATH="$cli" LAPLACE_RECIPES="$estate/recipes" LAPLACE_GRAMMARS="$gdir" \
     LAPLACE_TIER0="$cli/share/laplace/tier0.bin" LAPLACE_HIGHWAY="$cli/share/laplace/highway.bin" \
     python3 - "$SITE_WORK" "$cli/Laplace.Cli" "$engine" "$estate/firmware/program.firmware" <<'PY'
@@ -1042,10 +1043,17 @@ program = json.loads(read(engine, "firmware", "--operation", "pull", "--firmware
 identity = program.get("firmware_id")
 if program.get("operation") != "pull" or not re.fullmatch("[0-9a-f]{32}", identity or "") or not int(identity, 16):
     raise SystemExit("Native compiler returned no valid pull program identity")
-tree = read(cli, "decompose", Path(firmware).read_bytes()).decode().rstrip("\r\n")
-if not re.fullmatch(identity + r"\ttier=[0-9]+\tnodes=[1-9][0-9]*", tree):
-    raise SystemExit("Managed decomposition differs from the selected native firmware")
-print("Managed and native firmware identity:", tree)
+source = Path(firmware).read_bytes()
+root = json.loads(read(engine, "text", "--segments", source)).get("entity")
+if not re.fullmatch("[0-9a-f]{32}", root or "") or not int(root, 16):
+    raise SystemExit("Native decomposition returned no firmware source identity")
+tree = read(cli, "decompose", source).decode().rstrip("\r\n")
+if not re.fullmatch(root + r"\ttier=[0-9]+\tnodes=[1-9][0-9]*", tree):
+    raise SystemExit("Managed decomposition differs from the selected native firmware source")
+selected = json.loads(read(engine, "firmware", "--operation", "pull"))
+if selected.get("operation") != "pull" or selected.get("firmware_id") != identity:
+    raise SystemExit("Default firmware image differs from the selected packaged program")
+print("Compiled firmware image:", identity, "managed and native source:", tree)
 PY
 }
 
