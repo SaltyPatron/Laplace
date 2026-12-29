@@ -6,9 +6,10 @@ param([Parameter(Mandatory)][string]$Published,[Parameter(Mandatory)][string]$De
 if(-not(Test-Path -LiteralPath (Join-Path $Published 'uci/laplace-uci.exe') -PathType Leaf)){throw 'The application publication must include its UCI runtime. Use Build-IisPackage.ps1.'}
 Test-IisNativeClosure $Published
 Test-IisGrammarClosure $Published
-foreach($component in @('','cli','uci')) {
-    & "$PSScriptRoot/Test-NativeSqlCatalog.ps1" -Library (Join-Path (Join-Path $Published $component) 'laplace_engine_abi.dll') -CatalogRevision $CatalogRevision
+$abiLibraries = foreach ($component in @('','cli','uci','migrations')) {
+    Join-Path (Join-Path $Published $component) 'laplace_engine_abi.dll'
 }
+& "$PSScriptRoot/Test-NativeSqlCatalog.ps1" -Library $abiLibraries -CatalogRevision $CatalogRevision
 if(Test-Path -LiteralPath $Destination){throw 'Choose a new package directory; existing packages are immutable.'}
 Test-IisCacheClosure $Published
 $null=New-Item -ItemType Directory -Path $Destination

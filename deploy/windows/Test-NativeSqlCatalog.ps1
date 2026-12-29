@@ -1,7 +1,7 @@
 #Requires -Version 7
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$Library,
+    [Parameter(Mandatory)][string[]]$Library,
     [string]$Catalog,
     [string]$CatalogRevision
 )
@@ -72,10 +72,14 @@ function Read-ExpandedCatalog([string]$CatalogPath) {
     })
 }
 
-$libraryPath = (Resolve-Path -LiteralPath $Library).Path
-$libraryDir = Split-Path -Parent $libraryPath
 $catalogPath = Resolve-CatalogPath $Catalog
 if ($CatalogRevision -and -not $catalogPath) { throw 'Cannot locate the engine checkout for the preserved catalog.' }
+# Load every component from its own directory. Only static template bytes
+# can share a verification, within this invocation and catalog selection.
+$verifiedImages = [Collections.Generic.HashSet[string]]::new()
+function Test-ComponentLibrary([string]$File) {
+$libraryPath = (Resolve-Path -LiteralPath $File).Path
+$libraryDir = Split-Path -Parent $libraryPath
 $handle = [LaplacePackageNativeAbi]::Load($libraryPath)
 $nativeHandle = [IntPtr]::Zero
 try {
@@ -127,6 +131,9 @@ try {
 
     $contractCount = 0
     if ($catalogPath) {
+        $binary = [IO.File]::ReadAllBytes($libraryPath)
+        $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($binary))
+        if ($verifiedImages.Contains($digest)) { return }
         $source = Read-ExpandedCatalog $catalogPath
         $literal = '"(?:\\.|[^"\\])*"'
         # C concatenates adjacent string literals across comments. Preserve SQL
@@ -144,7 +151,7 @@ try {
         }
         # The modular reader compiles the unexpanded UTF-8 templates into SQL_META.
         # Check their bytes in this package even when it has no query lookup export.
-        $image = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($libraryPath))
+        $image = [Text.Encoding]::Latin1.GetString($binary)
         foreach ($query in $queries) {
             $expected = -join @([regex]::Matches($query.Groups['text'].Value, $literal) | ForEach-Object {
                 [regex]::Unescape($_.Value.Substring(1, $_.Value.Length - 2))
@@ -155,6 +162,7 @@ try {
             }
         }
         $contractCount = $queries.Count
+        $null = $verifiedImages.Add($digest)
     }
     Write-Host "Verified modular native ABI exports and $contractCount SQL template byte strings in $libraryPath"
 } finally {
@@ -162,4 +170,10 @@ try {
         [Runtime.InteropServices.NativeLibrary]::Free($nativeHandle)
     }
     [Runtime.InteropServices.NativeLibrary]::Free($handle)
+}
+}
+
+foreach ($file in $Library) { Test-ComponentLibrary $file }
+if ($Library.Count -gt 1) {
+    Write-Host "Loaded $($Library.Count) component libraries. Distinct SQL images checked = $($verifiedImages.Count)."
 }

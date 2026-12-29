@@ -162,7 +162,7 @@ function Get-IisChessAccess($c) {
 function Get-IisPageAssets([string]$Html) {
     @([regex]::Matches($Html,'(?:src|href)="(/assets/[^"]+)"') | ForEach-Object {$_.Groups[1].Value} | Select-Object -Unique)
 }
-function Test-IisCacheClosure([string]$Path) {
+function Test-IisCacheClosure([string]$Path,[hashtable]$Digests) {
     $highway=if(Test-Path -LiteralPath (Join-Path $Path 'share/laplace/tier0.highway')){'tier0.highway'}else{'highway.bin'}
     foreach($name in 'tier0.bin','tier0.flags','tier0.flags.layout',$highway,'tier0.chess') {
         $expected=$null
@@ -170,24 +170,26 @@ function Test-IisCacheClosure([string]$Path) {
             $file=Join-Path (Join-Path $Path $component) ('share/laplace/'+$name)
             if(-not(Test-Path -LiteralPath $file -PathType Leaf)){throw "Incomplete IIS cache: $file"}
             $digest=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+            if ($null -ne $Digests) { $Digests[[IO.Path]::GetFullPath($file)]=$digest }
             if($expected -and $digest -ne $expected){throw "IIS cache differs between application components: $name ($component)"}
             $expected=$digest
         }
     }
 }
-function Test-IisNativeClosure([string]$Path) {
+function Test-IisNativeClosure([string]$Path,[hashtable]$Digests) {
     foreach($name in 'laplace.dll','laplace_engine_abi.dll','laplace.exe') {
         $expected=$null
         foreach($component in @('','cli','uci','migrations')) {
             $file=Join-Path (Join-Path $Path $component) $name
             if(-not(Test-Path -LiteralPath $file -PathType Leaf)){throw "Incomplete IIS native runtime: $file"}
             $digest=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+            if ($null -ne $Digests) { $Digests[[IO.Path]::GetFullPath($file)]=$digest }
             if($expected -and $digest -ne $expected){throw "Native runtime binary differs between application components: $name ($component)"}
             $expected=$digest
         }
     }
 }
-function Test-IisGrammarClosure([string]$Path) {
+function Test-IisGrammarClosure([string]$Path,[hashtable]$Digests) {
     # Recipes read pgn, code, tables and PDFs through run-time grammars + PDFium; an Engine shipped without them
     # fails every such ingest (chess import, uploads, Riemann/PDF corpora), so each Engine-carrying component must hold the same bundle.
     foreach($name in 'libtree-sitter-pgn.dll','libtree-sitter-xml.dll','libtree-sitter-lp_words.dll','libtree-sitter-lp_tsv.dll','pdfium.dll','pdfium-LICENSES.txt') {
@@ -196,15 +198,19 @@ function Test-IisGrammarClosure([string]$Path) {
             $file=Join-Path (Join-Path $Path $component) ('grammars/'+$name)
             if(-not(Test-Path -LiteralPath $file -PathType Leaf)){throw "Incomplete IIS grammar bundle: $file"}
             $digest=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+            if ($null -ne $Digests) { $Digests[[IO.Path]::GetFullPath($file)]=$digest }
             if($expected -and $digest -ne $expected){throw "Grammar differs between application components: $name ($component)"}
             $expected=$digest
         }
     }
 }
 function Test-IisPackage([string]$Path) {
-    Test-IisCacheClosure $Path
-    Test-IisNativeClosure $Path
-    Test-IisGrammarClosure $Path
+    # Reuse the hashes just measured for closure comparisons. A new
+    # package verification always starts with an empty map.
+    $digests=@{}
+    Test-IisCacheClosure $Path $digests
+    Test-IisNativeClosure $Path $digests
+    Test-IisGrammarClosure $Path $digests
     foreach($file in 'migrations/Laplace.Migrations.dll','migrations/Laplace.Migrations.deps.json','migrations/Laplace.Migrations.runtimeconfig.json') {
         if(-not(Test-Path -LiteralPath (Join-Path $Path $file) -PathType Leaf)){throw "Incomplete IIS migration runtime: $file"}
     }
@@ -242,7 +248,9 @@ function Test-IisPackage([string]$Path) {
     foreach($file in $manifest.files) {
         $target=[IO.Path]::GetFullPath((Join-Path $Path $file.path))
         if(-not $target.StartsWith([IO.Path]::GetFullPath($Path).TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Package member escapes the package.'}
-        if((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne $file.sha256){throw "Package digest mismatch: $($file.path)"}
+        $actualHash=$digests[$target]
+        if(-not $actualHash){$actualHash=(Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash}
+        if($actualHash -ne $file.sha256){throw "Package digest mismatch: $($file.path)"}
     }
     return $manifest
 }
