@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$Release,
     [Parameter(Mandatory)][string]$ImageSha256,
-    [ValidateSet('Entity','Position','Ranking','Library')][string]$Check,
+    [ValidateSet('Turn','Entity','Position','Ranking','Library')][string]$Check,
     [string]$WriterScope
 )
 $ErrorActionPreference = 'Stop'
@@ -36,6 +36,47 @@ try {
     $report = [ordered]@{ hostName=$env:COMPUTERNAME; release=$Release; image=$ImageSha256; check=$Check }
     $watch = [Diagnostics.Stopwatch]::StartNew()
     switch ($Check) {
+        'Turn' {
+            $request = [Laplace.Engine.Core.EngineTurnRequest]::new()
+            $request.ModelName = 'program'
+            $request.Prompt = 'What is a dog?'
+            $request.FirmwarePath = $env:LAPLACE_FIRMWARE
+            $request.ReadOnly = $true
+            $request.Session = 'installed-reader-verification'
+            $request.Seed = 1
+            $request.IncludeDiagnostics = $true
+            $first = $reader.TurnAsync($request,$ct).GetAwaiter().GetResult()
+            $report.firstMs = $watch.Elapsed.TotalMilliseconds
+            if ($first.StatusCode -or !$first.Diagnostics.Receipt -or !$first.Diagnostics.Trace) {
+                throw "Missing native diagnostic channels $($first.Error)"
+            }
+            $events = $first.Diagnostics.Receipt -split '\r?\n' | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json }
+            $resolved = $events | Where-Object event -eq 'resolve'
+            if ($resolved.prompt -ne $id::Text($request.Prompt).ToHex() -or $resolved.roles.Count -ne 8 -or
+                $resolved.roles[4].id -ne $id::Text('a').ToHex() -or $resolved.roles[4].exact_probed -or
+                $resolved.roles[4].exact_df -le $resolved.roles[6].exact_df) { throw 'Occurrence identity or probe mismatch.' }
+            foreach ($fragment in 'a dog','is a dog') {
+                $span = @($resolved.spans | Where-Object { $_.source -eq 'window' -and $_.id -eq $id::Text($fragment).ToHex() })
+                if ($span.Count -ne 1 -or !$span[0].probed -or $span[0].standing_claims -lt 1) {
+                    throw "Missing contiguous standing evidence for $fragment"
+                }
+            }
+            $request.IncludeDiagnostics = $false
+            $watch.Restart()
+            $again = $reader.TurnAsync($request,$ct).GetAwaiter().GetResult()
+            $report.warmMs = $watch.Elapsed.TotalMilliseconds
+            if ($again.Diagnostics -or $again.StatusCode -or $again.ResponseId -ne $first.ResponseId -or
+                $again.Text -cne $first.Text -or $first.Text -notmatch 'genus Canis') { throw 'Turn mismatch.' }
+            $report.windows = $resolved.spans | Where-Object source -eq 'window'
+            $report.roles = $resolved.roles | Select-Object index,offset,length,id,tier,exact_df,exact_probed
+            $report.response = $again.Text
+            $request.Prompt = '2010'
+            $other = $reader.TurnAsync($request,$ct).GetAwaiter().GetResult()
+            if ($other.StatusCode -or $other.Text -or $other.Disposition -notlike 'abstained:*') {
+                throw 'Unsupported prompt did not abstain with empty text.'
+            }
+            $report.unsupported = $other.Disposition
+        }
         'Entity' {
             $web = [Laplace.Engine.Core.WebQuery]::new($seed,$id::Text('member'),$id::Text('trajectory'),0.25,1,8,48)
             $query = [Laplace.Engine.Core.EntityQuery]::new($web,32,16,128,160)
