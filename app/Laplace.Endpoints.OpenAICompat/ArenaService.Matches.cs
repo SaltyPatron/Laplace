@@ -25,17 +25,26 @@ internal sealed partial class ArenaService
         {
             var left = ResolveSide(view, a, ct);
             var right = ResolveSide(view, b, ct);
-            var roots = SubstrateClient.ResolvePair(view, [a, b]);
-            var leftEntity = SubstrateClient.Header(view, left.Hash);
-            var rightEntity = SubstrateClient.Header(view, right.Hash);
-            var leftMesh = SubstrateClient.Mesh(view, left.IdHex, 32, 32);
-            var rightMesh = SubstrateClient.Mesh(view, right.IdHex, 32, 32);
-            bool paired = roots[0].HasValue && roots[1].HasValue;
-            string x = BestLabel(left.Label, paired ? roots[0]?.Label : null, leftEntity.Label, leftMesh?.Label, left.IdHex);
-            string y = BestLabel(right.Label, paired ? roots[1]?.Label : null, rightEntity.Label, rightMesh?.Label, right.IdHex);
-            synthesis = SynthesizeAsync(left, right, x, y, scope.Token);
+            // BestLabel always prefers an explicit display name. A pair
+            // of surface inputs can run immediately. Opaque references need
+            // the mesh and label projections first.
+            string x = BestLabel(left.Label), y = BestLabel(right.Label);
+            if (x.Length != 0 && y.Length != 0 && !LooksLikeHex(x) && !LooksLikeHex(y))
+                synthesis = SynthesizeAsync(left, right, x, y, scope.Token);
             try
             {
+                var roots = SubstrateClient.ResolvePair(view, [a, b]);
+                var leftEntity = SubstrateClient.Header(view, left.Hash);
+                var rightEntity = SubstrateClient.Header(view, right.Hash);
+                var leftMesh = SubstrateClient.Mesh(view, left.IdHex, 32, 32);
+                var rightMesh = SubstrateClient.Mesh(view, right.IdHex, 32, 32);
+                if (synthesis is null)
+                {
+                    bool paired = roots[0].HasValue && roots[1].HasValue;
+                    x = BestLabel(left.Label, paired ? roots[0]?.Label : null, leftEntity.Label, leftMesh?.Label, left.IdHex);
+                    y = BestLabel(right.Label, paired ? roots[1]?.Label : null, rightEntity.Label, rightMesh?.Label, right.IdHex);
+                    synthesis = SynthesizeAsync(left, right, x, y, scope.Token);
+                }
                 var cards = SubstrateClient.Matchup(view, roots, includeFacts: false);
                 var leftRecord = cards?.X.Record ?? ReadRecord(view, left.IdHex);
                 var rightRecord = cards?.Y.Record ?? ReadRecord(view, right.IdHex);
@@ -54,7 +63,7 @@ internal sealed partial class ArenaService
             catch
             {
                 scope.Cancel();
-                _ = synthesis.ContinueWith(static failed => _ = failed.Exception, CancellationToken.None,
+                _ = synthesis?.ContinueWith(static failed => _ = failed.Exception, CancellationToken.None,
                     TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 throw;
             }
