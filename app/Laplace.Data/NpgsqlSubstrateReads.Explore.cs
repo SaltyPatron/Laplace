@@ -35,28 +35,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[] id, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT f.present,
-                   f.tier,
-                   f.entity_mask,
-                   f.path_mask,
-                   f.category,
-                   f.highway_list,
-                   f.highway_say,
-                   f.banks_json,
-                   coalesce(f.label, encode(f.id, 'hex')),
-                   f.hilbert,
-                   f.x, f.y, f.z, f.m,
-                   f.radius,
-                   f.path_len,
-                   f.rating,
-                   f.deviation,
-                   f.confidence,
-                   f.matches,
-                   f.witnesses,
-                   f.parts_json
-            FROM public.laplace_entity_facets(ARRAY[$1::bytea], 160) f
-            """;
+        const string sql = SqlCatalog.Explore.EntityFacetsDetail;
 
         var rows = await NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new EntityFacetDetailRow(
@@ -94,14 +73,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[] id, int limit, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT direction,
-                   encode(peer_id, 'hex'),
-                   coalesce(peer_label, encode(peer_id, 'hex')),
-                   occurrences,
-                   paths
-            FROM public.laplace_entity_adjacency($1::bytea, greatest(1, $2), 160)
-            """;
+        const string sql = SqlCatalog.Explore.EntityAdjacency;
 
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new EntityAdjacencyRow(
@@ -121,13 +93,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[] id, int limit, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT encode(peer_id, 'hex'),
-                   coalesce(peer_label, encode(peer_id, 'hex')),
-                   co_paths,
-                   salience, paths_examined, paths_total, radius_clipped, truncated
-            FROM public.laplace_entity_cooccurrence_page($1::bytea, greatest(1, $2), 160)
-            """;
+        const string sql = SqlCatalog.Explore.EntityCooccurrence;
 
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new EntityCooccurrenceRow(
@@ -149,16 +115,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlDataSource dataSource, byte[] id, int relationLimit, int memberLimit,
         CancellationToken ct, NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT dir,
-                   encode(id_raw, 'hex'),
-                   coalesce(label, encode(id_raw, 'hex')),
-                   coalesce(relation, ''),
-                   hub_type,
-                   confidence::numeric,
-                   witnesses
-            FROM public.laplace_entity_mesh($1::bytea, greatest(1, $2), greatest(1, $3), 160)
-            """;
+        const string sql = SqlCatalog.Explore.MeshPosition;
 
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new MeshPositionRow(
@@ -182,13 +139,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, string reference, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT f.id,
-                   coalesce(f.label, coalesce($2, encode(f.id, 'hex'))),
-                   CASE WHEN $2 IS NULL THEN 'id' ELSE 'surface' END,
-                   f.present
-            FROM public.laplace_entity_facets(ARRAY[coalesce(public.laplace_resolve_ref($2), $1)], 160) f
-            """;
+        const string sql = SqlCatalog.Explore.ExploreResolve;
         var rows = await NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new ExploreResolveRow(
                 r.GetFieldValue<byte[]>(0), r.GetString(1), r.GetString(2), r.GetBoolean(3)),
@@ -229,17 +180,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null)
     {
         double[]? trajCoords = ParseWktCoords4D(trajectoryWkt);
-        const string sql = """
-            SELECT axis,
-                   encode(neighbor_id, 'hex'),
-                   label,
-                   tier,
-                   geodesic,
-                   frechet
-            FROM public.laplace_neighbors4d(
-                NULL::bytea, $1, $2, $3, $4, $5::float8[],
-                greatest(1, $6), greatest(1, $7), $8, 160)
-            """;
+        const string sql = SqlCatalog.Explore.ExploreAnchorNeighbors;
 
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new AnchorNeighborRow(
@@ -265,16 +206,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, string[] surfaces, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT u.s,
-                   encode(f.id, 'hex'),
-                   greatest(1, coalesce(f.matches, 1))::bigint
-            FROM unnest($1::text[]) WITH ORDINALITY AS u(s, ord)
-            JOIN public.laplace_entity_facets(
-                ARRAY(SELECT public.blake3_send(public.laplace_text_id(x)) FROM unnest($1::text[]) AS x),
-                0) f ON f.ordinal = u.ord
-            WHERE f.present
-            """;
+        const string sql = SqlCatalog.Explore.WitnessedWords;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new WitnessedWordRow(r.GetString(0), r.GetString(1), r.IsDBNull(2) ? 0L : r.GetInt64(2)),
             p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text, Value = surfaces }),
@@ -285,14 +217,7 @@ public static partial class NpgsqlSubstrateReads
         string? IdHex, string? Label, double? Geodesic, double? Frechet,
         double? X, double? Y, double? Z, double? M, double? Radius);
 
-    private const string StructuralNeighborsSql = """
-        SELECT encode(neighbor_id, 'hex'),
-               label,
-               geodesic,
-               frechet,
-               x, y, z, m, radius
-        FROM public.laplace_neighbors4d($1::bytea, NULL, NULL, NULL, NULL, NULL, greatest(1, $2), greatest(1, $2), 1e9, 160)
-        """;
+    private const string StructuralNeighborsSql = SqlCatalog.Explore.StructuralNeighbors;
 
     public static Task<IReadOnlyList<StructuralNeighborRow>> StructuralNeighborsAsync(
         NpgsqlConnection conn, byte[] id, int limit, CancellationToken ct,
@@ -332,17 +257,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[] id, int hops, int limit, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null, int offset = 0)
     {
-        const string sql = """
-            SELECT encode(entity_id, 'hex'),
-                   tier,
-                   category,
-                   hop_count,
-                   coalesce(label, encode(entity_id, 'hex')),
-                   total_count,
-                   CASE WHEN source_id IS NULL THEN NULL ELSE encode(source_id, 'hex') END,
-                   source_label
-            FROM public.laplace_entity_containers($1::bytea, greatest(1, $2), greatest(1, $3), greatest(0, $4), 160)
-            """;
+        const string sql = SqlCatalog.Explore.Containers;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new ContainerRow(
                 r.GetString(0), r.GetInt16(1),
@@ -366,15 +281,7 @@ public static partial class NpgsqlSubstrateReads
     {
         if (words.Count == 0) return null;
         var prepared = words.Select(w => (Id: Engine.Core.Hash128.Text(w).ToBytes(), Surface: w)).ToArray();
-        const string sql = """
-            SELECT r.id, r.label, sc.salience, sc.info_bits
-            FROM public.laplace_resolve_refs($1, $2) r
-            JOIN public.laplace_salience(ARRAY(SELECT public.blake3_from_bytea(u) FROM unnest($1::bytea[]) u)) sc
-              ON sc.id = public.blake3_from_bytea(r.id)
-            WHERE r.present
-            ORDER BY sc.salience DESC, sc.info_bits DESC, r.ordinal
-            LIMIT 1
-            """;
+        const string sql = SqlCatalog.Explore.ResolveSalientWord;
         var rows = await NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => (
                 Id: r.GetFieldValue<byte[]>(0),
@@ -402,15 +309,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[] xId, byte[] yId, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT p.side, p.ordinal, p.x, p.y, p.z, p.m,
-                   p.frechet, p.dtw, p.hausdorff, p.child, p.child_label,
-                   f.tier, f.x, f.y, f.z, f.m, f.radius, f.hilbert::text
-            FROM public.laplace_compare_curves4d($1::bytea, $2::bytea, 160) p
-            LEFT JOIN public.laplace_entity_facets(ARRAY[$1::bytea,$2::bytea],0) f
-              ON p.ordinal=1 AND f.ordinal=p.side
-            ORDER BY p.side, p.ordinal
-            """;
+        const string sql = SqlCatalog.Explore.CompareShapeCurves;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new ShapeCurvePointRow(
                 r.GetInt32(0), r.GetInt32(1),
@@ -454,32 +353,14 @@ public static partial class NpgsqlSubstrateReads
 
         // Keep the form-only plan free of the response-field probe. The combined
         // projection returns both native row sets in one database round trip.
-        const string resolved = "coalesce(public.laplace_resolve_ref($1), public.blake3_send(public.laplace_text_id($1)))";
-        const string facet = $"""
-            SELECT 0, 0::bigint, f.id, f.x, f.y, f.z, f.m, f.radius,
-                   greatest(f.path_len, 1), NULL::text, NULL::text, NULL::numeric, NULL::bigint
-            FROM public.laplace_entity_facets(ARRAY[{resolved}], 0) f
-            WHERE f.present AND f.x IS NOT NULL
-            """;
+        const string facet = SqlCatalog.Explore.EmbeddingFacet;
         if (!includeMeaning || meaningLimit <= 0)
             return NpgsqlRead.ReadRowsAsync(conn, facet, MapRow, p => p.AddWithValue(target),
                 ct: ct, label: "embedding_lookup_facet", onError: onError);
 
         // Route zero carries the witnessed claim. Containment and shape rows
         // have no claim standing and cannot supply a meaning or witness count.
-        const string withMeaning = $"""
-            {facet}
-            UNION ALL
-            (SELECT 1, row_number() OVER (ORDER BY public.laplace_confidence(rf.rating, rf.deviation) DESC,
-                                                   rf.claim, rf.occ),
-                    rf.target, NULL, NULL, NULL, NULL, NULL, NULL,
-                    rf.relation_label, rf.target_label,
-                    public.laplace_confidence(rf.rating, rf.deviation)::numeric, rf.witnesses
-             FROM public.laplace_response_field(ARRAY[{resolved}] || $3::bytea[], $2, 1, 0, 160) rf
-             WHERE rf.route = 0 AND rf.claim IS NOT NULL AND rf.witnesses > 0
-             ORDER BY 2 LIMIT $2)
-            ORDER BY 1, 2
-            """;
+        const string withMeaning = SqlCatalog.Explore.EmbeddingWithMeaning;
         var terms = constituentTerms?.Select(t => Hash128.Text(t).ToBytes()).ToArray() ?? [];
         return NpgsqlRead.ReadRowsAsync(conn, withMeaning, MapRow,
             p =>
@@ -498,17 +379,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[] seed, int hops, int fanout, int maxNodes, int timeoutSeconds,
         CancellationToken ct, NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT encode(source_id, 'hex'),
-                   encode(type_id, 'hex'),
-                   encode(object_id, 'hex'),
-                   hop,
-                   confidence::numeric,
-                   witnesses,
-                   complete_weight,
-                   refuted
-            FROM public.laplace_entity_web($1::bytea, $2, $3, $4)
-            """;
+        const string sql = SqlCatalog.Explore.ExploreWeb;
 
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new ExploreWebEdgeRow(
@@ -532,19 +403,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[][] nodes, int timeoutSeconds, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT encode(source_id, 'hex'),
-                   encode(type_id, 'hex'),
-                   encode(object_id, 'hex'),
-                   rating::numeric,
-                   deviation::numeric,
-                   volatility::numeric,
-                   confidence::numeric,
-                   witnesses,
-                   complete_weight,
-                   refuted
-            FROM public.laplace_induced_edges($1::bytea[], 32)
-            """;
+        const string sql = SqlCatalog.Explore.ExploreInducedEdges;
 
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new ExploreInducedEdgeRow(
@@ -561,12 +420,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[][] ids, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT encode(f.id, 'hex'),
-                   f.label,
-                   f.tier
-            FROM public.laplace_entity_facets(array_remove($1::bytea[], NULL), 160) f
-            """;
+        const string sql = SqlCatalog.Explore.LabelsFast;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new FastLabelRow(
                 r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1), r.IsDBNull(2) ? null : r.GetInt16(2)),

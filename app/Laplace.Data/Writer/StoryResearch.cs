@@ -31,29 +31,26 @@ public sealed class StoryResearch(WriterRuntime runtime)
     public async Task<List<Reading>> ReadPassageAsync(string passage, string[] names, CancellationToken ct)
     {
         await using var db = await runtime.Open(ct);
+        await using var tx = await db.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         // The caller cannot nominate an unrelated author's manuscript as grammar.
-        const string sql = """
-            SELECT r.sentence, r.passage, r.disposition, w.witness::text,
-                   r.subject, r.predicate, r.object_text, r.relation::text, r.context::text,
-                   r.evidence::text[], laplace_text((laplace_parts(p.path))[1]), r.declared_names
-            FROM laplace_witnesses_named() w
-            CROSS JOIN LATERAL laplace_named_predications(@passage,w.witness,@names) r
-            LEFT JOIN physicality p ON p.entity=r.context
-            WHERE w.name='Universal Dependencies treebanks' AND w.trust>0
-            ORDER BY r.sentence, w.witness
-            """;
-        await using var cmd = new NpgsqlCommand(sql, db);
+        const string sql = SqlCatalog.StoryResearch.ReadPassage;
+        await using var cmd = NpgsqlCatalog.Create(sql, db);
         cmd.Parameters.AddWithValue("passage", passage);
         cmd.Parameters.AddWithValue("names", names);
         var results = new List<Reading>();
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        await using (var reader = await cmd.ExecuteReaderAsync(ct))
         while (await reader.ReadAsync(ct))
         {
             string? Optional(int n) => reader.IsDBNull(n) ? null : reader.GetString(n);
             results.Add(new(reader.GetInt32(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
                 Optional(4), Optional(5), Optional(6), Optional(7), Optional(8),
-                reader.IsDBNull(9) ? [] : reader.GetFieldValue<string[]>(9), Optional(10), reader.GetFieldValue<string[]>(11)));
+                reader.IsDBNull(9) ? [] : reader.GetFieldValue<string[]>(9), null, reader.GetFieldValue<string[]>(10)));
         }
+        var components = await runtime.ComponentsAsync(
+            results.Select(r => r.Context).OfType<string>().Select(Hash128.ParseHex), true, db, ct);
+        for (int i = 0; i < results.Count; i++)
+            if (results[i].Context is string id && components.TryGetValue(Hash128.ParseHex(id), out var parts))
+                results[i] = results[i] with { Example = parts[0] };
         return results;
     }
 
@@ -96,16 +93,10 @@ public sealed class StoryResearch(WriterRuntime runtime)
         await using var db = await runtime.Open(ct);
         var termHash = Hash128.Text(term);
         var termBytes = termHash.ToBytes();
-        const string actions = """
-            SELECT subject_label,relation_label,object_label,encode(claim_id,'hex'),NULL::text,witnesses,sources_csv
-            FROM laplace_entity_claims(ARRAY[@termId],1::smallint,96,true,true,512,@relations,ARRAY[@absent])
-            """;
-        const string lexical = """
-            SELECT subject_label,relation_label,target_label,encode(claim,'hex'),encode(via_claim,'hex'),witnesses,NULL::text
-            FROM laplace_lexical_resolve(@termId,ARRAY['definition','example','hypernym'],24,420)
-            """;
+        const string actions = SqlCatalog.StoryResearch.Actions;
+        const string lexical = SqlCatalog.StoryResearch.Lexical;
         var rows = new List<StoryMatch>();
-        await using (var cmd = new NpgsqlCommand(eventQuery ? actions : lexical, db))
+        await using (var cmd = NpgsqlCatalog.Create(eventQuery ? actions : lexical, db))
         {
             cmd.Parameters.AddWithValue("termId", termBytes);
             if (eventQuery)
@@ -122,7 +113,7 @@ public sealed class StoryResearch(WriterRuntime runtime)
         var suggestions = new List<string>();
         if (!eventQuery)
         {
-            await using var cmd = new NpgsqlCommand("SELECT translation, language, witnesses FROM laplace_lexical_translations(@term,256)", db);
+            await using var cmd = NpgsqlCatalog.Create(SqlCatalog.StoryResearch.Translations, db);
             cmd.Parameters.AddWithValue("term", term);
             await using var r = await cmd.ExecuteReaderAsync(ct);
             while (await r.ReadAsync(ct)) words.Add(new(r.GetString(0), r.GetString(1), r.GetInt64(2)));

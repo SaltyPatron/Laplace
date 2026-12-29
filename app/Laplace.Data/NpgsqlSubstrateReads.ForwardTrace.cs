@@ -1,3 +1,4 @@
+using Laplace.Engine.Core;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -45,35 +46,7 @@ public static partial class NpgsqlSubstrateReads
         CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT step,
-                   entity_id_hex,
-                   entity_label,
-                   stride_used,
-                   root_id_hex,
-                   candidate_count,
-                   ordered_context_count,
-                   proposal_channel_count,
-                   exact_channel_count,
-                   sequence_occurrences,
-                   covered_occurrences,
-                   relation_families,
-                   opposed_occurrences,
-                   support_anchor_id_hex,
-                   support_anchor_label,
-                   support_relation_id_hex,
-                   support_relation_label,
-                   support_outbound,
-                   support_rating,
-                   support_rd,
-                   support_witnesses,
-                   support_sources,
-                   support_contexts,
-                   declared_result,
-                   event,
-                   routing_round
-            FROM public.laplace_forward_trace($1::text, $2::int4, $3::int4, $4::float8, $5::int4, $6::int4, $7::int4)
-            """;
+        const string sql = SqlCatalog.ForwardTrace.ForwardTraceSteps;
 
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new ForwardTraceRow(

@@ -1,3 +1,4 @@
+using Laplace.Engine.Core;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -45,12 +46,7 @@ public static partial class NpgsqlSubstrateReads
         r.IsDBNull(1) ? null : (decimal)r.GetDouble(1),
         r.IsDBNull(2) ? null : r.GetInt64(2));
 
-    private const string ConverseIntentSql = """
-        SELECT reply, eff_mu, witnesses
-        FROM public.laplace_converse_intent(
-            $1::text, $2::bytea, $3::bytea, $4::text, $5::int4[], $6::text, $7::bytea[],
-            $8::int4, $9::int4, $10::int4, $11::boolean, $12::boolean, $13::text)
-        """;
+    private const string ConverseIntentSql = SqlCatalog.Conversation.ConverseIntent;
 
     private static void BindConverseIntent(
         NpgsqlParameterCollection p,
@@ -143,14 +139,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, string prompt, int limit, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT encode(c.id, 'hex'),
-                   repeat('0', 32),
-                   c.total_times::numeric,
-                   c.total_paths,
-                   c.label
-            FROM public.laplace_completions($1::text, $2::int4) c
-            """;
+        const string sql = SqlCatalog.Conversation.Completions;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new CompletionRow(r.GetString(0), r.GetString(1), r.GetDecimal(2), r.GetInt64(3), r.GetString(4)),
             p =>
@@ -168,17 +157,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, string prompt, int depth, int beam, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT w.hops,
-                   w.path_hex,
-                   w.claim_hex,
-                   encode(w.entity_id, 'hex'),
-                   coalesce(w.entity_label, encode(w.entity_id, 'hex')),
-                   w.confidence::numeric,
-                   w.cost::numeric,
-                   w.witnesses
-            FROM public.laplace_walk_trace($1::text, NULL::text, NULL::text, $2, $3, $4) w
-            """;
+        const string sql = SqlCatalog.Conversation.ExplainTraceSteps;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new WalkBranchStepRow(
                 r.GetInt32(0), r.GetFieldValue<string[]>(1), r.GetFieldValue<string[]>(2),
@@ -201,14 +180,7 @@ public static partial class NpgsqlSubstrateReads
         int depth, int breadth, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null, int limit = 100)
     {
-        const string sql = """
-            SELECT w.hops,
-                   w.chain_text,
-                   w.confidence::numeric,
-                   w.cost::numeric,
-                   w.witnesses
-            FROM public.laplace_walk_trace($1::text, $2::text, $3::text, $4, $5, $6) w
-            """;
+        const string sql = SqlCatalog.Conversation.WalkBranches;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new WalkBranchRow(r.GetInt32(0), r.GetString(1), r.GetDecimal(2), r.GetDecimal(3), r.GetInt64(4)),
             p =>
@@ -229,11 +201,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlDataSource dataSource, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string probeSql = """
-            SELECT to_regprocedure('public.laplace_converse_intent(text,bytea,bytea,text,integer[],text,bytea[],integer,integer,integer,boolean,boolean,text)') IS NOT NULL,
-                   to_regprocedure('public.laplace_neighbors4d(bytea,double precision,double precision,double precision,double precision,double precision[],integer,integer,double precision,integer)') IS NOT NULL,
-                   to_regprocedure('public.laplace_walk_continuations(bytea,integer,integer,double precision,integer,bigint)') IS NOT NULL
-            """;
+        const string probeSql = SqlCatalog.Conversation.QueryShapes;
         var available = await NpgsqlRead.ReadRowsAsync(
             dataSource, probeSql, static r => (Converse: r.GetBoolean(0), Neighbors: r.GetBoolean(1), Generate: r.GetBoolean(2)),
             ct: ct, label: "query_shapes", onError: onError).ConfigureAwait(false);
@@ -265,11 +233,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlDataSource dataSource, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT band, name, rank::float8, relation_types, consensus_rows
-            FROM public.laplace_relation_bands()
-            ORDER BY band ASC
-            """;
+        const string sql = SqlCatalog.Conversation.RelationBands;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new RelationBandRow(r.GetInt32(0), r.GetString(1), r.GetDouble(2), r.GetInt64(3), r.GetInt64(4)),
             ct: ct, label: "relation_bands", onError: onError);
@@ -322,10 +286,7 @@ public static partial class NpgsqlSubstrateReads
         double spread, int breadth, long? seed, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT w.reply, w.times::numeric, w.paths
-            FROM public.laplace_walk_continuations($1::bytea, $2::int4, $3::int4, $4::float8, $5::int4, $6::int8) w
-            """;
+        const string sql = SqlCatalog.Conversation.WalkContinuations;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new ConverseReplyRow(
                 r.IsDBNull(0) ? "" : r.GetString(0),

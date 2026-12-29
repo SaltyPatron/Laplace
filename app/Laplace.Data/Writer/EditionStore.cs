@@ -12,14 +12,12 @@ public sealed class EditionStore(WriterRuntime runtime)
     public bool Available => runtime.Scope is not null && File.Exists(runtime.Engine)
         && Directory.Exists(runtime.Recipes) && !string.IsNullOrWhiteSpace(runtime.ConnInfo);
 
-    private IEditionReader Reader => runtime.Editions?.Invoke() ?? throw new IOException("The native edition reader is unavailable.");
-
     // The Engine verifies the registered lineage, root testimony and header
     // in one snapshot. Scope always comes from the authenticated host.
     private Task<WriterEdition[]> EditionsAsync(Guid? project, Hash128? witness, CancellationToken ct)
     {
         var lineage = Lineage;
-        var reader = Reader;
+        var reader = runtime.Reader;
         return Task.Run(() => reader.WriterEditionRead(lineage, project, witness, null, ct), ct);
     }
 
@@ -41,7 +39,7 @@ public sealed class EditionStore(WriterRuntime runtime)
         await using var db = await runtime.Open(ct);
         var own = (await FindAsync(project, ct, witness)).SingleOrDefault(e => e.Witness == witness)
             ?? throw new ArgumentException("Unknown project witness.");
-        return await new EditionReader(db, Reader).SourceAsync(own, ct);
+        return await new EditionReader(db, runtime.Reader).SourceAsync(own, ct);
     }
 
     public sealed record RecordedReading(string Cut, string Scene, int Beat, string Account,
@@ -56,22 +54,12 @@ public sealed class EditionStore(WriterRuntime runtime)
         row.IsDBNull(index) ? null : row.GetString(index);
 
     public Task<List<Perception>> PerceptionsAsync(Guid project, string witness, CancellationToken ct) =>
-        QueryEditionAsync(project, witness, """
-            SELECT laplace_text(cut_name),laplace_text(scene_name),beat,occurrence::text,
-                   person::text,laplace_text(reader),age,medium,reception,laplace_text(words),
-                   laplace_text(speech_act),relation::text,life_stage::text
-            FROM laplace_perceptions(@root::blake3,@witness::blake3)
-            """, r => new Perception(r.GetString(0), r.GetString(1), r.GetInt32(2), r.GetString(3),
+        QueryEditionAsync(project, witness, SqlCatalog.EditionStore.Perceptions, r => new Perception(r.GetString(0), r.GetString(1), r.GetInt32(2), r.GetString(3),
                 r.GetString(4), r.GetString(5), r.IsDBNull(6) ? null : r.GetInt64(6), Optional(r, 7),
                 r.GetString(8), Optional(r, 9), Optional(r, 10), Optional(r, 11), Optional(r, 12)), ct);
 
     public Task<List<RecordedReading>> ReadingsAsync(Guid project, string witness, CancellationToken ct) =>
-        QueryEditionAsync(project, witness, """
-            SELECT laplace_text(cut_name),laplace_text(scene_name),beat,account::text,
-                   person::text,laplace_text(reader),slot,laplace_text(mark),laplace_text(term),
-                   example::text,lesson::text,disputed,resolved::text
-            FROM laplace_aligned_readings(@root::blake3,@witness::blake3)
-            """, r => new RecordedReading(r.GetString(0), r.GetString(1), r.GetInt32(2), r.GetString(3),
+        QueryEditionAsync(project, witness, SqlCatalog.EditionStore.Readings, r => new RecordedReading(r.GetString(0), r.GetString(1), r.GetInt32(2), r.GetString(3),
                 r.GetString(4), r.GetString(5), r.GetInt32(6), r.GetString(7), Optional(r, 8), Optional(r, 9),
                 Optional(r, 10), r.GetBoolean(11), Optional(r, 12)), ct);
 
@@ -83,7 +71,7 @@ public sealed class EditionStore(WriterRuntime runtime)
         await using var tx = await db.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var own = (await FindAsync(project, ct, witness)).SingleOrDefault(e => e.Witness == witness)
             ?? throw new ArgumentException("Unknown project witness.");
-        await using var cmd = new NpgsqlCommand(sql, db);
+        await using var cmd = NpgsqlCatalog.Create(sql, db);
         cmd.Parameters.AddWithValue("root", own.Root);
         cmd.Parameters.AddWithValue("witness", own.Witness);
         var result = new List<T>();
@@ -98,15 +86,12 @@ public sealed class EditionStore(WriterRuntime runtime)
         await using var db = await runtime.Open(ct);
         var own = (await FindAsync(project, ct, witness)).SingleOrDefault(e => e.Witness == witness)
             ?? throw new ArgumentException("Unknown project witness.");
-        return await new EditionReader(db, Reader).ReadAsync(own, ct);
+        return await new EditionReader(db, runtime.Reader).ReadAsync(own, ct);
     }
 
     internal static async Task<SourceRecord[]> ReadAsync(NpgsqlConnection db, string[] ids, string witness, CancellationToken ct)
     {
-        await using var cmd = new NpgsqlCommand("""
-            SELECT claim::text, context::text, occurrences, score
-            FROM laplace_testimony(@ids::blake3[],ARRAY[@w::blake3]) WHERE source=@w::blake3
-            """, db);
+        await using var cmd = NpgsqlCatalog.Create(SqlCatalog.EditionStore.Read, db);
         cmd.Parameters.AddWithValue("ids", ids);
         cmd.Parameters.AddWithValue("w", witness);
         var records = new List<SourceRecord>();
@@ -199,7 +184,7 @@ public sealed class EditionStore(WriterRuntime runtime)
             }
             var records = await ReadAsync(db, graph.Claims, current.Witness, ct);
             var verified = graph.Claims.All(id => records.Any(r => r.Claim == id && r.Occurrences > 0 && r.Score == 1))
-                && await graph.VerifyPathsAsync(Reader, ct);
+                && await graph.VerifyPathsAsync(runtime.Reader, ct);
             return new(graph.Ids, editions, records, verified, warning);
         }
         finally { gate.Release(); }
@@ -210,12 +195,7 @@ public sealed class EditionStore(WriterRuntime runtime)
     {
         await using var db = await runtime.Open(ct);
         var nameIds = names.Select(n => Hash128.Text(n).ToHex()).ToArray();
-        await using var cmd = new NpgsqlCommand("""
-            SELECT i,laplace_text((laplace_parts(path))[1]) FROM laplace_claims_each(
-                @nameIds::blake3[],NULL,'{}','{}',2::smallint,
-                ARRAY[@nameRel::blake3],3,NULL,
-                ARRAY(SELECT witness FROM laplace_witnesses_named() WHERE record_id=@isoId::blake3))
-            """, db);
+        await using var cmd = NpgsqlCatalog.Create(SqlCatalog.EditionStore.Languages, db);
         cmd.Parameters.AddWithValue("nameIds", nameIds);
         cmd.Parameters.AddWithValue("nameRel", Hash128.Text("name").ToHex());
         cmd.Parameters.AddWithValue("isoId", Hash128.Text("ISO 639").ToHex());

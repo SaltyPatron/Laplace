@@ -1,3 +1,4 @@
+using Laplace.Engine.Core;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -44,28 +45,7 @@ internal static class IngestJournalFiles
 
         await using var cmd = connection.CreateCommand();
         cmd.Transaction = transaction;
-        cmd.CommandText = """
-            INSERT INTO app.ingest_run_files AS stored (
-                run_id, file_label, source_name, file_id, status, started_at, ended_at,
-                bytes, records, entities, physicalities, attestations, error
-            )
-            SELECT $1, f.* FROM unnest($2::text[], $3::text[], $4::text[], $5::text[],
-                $6::timestamptz[], $7::timestamptz[], $8::bigint[], $9::bigint[],
-                $10::bigint[], $11::bigint[], $12::bigint[], $13::text[]) AS f
-            ON CONFLICT (run_id, file_label) DO UPDATE SET
-                source_name = EXCLUDED.source_name,
-                file_id = COALESCE(EXCLUDED.file_id, stored.file_id),
-                status = CASE WHEN stored.ended_at IS NOT NULL AND EXCLUDED.ended_at IS NULL
-                              THEN stored.status ELSE EXCLUDED.status END,
-                started_at = LEAST(stored.started_at, EXCLUDED.started_at),
-                ended_at = COALESCE(EXCLUDED.ended_at, stored.ended_at),
-                bytes = GREATEST(stored.bytes, EXCLUDED.bytes),
-                records = GREATEST(stored.records, EXCLUDED.records),
-                entities = GREATEST(stored.entities, EXCLUDED.entities),
-                physicalities = GREATEST(stored.physicalities, EXCLUDED.physicalities),
-                attestations = GREATEST(stored.attestations, EXCLUDED.attestations),
-                error = COALESCE(EXCLUDED.error, stored.error)
-            """;
+        cmd.CommandText = SqlCatalog.IngestJournalFiles.Merge;
         cmd.Parameters.AddWithValue(run.RunId);
         cmd.Parameters.AddWithValue(labels);
         cmd.Parameters.AddWithValue(sources);

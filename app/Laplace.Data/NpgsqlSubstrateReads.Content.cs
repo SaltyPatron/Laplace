@@ -15,25 +15,14 @@ public static partial class NpgsqlSubstrateReads
 
     // Only the coordinate belongs to the entity. Each path has its own tier
     // and native logical length, including repeats.
-    private const string EntityPhysicalitiesSql = """
-        SELECT p.tier, f.x, f.y, f.z, f.m, f.radius, public.laplace_path_length(p.path)
-        FROM public.laplace_physicalities(ARRAY[public.blake3_from_bytea($1)]) p
-        CROSS JOIN public.laplace_entity_facets(ARRAY[$1::bytea], 0) f
-        WHERE f.present AND f.x IS NOT NULL
-        ORDER BY p.tier
-        """;
+    private const string EntityPhysicalitiesSql = SqlCatalog.Content.EntityPhysicalities;
 
     public readonly record struct PathVertex(short Tier, int Ordinal, string ChildId, int Run, long StoredFlags);
 
     // Ask for one extra parent to indicate continuation without estimating a total.
     public static Task<IReadOnlyList<string>> BranchParentsAsync(
         NpgsqlConnection conn, byte[] id, int offset, int limit, CancellationToken ct) =>
-        NpgsqlRead.ReadRowsAsync(conn, """
-            SELECT encode(public.blake3_send(entity), 'hex')
-            FROM public.laplace_above(ARRAY[public.blake3_from_bytea($1)], 1, $2)
-                 WITH ORDINALITY AS a
-            ORDER BY a.ordinality OFFSET $3
-            """,
+        NpgsqlRead.ReadRowsAsync(conn, SqlCatalog.Content.BranchParents,
             static r => r.GetString(0),
             p => {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id });
@@ -45,36 +34,21 @@ public static partial class NpgsqlSubstrateReads
 
     public static Task<IReadOnlyList<BranchShape>> BranchShapesAsync(
         NpgsqlConnection conn, byte[][] ids, CancellationToken ct) =>
-        NpgsqlRead.ReadRowsAsync(conn, """
-            SELECT encode(public.blake3_send(entity),'hex'), max(tier),
-                   max(public.laplace_path_length(path)),
-                   bool_or(public.laplace_path_has_roles(path, (1 << 4)::smallint)) -- LP_SAID_METADATA
-            FROM public.laplace_physicalities(
-                ARRAY(SELECT public.blake3_from_bytea(id) FROM unnest($1::bytea[]) AS id))
-            GROUP BY entity
-            """,
+        NpgsqlRead.ReadRowsAsync(conn, SqlCatalog.Content.BranchShapes,
             static r => new BranchShape(r.GetString(0), r.GetInt16(1), r.GetInt64(2), r.GetBoolean(3)),
             p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = ids }),
             ct: ct, label: "branch_shapes");
 
     public static Task<IReadOnlyList<string?>> BranchLabelsAsync(
         NpgsqlConnection conn, byte[][] ids, CancellationToken ct) =>
-        NpgsqlRead.ReadRowsAsync(conn, """
-            SELECT left(label, 128)
-            FROM unnest(public.laplace_label_array($1::bytea[], true)) WITH ORDINALITY AS l(label, ord)
-            ORDER BY ord
-            """,
+        NpgsqlRead.ReadRowsAsync(conn, SqlCatalog.Content.BranchLabels,
             static r => r.IsDBNull(0) ? null : r.GetString(0),
             p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = ids }),
             ct: ct, label: "branch_labels");
 
     public static Task<IReadOnlyList<string?>> PreviewLabelsAsync(
         NpgsqlConnection conn, byte[][] ids, int maxChars, CancellationToken ct) =>
-        NpgsqlRead.ReadRowsAsync(conn, """
-            SELECT label
-            FROM unnest(public.laplace_preview_labels($1::bytea[], $2)) WITH ORDINALITY AS l(label, ord)
-            ORDER BY ord
-            """,
+        NpgsqlRead.ReadRowsAsync(conn, SqlCatalog.Content.PreviewLabels,
             static r => r.IsDBNull(0) ? null : r.GetString(0),
             p => {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = ids });
@@ -85,12 +59,7 @@ public static partial class NpgsqlSubstrateReads
     // below each file can dominate a bounded walk even when text is disabled.
     public static Task<IReadOnlyList<(string Id, string Path)>> BranchFileNamesAsync(
         NpgsqlConnection conn, byte[][] ids, CancellationToken ct) =>
-        NpgsqlRead.ReadRowsAsync(conn, """
-            SELECT encode(public.blake3_send(entity),'hex'), pathname
-            FROM public.laplace_file_metadata(
-                ARRAY(SELECT public.blake3_from_bytea(id) FROM unnest($1::bytea[]) AS id))
-            WHERE is_file AND pathname <> ''
-            """,
+        NpgsqlRead.ReadRowsAsync(conn, SqlCatalog.Content.BranchFileNames,
             static r => (r.GetString(0), r.GetString(1)),
             p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = ids }),
             ct: ct, label: "branch_file_names");
@@ -100,11 +69,7 @@ public static partial class NpgsqlSubstrateReads
     public static async Task<IReadOnlyList<PathVertex>> PathVerticesAsync(
         NpgsqlConnection conn, byte[] id, CancellationToken ct)
     {
-        var paths = await NpgsqlRead.ReadRowsAsync(conn, """
-            SELECT p.tier, public.ST_AsEWKB(p.path)
-            FROM public.laplace_physicalities(ARRAY[public.blake3_from_bytea($1)]) p
-            ORDER BY p.tier
-            """,
+        var paths = await NpgsqlRead.ReadRowsAsync(conn, SqlCatalog.Content.PathVertices,
             static r => (Tier: r.GetInt16(0), Ewkb: r.IsDBNull(1) ? Array.Empty<byte>() : (byte[])r[1]),
             p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id }),
             ct: ct, label: "physicality_vertices").ConfigureAwait(false);
@@ -133,13 +98,7 @@ public static partial class NpgsqlSubstrateReads
     public static Task<IReadOnlyList<TrajectoryRow>> TrajectoryAsync(
         NpgsqlConnection conn, byte[] id, CancellationToken ct)
     {
-        const string sql = """
-            SELECT ordinal, encode(child_id, 'hex'), coalesce(child_label, encode(child_id, 'hex')),
-                   run_length, flags, carrier_x, carrier_y, carrier_z, carrier_m,
-                   coord_x, coord_y, coord_z, coord_m, radius
-            FROM public.laplace_trajectory_vertices($1::bytea, 160)
-            ORDER BY ordinal
-            """;
+        const string sql = SqlCatalog.Content.Trajectory;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new TrajectoryRow(
                 r.GetInt32(0), r.GetString(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4),
@@ -172,14 +131,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, int limit, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT ord,
-                   encode(public.blake3_send(id), 'hex'),
-                   0::smallint,
-                   x, y, z, m, radius, path_len,
-                   lpad(to_hex(hilbert), 16, '0')
-            FROM public.laplace_constellation_sample(greatest(1, $1))
-            """;
+        const string sql = SqlCatalog.Content.ConstellationSample;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new ConstellationSampleRow(
                 r.GetInt32(0), r.GetString(1), r.GetInt16(2),
@@ -196,15 +148,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[] id, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT ordinal,
-                   encode(child_id, 'hex'),
-                   run_length,
-                   flags,
-                   coalesce(child_label, encode(child_id, 'hex'))
-            FROM public.laplace_trajectory_vertices($1::bytea, 160)
-            ORDER BY ordinal
-            """;
+        const string sql = SqlCatalog.Content.Constituents;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new EntityConstituentRow(r.GetInt32(0), r.GetString(1), r.GetInt32(2), r.GetInt64(3), r.GetString(4)),
             p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id }),
@@ -219,18 +163,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[] id, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT ordinal,
-                   carrier_x,
-                   carrier_y,
-                   carrier_z,
-                   carrier_m,
-                   encode(child_id, 'hex'),
-                   run_length,
-                   flags
-            FROM public.laplace_trajectory_vertices($1::bytea, 0)
-            ORDER BY ordinal
-            """;
+        const string sql = SqlCatalog.Content.PackedTrajectoryVertices;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new PackedTrajectoryVertexRow(
                 r.GetInt32(0), r.GetDouble(1), r.GetDouble(2), r.GetDouble(3), r.GetDouble(4),
@@ -247,18 +180,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[] id, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT ordinal,
-                   coord_x,
-                   coord_y,
-                   coord_z,
-                   coord_m,
-                   encode(child_id, 'hex'),
-                   coalesce(child_label, encode(child_id, 'hex')),
-                   radius
-            FROM public.laplace_trajectory_vertices($1::bytea, 160)
-            ORDER BY ordinal
-            """;
+        const string sql = SqlCatalog.Content.RealizedTrajectoryVertices;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new RealizedTrajectoryVertexRow(
                 r.GetInt32(0), r.GetDouble(1), r.GetDouble(2), r.GetDouble(3), r.GetDouble(4),

@@ -1,3 +1,4 @@
+using Laplace.Engine.Core;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -13,14 +14,7 @@ public static partial class NpgsqlSubstrateReads
         if (relations.Length == 0)
             return Task.FromResult<IReadOnlyList<LexiconRelationRow>>(Array.Empty<LexiconRelationRow>());
 
-        const string sql = """
-            SELECT public.blake3_send(l.entity),
-                   l.content,
-                   false,
-                   l.content IS NOT NULL AND lower(l.content) = ANY(coalesce($2::text[], ARRAY[]::text[])),
-                   true
-            FROM public.laplace_labels(ARRAY(SELECT public.blake3_from_bytea(r) FROM unnest($1::bytea[]) AS r WHERE r IS NOT NULL)) l
-            """;
+        const string sql = SqlCatalog.ResponseField.LexiconRelations;
         return NpgsqlRead.ReadRowsAsync(connection, sql,
             static r => new LexiconRelationRow(
                 r.GetFieldValue<byte[]>(0),
@@ -45,25 +39,7 @@ public static partial class NpgsqlSubstrateReads
 
         // Keep every outgoing claim until the relation and label are known.
         // DISTINCT ON selects one display label, with claim identity breaking ties.
-        const string sql = """
-            SELECT DISTINCT ON (c.subject_id)
-                   c.subject_id,
-                   c.object_label,
-                   false
-            FROM public.laplace_entity_claims($1::bytea[], 1::smallint, -1, false, false, 0) c
-            WHERE c.object_label IS NOT NULL
-              AND lower(c.relation_label) = ANY(ARRAY[
-                  'label', 'rdfs:label', 'name',
-                  'definition', 'definitions', 'definition of the synset',
-                  'synset gloss', 'skos:definition', 'short definition', 'gloss'
-              ])
-            ORDER BY c.subject_id,
-                     (lower(c.relation_label) = ANY(ARRAY['label', 'rdfs:label', 'name'])) DESC,
-                     (left(c.object_label, 1) = '[') ASC,
-                     c.confidence DESC,
-                     c.matches DESC,
-                     c.claim_id
-            """;
+        const string sql = SqlCatalog.ResponseField.LexiconDescriptions;
         return NpgsqlRead.ReadRowsAsync(connection, sql,
             static r => new LexiconDescriptionRow(r.GetFieldValue<byte[]>(0), r.IsDBNull(1) ? null : r.GetString(1), r.GetBoolean(2)),
             p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = ids }),
@@ -84,24 +60,7 @@ public static partial class NpgsqlSubstrateReads
         if (occurrences.Count == 0 || criteria.Length == 0 || limitPerSide == 0)
             return Task.FromResult<IReadOnlyList<LexicalReadingRow>>(Array.Empty<LexicalReadingRow>());
 
-        const string sql = """
-            SELECT r.ordinal,
-                   r.hop,
-                   r.subject,
-                   coalesce(r.subject_label, encode(r.subject, 'hex')),
-                   r.relation,
-                   coalesce(r.relation_label, encode(r.relation, 'hex')),
-                   r.target,
-                   coalesce(r.target_label, encode(r.target, 'hex')),
-                   r.claim,
-                   r.via_claim,
-                   r.rating,
-                   r.deviation,
-                   r.matches,
-                   r.witnesses,
-                   r.subject_upos
-            FROM public.laplace_lexical_readings($1::bytea[], $2::text[], $3::int, 0, $4::text) r
-            """;
+        const string sql = SqlCatalog.ResponseField.LexiconReadings;
         return NpgsqlRead.ReadRowsAsync(connection, sql,
             static r => new LexicalReadingRow(
                 r.GetInt32(0),
@@ -138,7 +97,7 @@ public static partial class NpgsqlSubstrateReads
     // A caller with an open repeatable-read transaction exports the same view
     // to the native reader for field selection and final label resolution.
     public static async Task<string> ExportSnapshotAsync(NpgsqlConnection connection, CancellationToken ct) =>
-        await NpgsqlRead.ExecuteScalarAsync<string>(connection, "SELECT pg_catalog.pg_export_snapshot()",
+        await NpgsqlRead.ExecuteScalarAsync<string>(connection, SqlCatalog.ResponseField.ExportSnapshot,
             ct: ct, label: "field_snapshot").ConfigureAwait(false)
         ?? throw new InvalidOperationException("Cannot share the response field snapshot.");
 }

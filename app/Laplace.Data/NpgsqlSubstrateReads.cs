@@ -1,3 +1,4 @@
+using Laplace.Engine.Core;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -12,13 +13,7 @@ public static partial class NpgsqlSubstrateReads
 
     public readonly record struct SalientFactRow(string Type, string Fact, decimal EffMu, long Witnesses);
 
-    private const string SalientFactsSql = """
-        SELECT relation_label,
-               object_label,
-               confidence::numeric,
-               witnesses
-        FROM public.laplace_entity_claims(ARRAY[$1::bytea], 1::smallint, greatest(0, $2), $3, false, 160)
-        """;
+    private const string SalientFactsSql = SqlCatalog.Substrate.SalientFacts;
 
     public static Task<IReadOnlyList<SalientFactRow>> SalientFactsAsync(
         NpgsqlDataSource dataSource, byte[] id, int limit, CancellationToken ct,
@@ -48,10 +43,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlDataSource dataSource, byte[] id, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT confirmed, contested, refuted, thin
-            FROM public.laplace_entity_record($1::bytea)
-            """;
+        const string sql = SqlCatalog.Substrate.EntityRecord;
         var rows = await NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => (r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3)),
             p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id }),
@@ -65,13 +57,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlDataSource dataSource, byte[] x, byte[] y, int limit, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT holder,
-                   relation_label,
-                   fact_label,
-                   confidence::numeric
-            FROM public.laplace_matchup_contrast($1::bytea, $2::bytea, greatest(0, $3), 160)
-            """;
+        const string sql = SqlCatalog.Substrate.Contrast;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new TapeRow(r.GetString(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetDecimal(3)),
             p =>
@@ -89,15 +75,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlDataSource dataSource, byte[] x, byte[] y, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT relation,
-                   plane,
-                   confidence::numeric,
-                   matches,
-                   geodesic,
-                   verdict
-            FROM public.laplace_relation_summary($1::bytea, $2::bytea, 160)
-            """;
+        const string sql = SqlCatalog.Substrate.RelationSummary;
         var rows = await NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new RelationSummaryRow(
                 r.IsDBNull(0) ? null : r.GetString(0),
@@ -121,15 +99,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[] id, int limit, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT relation_label,
-                   object_label,
-                   encode(object_id, 'hex'),
-                   confidence::numeric,
-                   witnesses,
-                   encode(claim_id, 'hex')
-            FROM public.laplace_entity_claims(ARRAY[$1::bytea], 1::smallint, $2, true, false, 160)
-            """;
+        const string sql = SqlCatalog.Substrate.ConsensusOutLabeled;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new ConsensusOutLabeledRow(
                 r.GetString(0), r.GetString(1), r.GetString(2), r.GetDecimal(3), r.GetInt64(4),
@@ -148,15 +118,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[] id, int limit, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT encode(subject_id, 'hex'),
-                   relation_label,
-                   subject_label,
-                   confidence::numeric,
-                   witnesses,
-                   encode(claim_id, 'hex')
-            FROM public.laplace_entity_claims(ARRAY[$1::bytea], 2::smallint, $2, true, false, 160)
-            """;
+        const string sql = SqlCatalog.Substrate.ConsensusInLabeled;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new ConsensusInLabeledRow(
                 r.GetString(0), r.GetString(1), r.GetString(2), r.GetDecimal(3), r.GetInt64(4),
@@ -179,11 +141,7 @@ public static partial class NpgsqlSubstrateReads
         if (limit <= 0)
             return Array.Empty<TopRelationEdgeRow>();
 
-        const string sql = """
-            SELECT l.parts_json, l.confidence::numeric, l.witnesses
-            FROM public.laplace_leaderboard(ARRAY[1, 2, 3, 4], greatest(1, $1), 0, 1::bigint, 160, NULL, NULL::smallint, false) l
-            ORDER BY l.confidence DESC, l.witnesses DESC
-            """;
+        const string sql = SqlCatalog.Substrate.TopRelations;
         var raw = await NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => (PartsJson: r.IsDBNull(0) ? null : r.GetString(0), Confidence: r.GetDecimal(1), Witnesses: r.GetInt64(2)),
             p => p.AddWithValue(limit),
@@ -218,17 +176,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[][] claimIds, byte[][] scopeIds, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT encode(public.blake3_send(a.source_id), 'hex'),
-                   a.share_bp,
-                   a.games,
-                   a.fisher_weight
-            FROM public.laplace_source_attribution(
-                ARRAY(SELECT public.blake3_from_bytea(x) FROM unnest($1::bytea[]) AS x),
-                ARRAY(SELECT public.blake3_from_bytea(y) FROM unnest($2::bytea[]) AS y)) a
-            WHERE a.share_bp > 0
-            ORDER BY a.share_bp DESC, a.source_id ASC
-            """;
+        const string sql = SqlCatalog.Substrate.SourceAttribution;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new SourceAttributionRow(r.GetString(0), r.GetInt32(1), r.GetInt64(2), r.GetDouble(3)),
             p =>
@@ -242,24 +190,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[][] scopeIds, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT encode(public.blake3_send(s.source_id), 'hex'),
-                   s.share_bp,
-                   s.games,
-                   s.fisher_weight
-            FROM (
-                SELECT ARRAY(SELECT public.blake3_from_bytea(y) FROM unnest($1::bytea[]) AS y) AS ids
-            ) sc,
-            public.laplace_source_attribution(
-                ARRAY(
-                    SELECT DISTINCT cs.claim
-                    FROM public.laplace_contained_series(sc.ids) cs
-                    WHERE cs.claim IS NOT NULL AND cs.games > 0
-                ),
-                sc.ids) s
-            WHERE s.share_bp > 0
-            ORDER BY s.share_bp DESC, s.source_id ASC
-            """;
+        const string sql = SqlCatalog.Substrate.SourceAttributionByScope;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new SourceAttributionRow(r.GetString(0), r.GetInt32(1), r.GetInt64(2), r.GetDouble(3)),
             p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = scopeIds }),
@@ -273,12 +204,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlDataSource dataSource, byte[] firstId, byte[] secondId, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT encode(public.blake3_send(entity), 'hex'), ordinal,
-                   encode(public.blake3_send(child), 'hex'), run_length, flags
-            FROM public.laplace_constituents(ARRAY[public.blake3_from_bytea($1), public.blake3_from_bytea($2)])
-            ORDER BY entity, ordinal
-            """;
+        const string sql = SqlCatalog.Substrate.ConstituentsPair;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new ConstituentPartRow(r.GetString(0), r.GetInt32(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4)),
             p =>
@@ -295,12 +221,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlDataSource dataSource, byte[] claimId, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT s.rating, s.deviation, s.matches,
-                   public.laplace_confidence(s.rating, s.deviation, 2::double precision)
-            FROM public.laplace_standings(ARRAY[public.blake3_from_bytea($1)]) s
-            LIMIT 1
-            """;
+        const string sql = SqlCatalog.Substrate.ClaimStandingSummary;
         var rows = await NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new ClaimStandingSummaryRow(r.GetDouble(0), r.GetDouble(1), r.GetInt64(2), r.GetDouble(3)),
             p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = claimId }),
@@ -312,7 +233,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlDataSource dataSource, byte[] contentId, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = "SELECT pg_catalog.textsend(public.laplace_text(public.blake3_from_bytea($1)))";
+        const string sql = SqlCatalog.Substrate.RealizeUtf8Bytes;
         var rows = await NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => r.IsDBNull(0) ? null : (byte[])r[0],
             p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = contentId }),
@@ -326,12 +247,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlDataSource dataSource, int limit, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT witness::text, coalesce(name, '')
-            FROM public.laplace_witnesses_named()
-            ORDER BY readings DESC NULLS LAST, witness
-            LIMIT greatest(0, $1)
-            """;
+        const string sql = SqlCatalog.Substrate.NamedWitnessIds;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new NamedWitnessIdRow(r.GetString(0), r.GetString(1)),
             p => p.AddWithValue(limit),
@@ -344,10 +260,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlDataSource dataSource, string prompt, int limit, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT language, score
-            FROM public.laplace_prompt_languages($1::text, greatest(1, $2))
-            """;
+        const string sql = SqlCatalog.Substrate.PromptLanguages;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new PromptLanguageRow(r.GetString(0), r.GetInt32(1)),
             p =>

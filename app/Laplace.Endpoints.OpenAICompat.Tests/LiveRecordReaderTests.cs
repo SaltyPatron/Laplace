@@ -1,6 +1,7 @@
 using System.Data;
 using System.Diagnostics;
 using Laplace.Data;
+using Laplace.Data.Writer;
 using Laplace.Engine.Core;
 using Npgsql;
 using Xunit;
@@ -11,6 +12,25 @@ namespace Laplace.Endpoints.OpenAICompat.Tests;
 [Trait("Tier", "live"), Trait("Category", "RequiresNetwork")]
 public sealed class LiveRecordReaderTests(ITestOutputHelper output)
 {
+    [SkippableFact]
+    public async Task WriterReadsTheWitnessedSenseInComponentOrder()
+    {
+        var connection = Environment.GetEnvironmentVariable("LAPLACE_TEST_CONNINFO");
+        Skip.If(string.IsNullOrWhiteSpace(connection), "Requires the populated substrate.");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(55));
+        await using var db = NpgsqlDataSource.Create(connection);
+        using var engine = new LaplaceEngineRuntime(LaplaceEngineRuntime.FormatLibpqConnInfo(connection));
+        var runtime = new WriterRuntime(db.OpenConnectionAsync, null, null, null, null, null)
+            { Editions = () => engine, Subjects = () => engine };
+        var catalog = new WriterCatalog(runtime, new EditionStore(runtime));
+        var choices = await catalog.OptionsAsync("sense", "dog", timeout.Token);
+        var entry = Assert.Single(choices, c => c.Id == "41aae90dbdd94bce0620714c6ed28523");
+        Assert.Equal(["dog", "eng", "i46360"], entry.Parts);
+        Assert.Equal(Hash128.Merkle(0, entry.Parts.Select(Hash128.Text).ToArray()).ToHex(), entry.Id);
+        var absent = await catalog.OptionsAsync("sense", "no-such-reading-98024d5941", timeout.Token);
+        Assert.Empty(absent);
+    }
+
     [SkippableFact]
     public async Task PlacementsMatchOrderedPartsAndPagedNavigation()
     {

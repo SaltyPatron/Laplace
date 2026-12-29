@@ -1,3 +1,4 @@
+using Laplace.Engine.Core;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -19,13 +20,7 @@ internal sealed partial class IngestJournalService
         if (substrate is null) return (null, []);
         if (substrate is not SubstrateClient client)
             throw new IngestJournalUnavailableException(new InvalidOperationException("No substrate connection."));
-        await using var cmd = client.DataSource.CreateCommand("""
-            SELECT d.oid::text || '/' || e.oid::text || '/' || a.oid::text,
-                   CASE WHEN $1 THEN ARRAY(SELECT w.witness::text FROM public.laplace_witness_trust() w) ELSE ARRAY[]::text[] END
-            FROM pg_catalog.pg_database d, pg_catalog.pg_extension e
-            JOIN pg_catalog.pg_class a ON a.relnamespace=e.extnamespace AND a.relname='attestation'
-            WHERE d.datname=current_database() AND e.extname='laplace'
-            """);
+        await using var cmd = client.DataSource.CreateCommand(SqlCatalog.IngestJournal.CurrentGeneration);
         cmd.Parameters.AddWithValue(includeWitnesses);
         try
         {
@@ -45,12 +40,7 @@ internal sealed partial class IngestJournalService
         var sources = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (witnessIds.Length == 0) return sources;
         var ds = _services.GetRequiredKeyedService<NpgsqlDataSource>(AppComposition.ApplicationDatabaseKey);
-        await using var cmd = ds.CreateCommand("""
-            SELECT source_id, min(source_name)
-            FROM app.ingest_runs
-            WHERE source_id = ANY($1) AND status = 'completed'
-            GROUP BY source_id HAVING count(DISTINCT source_name) = 1
-            """);
+        await using var cmd = ds.CreateCommand(SqlCatalog.IngestJournal.RegisteredRecipes);
         cmd.Parameters.AddWithValue(witnessIds);
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -66,13 +56,7 @@ internal sealed partial class IngestJournalService
         if (string.IsNullOrEmpty(generation)) return result;
         var appDs = _services.GetKeyedService<NpgsqlDataSource>(AppComposition.ApplicationDatabaseKey);
         if (appDs is null) return result;
-        await using var cmd = appDs.CreateCommand("""
-            SELECT DISTINCT ON (source_name)
-                   source_name, run_id::text, status, phase, started_at, ended_at
-            FROM app.ingest_runs
-            WHERE substrate_generation = $1 AND run_kind = 'recipe'
-            ORDER BY source_name, started_at DESC NULLS LAST, run_id DESC
-            """);
+        await using var cmd = appDs.CreateCommand(SqlCatalog.IngestJournal.LatestRunsBySource);
         cmd.Parameters.AddWithValue(generation);
         await using var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await r.ReadAsync(ct).ConfigureAwait(false))
@@ -99,30 +83,7 @@ internal sealed partial class IngestJournalService
         try
         {
             await using var cmd = JournalDatabase.CreateCommand();
-            cmd.CommandText = """
-                SELECT run_id::text, parent_run_id::text, run_kind, target_label, trace_id,
-                       source_name, source_id, host, pid, status, phase,
-                       started_at, ended_at, files_done, files_total,
-                       bytes_done, bytes_total, entities, physicalities,
-                       attestations, attestations_measured,
-                       records_done, claims_staged, compositions_total, compositions_reused,
-                       presence_rounds, presence_calls, presence_ids, cached_roots,
-                       decompose_ms, verify_ms, dedup_ms, copy_ms, publish_ms, gin_ms,
-                       elapsed_ms, error, substrate_generation
-                FROM app.ingest_runs
-                WHERE ($2::text IS NULL OR substrate_generation = $2 OR
-                       (substrate_generation IS NULL AND status <> 'running'
-                        AND source_id = ANY($4) AND source_name = ANY($5)))
-                  AND ($3::text IS NULL OR source_id = $3)
-                  AND ($6::text IS NULL OR $6 = 'all'
-                       OR ($6 = 'recipe' AND run_kind IN ('recipe', 'campaign'))
-                       OR ($6 = 'direct' AND run_kind IN ('direct', 'witness'))
-                       OR run_kind = $6)
-                  AND ($7::uuid IS NULL OR parent_run_id = $7)
-                  AND ($8::text[] IS NULL OR run_kind = 'campaign' OR source_name = ANY($8))
-                ORDER BY (status = 'running') DESC, started_at DESC NULLS LAST, run_id
-                LIMIT $1;
-                """;
+            cmd.CommandText = SqlCatalog.IngestJournal.ListRuns;
             cmd.Parameters.AddWithValue(limit);
             cmd.Parameters.AddWithValue(NpgsqlDbType.Text, (object?)generation ?? DBNull.Value);
             cmd.Parameters.AddWithValue(NpgsqlDbType.Text, (object?)sourceId ?? DBNull.Value);
@@ -194,19 +155,7 @@ internal sealed partial class IngestJournalService
         try
         {
             await using var cmd = JournalDatabase.CreateCommand();
-            cmd.CommandText = """
-                SELECT run_id::text, file_label, source_name, file_id, status,
-                       started_at, ended_at, bytes, records, entities, physicalities, attestations, error
-                FROM app.ingest_run_files
-                WHERE run_id = $1
-                  AND (NOT $6::boolean OR status = 'failed' OR nullif(error, '') IS NOT NULL)
-                  AND ($3::text IS NULL OR EXISTS (SELECT FROM app.ingest_runs r
-                       WHERE r.run_id = $1 AND (r.substrate_generation = $3 OR
-                         (r.substrate_generation IS NULL AND r.status <> 'running'
-                          AND r.source_id = ANY($4) AND r.source_name = ANY($5)))))
-                ORDER BY (status IN ('running', 'failed')) DESC, started_at DESC NULLS LAST, file_label COLLATE "C"
-                LIMIT $2;
-                """;
+            cmd.CommandText = SqlCatalog.IngestJournal.ListFiles;
             cmd.Parameters.AddWithValue(guid);
             cmd.Parameters.AddWithValue(limit);
             cmd.Parameters.AddWithValue(NpgsqlDbType.Text, (object?)generation ?? DBNull.Value);
@@ -245,19 +194,7 @@ internal sealed partial class IngestJournalService
             await using var cmd = JournalDatabase.CreateCommand();
             // Seek by the immutable journal key within the same run, level and generation.
             bool reverse = latest || before.HasValue;
-            string boundary = after.HasValue ? "AND e.event_id > $5" : before.HasValue ? "AND e.event_id < $5" : "";
-            cmd.CommandText = $"""
-                SELECT e.event_id, e.run_id::text, e.occurred_at, e.level, e.phase,
-                       e.event_kind, e.source_name, e.file_label, e.message, e.details::text
-                FROM app.ingest_run_events e
-                WHERE e.run_id = $1
-                  AND ($3::text IS NULL OR e.level = $3)
-                  AND ($4::text IS NULL OR EXISTS (SELECT FROM app.ingest_runs r
-                       WHERE r.run_id = $1 AND r.substrate_generation = $4))
-                {boundary}
-                ORDER BY e.event_id {(reverse ? "DESC" : "ASC")}
-                LIMIT $2;
-                """;
+            cmd.CommandText = SqlCatalog.IngestJournal.ListEvents(after.HasValue, before.HasValue, reverse);
             cmd.Parameters.AddWithValue(runId);
             cmd.Parameters.AddWithValue((long)limit + 1);
             cmd.Parameters.AddWithValue(NpgsqlDbType.Text, (object?)level ?? DBNull.Value);
@@ -306,14 +243,7 @@ internal sealed partial class IngestJournalService
         {
             await using var conn = await JournalDatabase.OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                UPDATE app.ingest_runs
-                SET status = $2,
-                    phase = $2,
-                    ended_at = COALESCE(ended_at, now()),
-                    updated_at = now()
-                WHERE run_id = $1 AND substrate_generation = $3 AND status = 'running';
-                """;
+            cmd.CommandText = SqlCatalog.IngestJournal.CloseRun;
             cmd.Parameters.AddWithValue(runId);
             cmd.Parameters.AddWithValue(status);
             cmd.Parameters.AddWithValue(generation!);
@@ -341,20 +271,14 @@ internal sealed partial class IngestJournalService
         int deletedRuns;
         if (preserveRecipes is not null)
         {
-            await using var cmd = JournalDatabase.CreateCommand("""
-                DELETE FROM app.ingest_runs
-                WHERE (substrate_generation = $1 AND status <> 'running' AND run_kind <> 'campaign' AND NOT (source_name = ANY($2)))
-                   OR (substrate_generation IS DISTINCT FROM $1 AND status = 'running')
-                """);
+            await using var cmd = JournalDatabase.CreateCommand(SqlCatalog.IngestJournal.ClearHistory);
             cmd.Parameters.AddWithValue(generation);
             cmd.Parameters.AddWithValue(preserveRecipes);
             deletedRuns = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
         else
         {
-            await using var cmd = JournalDatabase.CreateCommand("""
-                DELETE FROM app.ingest_runs WHERE substrate_generation = $1 AND status <> 'running'
-                """);
+            await using var cmd = JournalDatabase.CreateCommand(SqlCatalog.IngestJournal.ClearGeneration);
             cmd.Parameters.AddWithValue(generation);
             deletedRuns = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }

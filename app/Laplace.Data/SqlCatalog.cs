@@ -7,10 +7,23 @@ using NpgsqlTypes;
 namespace Laplace.Data;
 
 /// <summary>
-/// Command ownership and binding for catalog-validated PostgreSQL statements.
+/// PostgreSQL command ownership and parameter binding for the managed SQL catalog.
 /// </summary>
 public static class NpgsqlCatalog
 {
+    public static NpgsqlCommand Create(string statement, NpgsqlConnection connection,
+        NpgsqlTransaction? transaction = null) => new(statement, connection, transaction);
+
+    internal static async Task<IReadOnlyList<T>> ReadCommandRowsAsync<T>(
+        NpgsqlCommand command, Func<NpgsqlDataReader, T> map, CancellationToken ct)
+    {
+        await command.PrepareAsync(ct).ConfigureAwait(false);
+        var rows = new List<T>(16);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false)) rows.Add(map(reader));
+        return rows;
+    }
+
     private const string InstalledOperationLimitParam = "lp_limit";
 
     private static string InstalledOperationSql(

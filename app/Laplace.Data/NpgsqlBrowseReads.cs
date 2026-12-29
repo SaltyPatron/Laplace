@@ -1,3 +1,4 @@
+using Laplace.Engine.Core;
 using System.Diagnostics;
 using Npgsql;
 using NpgsqlTypes;
@@ -58,17 +59,7 @@ public static class NpgsqlBrowseReads
         bool sortByMatches = normalizedSort == "witnesses";
 
         var clock = Stopwatch.StartNew();
-        const string sql = """
-            SELECT encode(id, 'hex'),
-                   coalesce(label, encode(id, 'hex')),
-                   tier,
-                   confidence,
-                   rating,
-                   deviation,
-                   matches,
-                   coalesce(parts_json, '[]')
-            FROM public.laplace_leaderboard(NULL::int4[], $2::int4, $1::int4, 1::bigint, 160, $3::text, $4::smallint, $5::boolean)
-            """;
+        const string sql = SqlCatalog.BrowseReads.Leaderboard;
 
         var rows = await NpgsqlRead.ReadRowsAsync(conn, sql, MapLeaderboardRow, p =>
         {
@@ -88,17 +79,7 @@ public static class NpgsqlBrowseReads
         NpgsqlDataSource dataSource, string? division, int limit, int offset,
         CancellationToken ct, NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT division,
-                   description,
-                   bank_name,
-                   slot_count,
-                   CASE WHEN entity_id IS NULL THEN NULL ELSE encode(entity_id, 'hex') END,
-                   entity_label,
-                   present,
-                   claim_count
-            FROM public.laplace_highway_divisions($1::text, $2::int4, $3::int4, 160)
-            """;
+        const string sql = SqlCatalog.BrowseReads.HighwayDivisions;
 
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new HighwayDivisionRow(

@@ -1,3 +1,4 @@
+using Laplace.Data;
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Net.Http.Headers;
@@ -824,13 +825,7 @@ internal sealed class PatreonEntitlementService : IPatreonEntitlementService
             return _linksByTenant.TryGetValue(tenantId, out var link) ? link : null;
 
         await using var conn = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand("""
-            SELECT tenant_id, patreon_user_id, patreon_member_id, email, tier, pledge_cents,
-                   status, mapped_plan_id, granted_packages, linked_at, updated_at
-            FROM app.patreon_links
-            WHERE tenant_id = $1
-            LIMIT 1
-            """, conn);
+        await using var cmd = NpgsqlCatalog.Create(SqlCatalog.PatreonEntitlement.FindLinkByTenant, conn);
         cmd.Parameters.AddWithValue(tenantId);
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadLink(reader) : null;
@@ -843,13 +838,7 @@ internal sealed class PatreonEntitlementService : IPatreonEntitlementService
                 string.Equals(l.PatreonUserId, patreonUserId, StringComparison.Ordinal));
 
         await using var conn = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand("""
-            SELECT tenant_id, patreon_user_id, patreon_member_id, email, tier, pledge_cents,
-                   status, mapped_plan_id, granted_packages, linked_at, updated_at
-            FROM app.patreon_links
-            WHERE patreon_user_id = $1
-            LIMIT 1
-            """, conn);
+        await using var cmd = NpgsqlCatalog.Create(SqlCatalog.PatreonEntitlement.FindLinkByPatreonUser, conn);
         cmd.Parameters.AddWithValue(patreonUserId);
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadLink(reader) : null;
@@ -863,13 +852,7 @@ internal sealed class PatreonEntitlementService : IPatreonEntitlementService
                 && string.Equals(l.Email, email, StringComparison.OrdinalIgnoreCase));
 
         await using var conn = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand("""
-            SELECT tenant_id, patreon_user_id, patreon_member_id, email, tier, pledge_cents,
-                   status, mapped_plan_id, granted_packages, linked_at, updated_at
-            FROM app.patreon_links
-            WHERE lower(email) = lower($1)
-            LIMIT 1
-            """, conn);
+        await using var cmd = NpgsqlCatalog.Create(SqlCatalog.PatreonEntitlement.FindLinkByEmail, conn);
         cmd.Parameters.AddWithValue(email);
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadLink(reader) : null;
@@ -884,22 +867,7 @@ internal sealed class PatreonEntitlementService : IPatreonEntitlementService
         }
 
         await using var conn = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand("""
-            INSERT INTO app.patreon_links
-                (tenant_id, patreon_user_id, patreon_member_id, email, tier, pledge_cents,
-                 status, mapped_plan_id, granted_packages, linked_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now())
-            ON CONFLICT (tenant_id) DO UPDATE SET
-                patreon_user_id = EXCLUDED.patreon_user_id,
-                patreon_member_id = EXCLUDED.patreon_member_id,
-                email = EXCLUDED.email,
-                tier = EXCLUDED.tier,
-                pledge_cents = EXCLUDED.pledge_cents,
-                status = EXCLUDED.status,
-                mapped_plan_id = EXCLUDED.mapped_plan_id,
-                granted_packages = EXCLUDED.granted_packages,
-                updated_at = now()
-            """, conn);
+        await using var cmd = NpgsqlCatalog.Create(SqlCatalog.PatreonEntitlement.UpsertLink, conn);
         cmd.Parameters.AddWithValue(link.TenantId);
         cmd.Parameters.AddWithValue(link.PatreonUserId);
         cmd.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text, Value = (object?)link.PatreonMemberId ?? DBNull.Value });

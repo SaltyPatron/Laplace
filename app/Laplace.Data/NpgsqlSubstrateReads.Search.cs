@@ -50,15 +50,7 @@ public static partial class NpgsqlSubstrateReads
         if (unique.Count == 0)
             return result;
 
-        const string sql = """
-            SELECT public.blake3_send(s.id),
-                   coalesce(s.info_bits, 0.0::double precision),
-                   coalesce(s.salience, 0.0::double precision)
-            FROM public.laplace_salience(
-                ARRAY(SELECT public.blake3_from_bytea(x) FROM unnest($1::bytea[]) AS x)
-            ) s
-            WHERE s.id IS NOT NULL
-            """;
+        const string sql = SqlCatalog.Search.ComputeSalience;
 
         var rows = await NpgsqlRead.ReadRowsAsync(
             dataSource,
@@ -103,15 +95,7 @@ public static partial class NpgsqlSubstrateReads
 
         string? trimmedFilter = string.IsNullOrWhiteSpace(pathFilter) ? null : pathFilter.Trim();
 
-        const string sql = """
-            SELECT encode(s.file, 'hex'),
-                   s.file_path,
-                   encode(s.unit, 'hex'),
-                   s.unit_tier,
-                   s.matched_keys,
-                   s.snippet
-            FROM public.laplace_search_code($1::bytea[], $2::text, $3::int4, $4::int4) s
-            """;
+        const string sql = SqlCatalog.Search.SearchCodeFiles;
 
         return await NpgsqlRead.ReadRowsAsync(
             dataSource,

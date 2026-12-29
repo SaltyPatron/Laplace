@@ -1,3 +1,4 @@
+using Laplace.Engine.Core;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
@@ -146,13 +147,7 @@ internal sealed class IngestQueueService : IHostedService, IDisposable
             {
                 try
                 {
-                    await using var cmd = ds.CreateCommand("""
-                        UPDATE app.ingest_queue
-                        SET status = 'failed',
-                            ended_at = COALESCE(ended_at, now()),
-                            error = COALESCE(NULLIF(error, ''), 'Server restarted before queued job completed')
-                        WHERE status = 'running';
-                        """);
+                    await using var cmd = ds.CreateCommand(SqlCatalog.IngestQueue.Start);
                     await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or TimeoutException)
@@ -308,11 +303,7 @@ internal sealed class IngestQueueService : IHostedService, IDisposable
             var ds = TryDurableAppDb();
             if (ds is not null)
             {
-                await using var cmd = ds.CreateCommand("""
-                    INSERT INTO app.ingest_queue_control (singleton, paused, updated_at)
-                    VALUES (true, $1, now())
-                    ON CONFLICT (singleton) DO UPDATE SET paused = EXCLUDED.paused, updated_at = now();
-                    """);
+                await using var cmd = ds.CreateCommand(SqlCatalog.IngestQueue.SetPaused);
                 cmd.Parameters.AddWithValue(paused);
                 await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
@@ -415,19 +406,12 @@ internal sealed class IngestQueueService : IHostedService, IDisposable
             {
                 if (mode is "pending" or "all")
                 {
-                    await using var cmd = ds.CreateCommand("""
-                        UPDATE app.ingest_queue
-                        SET status = 'cancelled', ended_at = now(), error = 'Cleared from queue'
-                        WHERE status = 'queued';
-                        """);
+                    await using var cmd = ds.CreateCommand(SqlCatalog.IngestQueue.ClearPending);
                     affected += await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 }
                 if (mode is "finished" or "all")
                 {
-                    await using var cmd = ds.CreateCommand("""
-                        DELETE FROM app.ingest_queue
-                        WHERE status IN ('completed', 'failed', 'cancelled');
-                        """);
+                    await using var cmd = ds.CreateCommand(SqlCatalog.IngestQueue.ClearFinished);
                     affected += await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 }
             }
@@ -604,18 +588,8 @@ internal sealed class IngestQueueService : IHostedService, IDisposable
         if (ds is not null)
         {
             await using var cmd = ds.CreateCommand(explicitPosition.HasValue
-                ? """
-                  INSERT INTO app.ingest_queue
-                      (queue_id, position, item_kind, source_name, target_path, arguments, chain_ingest, status, host, trace_id, created_at)
-                  VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, 'queued', $8, $9, $10)
-                  RETURNING position;
-                  """
-                : """
-                  INSERT INTO app.ingest_queue
-                      (queue_id, item_kind, source_name, target_path, arguments, chain_ingest, status, host, trace_id, created_at)
-                  VALUES ($1, $2, $3, $4, $5::jsonb, $6, 'queued', $7, $8, $9)
-                  RETURNING position;
-                  """);
+                ? SqlCatalog.IngestQueue.InsertAtPosition
+                : SqlCatalog.IngestQueue.Append);
             cmd.Parameters.AddWithValue(id);
             if (explicitPosition.HasValue) cmd.Parameters.AddWithValue(explicitPosition.Value);
             cmd.Parameters.AddWithValue(spec.ItemKind);
@@ -644,19 +618,7 @@ internal sealed class IngestQueueService : IHostedService, IDisposable
         var ds = TryDurableAppDb();
         if (ds is not null)
         {
-            await using var cmd = ds.CreateCommand("""
-                UPDATE app.ingest_queue
-                SET status = 'running',
-                    pid = $2,
-                    process_run_id = $3,
-                    trace_id = COALESCE(trace_id, $4),
-                    started_at = $5,
-                    ended_at = NULL,
-                    error = NULL
-                WHERE queue_id = $1
-                RETURNING queue_id, position, item_kind, source_name, target_path, arguments::text, chain_ingest,
-                          status, host, pid, process_run_id, trace_id, exit_code, error, created_at, started_at, ended_at;
-                """);
+            await using var cmd = ds.CreateCommand(SqlCatalog.IngestQueue.MarkItemRunningLocked);
             cmd.Parameters.AddWithValue(queueId);
             cmd.Parameters.AddWithValue(started.ProcessId);
             cmd.Parameters.AddWithValue(started.ProcessRunId);
@@ -689,16 +651,7 @@ internal sealed class IngestQueueService : IHostedService, IDisposable
         var ds = TryDurableAppDb();
         if (ds is not null)
         {
-            await using var cmd = ds.CreateCommand("""
-                UPDATE app.ingest_queue
-                SET status = $2,
-                    exit_code = COALESCE($3, exit_code),
-                    error = COALESCE($4, error),
-                    ended_at = COALESCE(ended_at, $5)
-                WHERE queue_id = $1
-                RETURNING queue_id, position, item_kind, source_name, target_path, arguments::text, chain_ingest,
-                          status, host, pid, process_run_id, trace_id, exit_code, error, created_at, started_at, ended_at;
-                """);
+            await using var cmd = ds.CreateCommand(SqlCatalog.IngestQueue.UpdateItemStatusLocked);
             cmd.Parameters.AddWithValue(queueId);
             cmd.Parameters.AddWithValue(status);
             cmd.Parameters.AddWithValue(NpgsqlDbType.Integer, (object?)exitCode ?? DBNull.Value);
@@ -732,7 +685,7 @@ internal sealed class IngestQueueService : IHostedService, IDisposable
             {
                 await using var cmd = conn.CreateCommand();
                 cmd.Transaction = tx;
-                cmd.CommandText = "UPDATE app.ingest_queue SET position = $2 WHERE queue_id = $1 AND status = 'queued';";
+                cmd.CommandText = SqlCatalog.IngestQueue.UpdatePositionsLocked;
                 cmd.Parameters.AddWithValue(ordered[i].QueueId);
                 cmd.Parameters.AddWithValue(positions[i]);
                 await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
@@ -754,7 +707,7 @@ internal sealed class IngestQueueService : IHostedService, IDisposable
         if (ds is not null)
         {
             bool paused = false;
-            await using (var pcmd = ds.CreateCommand("SELECT paused FROM app.ingest_queue_control WHERE singleton = true;"))
+            await using (var pcmd = ds.CreateCommand(SqlCatalog.IngestQueue.ReadPaused))
             {
                 var val = await pcmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
                 if (val is bool b) paused = b;
@@ -762,20 +715,7 @@ internal sealed class IngestQueueService : IHostedService, IDisposable
             QueueItem? active = null;
             var pending = new List<QueueItem>();
             var recent = new List<QueueItem>();
-            await using (var cmd = ds.CreateCommand("""
-                (SELECT queue_id, position, item_kind, source_name, target_path, arguments::text, chain_ingest,
-                        status, host, pid, process_run_id, trace_id, exit_code, error, created_at, started_at, ended_at
-                 FROM app.ingest_queue
-                 WHERE status IN ('running', 'queued')
-                 ORDER BY (status = 'running') DESC, position ASC, created_at ASC)
-                UNION ALL
-                (SELECT queue_id, position, item_kind, source_name, target_path, arguments::text, chain_ingest,
-                        status, host, pid, process_run_id, trace_id, exit_code, error, created_at, started_at, ended_at
-                 FROM app.ingest_queue
-                 WHERE status IN ('completed', 'failed', 'cancelled')
-                 ORDER BY ended_at DESC NULLS LAST, created_at DESC
-                 LIMIT 25);
-                """))
+            await using (var cmd = ds.CreateCommand(SqlCatalog.IngestQueue.ReadSnapshot))
             await using (var r = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false))
             {
                 while (await r.ReadAsync(ct).ConfigureAwait(false))

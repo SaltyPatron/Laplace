@@ -45,19 +45,19 @@ public sealed class WriterCatalog(WriterRuntime runtime, EditionStore editions)
     {
         if (string.IsNullOrWhiteSpace(term)) return [];
         await using var db = await runtime.Open(ct);
-        await using var cmd = new NpgsqlCommand("""
-            SELECT encode(s.sense,'hex'),s.synset_label,ARRAY(SELECT laplace_text(u) FROM unnest(laplace_parts(p.path)) u)
-            FROM laplace_lexical_senses(@termId,ARRAY['definition'],24) s
-            JOIN physicality p ON p.entity=s.sense::blake3
-            """, db);
+        await using var tx = await db.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
+        await using var cmd = NpgsqlCatalog.Create(SqlCatalog.WriterCatalog.Senses, db);
         cmd.Parameters.AddWithValue("termId", Hash128.Text(term).ToBytes());
-        await using var r = await cmd.ExecuteReaderAsync(ct);
+        var senses = new List<(Hash128 Id, string Detail)>();
+        await using (var r = await cmd.ExecuteReaderAsync(ct))
+            while (await r.ReadAsync(ct))
+                senses.Add((Hash128.ParseHex(r.GetString(0)), r.IsDBNull(1) ? "" : r.GetString(1)));
+        var components = await runtime.ComponentsAsync(senses.Select(s => s.Id), false, db, ct);
         var values = new List<WriterChoice>();
-        while (await r.ReadAsync(ct))
+        foreach (var (id, detail) in senses)
         {
-            var parts = r.GetFieldValue<string[]>(2);
-            if (parts.Length != 3 || parts.Any(string.IsNullOrEmpty)) continue;
-            values.Add(new(string.Join(" · ", parts), r.GetString(0), parts, r.IsDBNull(1) ? "" : r.GetString(1)));
+            if (!components.TryGetValue(id, out var parts) || parts.Length != 3 || parts.Any(string.IsNullOrEmpty)) continue;
+            values.Add(new(string.Join(" · ", parts), id.ToHex(), parts, detail));
         }
         return values.DistinctBy(x => x.Id).ToArray();
     }

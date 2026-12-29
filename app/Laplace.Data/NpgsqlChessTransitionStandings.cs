@@ -148,7 +148,7 @@ public static class NpgsqlChessTransitionStandings
         return map;
     }
 
-    private static NpgsqlCommand Continuations(NpgsqlConnection connection, Hash128 parent,
+    private static System.Data.Common.DbCommand Continuations(NpgsqlConnection connection, Hash128 parent,
                                                IReadOnlyList<Hash128> children)
     {
         // The server rejects overflowing evidence sets. A prefix is never a standing.

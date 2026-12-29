@@ -1,3 +1,4 @@
+using Laplace.Data;
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json.Serialization;
@@ -352,15 +353,7 @@ internal sealed partial class KnowledgePackageService : IKnowledgePackageStore
         string tenantId, bool includeAll, CancellationToken ct)
     {
         await using var conn = await _dataSource!.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand("""
-            SELECT p.package_id, p.display_name, p.visibility, p.witness_ids, p.min_trust, p.updated_at,
-                   (p.visibility = 'public' OR g.package_id IS NOT NULL) AS granted
-            FROM app.knowledge_packages p
-            LEFT JOIN app.tenant_knowledge_packages g
-              ON g.package_id = p.package_id AND g.tenant_id = $1
-            WHERE $2 OR p.visibility = 'public' OR g.package_id IS NOT NULL
-            ORDER BY p.package_id
-            """, conn);
+        await using var cmd = NpgsqlCatalog.Create(SqlCatalog.KnowledgePackage.ListForTenant, conn);
         cmd.Parameters.AddWithValue(tenantId ?? string.Empty);
         cmd.Parameters.AddWithValue(includeAll);
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -376,12 +369,7 @@ internal sealed partial class KnowledgePackageService : IKnowledgePackageStore
     private async Task<KnowledgePackageRecord?> TryGetPostgresAsync(string packageId, CancellationToken ct)
     {
         await using var conn = await _dataSource!.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand("""
-            SELECT package_id, display_name, visibility, witness_ids, min_trust, updated_at
-            FROM app.knowledge_packages
-            WHERE package_id = $1
-            LIMIT 1
-            """, conn);
+        await using var cmd = NpgsqlCatalog.Create(SqlCatalog.KnowledgePackage.TryGet, conn);
         cmd.Parameters.AddWithValue(packageId);
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadPackage(reader) : null;
@@ -390,17 +378,7 @@ internal sealed partial class KnowledgePackageService : IKnowledgePackageStore
     private async Task<KnowledgePackageRecord> UpsertPackagePostgresAsync(KnowledgePackageRecord record, CancellationToken ct)
     {
         await using var conn = await _dataSource!.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand("""
-            INSERT INTO app.knowledge_packages (package_id, display_name, visibility, witness_ids, min_trust, updated_at)
-            VALUES ($1, $2, $3, $4, $5, now())
-            ON CONFLICT (package_id) DO UPDATE SET
-                display_name = EXCLUDED.display_name,
-                visibility = EXCLUDED.visibility,
-                witness_ids = EXCLUDED.witness_ids,
-                min_trust = EXCLUDED.min_trust,
-                updated_at = now()
-            RETURNING package_id, display_name, visibility, witness_ids, min_trust, updated_at
-            """, conn);
+        await using var cmd = NpgsqlCatalog.Create(SqlCatalog.KnowledgePackage.UpsertPackage, conn);
         cmd.Parameters.AddWithValue(record.PackageId);
         cmd.Parameters.AddWithValue(record.DisplayName);
         cmd.Parameters.AddWithValue(record.Visibility);
@@ -419,14 +397,7 @@ internal sealed partial class KnowledgePackageService : IKnowledgePackageStore
             throw new KeyNotFoundException($"Knowledge package '{packageId}' does not exist.");
 
         await using var conn = await _dataSource!.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand("""
-            INSERT INTO app.tenant_knowledge_packages (tenant_id, package_id, granted_by, granted_at)
-            VALUES ($1, $2, $3, now())
-            ON CONFLICT (tenant_id, package_id) DO UPDATE SET
-                granted_by = EXCLUDED.granted_by,
-                granted_at = now()
-            RETURNING tenant_id, package_id, granted_by, granted_at
-            """, conn);
+        await using var cmd = NpgsqlCatalog.Create(SqlCatalog.KnowledgePackage.GrantPackage, conn);
         cmd.Parameters.AddWithValue(tenantId);
         cmd.Parameters.AddWithValue(packageId);
         cmd.Parameters.Add(new NpgsqlParameter
@@ -446,8 +417,8 @@ internal sealed partial class KnowledgePackageService : IKnowledgePackageStore
     private async Task<bool> RevokeGrantPostgresAsync(string packageId, string tenantId, CancellationToken ct)
     {
         await using var conn = await _dataSource!.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand(
-            "DELETE FROM app.tenant_knowledge_packages WHERE tenant_id = $1 AND package_id = $2", conn);
+        await using var cmd = NpgsqlCatalog.Create(
+            SqlCatalog.KnowledgePackage.RevokeGrant, conn);
         cmd.Parameters.AddWithValue(tenantId);
         cmd.Parameters.AddWithValue(packageId);
         return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
@@ -461,11 +432,7 @@ internal sealed partial class KnowledgePackageService : IKnowledgePackageStore
             return result;
 
         await using var conn = await _dataSource!.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand("""
-            SELECT package_id, display_name, visibility, witness_ids, min_trust, updated_at
-            FROM app.knowledge_packages
-            WHERE package_id = ANY($1)
-            """, conn);
+        await using var cmd = NpgsqlCatalog.Create(SqlCatalog.KnowledgePackage.FetchPackages, conn);
         cmd.Parameters.AddWithValue(packageIds);
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -484,11 +451,7 @@ internal sealed partial class KnowledgePackageService : IKnowledgePackageStore
             return result;
 
         await using var conn = await _dataSource!.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand("""
-            SELECT package_id
-            FROM app.tenant_knowledge_packages
-            WHERE tenant_id = $1 AND package_id = ANY($2)
-            """, conn);
+        await using var cmd = NpgsqlCatalog.Create(SqlCatalog.KnowledgePackage.FetchTenantGrants, conn);
         cmd.Parameters.AddWithValue(tenantId);
         cmd.Parameters.AddWithValue(packageIds);
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -639,13 +602,7 @@ internal sealed class WitnessPayeeService : IWitnessPayeeStore
         string? ownerTenant, string? witnessId, CancellationToken ct)
     {
         await using var conn = await _dataSource!.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand("""
-            SELECT witness_id, owner_tenant, license_kind, display_name, updated_at
-            FROM app.witness_payees
-            WHERE ($1::text IS NULL OR witness_id = $1)
-              AND ($2::text IS NULL OR owner_tenant = $2 OR license_kind = 'open_license')
-            ORDER BY witness_id
-            """, conn);
+        await using var cmd = NpgsqlCatalog.Create(SqlCatalog.KnowledgePackage.List, conn);
         cmd.Parameters.Add(new NpgsqlParameter
         {
             NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text,
@@ -668,11 +625,7 @@ internal sealed class WitnessPayeeService : IWitnessPayeeStore
     {
         var result = new Dictionary<string, WitnessPayeeRecord>(StringComparer.OrdinalIgnoreCase);
         await using var conn = await _dataSource!.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand("""
-            SELECT witness_id, owner_tenant, license_kind, display_name, updated_at
-            FROM app.witness_payees
-            WHERE witness_id = ANY($1)
-            """, conn);
+        await using var cmd = NpgsqlCatalog.Create(SqlCatalog.KnowledgePackage.GetByWitnessIds, conn);
         cmd.Parameters.AddWithValue(keys);
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -686,16 +639,7 @@ internal sealed class WitnessPayeeService : IWitnessPayeeStore
     private async Task<WitnessPayeeRecord> UpsertPostgresAsync(WitnessPayeeRecord record, CancellationToken ct)
     {
         await using var conn = await _dataSource!.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand("""
-            INSERT INTO app.witness_payees (witness_id, owner_tenant, license_kind, display_name, updated_at)
-            VALUES ($1, $2, $3, $4, now())
-            ON CONFLICT (witness_id) DO UPDATE SET
-                owner_tenant = EXCLUDED.owner_tenant,
-                license_kind = EXCLUDED.license_kind,
-                display_name = EXCLUDED.display_name,
-                updated_at = now()
-            RETURNING witness_id, owner_tenant, license_kind, display_name, updated_at
-            """, conn);
+        await using var cmd = NpgsqlCatalog.Create(SqlCatalog.KnowledgePackage.Upsert, conn);
         cmd.Parameters.AddWithValue(record.WitnessId);
         cmd.Parameters.Add(new NpgsqlParameter
         {

@@ -11,11 +11,6 @@ public static class NpgsqlRead
 {
     public delegate Exception ErrorTranslator(Exception failure, string label);
 
-    public static NpgsqlCommand CreateCommand(
-        NpgsqlDataSource source, NativeSqlQuery query,
-        Action<NpgsqlParameterCollection>? bind = null, int timeoutSeconds = 0)
-        => NpgsqlCatalog.Command(source, query, bind, timeoutSeconds);
-
     public static async Task<T?> ExecuteScalarAsync<T>(
         NpgsqlDataSource source, NativeSqlQuery query,
         Action<NpgsqlParameterCollection>? bind = null, int timeoutSeconds = 0,
@@ -59,7 +54,7 @@ public static class NpgsqlRead
         try
         {
             await using var command = NpgsqlCatalog.Command(conn, null, query, bind, timeoutSeconds);
-            return await ReadCommandRowsAsync(command, map, ct).ConfigureAwait(false);
+            return await NpgsqlCatalog.ReadCommandRowsAsync(command, map, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (Translatable(ex, onError))
         {
@@ -82,16 +77,6 @@ public static class NpgsqlRead
         {
             throw onError!(ex, label ?? query.Name);
         }
-    }
-
-    private static async Task<IReadOnlyList<T>> ReadCommandRowsAsync<T>(
-        NpgsqlCommand command, Func<NpgsqlDataReader, T> map, CancellationToken ct)
-    {
-        await command.PrepareAsync(ct).ConfigureAwait(false);
-        var rows = new List<T>(16);
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false)) rows.Add(map(reader));
-        return rows;
     }
 
     public static async Task<(IReadOnlyList<TFirst> First, IReadOnlyList<TSecond> Second)>
@@ -156,10 +141,10 @@ public static class NpgsqlRead
     {
         try
         {
-            await using var cmd = new NpgsqlCommand(sql, conn);
+            await using var cmd = NpgsqlCatalog.Create(sql, conn);
             if (timeoutSeconds > 0) cmd.CommandTimeout = timeoutSeconds;
             bind?.Invoke(cmd.Parameters);
-            return await ReadCommandRowsAsync(cmd, map, ct).ConfigureAwait(false);
+            return await NpgsqlCatalog.ReadCommandRowsAsync(cmd, map, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (Translatable(ex, onError))
         {
@@ -203,7 +188,7 @@ public static class NpgsqlRead
     {
         try
         {
-            await using var cmd = new NpgsqlCommand(sql, conn);
+            await using var cmd = NpgsqlCatalog.Create(sql, conn);
             if (timeoutSeconds > 0) cmd.CommandTimeout = timeoutSeconds;
             bind?.Invoke(cmd.Parameters);
             await cmd.PrepareAsync(ct).ConfigureAwait(false);
@@ -248,7 +233,7 @@ public static class NpgsqlRead
     {
         try
         {
-            await using var cmd = new NpgsqlCommand(sql, conn);
+            await using var cmd = NpgsqlCatalog.Create(sql, conn);
             if (timeoutSeconds > 0) cmd.CommandTimeout = timeoutSeconds;
             bind?.Invoke(cmd.Parameters);
             await cmd.PrepareAsync(ct).ConfigureAwait(false);
@@ -293,7 +278,7 @@ public static class NpgsqlRead
     {
         try
         {
-            await using var cmd = new NpgsqlCommand(sql, conn);
+            await using var cmd = NpgsqlCatalog.Create(sql, conn);
             if (timeoutSeconds > 0) cmd.CommandTimeout = timeoutSeconds;
             bind?.Invoke(cmd.Parameters);
             if (cmd.Parameters.Count > 0 && !sql.Contains(';', StringComparison.Ordinal))

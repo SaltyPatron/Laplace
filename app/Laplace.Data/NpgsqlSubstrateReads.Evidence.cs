@@ -1,3 +1,4 @@
+using Laplace.Engine.Core;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -9,10 +10,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[] id, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT count(*)::bigint
-            FROM public.laplace_claim_testimony_labeled(ARRAY[$1::bytea], 0::smallint, -1, false, 0)
-            """;
+        const string sql = SqlCatalog.Evidence.EvidenceCount;
         return NpgsqlRead.ExecuteScalarAsync<long?>(conn, sql,
             p => p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id }),
             ct: ct, label: "evidence_count", onError: onError);
@@ -32,28 +30,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[] id, int limit, short direction, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT encode(claim_id, 'hex'),
-                   CASE WHEN relation_id IS NULL THEN NULL ELSE encode(relation_id, 'hex') END,
-                   encode(peer_id, 'hex'),
-                   coalesce(relation_label, 'related'),
-                   coalesce(peer_label, encode(peer_id, 'hex')),
-                   confidence::numeric,
-                   encode(source_id, 'hex'),
-                   coalesce(source_label, encode(source_id, 'hex')),
-                   games,
-                   tokens,
-                   score,
-                   trust,
-                   CASE WHEN dependence_root IS NULL THEN NULL ELSE encode(dependence_root, 'hex') END,
-                   position_val
-            FROM public.laplace_claim_testimony_labeled(
-                ARRAY[$1::bytea],
-                $3::smallint,
-                $2,
-                false,
-                160)
-            """;
+        const string sql = SqlCatalog.Evidence.EvidenceSeriesReceipt;
 
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new EvidenceSeriesRow(
@@ -86,17 +63,7 @@ public static partial class NpgsqlSubstrateReads
         if (claimIds.Length == 0)
             return Task.FromResult<IReadOnlyList<ClaimSpiderRow>>(Array.Empty<ClaimSpiderRow>());
 
-        const string sql = """
-            SELECT encode(claim_id, 'hex'),
-                   encode(source_id, 'hex'),
-                   coalesce(source_label, encode(source_id, 'hex')),
-                   trust,
-                   games,
-                   score,
-                   CASE WHEN dependence_root IS NULL THEN NULL ELSE encode(dependence_root, 'hex') END,
-                   position_val
-            FROM public.laplace_claim_testimony_labeled($1::bytea[], 0::smallint, $2, true, 0)
-            """;
+        const string sql = SqlCatalog.Evidence.ClaimSpidersByClaims;
 
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new ClaimSpiderRow(
@@ -122,16 +89,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[][] ids, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT u.ord::bigint, coalesce(t.cnt, 0)::bigint
-            FROM unnest($1::bytea[]) WITH ORDINALITY AS u(raw_id, ord)
-            LEFT JOIN (
-                SELECT ordinal, count(*)::bigint AS cnt
-                FROM public.laplace_claim_testimony_labeled($1::bytea[], 0::smallint, -1, false, 0)
-                GROUP BY ordinal
-            ) t ON t.ordinal = u.ord
-            ORDER BY u.ord
-            """;
+        const string sql = SqlCatalog.Evidence.EvidenceCountsBatch;
 
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new OrdinalCountRow(r.GetInt64(0), r.IsDBNull(1) ? null : r.GetInt64(1)),
@@ -147,17 +105,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[][] ids, int perId, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT ordinal,
-                   coalesce(encode(relation_id, 'hex'), repeat('0', 32)),
-                   encode(peer_id, 'hex'),
-                   encode(source_id, 'hex'),
-                   CASE WHEN dependence_root IS NULL THEN NULL ELSE encode(dependence_root, 'hex') END,
-                   outcome,
-                   round(games)::bigint
-            FROM public.laplace_claim_testimony_labeled($1::bytea[], 1::smallint, greatest(1, $2), false, 0)
-            ORDER BY ordinal, games DESC NULLS LAST
-            """;
+        const string sql = SqlCatalog.Evidence.AttestationsOutBatch;
 
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new OrdinalAttestationRow(
@@ -178,23 +126,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, string target, int limit, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT f.id,
-                   coalesce(f.label, encode(f.id, 'hex')),
-                   CASE WHEN c.relation_id IS NULL THEN NULL ELSE encode(c.relation_id, 'hex') END,
-                   c.relation_label,
-                   CASE WHEN c.object_id IS NULL THEN NULL ELSE encode(c.object_id, 'hex') END,
-                   c.object_label,
-                   c.sources_csv,
-                   c.witnesses,
-                   c.confidence::numeric,
-                   encode(c.claim_id, 'hex')
-            FROM public.laplace_entity_facets(ARRAY[coalesce(public.laplace_resolve_ref($2), $1)], 160) f
-            LEFT JOIN LATERAL public.laplace_entity_claims(ARRAY[f.id], 1::smallint, greatest(1, $3), false, true, 160) c ON true
-            WHERE f.present
-            ORDER BY coalesce(c.confidence, -1e9) DESC NULLS LAST, c.claim_id
-            LIMIT greatest(1, $3)
-            """;
+        const string sql = SqlCatalog.Evidence.EvidenceForTarget;
 
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new TargetEvidenceRow(

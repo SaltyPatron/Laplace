@@ -1,3 +1,6 @@
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using System.Text.RegularExpressions;
 using System.Reflection;
 using Laplace.Data;
 using Laplace.Hosting;
@@ -118,6 +121,47 @@ public sealed class ReadPathArchitectureGateTests
         {
             Directory.Delete(tempDir, recursive: true);
         }
+    }
+
+    // Parse the actual C# strings, including raw and interpolated strings.
+    // LINQ expressions, source comments and prose containing "select" are not SQL.
+    private static readonly Regex Statement = new(
+        @"(?:^\s*(?:\(*\s*(?:(?-i:SELECT)\b|SELECT\s+(?:[*$@0-9'(]|\w+\s*(?:[.,(]|$)))|WITH\s+(?:RECURSIVE\s+)?\w+\s+AS\s*\(|CALL\s+\S+\(|VACUUM\b)" +
+        @"|\b(?:SELECT\s+[^;]+?\s+FROM\s+\S|INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM" +
+        @"|(?:CREATE|ALTER|DROP)\s+(?:TABLE|VIEW|EXTENSION|INDEX|SYSTEM|DATABASE)|SET\s+TRANSACTION)\b)",
+        RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        TimeSpan.FromSeconds(1));
+
+    [Fact]
+    public void ManagedQueriesAndCommandsStayInTheCatalog()
+    {
+        var app = Path.Combine(ResolveRepoRoot(), "app");
+        var violations = new List<string>();
+        foreach (string project in Directory.EnumerateDirectories(app, "Laplace.*"))
+        {
+            var name = Path.GetFileName(project);
+            if (name.EndsWith(".Tests", StringComparison.Ordinal) || name == "Laplace.Migrations") continue;
+            foreach (string source in Directory.EnumerateFiles(project, "*.cs", SearchOption.AllDirectories))
+            {
+                var path = Path.GetRelativePath(app, source).Replace('\\', '/');
+                if (path.Split('/').Any(part => part is "bin" or "obj")) continue;
+                bool catalog = path is "Laplace.Core/Core/SqlCatalog.cs" or "Laplace.Data/SqlCatalog.cs";
+                var root = CSharpSyntaxTree.ParseText(File.ReadAllText(source)).GetRoot();
+                foreach (var token in root.DescendantTokens())
+                {
+                    var value = token.ValueText;
+                    bool literal = token.Parent is LiteralExpressionSyntax or InterpolatedStringTextSyntax;
+                    bool command = token.RawKind == (int)SyntaxKind.IdentifierToken && value == "NpgsqlCommand";
+                    bool inline = literal && Statement.IsMatch(value);
+                    if ((!catalog && (command || inline)) || (literal &&
+                        (value.Contains("ST_DumpPoints", StringComparison.OrdinalIgnoreCase)
+                        || (inline && Regex.IsMatch(value, @"\b(?:FROM|JOIN)\s+""?(?:entity|physicality|attestation|consensus)\b",
+                            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)))))
+                        violations.Add($"{path}:{token.GetLocation().GetLineSpan().StartLinePosition.Line + 1}");
+                }
+            }
+        }
+        Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
     }
 
     [Fact]

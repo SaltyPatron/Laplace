@@ -44,14 +44,7 @@ public static partial class NpgsqlSubstrateReads
         // filtering one direction needs room for the other half before filtering.
         int maxNodes = checked(1 + (oneDirection ? 2 : 1) * childLimit);
 
-        const string sql = """
-            SELECT t.direction,
-                   t.depth,
-                   encode(t.child, 'hex'),
-                   coalesce(t.child_label, encode(t.child, 'hex')),
-                   t.confidence::numeric
-            FROM public.laplace_taxonomy_tree($1::bytea, $2::text[], $3::text[], $4::int4, $5::int4, $6::int4) t
-            """;
+        const string sql = SqlCatalog.Lexical.TaxonomyTree;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new TaxonomyTreeRow(
                 r.GetString(0), r.GetInt32(1), r.GetString(2),
@@ -73,7 +66,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlRead.ErrorTranslator? onError = null) =>
         NpgsqlRead.ExecuteScalarAsync<byte[]>(
             dataSource,
-            "SELECT public.laplace_resolve_ref($1)",
+            SqlCatalog.Lexical.ResolveRef,
             p => p.AddWithValue(reference),
             ct: ct, label: "resolve_ref", onError: onError);
 
@@ -84,14 +77,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[] id, int limit, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT encode(subject_id, 'hex'),
-                   coalesce(relation_label, 'member'),
-                   coalesce(subject_label, encode(subject_id, 'hex')),
-                   confidence::numeric,
-                   witnesses
-            FROM public.laplace_entity_claims(ARRAY[$1::bytea], 2::smallint, $2, false, false, 160)
-            """;
+        const string sql = SqlCatalog.Lexical.ConceptMembers;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new ConceptMemberRow(
                 r.GetString(0), r.GetString(1), r.GetString(2), r.GetDecimal(3), r.GetInt64(4)),
@@ -110,19 +96,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[] id, int limit, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT coalesce(public.laplace_label_text(public.blake3_send(c.entity), false), encode(public.blake3_send(c.entity), 'hex')),
-                   coalesce(public.laplace_label_text(public.blake3_send(c.rel), false), 'peer'),
-                   public.laplace_confidence(c.rating, c.deviation, 2::double precision),
-                   encode(public.blake3_send(c.entity), 'hex'),
-                   encode(public.blake3_send(c.rel), 'hex'), c.route
-            FROM public.laplace_couple(ARRAY[public.blake3_from_bytea($1)], -1::bigint,
-                '{}'::public.blake3[], 0::smallint, 0.0, 0,
-                NULL::public.blake3[], 2::double precision, NULL::public.blake3,
-                NULL::smallint, NULL::smallint, NULL::smallint[], NULL::smallint[]) c
-            ORDER BY 3 DESC NULLS LAST, c.entity, c.route, c.rel
-            LIMIT CASE WHEN $2 < 0 THEN NULL ELSE $2 END
-            """;
+        const string sql = SqlCatalog.Lexical.ConceptPeers;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new ConceptPeerRow(
                 r.GetString(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetDouble(2),
@@ -143,17 +117,7 @@ public static partial class NpgsqlSubstrateReads
         if (wordIds.Length == 0)
             return Task.FromResult<IReadOnlyList<WordPeerIdRow>>(Array.Empty<WordPeerIdRow>());
 
-        const string sql = """
-            SELECT ($1::bytea[])[c.occ],
-                   public.blake3_send(c.entity),
-                   c.confidence
-            FROM public.laplace_strand_peers(
-                ARRAY(SELECT public.blake3_from_bytea(u) FROM unnest($1::bytea[]) AS u),
-                $2::integer::bigint, '{}'::public.blake3[],
-                NULL::public.blake3[], 2::double precision, NULL::public.blake3,
-                NULL::smallint, NULL::smallint, NULL::smallint[], NULL::smallint[]) c
-            ORDER BY c.occ, c.confidence DESC, c.claim
-            """;
+        const string sql = SqlCatalog.Lexical.WordPeerIdsBatch;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new WordPeerIdRow((byte[])r[0], (byte[])r[1], r.GetDouble(2)),
             p =>
@@ -189,14 +153,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlConnection conn, byte[] id, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT encode(s.sense, 'hex'),
-                   encode(s.synset, 'hex'),
-                   s.synset_label,
-                   s.confidence::numeric,
-                   s.witnesses
-            FROM public.laplace_lexical_senses($1::bytea, $2::text[], $3::int4) s
-            """;
+        const string sql = SqlCatalog.Lexical.Senses;
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new MatchupSenseRow(r.GetString(0), r.GetString(1), r.GetString(2), r.GetDecimal(3), r.GetInt64(4)),
             p =>
@@ -214,13 +171,7 @@ public static partial class NpgsqlSubstrateReads
         NpgsqlDataSource dataSource, string term, int limit, CancellationToken ct,
         NpgsqlRead.ErrorTranslator? onError = null)
     {
-        const string sql = """
-            SELECT t.translation,
-                   t.language,
-                   t.confidence::numeric,
-                   t.witnesses
-            FROM public.laplace_lexical_translations($1::text, $2::int4) t
-            """;
+        const string sql = SqlCatalog.Lexical.Translations;
         return NpgsqlRead.ReadRowsAsync(dataSource, sql,
             static r => new TranslationRow(r.GetString(0), r.GetString(1), r.IsDBNull(2) ? 0.5m : r.GetDecimal(2), r.GetInt64(3)),
             p =>

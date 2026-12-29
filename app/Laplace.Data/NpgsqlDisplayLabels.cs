@@ -65,7 +65,7 @@ public static class NpgsqlDisplayLabels
         if (rows.Count == 0) return null;
         if (rows[0].Type is null) return new DisplayFacetRow(rows[0].Tier, null, true, null);
         var labels = await NpgsqlRead.ReadRowsAsync(conn,
-            "SELECT public.laplace_label_array($1::bytea[], true)",
+            SqlCatalog.Content.FacetTypeLabels,
             static r => r.GetFieldValue<string[]>(0),
             p => p.AddWithValue(NpgsqlDbType.Array | NpgsqlDbType.Bytea, new[] { rows[0].Type! }),
             timeoutSeconds: 10, ct: ct, label: "facet_type_labels", onError: onError).ConfigureAwait(false);

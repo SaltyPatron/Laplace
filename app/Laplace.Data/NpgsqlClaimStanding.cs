@@ -14,19 +14,7 @@ public static class NpgsqlClaimStanding
     public static async Task<Row?> ReadAsync(
         NpgsqlDataSource dataSource, string subject, string relation, string obj, CancellationToken ct = default)
     {
-        const string sql = """
-            SELECT public.blake3_send(s.claim),
-                   s.rating,
-                   s.deviation,
-                   s.matches,
-                   public.laplace_confidence(s.rating, s.deviation, 2)
-            FROM public.laplace_standings(ARRAY[
-                CASE WHEN coalesce($3, '') = ''
-                    THEN public.laplace_compose(ARRAY[public.laplace_text_id($1), public.laplace_text_id($2)])
-                    ELSE public.laplace_compose(ARRAY[public.laplace_text_id($1), public.laplace_text_id($2), public.laplace_text_id($3)])
-                END
-            ]) s
-            """;
+        const string sql = SqlCatalog.ClaimStanding.Standing;
 
         var rows = await NpgsqlRead.ReadRowsAsync(
             dataSource,
@@ -54,10 +42,7 @@ public static class NpgsqlNativeText
     public static async Task<(Hash128 Id, string? Text)> ReadAsync(
         NpgsqlDataSource dataSource, string text, CancellationToken ct = default)
     {
-        const string sql = """
-            SELECT public.blake3_send(x.id), public.laplace_text(x.id)
-            FROM (SELECT public.laplace_text_id($1) AS id) x
-            """;
+        const string sql = SqlCatalog.ClaimStanding.Labels;
         var rows = await NpgsqlRead.ReadRowsAsync(
             dataSource,
             sql,

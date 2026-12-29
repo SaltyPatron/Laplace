@@ -172,4 +172,1601 @@ public static class SqlCatalog
         if (Queries.TryGetValue(name, out var query)) return query;
         throw new ArgumentException($"Unknown native SQL query '{name}'.", nameof(name));
     }
+    // Emits the cluster GUC set as ALTER SYSTEM statements. Machine-derived values come
+    // from PostgresResourcePlan (CPU/memory topology); workload policy is the literal
+    // settings below. The output is piped to psql.
+    public static void EmitPgTuning(TextWriter w)
+    {
+        var pg = PostgresResourcePlan.Current;
+
+        // shared_buffers, effective_cache_size, temp_buffers and wal_buffers are stored in
+        // 8 kB blocks; a value that is not a block multiple is rounded by PostgreSQL and the
+        // live setting would not equal the emitted one. Floor to whole blocks so the value
+        // stays within the planned budget.
+        static long Blocks(long bytes) => (bytes >> 10) & ~7L;
+
+        long sharedKb = Blocks(pg.SharedBuffersBytes);
+        long walBuffersKb = Blocks(pg.SharedBuffersBytes / 32);
+        long cacheKb = Blocks(pg.EffectiveCacheSizeBytes);
+        long maintKb = pg.MaintenanceWorkMemBytes >> 10;   // kB units, not blocks
+        long workKb = pg.WorkMemBytes >> 10;               // kB units
+        long tempKb = Blocks(pg.TempBuffersBytes);
+        long autovacKb = pg.AutovacuumWorkMemBytes >> 10;  // kB units
+
+        // io_workers hold asynchronous reads outstanding under io_method = worker; they
+        // allocate no work_mem and do no compute, so they are sized from logical issuers,
+        // not from the parallel-query gather count.
+        int ioWorkers = pg.IoWorkers;
+
+        // max_worker_processes is the shared pool drawn on by parallel query and the
+        // io_worker pool: the compute pool plus the I/O workers.
+        int workers = pg.MaxWorkerProcesses;
+
+        // Machine-derived (RAM + P/E topology).
+        w.WriteLine($"ALTER SYSTEM SET shared_buffers = '{sharedKb}kB';");
+        w.WriteLine($"ALTER SYSTEM SET effective_cache_size = '{cacheKb}kB';");
+        w.WriteLine($"ALTER SYSTEM SET maintenance_work_mem = '{maintKb}kB';");
+        w.WriteLine($"ALTER SYSTEM SET work_mem = '{workKb}kB';");
+        // wal_buffers = shared_buffers/32 without PostgreSQL's one-segment cap: parallel
+        // apply connections fill a 16 MB buffer quickly, and a full buffer forces backends
+        // to write WAL themselves.
+        w.WriteLine($"ALTER SYSTEM SET wal_buffers = '{walBuffersKb}kB';");
+        w.WriteLine($"ALTER SYSTEM SET max_worker_processes = {workers};");
+        w.WriteLine($"ALTER SYSTEM SET max_parallel_workers = {pg.MaxParallelWorkers};");
+        w.WriteLine($"ALTER SYSTEM SET max_parallel_workers_per_gather = {pg.MaxParallelWorkersPerGather};");
+        w.WriteLine($"ALTER SYSTEM SET max_parallel_maintenance_workers = {pg.MaxParallelMaintenanceWorkers};");
+        w.WriteLine($"ALTER SYSTEM SET io_workers = {ioWorkers};");
+        w.WriteLine($"ALTER SYSTEM SET autovacuum_max_workers = {pg.AutovacuumWorkers};");
+
+        // Workload policy, machine-independent (durability/checkpoint/IO shape).
+        // Aligned with Laplace-Operations/tune-pg.{sh,ps1}.
+        w.WriteLine("ALTER SYSTEM SET synchronous_commit = on;");
+        // wal_compression is not emitted: this generator has no connection to probe the
+        // available codecs, and pg_apply_wal_compression (scripts/pg-machine-tuning.sh)
+        // picks lz4 > zstd > pglz from the binary.
+        w.WriteLine("ALTER SYSTEM SET checkpoint_timeout = '30min';");
+        w.WriteLine("ALTER SYSTEM SET checkpoint_completion_target = 0.9;");
+        // Forced checkpoints re-arm full-page images, turning row-sized fold updates into
+        // page-sized WAL; max_wal_size bounds how often volume forces one.
+        w.WriteLine("ALTER SYSTEM SET max_wal_size = '16GB';");
+        w.WriteLine("ALTER SYSTEM SET min_wal_size = '1GB';");
+        // Each backend is a process with its own perfcache mapping; the connection count is
+        // part of the memory plan.
+        w.WriteLine($"ALTER SYSTEM SET max_connections = {pg.MaxConnections};");
+        w.WriteLine($"ALTER SYSTEM SET superuser_reserved_connections = {pg.ReservedConnections};");
+        // The partitioned substrate has hundreds of leaves plus their indexes and toast, so
+        // one CREATE EXTENSION or COPY-to-parent transaction locks hundreds of objects, and
+        // several run at once. max_locks_per_transaction sizes a shared lock table of
+        // max_locks_per_transaction × max_connections slots, not a per-transaction ceiling.
+        w.WriteLine("ALTER SYSTEM SET max_locks_per_transaction = 1024;");
+        w.WriteLine("ALTER SYSTEM SET hash_mem_multiplier = 1.0;");
+        w.WriteLine($"ALTER SYSTEM SET temp_buffers = '{tempKb}kB';");
+        w.WriteLine($"ALTER SYSTEM SET autovacuum_work_mem = '{autovacKb}kB';");
+        // Queue-depth requests follow the live I/O issuer pool. The previous fixed 64
+        // merely mirrored one host's io_max_concurrency and silently capped larger hosts.
+        w.WriteLine($"ALTER SYSTEM SET effective_io_concurrency = {pg.IoConcurrency};");
+        w.WriteLine($"ALTER SYSTEM SET maintenance_io_concurrency = {pg.IoConcurrency};");
+        w.WriteLine("ALTER SYSTEM SET random_page_cost = 1.1;");
+        w.WriteLine("ALTER SYSTEM SET autovacuum_vacuum_cost_delay = '2ms';");
+        w.WriteLine("ALTER SYSTEM SET autovacuum_vacuum_cost_limit = 2000;");
+        w.WriteLine("ALTER SYSTEM SET shared_preload_libraries = 'pg_stat_statements,auto_explain';");
+        // huge_pages = try: huge pages accelerate when available but are never a start
+        // prerequisite.
+        w.WriteLine("ALTER SYSTEM SET huge_pages = try;");
+        w.WriteLine("ALTER SYSTEM SET io_method = worker;");
+
+        // Statement-level profiling via pg_stat_statements.
+        //
+        // shared_preload_libraries is GUC_LIST_QUOTE: each library must be its own literal.
+        // A single 'a,b' literal is stored as one quoted element and the postmaster cannot
+        // start. pg_file_settings shows how the file parses without a restart:
+        //   SELECT setting, error FROM pg_file_settings WHERE name='shared_preload_libraries'
+        // The correct form reads back as [laplace_substrate, pg_stat_statements]; applied=false
+        // is expected until the postmaster restarts.
+        //
+        // laplace stays first: the extension image is pinned in the postmaster and
+        // the perfcache blobs are mapped at preload.
+        w.WriteLine("ALTER SYSTEM SET shared_preload_libraries = 'laplace', 'pg_stat_statements';");
+        w.WriteLine("ALTER SYSTEM SET pg_stat_statements.track = 'all';");
+        w.WriteLine("ALTER SYSTEM SET pg_stat_statements.max = 10000;");
+        // Planning time separately from execution. MaxAutoPrepare is zero and hot typed
+        // reads/probes/folds prepare explicitly, so planning time exposes a missed
+        // preparation site or an invalidated dependent plan.
+        w.WriteLine("ALTER SYSTEM SET pg_stat_statements.track_planning = on;");
+        w.WriteLine("SELECT pg_reload_conf();");
+    }
+
+    public static class BrowseReads
+    {
+        public const string Leaderboard =
+            """
+            SELECT encode(id, 'hex'),
+                   coalesce(label, encode(id, 'hex')),
+                   tier,
+                   confidence,
+                   rating,
+                   deviation,
+                   matches,
+                   coalesce(parts_json, '[]')
+            FROM public.laplace_leaderboard(NULL::int4[], $2::int4, $1::int4, 1::bigint, 160, $3::text, $4::smallint, $5::boolean)
+            """;
+
+        public const string HighwayDivisions =
+            """
+            SELECT division,
+                   description,
+                   bank_name,
+                   slot_count,
+                   CASE WHEN entity_id IS NULL THEN NULL ELSE encode(entity_id, 'hex') END,
+                   entity_label,
+                   present,
+                   claim_count
+            FROM public.laplace_highway_divisions($1::text, $2::int4, $3::int4, 160)
+            """;
+    }
+
+    public static class ClaimStanding
+    {
+        public const string Standing =
+            """
+            SELECT public.blake3_send(s.claim),
+                   s.rating,
+                   s.deviation,
+                   s.matches,
+                   public.laplace_confidence(s.rating, s.deviation, 2)
+            FROM public.laplace_standings(ARRAY[
+                CASE WHEN coalesce($3, '') = ''
+                    THEN public.laplace_compose(ARRAY[public.laplace_text_id($1), public.laplace_text_id($2)])
+                    ELSE public.laplace_compose(ARRAY[public.laplace_text_id($1), public.laplace_text_id($2), public.laplace_text_id($3)])
+                END
+            ]) s
+            """;
+
+        public const string Labels =
+            """
+            SELECT public.blake3_send(x.id), public.laplace_text(x.id)
+            FROM (SELECT public.laplace_text_id($1) AS id) x
+            """;
+    }
+
+    public static class Maintenance
+    {
+        public const string ResolveSubstrateTable =
+            """
+            SELECT c.oid::regclass::text
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname IN ('public', 'ops', 'stage', 'app')
+              AND c.relkind IN ('r', 'p', 'm')
+              AND (c.relname = $1 OR (n.nspname || '.' || c.relname) = $1)
+            ORDER BY CASE n.nspname WHEN 'public' THEN 0 WHEN 'ops' THEN 1 WHEN 'stage' THEN 2 ELSE 3 END
+            LIMIT 1
+            """;
+    }
+
+    public static class Content
+    {
+        public const string FacetTypeLabels = "SELECT public.laplace_label_array($1::bytea[], true)";
+
+        public const string EntityPhysicalities =
+            """
+            SELECT p.tier, f.x, f.y, f.z, f.m, f.radius, public.laplace_path_length(p.path)
+            FROM public.laplace_physicalities(ARRAY[public.blake3_from_bytea($1)]) p
+            CROSS JOIN public.laplace_entity_facets(ARRAY[$1::bytea], 0) f
+            WHERE f.present AND f.x IS NOT NULL
+            ORDER BY p.tier
+            """;
+
+        public const string BranchParents =
+            """
+            SELECT encode(public.blake3_send(entity), 'hex')
+            FROM public.laplace_above(ARRAY[public.blake3_from_bytea($1)], 1, $2)
+                 WITH ORDINALITY AS a
+            ORDER BY a.ordinality OFFSET $3
+            """;
+
+        public const string BranchShapes =
+            """
+            SELECT encode(public.blake3_send(entity),'hex'), max(tier),
+                   max(public.laplace_path_length(path)),
+                   bool_or(public.laplace_path_has_roles(path, (1 << 4)::smallint)) -- LP_SAID_METADATA
+            FROM public.laplace_physicalities(
+                ARRAY(SELECT public.blake3_from_bytea(id) FROM unnest($1::bytea[]) AS id))
+            GROUP BY entity
+            """;
+
+        public const string BranchLabels =
+            """
+            SELECT left(label, 128)
+            FROM unnest(public.laplace_label_array($1::bytea[], true)) WITH ORDINALITY AS l(label, ord)
+            ORDER BY ord
+            """;
+
+        public const string PreviewLabels =
+            """
+            SELECT label
+            FROM unnest(public.laplace_preview_labels($1::bytea[], $2)) WITH ORDINALITY AS l(label, ord)
+            ORDER BY ord
+            """;
+
+        public const string BranchFileNames =
+            """
+            SELECT encode(public.blake3_send(entity),'hex'), pathname
+            FROM public.laplace_file_metadata(
+                ARRAY(SELECT public.blake3_from_bytea(id) FROM unnest($1::bytea[]) AS id))
+            WHERE is_file AND pathname <> ''
+            """;
+
+        public const string PathVertices =
+            """
+            SELECT p.tier, public.ST_AsEWKB(p.path)
+            FROM public.laplace_physicalities(ARRAY[public.blake3_from_bytea($1)]) p
+            ORDER BY p.tier
+            """;
+
+        public const string Trajectory =
+            """
+            SELECT ordinal, encode(child_id, 'hex'), coalesce(child_label, encode(child_id, 'hex')),
+                   run_length, flags, carrier_x, carrier_y, carrier_z, carrier_m,
+                   coord_x, coord_y, coord_z, coord_m, radius
+            FROM public.laplace_trajectory_vertices($1::bytea, 160)
+            ORDER BY ordinal
+            """;
+
+        public const string ConstellationSample =
+            """
+            SELECT ord,
+                   encode(public.blake3_send(id), 'hex'),
+                   0::smallint,
+                   x, y, z, m, radius, path_len,
+                   lpad(to_hex(hilbert), 16, '0')
+            FROM public.laplace_constellation_sample(greatest(1, $1))
+            """;
+
+        public const string Constituents =
+            """
+            SELECT ordinal,
+                   encode(child_id, 'hex'),
+                   run_length,
+                   flags,
+                   coalesce(child_label, encode(child_id, 'hex'))
+            FROM public.laplace_trajectory_vertices($1::bytea, 160)
+            ORDER BY ordinal
+            """;
+
+        public const string PackedTrajectoryVertices =
+            """
+            SELECT ordinal,
+                   carrier_x,
+                   carrier_y,
+                   carrier_z,
+                   carrier_m,
+                   encode(child_id, 'hex'),
+                   run_length,
+                   flags
+            FROM public.laplace_trajectory_vertices($1::bytea, 0)
+            ORDER BY ordinal
+            """;
+
+        public const string RealizedTrajectoryVertices =
+            """
+            SELECT ordinal,
+                   coord_x,
+                   coord_y,
+                   coord_z,
+                   coord_m,
+                   encode(child_id, 'hex'),
+                   coalesce(child_label, encode(child_id, 'hex')),
+                   radius
+            FROM public.laplace_trajectory_vertices($1::bytea, 160)
+            ORDER BY ordinal
+            """;
+    }
+
+    public static class Conversation
+    {
+        public const string ConverseIntent =
+            """
+            SELECT reply, eff_mu, witnesses
+            FROM public.laplace_converse_intent(
+                $1::text, $2::bytea, $3::bytea, $4::text, $5::int4[], $6::text, $7::bytea[],
+                $8::int4, $9::int4, $10::int4, $11::boolean, $12::boolean, $13::text)
+            """;
+
+        public const string Completions =
+            """
+            SELECT encode(c.id, 'hex'),
+                   repeat('0', 32),
+                   c.total_times::numeric,
+                   c.total_paths,
+                   c.label
+            FROM public.laplace_completions($1::text, $2::int4) c
+            """;
+
+        public const string ExplainTraceSteps =
+            """
+            SELECT w.hops,
+                   w.path_hex,
+                   w.claim_hex,
+                   encode(w.entity_id, 'hex'),
+                   coalesce(w.entity_label, encode(w.entity_id, 'hex')),
+                   w.confidence::numeric,
+                   w.cost::numeric,
+                   w.witnesses
+            FROM public.laplace_walk_trace($1::text, NULL::text, NULL::text, $2, $3, $4) w
+            """;
+
+        public const string WalkBranches =
+            """
+            SELECT w.hops,
+                   w.chain_text,
+                   w.confidence::numeric,
+                   w.cost::numeric,
+                   w.witnesses
+            FROM public.laplace_walk_trace($1::text, $2::text, $3::text, $4, $5, $6) w
+            """;
+
+        public const string QueryShapes =
+            """
+            SELECT to_regprocedure('public.laplace_converse_intent(text,bytea,bytea,text,integer[],text,bytea[],integer,integer,integer,boolean,boolean,text)') IS NOT NULL,
+                   to_regprocedure('public.laplace_neighbors4d(bytea,double precision,double precision,double precision,double precision,double precision[],integer,integer,double precision,integer)') IS NOT NULL,
+                   to_regprocedure('public.laplace_walk_continuations(bytea,integer,integer,double precision,integer,bigint)') IS NOT NULL
+            """;
+
+        public const string RelationBands =
+            """
+            SELECT band, name, rank::float8, relation_types, consensus_rows
+            FROM public.laplace_relation_bands()
+            ORDER BY band ASC
+            """;
+
+        public const string WalkContinuations =
+            """
+            SELECT w.reply, w.times::numeric, w.paths
+            FROM public.laplace_walk_continuations($1::bytea, $2::int4, $3::int4, $4::float8, $5::int4, $6::int8) w
+            """;
+    }
+
+    public static class Substrate
+    {
+        public const string SalientFacts =
+            """
+            SELECT relation_label,
+                   object_label,
+                   confidence::numeric,
+                   witnesses
+            FROM public.laplace_entity_claims(ARRAY[$1::bytea], 1::smallint, greatest(0, $2), $3, false, 160)
+            """;
+
+        public const string EntityRecord =
+            """
+            SELECT confirmed, contested, refuted, thin
+            FROM public.laplace_entity_record($1::bytea)
+            """;
+
+        public const string Contrast =
+            """
+            SELECT holder,
+                   relation_label,
+                   fact_label,
+                   confidence::numeric
+            FROM public.laplace_matchup_contrast($1::bytea, $2::bytea, greatest(0, $3), 160)
+            """;
+
+        public const string RelationSummary =
+            """
+            SELECT relation,
+                   plane,
+                   confidence::numeric,
+                   matches,
+                   geodesic,
+                   verdict
+            FROM public.laplace_relation_summary($1::bytea, $2::bytea, 160)
+            """;
+
+        public const string ConsensusOutLabeled =
+            """
+            SELECT relation_label,
+                   object_label,
+                   encode(object_id, 'hex'),
+                   confidence::numeric,
+                   witnesses,
+                   encode(claim_id, 'hex')
+            FROM public.laplace_entity_claims(ARRAY[$1::bytea], 1::smallint, $2, true, false, 160)
+            """;
+
+        public const string ConsensusInLabeled =
+            """
+            SELECT encode(subject_id, 'hex'),
+                   relation_label,
+                   subject_label,
+                   confidence::numeric,
+                   witnesses,
+                   encode(claim_id, 'hex')
+            FROM public.laplace_entity_claims(ARRAY[$1::bytea], 2::smallint, $2, true, false, 160)
+            """;
+
+        public const string TopRelations =
+            """
+            SELECT l.parts_json, l.confidence::numeric, l.witnesses
+            FROM public.laplace_leaderboard(ARRAY[1, 2, 3, 4], greatest(1, $1), 0, 1::bigint, 160, NULL, NULL::smallint, false) l
+            ORDER BY l.confidence DESC, l.witnesses DESC
+            """;
+
+        public const string SourceAttribution =
+            """
+            SELECT encode(public.blake3_send(a.source_id), 'hex'),
+                   a.share_bp,
+                   a.games,
+                   a.fisher_weight
+            FROM public.laplace_source_attribution(
+                ARRAY(SELECT public.blake3_from_bytea(x) FROM unnest($1::bytea[]) AS x),
+                ARRAY(SELECT public.blake3_from_bytea(y) FROM unnest($2::bytea[]) AS y)) a
+            WHERE a.share_bp > 0
+            ORDER BY a.share_bp DESC, a.source_id ASC
+            """;
+
+        public const string SourceAttributionByScope =
+            """
+            SELECT encode(public.blake3_send(s.source_id), 'hex'),
+                   s.share_bp,
+                   s.games,
+                   s.fisher_weight
+            FROM (
+                SELECT ARRAY(SELECT public.blake3_from_bytea(y) FROM unnest($1::bytea[]) AS y) AS ids
+            ) sc,
+            public.laplace_source_attribution(
+                ARRAY(
+                    SELECT DISTINCT cs.claim
+                    FROM public.laplace_contained_series(sc.ids) cs
+                    WHERE cs.claim IS NOT NULL AND cs.games > 0
+                ),
+                sc.ids) s
+            WHERE s.share_bp > 0
+            ORDER BY s.share_bp DESC, s.source_id ASC
+            """;
+
+        public const string ConstituentsPair =
+            """
+            SELECT encode(public.blake3_send(entity), 'hex'), ordinal,
+                   encode(public.blake3_send(child), 'hex'), run_length, flags
+            FROM public.laplace_constituents(ARRAY[public.blake3_from_bytea($1), public.blake3_from_bytea($2)])
+            ORDER BY entity, ordinal
+            """;
+
+        public const string ClaimStandingSummary =
+            """
+            SELECT s.rating, s.deviation, s.matches,
+                   public.laplace_confidence(s.rating, s.deviation, 2::double precision)
+            FROM public.laplace_standings(ARRAY[public.blake3_from_bytea($1)]) s
+            LIMIT 1
+            """;
+
+        public const string RealizeUtf8Bytes = "SELECT pg_catalog.textsend(public.laplace_text(public.blake3_from_bytea($1)))";
+
+        public const string NamedWitnessIds =
+            """
+            SELECT witness::text, coalesce(name, '')
+            FROM public.laplace_witnesses_named()
+            ORDER BY readings DESC NULLS LAST, witness
+            LIMIT greatest(0, $1)
+            """;
+
+        public const string PromptLanguages =
+            """
+            SELECT language, score
+            FROM public.laplace_prompt_languages($1::text, greatest(1, $2))
+            """;
+    }
+
+    public static class Evidence
+    {
+        public const string EvidenceCount =
+            """
+            SELECT count(*)::bigint
+            FROM public.laplace_claim_testimony_labeled(ARRAY[$1::bytea], 0::smallint, -1, false, 0)
+            """;
+
+        public const string EvidenceSeriesReceipt =
+            """
+            SELECT encode(claim_id, 'hex'),
+                   CASE WHEN relation_id IS NULL THEN NULL ELSE encode(relation_id, 'hex') END,
+                   encode(peer_id, 'hex'),
+                   coalesce(relation_label, 'related'),
+                   coalesce(peer_label, encode(peer_id, 'hex')),
+                   confidence::numeric,
+                   encode(source_id, 'hex'),
+                   coalesce(source_label, encode(source_id, 'hex')),
+                   games,
+                   tokens,
+                   score,
+                   trust,
+                   CASE WHEN dependence_root IS NULL THEN NULL ELSE encode(dependence_root, 'hex') END,
+                   position_val
+            FROM public.laplace_claim_testimony_labeled(
+                ARRAY[$1::bytea],
+                $3::smallint,
+                $2,
+                false,
+                160)
+            """;
+
+        public const string ClaimSpidersByClaims =
+            """
+            SELECT encode(claim_id, 'hex'),
+                   encode(source_id, 'hex'),
+                   coalesce(source_label, encode(source_id, 'hex')),
+                   trust,
+                   games,
+                   score,
+                   CASE WHEN dependence_root IS NULL THEN NULL ELSE encode(dependence_root, 'hex') END,
+                   position_val
+            FROM public.laplace_claim_testimony_labeled($1::bytea[], 0::smallint, $2, true, 0)
+            """;
+
+        public const string EvidenceCountsBatch =
+            """
+            SELECT u.ord::bigint, coalesce(t.cnt, 0)::bigint
+            FROM unnest($1::bytea[]) WITH ORDINALITY AS u(raw_id, ord)
+            LEFT JOIN (
+                SELECT ordinal, count(*)::bigint AS cnt
+                FROM public.laplace_claim_testimony_labeled($1::bytea[], 0::smallint, -1, false, 0)
+                GROUP BY ordinal
+            ) t ON t.ordinal = u.ord
+            ORDER BY u.ord
+            """;
+
+        public const string AttestationsOutBatch =
+            """
+            SELECT ordinal,
+                   coalesce(encode(relation_id, 'hex'), repeat('0', 32)),
+                   encode(peer_id, 'hex'),
+                   encode(source_id, 'hex'),
+                   CASE WHEN dependence_root IS NULL THEN NULL ELSE encode(dependence_root, 'hex') END,
+                   outcome,
+                   round(games)::bigint
+            FROM public.laplace_claim_testimony_labeled($1::bytea[], 1::smallint, greatest(1, $2), false, 0)
+            ORDER BY ordinal, games DESC NULLS LAST
+            """;
+
+        public const string EvidenceForTarget =
+            """
+            SELECT f.id,
+                   coalesce(f.label, encode(f.id, 'hex')),
+                   CASE WHEN c.relation_id IS NULL THEN NULL ELSE encode(c.relation_id, 'hex') END,
+                   c.relation_label,
+                   CASE WHEN c.object_id IS NULL THEN NULL ELSE encode(c.object_id, 'hex') END,
+                   c.object_label,
+                   c.sources_csv,
+                   c.witnesses,
+                   c.confidence::numeric,
+                   encode(c.claim_id, 'hex')
+            FROM public.laplace_entity_facets(ARRAY[coalesce(public.laplace_resolve_ref($2), $1)], 160) f
+            LEFT JOIN LATERAL public.laplace_entity_claims(ARRAY[f.id], 1::smallint, greatest(1, $3), false, true, 160) c ON true
+            WHERE f.present
+            ORDER BY coalesce(c.confidence, -1e9) DESC NULLS LAST, c.claim_id
+            LIMIT greatest(1, $3)
+            """;
+    }
+
+    public static class Explore
+    {
+        private const string EmbeddingRef = "coalesce(public.laplace_resolve_ref($1), public.blake3_send(public.laplace_text_id($1)))";
+
+        public const string EntityFacetsDetail =
+            """
+            SELECT f.present,
+                   f.tier,
+                   f.entity_mask,
+                   f.path_mask,
+                   f.category,
+                   f.highway_list,
+                   f.highway_say,
+                   f.banks_json,
+                   coalesce(f.label, encode(f.id, 'hex')),
+                   f.hilbert,
+                   f.x, f.y, f.z, f.m,
+                   f.radius,
+                   f.path_len,
+                   f.rating,
+                   f.deviation,
+                   f.confidence,
+                   f.matches,
+                   f.witnesses,
+                   f.parts_json
+            FROM public.laplace_entity_facets(ARRAY[$1::bytea], 160) f
+            """;
+
+        public const string EntityAdjacency =
+            """
+            SELECT direction,
+                   encode(peer_id, 'hex'),
+                   coalesce(peer_label, encode(peer_id, 'hex')),
+                   occurrences,
+                   paths
+            FROM public.laplace_entity_adjacency($1::bytea, greatest(1, $2), 160)
+            """;
+
+        public const string EntityCooccurrence =
+            """
+            SELECT encode(peer_id, 'hex'),
+                   coalesce(peer_label, encode(peer_id, 'hex')),
+                   co_paths,
+                   salience, paths_examined, paths_total, radius_clipped, truncated
+            FROM public.laplace_entity_cooccurrence_page($1::bytea, greatest(1, $2), 160)
+            """;
+
+        public const string MeshPosition =
+            """
+            SELECT dir,
+                   encode(id_raw, 'hex'),
+                   coalesce(label, encode(id_raw, 'hex')),
+                   coalesce(relation, ''),
+                   hub_type,
+                   confidence::numeric,
+                   witnesses
+            FROM public.laplace_entity_mesh($1::bytea, greatest(1, $2), greatest(1, $3), 160)
+            """;
+
+        public const string ExploreResolve =
+            """
+            SELECT f.id,
+                   coalesce(f.label, coalesce($2, encode(f.id, 'hex'))),
+                   CASE WHEN $2 IS NULL THEN 'id' ELSE 'surface' END,
+                   f.present
+            FROM public.laplace_entity_facets(ARRAY[coalesce(public.laplace_resolve_ref($2), $1)], 160) f
+            """;
+
+        public const string ExploreAnchorNeighbors =
+            """
+            SELECT axis,
+                   encode(neighbor_id, 'hex'),
+                   label,
+                   tier,
+                   geodesic,
+                   frechet
+            FROM public.laplace_neighbors4d(
+                NULL::bytea, $1, $2, $3, $4, $5::float8[],
+                greatest(1, $6), greatest(1, $7), $8, 160)
+            """;
+
+        public const string WitnessedWords =
+            """
+            SELECT u.s,
+                   encode(f.id, 'hex'),
+                   greatest(1, coalesce(f.matches, 1))::bigint
+            FROM unnest($1::text[]) WITH ORDINALITY AS u(s, ord)
+            JOIN public.laplace_entity_facets(
+                ARRAY(SELECT public.blake3_send(public.laplace_text_id(x)) FROM unnest($1::text[]) AS x),
+                0) f ON f.ordinal = u.ord
+            WHERE f.present
+            """;
+
+        public const string StructuralNeighbors =
+            """
+            SELECT encode(neighbor_id, 'hex'),
+                   label,
+                   geodesic,
+                   frechet,
+                   x, y, z, m, radius
+            FROM public.laplace_neighbors4d($1::bytea, NULL, NULL, NULL, NULL, NULL, greatest(1, $2), greatest(1, $2), 1e9, 160)
+            """;
+
+        public const string Containers =
+            """
+            SELECT encode(entity_id, 'hex'),
+                   tier,
+                   category,
+                   hop_count,
+                   coalesce(label, encode(entity_id, 'hex')),
+                   total_count,
+                   CASE WHEN source_id IS NULL THEN NULL ELSE encode(source_id, 'hex') END,
+                   source_label
+            FROM public.laplace_entity_containers($1::bytea, greatest(1, $2), greatest(1, $3), greatest(0, $4), 160)
+            """;
+
+        public const string ResolveSalientWord =
+            """
+            SELECT r.id, r.label, sc.salience, sc.info_bits
+            FROM public.laplace_resolve_refs($1, $2) r
+            JOIN public.laplace_salience(ARRAY(SELECT public.blake3_from_bytea(u) FROM unnest($1::bytea[]) u)) sc
+              ON sc.id = public.blake3_from_bytea(r.id)
+            WHERE r.present
+            ORDER BY sc.salience DESC, sc.info_bits DESC, r.ordinal
+            LIMIT 1
+            """;
+
+        public const string CompareShapeCurves =
+            """
+            SELECT p.side, p.ordinal, p.x, p.y, p.z, p.m,
+                   p.frechet, p.dtw, p.hausdorff, p.child, p.child_label,
+                   f.tier, f.x, f.y, f.z, f.m, f.radius, f.hilbert::text
+            FROM public.laplace_compare_curves4d($1::bytea, $2::bytea, 160) p
+            LEFT JOIN public.laplace_entity_facets(ARRAY[$1::bytea,$2::bytea],0) f
+              ON p.ordinal=1 AND f.ordinal=p.side
+            ORDER BY p.side, p.ordinal
+            """;
+
+        public const string EmbeddingFacet =
+            $"""
+            SELECT 0, 0::bigint, f.id, f.x, f.y, f.z, f.m, f.radius,
+                   greatest(f.path_len, 1), NULL::text, NULL::text, NULL::numeric, NULL::bigint
+            FROM public.laplace_entity_facets(ARRAY[{EmbeddingRef}], 0) f
+            WHERE f.present AND f.x IS NOT NULL
+            """;
+
+        public const string EmbeddingWithMeaning =
+            $"""
+            {EmbeddingFacet}
+            UNION ALL
+            (SELECT 1, row_number() OVER (ORDER BY public.laplace_confidence(rf.rating, rf.deviation) DESC,
+                                                   rf.claim, rf.occ),
+                    rf.target, NULL, NULL, NULL, NULL, NULL, NULL,
+                    rf.relation_label, rf.target_label,
+                    public.laplace_confidence(rf.rating, rf.deviation)::numeric, rf.witnesses
+             FROM public.laplace_response_field(ARRAY[{EmbeddingRef}] || $3::bytea[], $2, 1, 0, 160) rf
+             WHERE rf.route = 0 AND rf.claim IS NOT NULL AND rf.witnesses > 0
+             ORDER BY 2 LIMIT $2)
+            ORDER BY 1, 2
+            """;
+
+        public const string ExploreWeb =
+            """
+            SELECT encode(source_id, 'hex'),
+                   encode(type_id, 'hex'),
+                   encode(object_id, 'hex'),
+                   hop,
+                   confidence::numeric,
+                   witnesses,
+                   complete_weight,
+                   refuted
+            FROM public.laplace_entity_web($1::bytea, $2, $3, $4)
+            """;
+
+        public const string ExploreInducedEdges =
+            """
+            SELECT encode(source_id, 'hex'),
+                   encode(type_id, 'hex'),
+                   encode(object_id, 'hex'),
+                   rating::numeric,
+                   deviation::numeric,
+                   volatility::numeric,
+                   confidence::numeric,
+                   witnesses,
+                   complete_weight,
+                   refuted
+            FROM public.laplace_induced_edges($1::bytea[], 32)
+            """;
+
+        public const string LabelsFast =
+            """
+            SELECT encode(f.id, 'hex'),
+                   f.label,
+                   f.tier
+            FROM public.laplace_entity_facets(array_remove($1::bytea[], NULL), 160) f
+            """;
+    }
+
+    public static class ForwardTrace
+    {
+        public const string ForwardTraceSteps =
+            """
+            SELECT step,
+                   entity_id_hex,
+                   entity_label,
+                   stride_used,
+                   root_id_hex,
+                   candidate_count,
+                   ordered_context_count,
+                   proposal_channel_count,
+                   exact_channel_count,
+                   sequence_occurrences,
+                   covered_occurrences,
+                   relation_families,
+                   opposed_occurrences,
+                   support_anchor_id_hex,
+                   support_anchor_label,
+                   support_relation_id_hex,
+                   support_relation_label,
+                   support_outbound,
+                   support_rating,
+                   support_rd,
+                   support_witnesses,
+                   support_sources,
+                   support_contexts,
+                   declared_result,
+                   event,
+                   routing_round
+            FROM public.laplace_forward_trace($1::text, $2::int4, $3::int4, $4::float8, $5::int4, $6::int4, $7::int4)
+            """;
+    }
+
+    public static class Graph
+    {
+        public const string GraphWalk =
+            """
+            SELECT source_id::text, target_id::text, source_hop, target_hop, kind,
+                   ordinal, run_length, said, claim_id::text, predicate_id::text,
+                   rating::numeric, deviation::numeric, volatility::numeric, matches,
+                   witnesses, confidence::numeric, complete_weight, refuted, truncated
+            FROM public.laplace_graph_walk(public.blake3_from_bytea($1), $2, $3, $4)
+            """;
+
+        public const string GraphWalkFiltered =
+            """
+            SELECT source_id::text, target_id::text, source_hop, target_hop, kind,
+                   ordinal, run_length, said, claim_id::text, predicate_id::text,
+                   rating::numeric, deviation::numeric, volatility::numeric, matches,
+                   witnesses, confidence::numeric, complete_weight, refuted, truncated
+            FROM public.laplace_graph_walk(
+                public.blake3_from_bytea($1), $2, $3, $4,
+                $5::text[], $6::smallint, $7::smallint, $8::bigint)
+            """;
+
+        public const string GraphPoints =
+            """
+            SELECT id::text, tier, x, y, z, m FROM public.laplace_entity_coords(
+                ARRAY(SELECT public.blake3_from_bytea(id) FROM unnest($1::bytea[]) AS id))
+            """;
+    }
+
+    public static class Inventory
+    {
+        public const string SubstratePulse =
+            """
+            SELECT coalesce((est.j->>'entities')::bigint, (SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid='public.entity'::regclass))::bigint,
+                   coalesce((est.j->>'attestations')::bigint, (SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid='public.attestation'::regclass))::bigint,
+                   coalesce((est.j->>'consensus')::bigint, (SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid='public.consensus'::regclass))::bigint,
+                   coalesce((est.j->>'physicalities')::bigint, (SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid='public.physicality'::regclass))::bigint
+            FROM (SELECT public.laplace_estate_summary(false) AS j) est
+            """;
+
+        public const string PerfcacheReceiptHex = "SELECT public.laplace_fingerprint()";
+
+        public const string SourceRoster =
+            """
+            SELECT encode(subject_id, 'hex'),
+                   coalesce(subject_label, ''),
+                   relation_label,
+                   encode(object_id, 'hex'),
+                   coalesce(object_label, ''),
+                   observations
+            FROM public.laplace_source_roster($1::bytea, greatest(0, $2))
+            """;
+
+        public const string SubstrateCounts =
+            """
+            SELECT kv.key, (kv.value::text)::bigint
+            FROM (SELECT public.laplace_estate_summary(false) AS j) est,
+                 jsonb_each(est.j) AS kv(key, value)
+            WHERE jsonb_typeof(kv.value) = 'number'
+            ORDER BY kv.key
+            """;
+
+        public const string ConsensusStatsExact =
+            """
+            SELECT attestations,
+                   consensus,
+                   CASE WHEN dedup_ratio IS NOT NULL THEN round(dedup_ratio::numeric, 2) ELSE NULL END,
+                   avg_matches::numeric,
+                   max_matches
+            FROM public.laplace_consensus_stats()
+            """;
+
+        public const string ConsensusStatsApprox =
+            """
+            SELECT (est.j->>'attestations')::bigint AS ev,
+                   coalesce((est.j->>'consensus')::bigint, 0)::bigint AS con,
+                   CASE WHEN coalesce((est.j->>'consensus')::bigint, 0) > 0 AND (est.j->>'attestations') IS NOT NULL
+                        THEN round(((est.j->>'attestations')::bigint)::numeric / ((est.j->>'consensus')::bigint), 2)
+                        ELSE NULL END,
+                   NULL::numeric,
+                   NULL::bigint
+            FROM (SELECT public.laplace_estate_summary(false) AS j) est
+            """;
+
+        public const string WitnessInventory =
+            """
+            SELECT encode(public.blake3_send(witness), 'hex'),
+                   trust,
+                   CASE WHEN lineage IS NULL THEN NULL ELSE encode(public.blake3_send(lineage), 'hex') END,
+                   CASE WHEN record_id IS NULL THEN NULL ELSE encode(public.blake3_send(record_id), 'hex') END,
+                   CASE WHEN parent_witness IS NULL THEN NULL ELSE encode(public.blake3_send(parent_witness), 'hex') END,
+                   coalesce(nullif(name, ''), encode(public.blake3_send(witness), 'hex')),
+                   content_parts,
+                   readings,
+                   testimony_approx
+            FROM public.laplace_witness_inventory($1::text)
+            ORDER BY testimony_approx DESC, name, 1
+            """;
+
+        public const string SourceCountsApprox =
+            """
+            SELECT coalesce(nullif(name, ''), encode(public.blake3_send(witness), 'hex')),
+                   readings,
+                   parts,
+                   encode(public.blake3_send(witness), 'hex'),
+                   encode(public.blake3_send(record_id), 'hex'), trust
+            FROM public.laplace_witnesses_named()
+            ORDER BY 1, 4
+            """;
+
+        public const string MultiMatchClaimCount =
+            """
+            SELECT multi_match_claims
+            FROM public.laplace_consensus_stats()
+            """;
+
+        public const string EntitiesAndConsensusExist = "SELECT has_entities, has_standings FROM public.laplace_nonempty()";
+
+        public const string ReadinessInventory =
+            """
+            SELECT coalesce((e.j->>'entities')::bigint, 0),
+                   coalesce((e.j->>'consensus')::bigint, 0),
+                   ne.has_entities,
+                   ne.has_standings,
+                   coalesce(ra.missing_api, ARRAY[]::text[]),
+                   coalesce(bi.missing_idx, ARRAY[]::text[])
+            FROM (SELECT has_entities, has_standings FROM public.laplace_nonempty()) ne,
+                 (SELECT public.laplace_estate_summary(false) AS j) e,
+                 (
+                     SELECT array_agg(fn) FILTER (
+                         WHERE NOT EXISTS (
+                             SELECT 1 FROM pg_catalog.pg_proc p
+                             JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+                             WHERE n.nspname = 'public' AND p.proname = fn
+                         )
+                     ) AS missing_api
+                     FROM unnest(ARRAY['laplace_couple', 'laplace_salience', 'laplace_pull', 'laplace_standings', 'laplace_labels']) AS fn
+                 ) ra,
+                 (
+                     SELECT array_agg(n.nspname || '.' || ic.relname) FILTER (WHERE NOT i.indisvalid OR NOT i.indisready) AS missing_idx
+                     FROM pg_catalog.pg_index i
+                     JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
+                     JOIN pg_catalog.pg_class tc ON tc.oid = i.indrelid
+                     JOIN pg_catalog.pg_namespace n ON n.oid = tc.relnamespace
+                     WHERE n.nspname = 'public' AND tc.relname IN ('entity', 'physicality', 'attestation', 'consensus')
+                 ) bi
+            """;
+
+        public const string PerfCacheProbe = "SELECT public.blake3_send(public.laplace_text_id('the'))";
+
+        public const string ApiCatalog =
+            """
+            SELECT CASE WHEN n.nspname = 'public' THEN p.proname ELSE n.nspname || '.' || p.proname END AS name,
+                   pg_catalog.pg_get_function_arguments(p.oid) AS args,
+                   pg_catalog.pg_get_function_result(p.oid) AS returns,
+                   CASE p.prokind WHEN 'p' THEN 'procedure' ELSE 'function' END AS kind
+            FROM pg_catalog.pg_proc p
+            JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+            WHERE (n.nspname = 'ops' OR
+                   (n.nspname = 'public' AND (left(p.proname,8) = 'laplace_' OR p.proname LIKE 'blake3%')
+                    AND p.prokind = 'f' AND p.provolatile IN ('s','i') AND NOT p.prosecdef
+                    AND EXISTS (SELECT FROM pg_catalog.pg_depend d
+                        JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
+                        WHERE d.classid = 'pg_catalog.pg_proc'::regclass AND d.objid = p.oid
+                          AND d.refclassid = 'pg_catalog.pg_extension'::regclass AND d.deptype = 'e'
+                          AND e.extname = 'laplace' AND e.extnamespace = n.oid)
+                    AND NOT EXISTS (SELECT FROM unnest(p.proargtypes) a(id) JOIN pg_catalog.pg_type t ON t.oid = a.id
+                        WHERE t.typname NOT IN ('bool','text','int2','int4','int8','float8','bytea','blake3','geometry',
+                            '_bool','_text','_int2','_int4','_int8','_float8','_bytea','_blake3','_geometry'))))
+              AND pg_catalog.has_schema_privilege(n.oid,'USAGE') AND pg_catalog.has_function_privilege(p.oid,'EXECUTE')
+              AND ($1 = '' OR position(lower($1) IN lower(n.nspname || '.' || p.proname)) > 0)
+            ORDER BY name, args
+            """;
+
+        public const string SourceStatus =
+            """
+            SELECT source, decode(source_id, 'hex'), known, ingested, evidence_approx,
+                   has_entities, last_run_status, last_run_at, throughput_status, throughput_compared,
+                   throughput_rows_per_s, throughput_baseline_rows_per_s, throughput_slowdown_ratio
+            FROM ops.source_status($1::text)
+            """;
+
+        public const string SubstrateHealth =
+            """
+            SELECT 'fingerprint', public.laplace_fingerprint()
+            UNION ALL
+            SELECT v.metric, v.val
+            FROM public.laplace_nonempty() n
+            CROSS JOIN LATERAL (VALUES
+                ('has_entities', n.has_entities::text),
+                ('has_standings', n.has_standings::text)
+            ) AS v(metric, val)
+            """;
+
+        public const string HighwayPopulation =
+            """
+            SELECT registry_ready, has_matching_mask
+            FROM public.laplace_highway_ready()
+            """;
+    }
+
+    public static class Lexical
+    {
+        public const string TaxonomyTree =
+            """
+            SELECT t.direction,
+                   t.depth,
+                   encode(t.child, 'hex'),
+                   coalesce(t.child_label, encode(t.child, 'hex')),
+                   t.confidence::numeric
+            FROM public.laplace_taxonomy_tree($1::bytea, $2::text[], $3::text[], $4::int4, $5::int4, $6::int4) t
+            """;
+
+        public const string ResolveRef = "SELECT public.laplace_resolve_ref($1)";
+
+        public const string ConceptMembers =
+            """
+            SELECT encode(subject_id, 'hex'),
+                   coalesce(relation_label, 'member'),
+                   coalesce(subject_label, encode(subject_id, 'hex')),
+                   confidence::numeric,
+                   witnesses
+            FROM public.laplace_entity_claims(ARRAY[$1::bytea], 2::smallint, $2, false, false, 160)
+            """;
+
+        public const string ConceptPeers =
+            """
+            SELECT coalesce(public.laplace_label_text(public.blake3_send(c.entity), false), encode(public.blake3_send(c.entity), 'hex')),
+                   coalesce(public.laplace_label_text(public.blake3_send(c.rel), false), 'peer'),
+                   public.laplace_confidence(c.rating, c.deviation, 2::double precision),
+                   encode(public.blake3_send(c.entity), 'hex'),
+                   encode(public.blake3_send(c.rel), 'hex'), c.route
+            FROM public.laplace_couple(ARRAY[public.blake3_from_bytea($1)], -1::bigint,
+                '{}'::public.blake3[], 0::smallint, 0.0, 0,
+                NULL::public.blake3[], 2::double precision, NULL::public.blake3,
+                NULL::smallint, NULL::smallint, NULL::smallint[], NULL::smallint[]) c
+            ORDER BY 3 DESC NULLS LAST, c.entity, c.route, c.rel
+            LIMIT CASE WHEN $2 < 0 THEN NULL ELSE $2 END
+            """;
+
+        public const string WordPeerIdsBatch =
+            """
+            SELECT ($1::bytea[])[c.occ],
+                   public.blake3_send(c.entity),
+                   c.confidence
+            FROM public.laplace_strand_peers(
+                ARRAY(SELECT public.blake3_from_bytea(u) FROM unnest($1::bytea[]) AS u),
+                $2::integer::bigint, '{}'::public.blake3[],
+                NULL::public.blake3[], 2::double precision, NULL::public.blake3,
+                NULL::smallint, NULL::smallint, NULL::smallint[], NULL::smallint[]) c
+            ORDER BY c.occ, c.confidence DESC, c.claim
+            """;
+
+        public const string Senses =
+            """
+            SELECT encode(s.sense, 'hex'),
+                   encode(s.synset, 'hex'),
+                   s.synset_label,
+                   s.confidence::numeric,
+                   s.witnesses
+            FROM public.laplace_lexical_senses($1::bytea, $2::text[], $3::int4) s
+            """;
+
+        public const string Translations =
+            """
+            SELECT t.translation,
+                   t.language,
+                   t.confidence::numeric,
+                   t.witnesses
+            FROM public.laplace_lexical_translations($1::text, $2::int4) t
+            """;
+    }
+
+    public static class ResponseField
+    {
+        public const string LexiconRelations =
+            """
+            SELECT public.blake3_send(l.entity),
+                   l.content,
+                   false,
+                   l.content IS NOT NULL AND lower(l.content) = ANY(coalesce($2::text[], ARRAY[]::text[])),
+                   true
+            FROM public.laplace_labels(ARRAY(SELECT public.blake3_from_bytea(r) FROM unnest($1::bytea[]) AS r WHERE r IS NOT NULL)) l
+            """;
+
+        public const string LexiconDescriptions =
+            """
+            SELECT DISTINCT ON (c.subject_id)
+                   c.subject_id,
+                   c.object_label,
+                   false
+            FROM public.laplace_entity_claims($1::bytea[], 1::smallint, -1, false, false, 0) c
+            WHERE c.object_label IS NOT NULL
+              AND lower(c.relation_label) = ANY(ARRAY[
+                  'label', 'rdfs:label', 'name',
+                  'definition', 'definitions', 'definition of the synset',
+                  'synset gloss', 'skos:definition', 'short definition', 'gloss'
+              ])
+            ORDER BY c.subject_id,
+                     (lower(c.relation_label) = ANY(ARRAY['label', 'rdfs:label', 'name'])) DESC,
+                     (left(c.object_label, 1) = '[') ASC,
+                     c.confidence DESC,
+                     c.matches DESC,
+                     c.claim_id
+            """;
+
+        public const string LexiconReadings =
+            """
+            SELECT r.ordinal,
+                   r.hop,
+                   r.subject,
+                   coalesce(r.subject_label, encode(r.subject, 'hex')),
+                   r.relation,
+                   coalesce(r.relation_label, encode(r.relation, 'hex')),
+                   r.target,
+                   coalesce(r.target_label, encode(r.target, 'hex')),
+                   r.claim,
+                   r.via_claim,
+                   r.rating,
+                   r.deviation,
+                   r.matches,
+                   r.witnesses,
+                   r.subject_upos
+            FROM public.laplace_lexical_readings($1::bytea[], $2::text[], $3::int, 0, $4::text) r
+            """;
+
+        public const string ExportSnapshot = "SELECT pg_catalog.pg_export_snapshot()";
+    }
+
+    public static class Search
+    {
+        public const string ComputeSalience =
+            """
+            SELECT public.blake3_send(s.id),
+                   coalesce(s.info_bits, 0.0::double precision),
+                   coalesce(s.salience, 0.0::double precision)
+            FROM public.laplace_salience(
+                ARRAY(SELECT public.blake3_from_bytea(x) FROM unnest($1::bytea[]) AS x)
+            ) s
+            WHERE s.id IS NOT NULL
+            """;
+
+        public const string SearchCodeFiles =
+            """
+            SELECT encode(s.file, 'hex'),
+                   s.file_path,
+                   encode(s.unit, 'hex'),
+                   s.unit_tier,
+                   s.matched_keys,
+                   s.snippet
+            FROM public.laplace_search_code($1::bytea[], $2::text, $3::int4, $4::int4) s
+            """;
+    }
+
+    public static class EditionStore
+    {
+        public const string Perceptions =
+            """
+            SELECT laplace_text(cut_name),laplace_text(scene_name),beat,occurrence::text,
+                   person::text,laplace_text(reader),age,medium,reception,laplace_text(words),
+                   laplace_text(speech_act),relation::text,life_stage::text
+            FROM laplace_perceptions(@root::blake3,@witness::blake3)
+            """;
+
+        public const string Readings =
+            """
+            SELECT laplace_text(cut_name),laplace_text(scene_name),beat,account::text,
+                   person::text,laplace_text(reader),slot,laplace_text(mark),laplace_text(term),
+                   example::text,lesson::text,disputed,resolved::text
+            FROM laplace_aligned_readings(@root::blake3,@witness::blake3)
+            """;
+
+        public const string Read =
+            """
+            SELECT claim::text, context::text, occurrences, score
+            FROM laplace_testimony(@ids::blake3[],ARRAY[@w::blake3]) WHERE source=@w::blake3
+            """;
+
+        public const string Languages =
+            """
+            SELECT i,laplace_text((laplace_parts(path))[1]) FROM laplace_claims_each(
+                @nameIds::blake3[],NULL,'{}','{}',2::smallint,
+                ARRAY[@nameRel::blake3],3,NULL,
+                ARRAY(SELECT witness FROM laplace_witnesses_named() WHERE record_id=@isoId::blake3))
+            """;
+    }
+
+    public static class StoryResearch
+    {
+        public const string ReadPassage =
+            """
+            SELECT r.sentence, r.passage, r.disposition, w.witness::text,
+                   r.subject, r.predicate, r.object_text, r.relation::text, r.context::text,
+                   r.evidence::text[], r.declared_names
+            FROM laplace_witnesses_named() w
+            CROSS JOIN LATERAL laplace_named_predications(@passage,w.witness,@names) r
+            WHERE w.name='Universal Dependencies treebanks' AND w.trust>0
+            ORDER BY r.sentence, w.witness
+            """;
+
+        public const string Actions =
+            """
+            SELECT subject_label,relation_label,object_label,encode(claim_id,'hex'),NULL::text,witnesses,sources_csv
+            FROM laplace_entity_claims(ARRAY[@termId],1::smallint,96,true,true,512,@relations,ARRAY[@absent])
+            """;
+
+        public const string Lexical =
+            """
+            SELECT subject_label,relation_label,target_label,encode(claim,'hex'),encode(via_claim,'hex'),witnesses,NULL::text
+            FROM laplace_lexical_resolve(@termId,ARRAY['definition','example','hypernym'],24,420)
+            """;
+
+        public const string Translations = "SELECT translation, language, witnesses FROM laplace_lexical_translations(@term,256)";
+    }
+
+    public static class WriterCatalog
+    {
+        public const string Senses =
+            """
+            SELECT encode(s.sense,'hex'),s.synset_label
+            FROM laplace_lexical_senses(@termId,ARRAY['definition'],24) s
+            """;
+    }
+
+    public static class IngestJournalFiles
+    {
+        public const string Merge =
+            """
+            INSERT INTO app.ingest_run_files AS stored (
+                run_id, file_label, source_name, file_id, status, started_at, ended_at,
+                bytes, records, entities, physicalities, attestations, error
+            )
+            SELECT $1, f.* FROM unnest($2::text[], $3::text[], $4::text[], $5::text[],
+                $6::timestamptz[], $7::timestamptz[], $8::bigint[], $9::bigint[],
+                $10::bigint[], $11::bigint[], $12::bigint[], $13::text[]) AS f
+            ON CONFLICT (run_id, file_label) DO UPDATE SET
+                source_name = EXCLUDED.source_name,
+                file_id = COALESCE(EXCLUDED.file_id, stored.file_id),
+                status = CASE WHEN stored.ended_at IS NOT NULL AND EXCLUDED.ended_at IS NULL
+                              THEN stored.status ELSE EXCLUDED.status END,
+                started_at = LEAST(stored.started_at, EXCLUDED.started_at),
+                ended_at = COALESCE(EXCLUDED.ended_at, stored.ended_at),
+                bytes = GREATEST(stored.bytes, EXCLUDED.bytes),
+                records = GREATEST(stored.records, EXCLUDED.records),
+                entities = GREATEST(stored.entities, EXCLUDED.entities),
+                physicalities = GREATEST(stored.physicalities, EXCLUDED.physicalities),
+                attestations = GREATEST(stored.attestations, EXCLUDED.attestations),
+                error = COALESCE(EXCLUDED.error, stored.error)
+            """;
+    }
+
+    public static class IngestJournal
+    {
+        public const string CurrentGeneration =
+            """
+            SELECT d.oid::text || '/' || e.oid::text || '/' || a.oid::text,
+                   CASE WHEN $1 THEN ARRAY(SELECT w.witness::text FROM public.laplace_witness_trust() w) ELSE ARRAY[]::text[] END
+            FROM pg_catalog.pg_database d, pg_catalog.pg_extension e
+            JOIN pg_catalog.pg_class a ON a.relnamespace=e.extnamespace AND a.relname='attestation'
+            WHERE d.datname=current_database() AND e.extname='laplace'
+            """;
+
+        public const string RegisteredRecipes =
+            """
+            SELECT source_id, min(source_name)
+            FROM app.ingest_runs
+            WHERE source_id = ANY($1) AND status = 'completed'
+            GROUP BY source_id HAVING count(DISTINCT source_name) = 1
+            """;
+
+        public const string LatestRunsBySource =
+            """
+            SELECT DISTINCT ON (source_name)
+                   source_name, run_id::text, status, phase, started_at, ended_at
+            FROM app.ingest_runs
+            WHERE substrate_generation = $1 AND run_kind = 'recipe'
+            ORDER BY source_name, started_at DESC NULLS LAST, run_id DESC
+            """;
+
+        public const string ListRuns =
+            """
+            SELECT run_id::text, parent_run_id::text, run_kind, target_label, trace_id,
+                   source_name, source_id, host, pid, status, phase,
+                   started_at, ended_at, files_done, files_total,
+                   bytes_done, bytes_total, entities, physicalities,
+                   attestations, attestations_measured,
+                   records_done, claims_staged, compositions_total, compositions_reused,
+                   presence_rounds, presence_calls, presence_ids, cached_roots,
+                   decompose_ms, verify_ms, dedup_ms, copy_ms, publish_ms, gin_ms,
+                   elapsed_ms, error, substrate_generation
+            FROM app.ingest_runs
+            WHERE ($2::text IS NULL OR substrate_generation = $2 OR
+                   (substrate_generation IS NULL AND status <> 'running'
+                    AND source_id = ANY($4) AND source_name = ANY($5)))
+              AND ($3::text IS NULL OR source_id = $3)
+              AND ($6::text IS NULL OR $6 = 'all'
+                   OR ($6 = 'recipe' AND run_kind IN ('recipe', 'campaign'))
+                   OR ($6 = 'direct' AND run_kind IN ('direct', 'witness'))
+                   OR run_kind = $6)
+              AND ($7::uuid IS NULL OR parent_run_id = $7)
+              AND ($8::text[] IS NULL OR run_kind = 'campaign' OR source_name = ANY($8))
+            ORDER BY (status = 'running') DESC, started_at DESC NULLS LAST, run_id
+            LIMIT $1;
+            """;
+
+        public const string ListFiles =
+            """
+            SELECT run_id::text, file_label, source_name, file_id, status,
+                   started_at, ended_at, bytes, records, entities, physicalities, attestations, error
+            FROM app.ingest_run_files
+            WHERE run_id = $1
+              AND (NOT $6::boolean OR status = 'failed' OR nullif(error, '') IS NOT NULL)
+              AND ($3::text IS NULL OR EXISTS (SELECT FROM app.ingest_runs r
+                   WHERE r.run_id = $1 AND (r.substrate_generation = $3 OR
+                     (r.substrate_generation IS NULL AND r.status <> 'running'
+                      AND r.source_id = ANY($4) AND r.source_name = ANY($5)))))
+            ORDER BY (status IN ('running', 'failed')) DESC, started_at DESC NULLS LAST, file_label COLLATE "C"
+            LIMIT $2;
+            """;
+
+        public static string ListEvents(bool after, bool before, bool reverse) =>
+            $"""
+            SELECT e.event_id, e.run_id::text, e.occurred_at, e.level, e.phase,
+                   e.event_kind, e.source_name, e.file_label, e.message, e.details::text
+            FROM app.ingest_run_events e
+            WHERE e.run_id = $1
+              AND ($3::text IS NULL OR e.level = $3)
+              AND ($4::text IS NULL OR EXISTS (SELECT FROM app.ingest_runs r
+                   WHERE r.run_id = $1 AND r.substrate_generation = $4))
+            {(after ? "AND e.event_id > $5" : before ? "AND e.event_id < $5" : "")}
+            ORDER BY e.event_id {(reverse ? "DESC" : "ASC")}
+            LIMIT $2;
+            """;
+
+        public const string CloseRun =
+            """
+            UPDATE app.ingest_runs
+            SET status = $2,
+                phase = $2,
+                ended_at = COALESCE(ended_at, now()),
+                updated_at = now()
+            WHERE run_id = $1 AND substrate_generation = $3 AND status = 'running';
+            """;
+
+        public const string ClearHistory =
+            """
+            DELETE FROM app.ingest_runs
+            WHERE (substrate_generation = $1 AND status <> 'running' AND run_kind <> 'campaign' AND NOT (source_name = ANY($2)))
+               OR (substrate_generation IS DISTINCT FROM $1 AND status = 'running')
+            """;
+
+        public const string ClearGeneration =
+            """
+            DELETE FROM app.ingest_runs WHERE substrate_generation = $1 AND status <> 'running'
+            """;
+    }
+
+    public static class IngestQueue
+    {
+        public const string Start =
+            """
+            UPDATE app.ingest_queue
+            SET status = 'failed',
+                ended_at = COALESCE(ended_at, now()),
+                error = COALESCE(NULLIF(error, ''), 'Server restarted before queued job completed')
+            WHERE status = 'running';
+            """;
+
+        public const string SetPaused =
+            """
+            INSERT INTO app.ingest_queue_control (singleton, paused, updated_at)
+            VALUES (true, $1, now())
+            ON CONFLICT (singleton) DO UPDATE SET paused = EXCLUDED.paused, updated_at = now();
+            """;
+
+        public const string ClearPending =
+            """
+            UPDATE app.ingest_queue
+            SET status = 'cancelled', ended_at = now(), error = 'Cleared from queue'
+            WHERE status = 'queued';
+            """;
+
+        public const string ClearFinished =
+            """
+            DELETE FROM app.ingest_queue
+            WHERE status IN ('completed', 'failed', 'cancelled');
+            """;
+
+        public const string InsertAtPosition =
+            """
+            INSERT INTO app.ingest_queue
+                (queue_id, position, item_kind, source_name, target_path, arguments, chain_ingest, status, host, trace_id, created_at)
+            VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, 'queued', $8, $9, $10)
+            RETURNING position;
+            """;
+
+        public const string Append =
+            """
+            INSERT INTO app.ingest_queue
+                (queue_id, item_kind, source_name, target_path, arguments, chain_ingest, status, host, trace_id, created_at)
+            VALUES ($1, $2, $3, $4, $5::jsonb, $6, 'queued', $7, $8, $9)
+            RETURNING position;
+            """;
+
+        public const string MarkItemRunningLocked =
+            """
+            UPDATE app.ingest_queue
+            SET status = 'running',
+                pid = $2,
+                process_run_id = $3,
+                trace_id = COALESCE(trace_id, $4),
+                started_at = $5,
+                ended_at = NULL,
+                error = NULL
+            WHERE queue_id = $1
+            RETURNING queue_id, position, item_kind, source_name, target_path, arguments::text, chain_ingest,
+                      status, host, pid, process_run_id, trace_id, exit_code, error, created_at, started_at, ended_at;
+            """;
+
+        public const string UpdateItemStatusLocked =
+            """
+            UPDATE app.ingest_queue
+            SET status = $2,
+                exit_code = COALESCE($3, exit_code),
+                error = COALESCE($4, error),
+                ended_at = COALESCE(ended_at, $5)
+            WHERE queue_id = $1
+            RETURNING queue_id, position, item_kind, source_name, target_path, arguments::text, chain_ingest,
+                      status, host, pid, process_run_id, trace_id, exit_code, error, created_at, started_at, ended_at;
+            """;
+
+        public const string UpdatePositionsLocked = "UPDATE app.ingest_queue SET position = $2 WHERE queue_id = $1 AND status = 'queued';";
+
+        public const string ReadPaused = "SELECT paused FROM app.ingest_queue_control WHERE singleton = true;";
+
+        public const string ReadSnapshot =
+            """
+            (SELECT queue_id, position, item_kind, source_name, target_path, arguments::text, chain_ingest,
+                    status, host, pid, process_run_id, trace_id, exit_code, error, created_at, started_at, ended_at
+             FROM app.ingest_queue
+             WHERE status IN ('running', 'queued')
+             ORDER BY (status = 'running') DESC, position ASC, created_at ASC)
+            UNION ALL
+            (SELECT queue_id, position, item_kind, source_name, target_path, arguments::text, chain_ingest,
+                    status, host, pid, process_run_id, trace_id, exit_code, error, created_at, started_at, ended_at
+             FROM app.ingest_queue
+             WHERE status IN ('completed', 'failed', 'cancelled')
+             ORDER BY ended_at DESC NULLS LAST, created_at DESC
+             LIMIT 25);
+            """;
+    }
+
+    public static class KnowledgePackage
+    {
+        public const string ListForTenant =
+            """
+            SELECT p.package_id, p.display_name, p.visibility, p.witness_ids, p.min_trust, p.updated_at,
+                   (p.visibility = 'public' OR g.package_id IS NOT NULL) AS granted
+            FROM app.knowledge_packages p
+            LEFT JOIN app.tenant_knowledge_packages g
+              ON g.package_id = p.package_id AND g.tenant_id = $1
+            WHERE $2 OR p.visibility = 'public' OR g.package_id IS NOT NULL
+            ORDER BY p.package_id
+            """;
+
+        public const string TryGet =
+            """
+            SELECT package_id, display_name, visibility, witness_ids, min_trust, updated_at
+            FROM app.knowledge_packages
+            WHERE package_id = $1
+            LIMIT 1
+            """;
+
+        public const string UpsertPackage =
+            """
+            INSERT INTO app.knowledge_packages (package_id, display_name, visibility, witness_ids, min_trust, updated_at)
+            VALUES ($1, $2, $3, $4, $5, now())
+            ON CONFLICT (package_id) DO UPDATE SET
+                display_name = EXCLUDED.display_name,
+                visibility = EXCLUDED.visibility,
+                witness_ids = EXCLUDED.witness_ids,
+                min_trust = EXCLUDED.min_trust,
+                updated_at = now()
+            RETURNING package_id, display_name, visibility, witness_ids, min_trust, updated_at
+            """;
+
+        public const string GrantPackage =
+            """
+            INSERT INTO app.tenant_knowledge_packages (tenant_id, package_id, granted_by, granted_at)
+            VALUES ($1, $2, $3, now())
+            ON CONFLICT (tenant_id, package_id) DO UPDATE SET
+                granted_by = EXCLUDED.granted_by,
+                granted_at = now()
+            RETURNING tenant_id, package_id, granted_by, granted_at
+            """;
+
+        public const string RevokeGrant = "DELETE FROM app.tenant_knowledge_packages WHERE tenant_id = $1 AND package_id = $2";
+
+        public const string FetchPackages =
+            """
+            SELECT package_id, display_name, visibility, witness_ids, min_trust, updated_at
+            FROM app.knowledge_packages
+            WHERE package_id = ANY($1)
+            """;
+
+        public const string FetchTenantGrants =
+            """
+            SELECT package_id
+            FROM app.tenant_knowledge_packages
+            WHERE tenant_id = $1 AND package_id = ANY($2)
+            """;
+
+        public const string List =
+            """
+            SELECT witness_id, owner_tenant, license_kind, display_name, updated_at
+            FROM app.witness_payees
+            WHERE ($1::text IS NULL OR witness_id = $1)
+              AND ($2::text IS NULL OR owner_tenant = $2 OR license_kind = 'open_license')
+            ORDER BY witness_id
+            """;
+
+        public const string GetByWitnessIds =
+            """
+            SELECT witness_id, owner_tenant, license_kind, display_name, updated_at
+            FROM app.witness_payees
+            WHERE witness_id = ANY($1)
+            """;
+
+        public const string Upsert =
+            """
+            INSERT INTO app.witness_payees (witness_id, owner_tenant, license_kind, display_name, updated_at)
+            VALUES ($1, $2, $3, $4, now())
+            ON CONFLICT (witness_id) DO UPDATE SET
+                owner_tenant = EXCLUDED.owner_tenant,
+                license_kind = EXCLUDED.license_kind,
+                display_name = EXCLUDED.display_name,
+                updated_at = now()
+            RETURNING witness_id, owner_tenant, license_kind, display_name, updated_at
+            """;
+    }
+
+    public static class PatreonEntitlement
+    {
+        public const string FindLinkByTenant =
+            """
+            SELECT tenant_id, patreon_user_id, patreon_member_id, email, tier, pledge_cents,
+                   status, mapped_plan_id, granted_packages, linked_at, updated_at
+            FROM app.patreon_links
+            WHERE tenant_id = $1
+            LIMIT 1
+            """;
+
+        public const string FindLinkByPatreonUser =
+            """
+            SELECT tenant_id, patreon_user_id, patreon_member_id, email, tier, pledge_cents,
+                   status, mapped_plan_id, granted_packages, linked_at, updated_at
+            FROM app.patreon_links
+            WHERE patreon_user_id = $1
+            LIMIT 1
+            """;
+
+        public const string FindLinkByEmail =
+            """
+            SELECT tenant_id, patreon_user_id, patreon_member_id, email, tier, pledge_cents,
+                   status, mapped_plan_id, granted_packages, linked_at, updated_at
+            FROM app.patreon_links
+            WHERE lower(email) = lower($1)
+            LIMIT 1
+            """;
+
+        public const string UpsertLink =
+            """
+            INSERT INTO app.patreon_links
+                (tenant_id, patreon_user_id, patreon_member_id, email, tier, pledge_cents,
+                 status, mapped_plan_id, granted_packages, linked_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now())
+            ON CONFLICT (tenant_id) DO UPDATE SET
+                patreon_user_id = EXCLUDED.patreon_user_id,
+                patreon_member_id = EXCLUDED.patreon_member_id,
+                email = EXCLUDED.email,
+                tier = EXCLUDED.tier,
+                pledge_cents = EXCLUDED.pledge_cents,
+                status = EXCLUDED.status,
+                mapped_plan_id = EXCLUDED.mapped_plan_id,
+                granted_packages = EXCLUDED.granted_packages,
+                updated_at = now()
+            """;
+    }
 }

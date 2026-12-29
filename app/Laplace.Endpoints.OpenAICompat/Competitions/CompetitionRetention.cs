@@ -30,7 +30,7 @@ internal static class CompetitionRetention
             $"This workspace's plan has ended, so its events are read-only. They will be deleted on {retention.DeleteOn:d MMMM yyyy} unless the plan is renewed.")),
         statusCode: StatusCodes.Status403Forbidden);
 
-    private static async Task<Retention> ReadAsync(NpgsqlCommand command, CancellationToken ct)
+    private static async Task<Retention> ReadAsync(System.Data.Common.DbCommand command, CancellationToken ct)
     {
         await using (command)
         await using (var reader = await command.ExecuteReaderAsync(ct))

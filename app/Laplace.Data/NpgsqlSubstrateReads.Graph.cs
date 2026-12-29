@@ -1,3 +1,4 @@
+using Laplace.Engine.Core;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -23,13 +24,7 @@ public static partial class NpgsqlSubstrateReads
         bool hasFilters = (families is { Length: > 0 }) || minTier.HasValue || maxTier.HasValue || minWitnesses > 0;
         if (!hasFilters)
         {
-            return NpgsqlRead.ReadRowsAsync(conn, """
-                SELECT source_id::text, target_id::text, source_hop, target_hop, kind,
-                       ordinal, run_length, said, claim_id::text, predicate_id::text,
-                       rating::numeric, deviation::numeric, volatility::numeric, matches,
-                       witnesses, confidence::numeric, complete_weight, refuted, truncated
-                FROM public.laplace_graph_walk(public.blake3_from_bytea($1), $2, $3, $4)
-                """, MapGraphLink,
+            return NpgsqlRead.ReadRowsAsync(conn, SqlCatalog.Graph.GraphWalk, MapGraphLink,
                 p => {
                     p.AddWithValue(NpgsqlDbType.Bytea, seed);
                     p.AddWithValue(hops);
@@ -38,15 +33,7 @@ public static partial class NpgsqlSubstrateReads
                 }, ct: ct, label: "graph_walk");
         }
 
-        return NpgsqlRead.ReadRowsAsync(conn, """
-            SELECT source_id::text, target_id::text, source_hop, target_hop, kind,
-                   ordinal, run_length, said, claim_id::text, predicate_id::text,
-                   rating::numeric, deviation::numeric, volatility::numeric, matches,
-                   witnesses, confidence::numeric, complete_weight, refuted, truncated
-            FROM public.laplace_graph_walk(
-                public.blake3_from_bytea($1), $2, $3, $4,
-                $5::text[], $6::smallint, $7::smallint, $8::bigint)
-            """, MapGraphLink,
+        return NpgsqlRead.ReadRowsAsync(conn, SqlCatalog.Graph.GraphWalkFiltered, MapGraphLink,
             p => {
                 p.AddWithValue(NpgsqlDbType.Bytea, seed);
                 p.AddWithValue(hops);
@@ -73,10 +60,7 @@ public static partial class NpgsqlSubstrateReads
 
     public static Task<IReadOnlyList<GraphPoint>> GraphPointsAsync(
         NpgsqlConnection conn, byte[][] ids, CancellationToken ct) =>
-        NpgsqlRead.ReadRowsAsync(conn, """
-            SELECT id::text, tier, x, y, z, m FROM public.laplace_entity_coords(
-                ARRAY(SELECT public.blake3_from_bytea(id) FROM unnest($1::bytea[]) AS id))
-            """, static r => new GraphPoint(r.GetString(0), r.IsDBNull(1) ? null : r.GetInt16(1),
+        NpgsqlRead.ReadRowsAsync(conn, SqlCatalog.Graph.GraphPoints, static r => new GraphPoint(r.GetString(0), r.IsDBNull(1) ? null : r.GetInt16(1),
                 [r.GetDouble(2), r.GetDouble(3), r.GetDouble(4), r.GetDouble(5)]),
             p => p.AddWithValue(NpgsqlDbType.Array | NpgsqlDbType.Bytea, ids), ct: ct, label: "graph_points");
 }

@@ -124,7 +124,7 @@ internal sealed class PostgresApiKeyStore : IApiKeyStore
         return await ReadAllAsync(cmd, ct);
     }
 
-    private static async Task<IReadOnlyList<ApiKeyRecord>> ReadAllAsync(NpgsqlCommand cmd, CancellationToken ct)
+    private static async Task<IReadOnlyList<ApiKeyRecord>> ReadAllAsync(System.Data.Common.DbCommand cmd, CancellationToken ct)
     {
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         var rows = new List<ApiKeyRecord>();
@@ -147,7 +147,7 @@ internal sealed class PostgresApiKeyStore : IApiKeyStore
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    private static ApiKeyRecord Map(NpgsqlDataReader reader) => new(
+    private static ApiKeyRecord Map(System.Data.Common.DbDataReader reader) => new(
         KeyHash: reader.GetString(0),
         KeyPrefix: reader.GetString(1),
         Tenant: reader.GetString(2),
