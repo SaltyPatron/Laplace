@@ -135,47 +135,34 @@ public sealed class ManagedSearchBackend : IChessBackend
         return (ct, emit) =>
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            if (useNative && !ct.IsCancellationRequested)
+            ct.ThrowIfCancellationRequested();
+            if (useNative)
             {
-                try
-                {
-                    int nativeDepth = limits.MaxDepth < 64 ? limits.MaxDepth : 6;
-                    ulong nativeNodes = limits.MaxNodes < long.MaxValue ? (ulong)limits.MaxNodes : 200_000UL;
-                    ulong nativeWallUs = limits.MaxTimeMs < int.MaxValue ? (ulong)limits.MaxTimeMs * 1000UL : 250_000UL;
-                    var resp = nativeEngine!.ChessPlay(new EngineChessRequest(
-                        Fen: state.Board.ToFen(),
-                        Variant: state.Board.Rules.IsStandard ? null : state.Board.Rules.Law,
-                        MaxDepth: nativeDepth,
-                        QuiesceDepth: 4,
-                        MaxNodes: nativeNodes,
-                        MaxWallUs: nativeWallUs));
-                    if (resp.StatusCode == 0 && ChessEngineService.ResolveNativeMove(state.Board, resp.BestUci) is { } mv)
-                    {
-                        sw.Stop();
-                        string bestNative = mv.ToUci();
-                        long ms = Math.Max(1L, (long)(resp.WallUs / 1000));
-                        long nps = (long)(resp.NodesSearched * 1000.0 / ms);
-                        string line = $"info depth {resp.DepthReached} score cp {resp.ScoreCp} nodes {resp.NodesSearched} time {ms} nps {nps} pv {bestNative}";
-                        string infoLine = $"info string providers native={resp.Source} syzygy_wdl={resp.SyzygyWdl} from_syzygy={resp.FromSyzygy} db_probes={resp.DbProbes}";
-                        emit(line);
-                        emit(infoLine);
-                        return new ChessBackendResult(bestNative, [line, infoLine]);
-                    }
-                    if (resp.StatusCode != 0)
-                    {
-                        string errMsg = string.IsNullOrWhiteSpace(resp.Error) ? $"status={resp.StatusCode}" : resp.Error;
-                        Laplace.Ops.LaplaceLogging.LogWarning(typeof(ManagedSearchBackend),
-                            new InvalidOperationException($"Native chess search failed: {errMsg}"),
-                            "Native chess search failed ({Error}); falling back to explicit classical search.", errMsg);
-                        emit($"info string native_chess_error {errMsg}");
-                    }
-                }
-                catch (Exception ex) when (ex is DllNotFoundException or InvalidOperationException)
-                {
-                    Laplace.Ops.LaplaceLogging.LogWarning(typeof(ManagedSearchBackend), ex,
-                        "Native chess engine call failed; falling back to explicit classical search.");
-                    emit($"info string native_chess_error {ex.GetType().Name}: {ex.Message}");
-                }
+                // A depth or node limit alone carries no UCI deadline. Keep
+                // clocked searches and stop requests independently cancellable.
+                bool untimed = uciLimits.Depth is > 0 || uciLimits.Nodes is > 0;
+                ulong wallUs = limits.MaxTimeMs < int.MaxValue
+                    ? (ulong)limits.MaxTimeMs * 1000UL : untimed ? ulong.MaxValue : 0;
+                var resp = nativeEngine!.ChessPlay(new EngineChessRequest(
+                    Fen: state.Board.ToFen(),
+                    Variant: state.Board.Rules.IsStandard ? null : state.Board.Rules.Law,
+                    MaxDepth: uciLimits.Depth ?? 0,
+                    MaxNodes: uciLimits.Nodes is > 0 ? (ulong)limits.MaxNodes : 0,
+                    MaxWallUs: wallUs,
+                    CancellationToken: ct));
+                if (resp.StatusCode != 0)
+                    throw new InvalidOperationException($"Native chess search failed ({resp.StatusCode}) {resp.Error}");
+                if (ChessEngineService.ResolveNativeMove(state.Board, resp.BestUci) is not { } move)
+                    throw new InvalidDataException("Native search returned an illegal move.");
+                string bestNative = move.ToUci();
+                long ms = Math.Max(1L, (long)(resp.WallUs / 1000));
+                long nps = (long)(resp.NodesSearched * 1000.0 / ms);
+                string pv = string.Join(" ", resp.PrincipalVariation);
+                string line = $"info depth {resp.DepthReached} score cp {resp.ScoreCp} nodes {resp.NodesSearched} time {ms} nps {nps} pv {pv}";
+                string infoLine = $"info string providers native={resp.Source} syzygy_wdl={resp.SyzygyWdl} from_syzygy={resp.FromSyzygy} db_probes={resp.DbProbes}";
+                emit(line);
+                emit(infoLine);
+                return new ChessBackendResult(bestNative, [line, infoLine]);
             }
             var result = search.Think(state, limits, ct, iteration =>
             {
