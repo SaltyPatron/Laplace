@@ -63,7 +63,7 @@ try {
         }
         'Position' {
             $fen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
-            $query = [Laplace.Engine.Core.PositionQuery]::new($fen,$null,$null,2.0)
+            $query = [Laplace.Engine.Core.PositionQuery]::new($fen,[NullString]::Value,$null,2.0)
             $audit = $reader.ChessPositionAudit($query,$snap,$ct)
             $report.firstMs = $watch.Elapsed.TotalMilliseconds
             $na3 = $audit.Moves | Where-Object Uci -eq 'b1a3'
@@ -84,7 +84,7 @@ try {
                 $prior = $move.Games
             }
             $next = $reader.ChessPositionAudit([Laplace.Engine.Core.PositionQuery]::new(
-                $fen,$null,[string[]]@('b1a3'),2.0),$snap,$ct)
+                $fen,[NullString]::Value,[string[]]@('b1a3'),2.0),$snap,$ct)
             if ($next.Position -ne $na3.Next -or $next.Side -ne 1) { throw 'History was not replayed.' }
             $report.moves = $ranked.Moves | Select-Object Uci,San,Games,Rating,Deviation
         }
