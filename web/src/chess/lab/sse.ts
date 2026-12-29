@@ -65,7 +65,7 @@ export interface LabCatalog {
 
 /** Server-sent events as a typed async iterator; the one frame parser for the job feed and the raw transcript. */
 export async function* sseJson<T>(url: string, signal?: AbortSignal): AsyncGenerator<T> {
-  const res = await apiFetch(url, { signal, credentials: 'same-origin' });
+  const res = await apiFetch(url, { signal, credentials: 'same-origin' }, 60 * 60_000);
   if (!res.ok || !res.body) throw new Error(`${res.status} SSE failed`);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();

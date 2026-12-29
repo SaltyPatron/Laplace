@@ -18,7 +18,7 @@ async function load(relative) {
   return loadSourceModule(new URL(relative, import.meta.url));
 }
 const { ReadResource } = await load('../src/ui/lib/readResource.ts');
-const { apiGet, apiPost, apiPostJson, apiPutText, ApiError, PaymentRequiredError } = await load('../src/api/client.ts');
+const { apiFetch, apiGet, apiPost, apiPostJson, apiPutText, ApiError, PaymentRequiredError } = await load('../src/api/client.ts');
 const deferred = () => {
   let resolve, reject;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
@@ -119,17 +119,35 @@ async function withFetch(fetcher, exercise) {
   finally { globalThis.fetch = original; globalThis.window = previousWindow; console.error = previousConsoleError; }
 }
 test('all JSON transports forward AbortSignal and declared request scope', async () => {
-  const signal = new AbortController().signal; const calls = [];
+  const caller = new AbortController(); const { signal } = caller; const calls = [];
   await withFetch(async (path, init) => { calls.push({ path, init }); return Response.json({ ok: true }); }, async () => {
     const opts = { signal, tenant: 'A', quoteId: 'Q', session: 'S', operatorToken: 'protected' };
     await apiGet('/read', opts); await apiPost('/write', { text: ' King ' }, opts); await apiPutText('/config', ' { "a":1 }\n', opts);
   });
   assert.equal(calls.length, 3);
+  for (const { init } of calls) assert.equal(init.signal.aborted, false);
+  caller.abort(new Error('caller cancelled'));
   for (const { init } of calls) {
-    assert.equal(init.signal, signal); assert.equal(new Headers(init.headers).get('X-Laplace-Tenant'), 'A');
+    assert.equal(init.signal.aborted, true);
+    assert.equal(init.signal.reason, signal.reason); assert.equal(new Headers(init.headers).get('X-Laplace-Tenant'), 'A');
     assert.equal(new Headers(init.headers).get('X-Laplace-Quote-Id'), 'Q');
   }
   assert.equal(calls[1].init.body, '{"text":" King "}'); assert.equal(calls[2].init.body, ' { "a":1 }\n');
+});
+test('deadlines reach requests with and without independent caller signals', async () => {
+  const caller = new AbortController();
+  const signals = [];
+  await withFetch(async (_, init) => { signals.push(init.signal); return Response.json({}); }, async () => {
+    await apiFetch('/read', {}, 1);
+    await apiFetch('/read', { signal: caller.signal }, 1);
+    await new Promise(resolve => setTimeout(resolve, 20));
+  });
+  assert.equal(signals.length, 2);
+  for (const signal of signals) {
+    assert.equal(signal.aborted, true);
+    assert.equal(signal.reason.name, 'TimeoutError');
+  }
+  assert.equal(caller.signal.aborted, false);
 });
 test('204 is a completed no-body response rather than a JSON parsing failure', async () => {
   await withFetch(async () => new Response(null, { status: 204 }), async () => assert.equal(await apiPost('/write', {}), undefined));

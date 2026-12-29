@@ -71,10 +71,12 @@ function object(value: unknown): Record<string, unknown> | undefined {
 
 // A failed credential check can retire a browser session. A 403 is only
 // an operation refusal. Never retry the original request from this hook.
-export async function apiFetch(path: string, init: RequestInit): Promise<Response> {
+export async function apiFetch(path: string, init: RequestInit, timeoutMs = 90_000): Promise<Response> {
   const generation = workspaceGeneration;
-  const response = await fetch(path, init);
-  if (response.status === 401 && generation === workspaceGeneration && !init.signal?.aborted &&
+  const deadline = AbortSignal.timeout(timeoutMs);
+  const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
+  const response = await fetch(path, { ...init, signal });
+  if (response.status === 401 && generation === workspaceGeneration && !signal.aborted &&
       (path.startsWith('/v1/') || path.startsWith('/chess/')) && path !== '/v1/auth/me' && typeof window !== 'undefined')
     window.dispatchEvent(new Event('laplace:check-session'));
   return response;

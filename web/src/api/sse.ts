@@ -79,7 +79,7 @@ export async function* streamChat(
     headers: laplaceHeaders(opts),
     body: JSON.stringify(payload),
     signal,
-  });
+  }, 15 * 60_000);
   // The session key is in the response headers, before any body frame; the
   // caller keeps it so its next turn is admitted into the same session.
   requestId = res.headers.get('x-correlation-id') ?? res.headers.get('x-request-id') ?? undefined;

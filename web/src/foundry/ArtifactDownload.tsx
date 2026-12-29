@@ -17,7 +17,7 @@ export function ArtifactDownload({ticket,digest,filename,size}:{ticket:string;di
     setError('');
     try {
       const response=await apiFetch('/v1/synthesis/download',{method:'POST',credentials:'same-origin',headers:laplaceHeaders({tenant}),
-        body:JSON.stringify({ticket}),signal:controller.signal,cache:'no-store'});
+        body:JSON.stringify({ticket}),signal:controller.signal,cache:'no-store'}, 60 * 60_000);
       if(!response.ok) throw new Error(response.status===409?'The artifact changed.':response.status===403?'Export access changed.':
         response.status===404?'The ticket expired or the artifact is unavailable.':'Download failed. Retry the download without exporting again.');
       const blob=await response.blob();
