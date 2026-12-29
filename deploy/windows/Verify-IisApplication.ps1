@@ -1,6 +1,7 @@
 #Requires -Version 7
 [CmdletBinding()]
-param([string]$Installation,[string]$ReceiptDirectory,[switch]$Browser,[string]$BrowserChannel='msedge')
+param([string]$Installation,[string]$ReceiptDirectory,[switch]$Browser,[string]$BrowserChannel='msedge',
+      [pscustomobject]$DesktopInventory)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/../../scripts/win/machine-env.ps1"
 . "$PSScriptRoot/iis-runtime.ps1"
@@ -24,6 +25,18 @@ try{
     }
     $bearer=Get-IisVerificationBearer $c
     $result=Test-IisEndpoint $c -Manifest $manifest -Bearer $bearer
+    if($PSBoundParameters.ContainsKey('DesktopInventory')){
+        if($DesktopInventory.passed -ne $true -or $DesktopInventory.host -ine $c.database.host -or
+           $DesktopInventory.substrates.Count -ne 1 -or
+           $DesktopInventory.substrates[0].database -cne $c.database.substrate_database -or
+           $DesktopInventory.serving.release -cne $manifest.revision -or
+           $DesktopInventory.serving.engine_sha256 -ine $result.serving.engine_sha256){
+            throw 'Database verification and live IIS verification selected different installations.'
+        }
+        $result.installed_extension=$DesktopInventory.substrates[0].extension
+        $result.installed_cluster=$DesktopInventory.cluster
+        $result.installed_uci=$DesktopInventory.uci.status
+    }
     $result.revision=$manifest.revision
     $result.release=$release
     $result.package_integrity='passed'
