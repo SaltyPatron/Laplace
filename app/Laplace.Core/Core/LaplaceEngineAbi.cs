@@ -223,6 +223,22 @@ public static unsafe class LaplaceEngineAbi
 
     private static nint EnsureLoaded() => Handle.Value;
 
+    // On Windows HMODULE is the image base. Match the bound handle, even
+    // when another copy of the library is present on the search path.
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public static string LoadedWindowsImageSha256()
+    {
+        var image = EnsureLoaded();
+        using var worker = System.Diagnostics.Process.GetCurrentProcess();
+        foreach (System.Diagnostics.ProcessModule module in worker.Modules)
+        {
+            if (module.BaseAddress != image) continue;
+            using var stream = File.OpenRead(module.FileName);
+            return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stream));
+        }
+        throw new InvalidOperationException("The bound Engine module is absent from the worker module list.");
+    }
+
     private static nint LoadLibrary()
     {
         EnsureNativeSearchEnvironment();

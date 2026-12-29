@@ -104,7 +104,7 @@ try {
         if ($changed -or $Force) { Restart-PublishedIisPool }
         else { Write-Host 'IIS package and configuration unchanged: app pool recycling skipped; verifying the running application.' }
         for($i=0;$i -lt 12;$i++){
-            try{$result=Test-IisEndpoint $c @check;break}catch{if($i -eq 11){throw};Start-Sleep -Seconds 2}
+            try{$result=Test-IisEndpoint $c -Manifest $manifest @check;break}catch{if($i -eq 11){throw};Start-Sleep -Seconds 2}
         }
     } catch {
         if ($changed) {

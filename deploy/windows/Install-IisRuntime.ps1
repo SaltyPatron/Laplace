@@ -12,7 +12,7 @@ if($Package){
     if(-not $setup){throw '-Package applies only to installation or repair.'}
     $manifest=Test-IisPackage $Package
     $c.revision=$manifest.revision;$c.publish=[IO.Path]::GetFullPath($Package)
-}elseif($setup -and (Test-Path -LiteralPath $selection)){
+}elseif(Test-Path -LiteralPath $selection){
     $active=Get-Content -LiteralPath $selection -Raw|ConvertFrom-Json
     if($active.revision -notmatch '^[a-f0-9]{7,64}$'){throw 'The installed release selection is invalid.'}
     $c.revision=$active.revision;$c.publish=Join-Path $web ('releases/'+$c.revision)
@@ -21,7 +21,8 @@ if($Plan){$c | ConvertTo-Json -Depth 12;return}
 $chessAccess=@(Get-IisChessAccess $c)
 if($Operation -eq 'Verify'){
     . "$PSScriptRoot/../../scripts/win/machine-env.ps1"
-    Test-IisEndpoint $c | ConvertTo-Json
+    $manifest=Test-IisPackage $c.publish
+    Test-IisEndpoint $c -Manifest $manifest | ConvertTo-Json
     return
 }
 if($setup){
@@ -191,12 +192,12 @@ try {
     $verified=$null
     $verificationBearer=Get-IisVerificationBearer $c
     for($attempt=0;$attempt -lt 12;$attempt++){
-        try{$verified=Test-IisEndpoint $c -Bearer $verificationBearer;break}catch{if($attempt -eq 11){throw};Start-Sleep -Seconds 2}
+        try{$verified=Test-IisEndpoint $c -Manifest $manifest -Bearer $verificationBearer;break}catch{if($attempt -eq 11){throw};Start-Sleep -Seconds 2}
     }
     $manager=[Microsoft.Web.Administration.ServerManager]::new()
     try{$null=$manager.ApplicationPools[$c.pool].Recycle()}finally{$manager.Dispose()}
     for($attempt=0;$attempt -lt 12;$attempt++){
-        try{$verified=Test-IisEndpoint $c -Bearer $verificationBearer;break}catch{if($attempt -eq 11){throw};Start-Sleep -Seconds 2}
+        try{$verified=Test-IisEndpoint $c -Manifest $manifest -Bearer $verificationBearer;break}catch{if($attempt -eq 11){throw};Start-Sleep -Seconds 2}
     }
     $verified.pool_restart='passed'
 }catch{

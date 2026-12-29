@@ -373,7 +373,18 @@ function Get-IisVerificationBearer($c) {
        $config.application_database -ne $c.database.application_database){throw 'Verifier and application database selections disagree.'}
     Get-DevelopmentWorkloadAssertion $config (Join-Path $c.directory 'state/workloads.json')
 }
-function Test-IisEndpoint($c,[string]$Bearer='',[string]$Base='',[switch]$LocalPublication) {
+function Assert-IisServingRelease($Manifest,$Headers) {
+    # Test-IisPackage already verified the four copies with Test-IisNativeClosure.
+    $image=@($Manifest.files | Where-Object path -EQ 'laplace_engine_abi.dll')
+    if($image.Count -ne 1 -or $image[0].sha256 -notmatch '^[a-f0-9]{64}$'){throw 'Missing or ambiguous API Engine digest.'}
+    $revision=[string]($Headers['X-Laplace-Release'] -join ',')
+    $engine=[string]($Headers['X-Laplace-Engine-Sha256'] -join ',')
+    if(-not $revision -or $revision -cne $Manifest.revision){throw "The IIS worker did not confirm release $($Manifest.revision). Reported '$revision'."}
+    if($engine -ine $image[0].sha256){throw 'The bound IIS Engine image differs from the verified package.'}
+    return @{release=$revision;engine_sha256=$engine;consumers=@('api','cli','uci','migrations')}
+}
+
+function Test-IisEndpoint($c,[Parameter(Mandatory)]$Manifest,[string]$Bearer='',[string]$Base='',[switch]$LocalPublication) {
     $base=if($Base){$Base.TrimEnd('/')}else{$c.origin.TrimEnd('/')}
     if($LocalPublication){
         if($Bearer -or $base -cne $c.origin.TrimEnd('/')){throw 'Select the installed local origin without a service assertion.'}
@@ -386,6 +397,7 @@ function Test-IisEndpoint($c,[string]$Bearer='',[string]$Base='',[switch]$LocalP
     $health=Invoke-RestMethod "$base/health" -NoProxy -TimeoutSec 20
     if($health.status -ne 'ok'){throw 'IIS application liveness failed.'}
     $ready=Invoke-WebRequest "$base/health/ready" -NoProxy -TimeoutSec 20 -SkipHttpErrorCheck
+    $serving=Assert-IisServingRelease $Manifest $ready.Headers
     $state=$ready.Content | ConvertFrom-Json
     if($state.substrate_reachable -ne $true){throw "IIS application cannot reach its substrate database: $($state.detail)"}
     if($state.perfcache_ready -ne $true){throw "IIS application native perfcache is unavailable: $($state.detail)"}
@@ -455,7 +467,7 @@ function Test-IisEndpoint($c,[string]$Bearer='',[string]$Base='',[switch]$LocalP
             }
         }finally{$client.Dispose();$handler.Dispose()}
     }
-    $result=@{verified_utc=[DateTime]::UtcNow.ToString('o');origin=$base;health='passed';substrate='passed';perfcache='passed';ui='passed';ui_entry_assets=$assets.Count;providers=@($auth.providers.id);callbacks=$redirects;product_ready=$state.ready}
+    $result=@{verified_utc=[DateTime]::UtcNow.ToString('o');origin=$base;health='passed';substrate='passed';perfcache='passed';ui='passed';ui_entry_assets=$assets.Count;providers=@($auth.providers.id);callbacks=$redirects;product_ready=$state.ready;serving=$serving}
     if($LocalPublication){
         $result.scope='local-publication'
         $result.sspi_tls_databases='passed'

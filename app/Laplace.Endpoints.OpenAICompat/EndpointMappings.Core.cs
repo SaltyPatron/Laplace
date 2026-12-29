@@ -4,6 +4,18 @@ namespace Laplace.Endpoints.OpenAICompat;
 
 internal static class CoreEndpoints
 {
+    // Only the installed IIS layout has a release manifest. Read once per
+    // worker from the loaded assembly's directory, never the active pointer.
+    private static readonly Lazy<(string Release, string Engine)?> InstalledRuntime = new(() =>
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        var directory = Path.GetDirectoryName(typeof(CoreEndpoints).Assembly.Location);
+        if (string.IsNullOrEmpty(directory) || !File.Exists(Path.Combine(directory, "iis-package.json"))) return null;
+        var release = Path.GetFileName(directory);
+        if (release.Length is < 7 or > 64 || !release.All(char.IsAsciiHexDigit)) return null;
+        return (release, Laplace.Engine.Core.LaplaceEngineAbi.LoadedWindowsImageSha256());
+    });
+
     public static void MapCoreEndpoints(this WebApplication app)
     {
 
@@ -15,8 +27,14 @@ internal static class CoreEndpoints
 
 
 
-        app.MapGet("/health/ready", async (ISubstrateClient substrate, CancellationToken ct) =>
+        app.MapGet("/health/ready", async (ISubstrateClient substrate, HttpResponse response, CancellationToken ct) =>
         {
+            response.Headers.CacheControl = "no-store";
+            if (InstalledRuntime.Value is { } runtime)
+            {
+                response.Headers["X-Laplace-Release"] = runtime.Release;
+                response.Headers["X-Laplace-Engine-Sha256"] = runtime.Engine;
+            }
             var report = await substrate.ReadinessAsync(ct);
             return Results.Json(report, statusCode: report.Ready
                 ? StatusCodes.Status200OK

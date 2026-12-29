@@ -42,7 +42,7 @@ try {
     $stdout=$process.StandardOutput.ReadToEndAsync();$stderr=$process.StandardError.ReadToEndAsync()
     $verificationBearer=Get-IisVerificationBearer $c
     for($attempt=0;$attempt -lt 15;$attempt++){
-        try{$result=Test-IisEndpoint $c -Bearer $verificationBearer -Base ('http://localhost:'+$Port);break}catch{if($process.HasExited -or $attempt -eq 14){throw};Start-Sleep -Seconds 1}
+        try{$result=Test-IisEndpoint $c -Manifest $manifest -Bearer $verificationBearer -Base ('http://localhost:'+$Port);break}catch{if($process.HasExited -or $attempt -eq 14){throw};Start-Sleep -Seconds 1}
     }
     $result.package=$manifest.revision;$result.hosting='IIS Express / ANCM in-process';$result.credential_source='host-local'
     Write-IisAtomic (Join-Path $WorkDirectory 'verification.json') (Iis-Json $result)

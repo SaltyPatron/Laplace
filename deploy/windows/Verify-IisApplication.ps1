@@ -23,7 +23,7 @@ try{
         throw 'ANCM does not select the declared installed release.'
     }
     $bearer=Get-IisVerificationBearer $c
-    $result=Test-IisEndpoint $c -Bearer $bearer
+    $result=Test-IisEndpoint $c -Manifest $manifest -Bearer $bearer
     $result.revision=$manifest.revision
     $result.release=$release
     $result.package_integrity='passed'
