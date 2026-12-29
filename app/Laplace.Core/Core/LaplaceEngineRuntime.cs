@@ -10,7 +10,7 @@ namespace Laplace.Engine.Core;
 /// Readers hold the handle alive while the native scheduler leases concurrent lanes.
 /// Disposal waits for all in-flight calls.
 /// </summary>
-public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimSubjectReader, INameReader, IFieldReader, IEnginePoolReader, ICodeReader, IExplorerReader
+public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimSubjectReader, INameReader, IFieldReader, IEnginePoolReader, ICodeReader, IExplorerReader, IEngineInventory
 {
     private readonly ReaderWriterLockSlim _disposeLock = new();
     private nint _handle;
@@ -709,6 +709,14 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimS
 
     public EvidenceEdge[] EntityWeb(WebQuery query, string? snapshot, CancellationToken ct) =>
         WithHandle(h => LaplaceEngineAbi.EntityWeb(h, query, snapshot, ct));
+
+    public EngineHealth Health(CancellationToken ct) => WithHandle(h => LaplaceEngineAbi.Health(h, ct));
+
+    public EvidenceEdge[] SourceRoster(Hash128 source, int limit, string? snapshot, CancellationToken ct) =>
+        WithHandle(h => LaplaceEngineAbi.SourceRoster(h, source, limit, snapshot, ct));
+
+    public EngineWitnessShare[] WitnessAttributionBp(Hash128[] claims, string? snapshot, CancellationToken ct) =>
+        WithHandle(h => LaplaceEngineAbi.WitnessAttributionBp(h, claims, snapshot, ct));
 
     public RosterPlayer[] ChessPlayers(PlayerQuery query, string? snapshot, CancellationToken ct) =>
         WithHandle(h => LaplaceEngineAbi.ChessPlayers(h, query, snapshot, ct));

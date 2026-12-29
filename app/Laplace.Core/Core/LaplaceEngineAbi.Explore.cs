@@ -19,6 +19,13 @@ public sealed record WalkQuery(Hash128 Seed, Hash128[]? Relations, double HopTax
     int Depth, int Breadth, int Limit, bool Directed);
 public sealed record WebQuery(Hash128 Seed, Hash128 Member, Hash128 Trajectory, double HopTax,
     int Hops, int Fanout, int MaxNodes);
+public readonly record struct EngineHealth(long Registrations, bool RegistryReady, bool MaskPresent, LpEnginePoolStatus Pool);
+public interface IEngineInventory
+{
+    EngineHealth Health(CancellationToken ct);
+    EvidenceEdge[] SourceRoster(Hash128 source, int limit, string? snapshot, CancellationToken ct);
+    EngineWitnessShare[] WitnessAttributionBp(Hash128[] claims, string? snapshot, CancellationToken ct);
+}
 public interface IExplorerReader
 {
     EvidenceEdge[] Leaderboard(LeaderQuery query, string? snapshot, CancellationToken ct);
@@ -103,6 +110,51 @@ public static unsafe partial class LaplaceEngineAbi
         public TrajectoryMask* required;
         public long* hilbert;
         public int nkeys, ntiers, nbits, limit, offset, capacity;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeSource { public lp_id source; public int limit; }
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeAttribution { public lp_id* claims; public int count; }
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeHealth { public long registrations; public int ready, mask; }
+
+    internal static EvidenceEdge[] SourceRoster(nint handle, Hash128 source, int limit, string? snapshot,
+        CancellationToken ct)
+    {
+        NativeSource query = new() { source = source.ToNative(), limit = limit };
+        return Edges(handle, "lp_engine_source_roster", &query, snapshot, ct);
+    }
+
+    internal static EngineWitnessShare[] WitnessAttributionBp(nint handle, Hash128[] claims, string? snapshot,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(claims);
+        fixed (lp_id* ids = OptionalKeys(claims))
+        {
+            NativeAttribution query = new() { claims = ids, count = claims.Length };
+            return ReadProjection<LpEngineWitnessShare, EngineWitnessShare>(handle, "lp_engine_witness_attribution_bp",
+                "lp_engine_witness_shares_free", &query, snapshot, ct, static row =>
+                    new(Hash128.FromNative(row.witness), row.trust, row.fisher_info, row.games, row.share_bp));
+        }
+    }
+
+    internal static EngineHealth Health(nint handle, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var read = (delegate* unmanaged[Cdecl]<nint, delegate* unmanaged[Cdecl]<nint, int>, nint, NativeHealth*, byte*, nuint, int>)
+            NativeLibrary.GetExport(EnsureLoaded(), "lp_engine_health");
+        NativeHealth result = default;
+        byte* error = stackalloc byte[512];
+        var token = GCHandle.Alloc(ct);
+        try
+        {
+            int rc = read(handle, &IsCancelled, GCHandle.ToIntPtr(token), &result, error, 512);
+            ct.ThrowIfCancellationRequested();
+            if (rc != 0) throw new IOException(ReadFixedUtf8(error, 512));
+            return new(result.registrations, result.ready != 0, result.mask != 0, PoolStatus(handle));
+        }
+        finally { token.Free(); }
     }
 
     // A null pointer asks for all rows. Preserve the non-null empty set.

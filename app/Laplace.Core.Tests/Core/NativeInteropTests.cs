@@ -44,6 +44,18 @@ public class NativeInteropTests
     }
 
     [Fact]
+    public void InventoryLayouts()
+    {
+        Assert.Equal(16, Marshal.SizeOf<LaplaceEngineAbi.NativeHealth>());
+        Assert.Equal(8, Marshal.OffsetOf<LaplaceEngineAbi.NativeHealth>("ready").ToInt32());
+        Assert.Equal(20, Marshal.SizeOf<LaplaceEngineAbi.NativeSource>());
+        Assert.Equal(16, Marshal.OffsetOf<LaplaceEngineAbi.NativeSource>("limit").ToInt32());
+        Assert.Equal(16, Marshal.SizeOf<LaplaceEngineAbi.NativeAttribution>());
+        Assert.Equal(48, Marshal.SizeOf<LpEngineWitnessShare>());
+        Assert.Equal(40, Marshal.OffsetOf<LpEngineWitnessShare>("share_bp").ToInt32());
+    }
+
+    [Fact]
     public void ExplorerLayouts()
     {
         Assert.Equal(32, Marshal.SizeOf<LaplaceEngineAbi.NativeLabel>());
