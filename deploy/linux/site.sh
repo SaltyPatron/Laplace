@@ -133,7 +133,7 @@ runtime_inventory() {
   local -a files=(.laplace-source-revision wwwroot/.laplace-web-source-revision wwwroot/index.html
     Laplace.Endpoints.OpenAICompat.dll mcp-runtime/Laplace.Endpoints.Mcp.dll
     migrations/Laplace.Migrations.dll lichess-runtime/Laplace.Endpoints.Lichess.dll
-    cli/Laplace.Cli.dll cli/laplace bin/lpm uci/laplace-uci
+    cli/Laplace.Cli.dll bin/lpm uci/laplace-uci
     uci-connector/laplace-uci-connect uci-connector/revision.txt uci-connector/setup.py
     uci-connector/installations/hart-server.json uci-connector/installations/hart-prod.json)
   if [[ -e .laplace-operations-revision ]]; then
@@ -141,6 +141,8 @@ runtime_inventory() {
   fi
   local component library cache LC_ALL=C
   for component in . cli mcp-runtime uci lichess-runtime migrations; do
+    cmp -s laplace "$component/laplace" || fail "Mismatched native CLI in $component"
+    files+=("$component/laplace")
     for library in liblaplace.so liblaplace_engine_abi.so; do
       cmp -s "$library" "$component/$library" || fail "Mismatched $library in $component"
       files+=("$component/$library")
@@ -727,16 +729,10 @@ phase_app() {
   [[ -f "$stage/app/Laplace.Endpoints.OpenAICompat.dll" ]] || fail "API not staged"
   # the MCP server (laplace-mcp.service) in its own directory of the app, with the same native closure beside it
   stage_companion "$stage/app" Laplace.Endpoints.Mcp mcp-runtime
-  for f in "$stage/app"/lib*.so*; do [[ -e "$f" ]] && cp -fL "$f" "$stage/app/mcp-runtime/"; done
   [[ -f "$stage/app/mcp-runtime/Laplace.Endpoints.Mcp.dll" ]] || fail "MCP server not staged"
   # Chess entry points belong to the same monorepo release and native closure.
   stage_companion "$stage/app" Laplace.Chess.Uci uci
   stage_companion "$stage/app" Laplace.Endpoints.Lichess lichess-runtime
-  for f in "$stage/app"/lib*.so*; do
-    [[ -e "$f" ]] || continue
-    cp -fL "$f" "$stage/app/uci/"
-    cp -fL "$f" "$stage/app/lichess-runtime/"
-  done
   [[ -x "$stage/app/uci/laplace-uci" && -f "$stage/app/lichess-runtime/Laplace.Endpoints.Lichess.dll" ]] || fail "chess runtimes not staged"
   # The UCI connector (Laplace-UCI) travels with the release; production publishes it from the installed app.
   local uci_source="${LAPLACE_UCI_SOURCE:-$LAPLACE_DEPSRC/Laplace-UCI}"
@@ -749,13 +745,6 @@ phase_app() {
   # Both API and MCP launch the same installed CLI. A serving host must not
   # depend on a runner checkout or an old in-repository build directory.
   stage_companion "$stage/app" Laplace.Cli cli
-  for f in "$stage/app"/lib*.so*; do [[ -e "$f" ]] && cp -fL "$f" "$stage/app/cli/"; done
-  # Each entry point can compose identities during assembly initialization,
-  # before its host reads environment files. Ship its canonical floor alongside
-  # the native libraries; the promotion bundle deduplicates identical files.
-  for f in liblaplace.so liblaplace_engine_abi.so; do
-    cp -fL "$stage/app/$f" "$stage/app/migrations/"
-  done
   local component cache cache_src
   for cache in "${site_caches[@]}"; do
     cache_src="$SITE_BUILD/share/laplace/$cache"
@@ -766,13 +755,17 @@ phase_app() {
       ln -f "$stage/app/share/laplace/$cache" "$stage/app/$component/share/laplace/$cache"
     done
   done
-  install -m 0775 "$LAPLACE_INSTALL_PREFIX/bin/laplace" "$stage/app/cli/laplace"
+  install -m 0775 "$LAPLACE_INSTALL_PREFIX/bin/laplace" "$stage/app/laplace"
   # lpm beside the API (ResolveLpmBinary: <app>/bin/lpm; release root <app> holds share/laplace).
   local mcp_pkg
   mcp_pkg=$(<"$SITE_BUILD/.mcp-package")
   install -D -m 0775 "$mcp_pkg/bin/lpm" "$stage/app/bin/lpm"
   cmp -s "$mcp_pkg/lib/liblpm.so" "$stage/app/liblpm.so" || fail "Stale MCP library"
-  ( cd "$stage/app" && LD_LIBRARY_PATH="$stage/app" ldd bin/lpm | grep -q 'not found' ) && fail "staged lpm has unresolved libraries"
+  python3 "$ROOT/deploy/linux/application-loader.py" --relocate "$stage/app"
+  ( oneapi
+    python3 "$ROOT/deploy/linux/verify-native-release.py" "$stage/app/liblaplace.so" \
+      "$stage/app/liblaplace_engine_abi.so" "${LAPLACE_RECIPE_ENGINE_SOURCE:-$LAPLACE_DEPSRC/Laplace-Engine}" 8>&-
+  )
   if [[ -e "$stage/app/grammars/pdfium.so" ]]; then
     install -m 0644 "$LAPLACE_INSTALL_PREFIX/lib/grammars/pdfium-LICENSES.txt" "$stage/app/cli/grammars/"
   fi
@@ -885,6 +878,7 @@ phase_publish() {
     --exclude-from="$ROOT/deploy/linux/site-local.exclude" \
     "$SITE_WORK/stage/app/" "$LAPLACE_APP_DIR/"
   verify_runtime "$LAPLACE_APP_DIR" "$SITE_WORK/stage/app"
+  python3 "$ROOT/deploy/linux/application-loader.py" "$LAPLACE_APP_DIR"
   mkdir -p "$LAPLACE_APP_DIR/logs"
   api_env
   mcp_env
@@ -1135,6 +1129,7 @@ phase_receive() {
   [[ -d "$SITE_WORK/stage/share/laplace" ]] || fail "bundle perf-caches are missing"
   [[ -x "$SITE_WORK/stage/app/cli/Laplace.Cli" ]] || fail "bundle CLI is missing or not executable"
   verify_cli_package "$SITE_WORK/stage/app/cli" || fail "received CLI runtime verification failed"
+  python3 "$ROOT/deploy/linux/application-loader.py" "$SITE_WORK/stage/app"
   prepare_connector
   echo "  $(cat "$SITE_WORK/stage/app/.laplace-source-revision")"
 }
@@ -1148,6 +1143,7 @@ phase_smoke() {
   else
     verify_runtime "$LAPLACE_APP_DIR"
   fi
+  python3 "$ROOT/deploy/linux/application-loader.py" "$LAPLACE_APP_DIR"
   if ! installed_revision=$(revision "$LAPLACE_APP_DIR"); then installed_revision=unknown; rc=1; fi
   if verify_cli_package "$LAPLACE_APP_DIR/cli"; then
     echo '| Installed monorepo CLI caches and native decomposition | passed |' >> "$SUMMARY"
@@ -1252,6 +1248,7 @@ phase_smoke() {
 phase_readback() {
   revision "$LAPLACE_APP_DIR"
   verify_runtime "$LAPLACE_APP_DIR"
+  python3 "$ROOT/deploy/linux/application-loader.py" "$LAPLACE_APP_DIR"
 }
 
 phase_status() {

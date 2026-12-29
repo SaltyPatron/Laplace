@@ -84,6 +84,9 @@ cp "$(dirname "$LAPLACE_TIER0")/tier0.routes" "$7"
 printf '{"paths":[]}\n'
 ENGINE
 chmod 755 "$work/bundle/app/cli/laplace"
+for component in . mcp-runtime uci lichess-runtime migrations; do
+  cp "$work/bundle/app/cli/laplace" "$work/bundle/app/$component/laplace"
+done
 printf new > "$work/bundle/share/laplace/cache"
 printf old > "$work/installed/share/laplace/cache"
 unset LAPLACE_DELIVERY_ENVIRONMENT LAPLACE_OPERATIONS_REVISION
@@ -112,7 +115,7 @@ chmod 755 "$work/stage/app/cli/laplace"
 if bash -c 'set -euo pipefail; fail() { echo "$*" >&2; exit 1; }; source "$SITE_WORK/functions.sh"; verify_runtime "$SITE_WORK/stage/app"' > "$work/wrong-engine" 2>&1; then
   echo 'FAIL accepted a changed Engine with matching source receipts'; exit 1
 fi
-grep -q 'runtime file mismatch' "$work/wrong-engine"
+grep -q 'Mismatched native CLI in cli' "$work/wrong-engine"
 if bash -c 'set -euo pipefail; source "$SITE_WORK/functions.sh"; verify_cli_package "$SITE_WORK/stage/app/cli"' > "$work/missing-native-result" 2>&1; then
   echo 'FAIL accepted Native query compiler loader failure'; exit 1
 fi
