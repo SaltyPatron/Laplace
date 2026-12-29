@@ -46,6 +46,14 @@ public class NativeInteropTests
     [Fact]
     public void RankingLayouts()
     {
+        Assert.Equal(28, Marshal.SizeOf<LaplaceEngineAbi.NativePeerQuery>());
+        Assert.Equal(80, Marshal.SizeOf<LaplaceEngineAbi.NativePeer>());
+        Assert.Equal(40, Marshal.OffsetOf<LaplaceEngineAbi.NativePeer>("paths").ToInt32());
+        Assert.Equal(40, Marshal.SizeOf<LaplaceEngineAbi.NativeVertex>());
+        Assert.Equal(88, Marshal.SizeOf<LaplaceEngineAbi.NativeEntityQuery>());
+        Assert.Equal(192, Marshal.SizeOf<LaplaceEngineAbi.NativeEntity>());
+        Assert.Equal(152, Marshal.OffsetOf<LaplaceEngineAbi.NativeEntity>("vertices").ToInt32());
+        Assert.Equal(188, Marshal.OffsetOf<LaplaceEngineAbi.NativeEntity>("tier").ToInt32());
         Assert.Equal(24, Marshal.SizeOf<LaplaceEngineAbi.NativeEditionQuery>());
         Assert.Equal(128, Marshal.SizeOf<LaplaceEngineAbi.NativeEdition>());
         Assert.Equal(48, Marshal.OffsetOf<LaplaceEngineAbi.NativeEdition>("title").ToInt32());

@@ -224,11 +224,12 @@ public static unsafe partial class LaplaceEngineAbi
         }
     }
 
-    internal static EvidenceEdge[] EntityWeb(nint handle, WebQuery q, string? snapshot, CancellationToken ct)
-    {
-        NativeWeb query = new() { seed = q.Seed.ToNative(), member = q.Member.ToNative(),
+    private static NativeWeb NativeWebQuery(WebQuery q) => new() { seed = q.Seed.ToNative(), member = q.Member.ToNative(),
             trajectory = q.Trajectory.ToNative(), hopTax = q.HopTax, hops = q.Hops, fanout = q.Fanout,
             maxNodes = q.MaxNodes };
+    internal static EvidenceEdge[] EntityWeb(nint handle, WebQuery q, string? snapshot, CancellationToken ct)
+    {
+        NativeWeb query = NativeWebQuery(q);
         return Edges(handle, "lp_engine_entity_web", &query, snapshot, ct);
     }
 

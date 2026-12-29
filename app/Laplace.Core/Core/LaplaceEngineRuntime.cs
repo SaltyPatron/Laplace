@@ -10,7 +10,7 @@ namespace Laplace.Engine.Core;
 /// Readers hold the handle alive while the native scheduler leases concurrent lanes.
 /// Disposal waits for all in-flight calls.
 /// </summary>
-public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimSubjectReader, INameReader, IFieldReader, IEnginePoolReader, ICodeReader, IExplorerReader, IEngineInventory, IEngineRanking, IEditionReader
+public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimSubjectReader, INameReader, IFieldReader, IEnginePoolReader, ICodeReader, IExplorerReader, IEngineInventory, IEngineRanking, IEditionReader, IEntityReader
 {
     private readonly ReaderWriterLockSlim _disposeLock = new();
     private nint _handle;
@@ -709,6 +709,12 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimS
 
     public EvidenceEdge[] EntityWeb(WebQuery query, string? snapshot, CancellationToken ct) =>
         WithHandle(h => LaplaceEngineAbi.EntityWeb(h, query, snapshot, ct));
+
+    public PeerPage Cooccurrence(PeerQuery query, string? snapshot, CancellationToken ct) =>
+        WithHandle(h => LaplaceEngineAbi.Cooccurrence(h, query, snapshot, ct));
+
+    public EntityProjection? ExploreEntity(EntityQuery query, string? snapshot, CancellationToken ct) =>
+        WithHandle(h => LaplaceEngineAbi.ExploreEntity(h, query, snapshot, ct));
 
     public WriterEdition[] WriterEditionRead(string lineage, Guid? project, Hash128? witness,
         string? snapshot, CancellationToken ct) =>
