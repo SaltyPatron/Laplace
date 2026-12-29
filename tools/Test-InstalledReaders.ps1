@@ -10,6 +10,19 @@ $ErrorActionPreference = 'Stop'
 if (!$env:LAPLACE_CONNINFO) { throw 'Set LAPLACE_CONNINFO for the populated substrate.' }
 if (!$Check) { throw 'Choose the live reader to verify.' }
 $client = laplace --where | ConvertFrom-Json
+if ($LASTEXITCODE -or !$client.release) { throw 'Installed modular release is unavailable.' }
+$manifest = Get-Content -Raw -LiteralPath (Join-Path $client.release 'package.json') | ConvertFrom-Json
+foreach ($name in 'firmware','grammars','recipes','highway','tier0') {
+    $asset = $client.resolved.$name
+    if (!$asset -or !(Test-Path -LiteralPath $asset)) { throw "Missing installed $name." }
+    $relative = [IO.Path]::GetRelativePath($client.release,$asset).Replace('\','/')
+    if (!$relative.StartsWith('share/',[StringComparison]::Ordinal)) {
+        throw "Installed reader resolved $name outside the active package. Check LAPLACE_* overrides."
+    }
+    if ($name -eq 'firmware' -and (Get-FileHash -LiteralPath $asset).Hash -ine $manifest.files.$relative) {
+        throw 'Installed firmware differs from the active package manifest.'
+    }
+}
 $env:LAPLACE_FIRMWARE = $client.resolved.firmware
 $env:LAPLACE_GRAMMARS = $client.resolved.grammars
 $env:LAPLACE_RECIPES = $client.resolved.recipes
@@ -34,6 +47,7 @@ try {
     $id = [Laplace.Engine.Core.Hash128]
     $seed = $id::Text('dog')
     $report = [ordered]@{ hostName=$env:COMPUTERNAME; release=$Release; image=$ImageSha256; check=$Check }
+    $report.assets = $client.resolved | Select-Object firmware,grammars,recipes,highway,tier0
     $watch = [Diagnostics.Stopwatch]::StartNew()
     switch ($Check) {
         'Turn' {
