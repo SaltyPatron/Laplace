@@ -450,9 +450,10 @@ jobs:
           service-account: ${{ env.LAPLACE_GCP_SERVICE_ACCOUNT }}
 
   production:
-    needs: [deliver, production-build]
+    needs: [deliver, staging-connector, production-build]
     if: >-
       ${{ !cancelled() && needs.deliver.result == 'success' &&
+      needs.staging-connector.result == 'success' &&
       (github.event_name == 'push' || inputs.promote) && needs.deliver.outputs.bundle-id != '' &&
       (inputs.qualify_cloud != true || needs.production-build.result == 'success') }}
     # Serialize handoffs with explicit operator promotions.
