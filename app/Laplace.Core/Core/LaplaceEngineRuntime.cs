@@ -7,10 +7,10 @@ namespace Laplace.Engine.Core;
 
 /// <summary>
 /// Thread-safe managed lifetime wrapper over <c>LpEngineHandle*</c> (<c>laplace_engine_abi</c>).
-/// Native Engine calls serialize safely across concurrent managed callers and never retain
-/// unmanaged allocations across request boundaries.
+/// Readers hold the handle alive while the native scheduler leases concurrent lanes.
+/// Disposal waits for all in-flight calls.
 /// </summary>
-public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimSubjectReader, INameReader, IFieldReader
+public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimSubjectReader, INameReader, IFieldReader, IEnginePoolReader
 {
     private readonly ReaderWriterLockSlim _disposeLock = new();
     private nint _handle;
@@ -244,7 +244,20 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimS
         return (byte*)p;
     }
 
-    public EngineTurnResponse Turn(EngineTurnRequest request)
+    public LpEnginePoolStatus PoolStatus()
+    {
+        _disposeLock.EnterReadLock();
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed || _handle == nint.Zero, this);
+            return LaplaceEngineAbi.PoolStatus(_handle);
+        }
+        finally { _disposeLock.ExitReadLock(); }
+    }
+
+    public EngineTurnResponse Turn(EngineTurnRequest request) => Turn(request, default);
+
+    private EngineTurnResponse Turn(EngineTurnRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         _disposeLock.EnterReadLock();
@@ -342,7 +355,7 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimS
                 LpEngineTurnResponse nativeOut = default;
                 try
                 {
-                    int rc = LaplaceEngineAbi.lp_engine_turn(_handle, &nativeReq, &nativeOut);
+                    int rc = LaplaceEngineAbi.Turn(_handle, &nativeReq, &nativeOut, ct);
                     var shares = new List<EngineWitnessShare>(checked((int)nativeOut.nshares));
                     if (nativeOut.shares != null)
                     {
@@ -435,7 +448,7 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimS
             try
             {
                 ct.ThrowIfCancellationRequested();
-                tcs.TrySetResult(Turn(request));
+                tcs.TrySetResult(Turn(request, ct));
             }
             catch (OperationCanceledException oce)
             {

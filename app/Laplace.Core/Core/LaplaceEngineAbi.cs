@@ -6,6 +6,20 @@ using Laplace.Native;
 namespace Laplace.Engine.Core;
 
 [StructLayout(LayoutKind.Sequential)]
+public struct LpEnginePoolStatus
+{
+    public uint Capacity, Active, Waiting, Peak;
+    public uint Interactive, Turn, Background, Chess;
+    public ulong Leases, CacheHits, CacheMisses, PathHits, PathMisses;
+    public ulong SalienceHits, RegistryHits, CacheBytes, CacheEntries, Evictions;
+}
+
+public interface IEnginePoolReader
+{
+    LpEnginePoolStatus PoolStatus();
+}
+
+[StructLayout(LayoutKind.Sequential)]
 public unsafe struct LpEngineSubject
 {
     public lp_id subject, claim, relation, target;
@@ -376,6 +390,36 @@ public static unsafe partial class LaplaceEngineAbi
     {
         EnsureLoaded();
         return _turn(h, req, @out);
+    }
+
+    internal static LpEnginePoolStatus PoolStatus(nint handle)
+    {
+        EnsureLoaded();
+        var inspect = (delegate* unmanaged[Cdecl]<nint, LpEnginePoolStatus*, int>)
+            NativeLibrary.GetExport(Handle.Value, "lp_engine_pool_status");
+        LpEnginePoolStatus status = default;
+        if (inspect(handle, &status) != 0)
+            throw new InvalidOperationException("Engine pool status unavailable.");
+        return status;
+    }
+
+    internal static int Turn(nint handle, LpEngineTurnRequest* request,
+        LpEngineTurnResponse* response, CancellationToken ct)
+    {
+        if (!ct.CanBeCanceled) return lp_engine_turn(handle, request, response);
+        ct.ThrowIfCancellationRequested();
+        EnsureLoaded();
+        var invoke = (delegate* unmanaged[Cdecl]<nint, LpEngineTurnRequest*, LpEngineTurnResponse*,
+            delegate* unmanaged[Cdecl]<nint, int>, nint, int>)
+            NativeLibrary.GetExport(Handle.Value, "lp_engine_turn_cancelable");
+        var token = GCHandle.Alloc(ct);
+        try
+        {
+            int rc = invoke(handle, request, response, &IsCancelled, GCHandle.ToIntPtr(token));
+            if (rc != 0) ct.ThrowIfCancellationRequested();
+            return rc;
+        }
+        finally { token.Free(); }
     }
 
     public static void lp_engine_turn_response_free(LpEngineTurnResponse* @out)

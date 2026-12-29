@@ -7,6 +7,18 @@ namespace Laplace.Engine.Core.Tests;
 public class NativeInteropTests
 {
     [Fact]
+    public void PoolStatusLayout()
+    {
+        Assert.Equal(112, Marshal.SizeOf<LpEnginePoolStatus>());
+        string[] fields = ["Capacity","Active","Waiting","Peak","Interactive","Turn","Background","Chess",
+            "Leases","CacheHits","CacheMisses","PathHits","PathMisses","SalienceHits","RegistryHits",
+            "CacheBytes","CacheEntries","Evictions"];
+        for (int i = 0; i < fields.Length; i++)
+            Assert.Equal(i < 8 ? i * 4 : 32 + (i - 8) * 8,
+                Marshal.OffsetOf<LpEnginePoolStatus>(fields[i]).ToInt32());
+    }
+
+    [Fact]
     public void SubjectPageLayout()
     {
         Assert.Equal(104, Marshal.SizeOf<LpEngineSubject>());
