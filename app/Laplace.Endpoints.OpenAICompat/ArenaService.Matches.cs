@@ -21,7 +21,10 @@ internal sealed partial class ArenaService
             var right = ResolveSide(view, b, ct);
             var roots = SubstrateClient.ResolvePair(view, [a, b]);
             var cards = SubstrateClient.Matchup(view, roots);
-            var comparison = SubstrateClient.Compare(view, roots, 256, 12, false, null, 2);
+            // Bridges need a source on each side. Shape nominations have
+            // occurrence zero, no source and no claim. Keep the complete
+            // anchored field for both rounds and both inputs.
+            var comparison = SubstrateClient.Compare(view, roots, 256, 0, false, null, 2);
             var leftMesh = SubstrateClient.Mesh(view, left.IdHex, 32, 32);
             var rightMesh = SubstrateClient.Mesh(view, right.IdHex, 32, 32);
             var leftEntity = ReadEntity(view, left.IdHex, 40, 20);
@@ -52,8 +55,7 @@ internal sealed partial class ArenaService
             || (recordB is not null && (recordB.Confirmed + recordB.Contested + recordB.Refuted + recordB.Thin) > 0);
 
         var bridges = ExtractBridges(
-            sideAInfo.IdHex, labelA,
-            sideBInfo.IdHex, labelB,
+            sideAInfo.IdHex, sideBInfo.IdHex,
             meshA, meshB, field, matchup);
 
         var sharedTape = (matchup?.Tape ?? Array.Empty<TapeRow>())
@@ -331,8 +333,7 @@ internal sealed partial class ArenaService
     }
 
     private static IReadOnlyList<ArenaBridgeHopView> ExtractBridges(
-        string idA, string labelA,
-        string idB, string labelB,
+        string idA, string idB,
         MeshResponse? meshA,
         MeshResponse? meshB,
         ResponseFieldResponse? field,
@@ -363,7 +364,7 @@ internal sealed partial class ArenaService
         {
             if (!linksB.TryGetValue(cid, out var lb)) continue;
             double mu = ((double)(la.EffMu ?? 0m) + (double)(lb.EffMu ?? 0m)) * 0.5;
-            long wits = Math.Max(1L, la.Witnesses + lb.Witnesses);
+            long wits = la.Witnesses + lb.Witnesses;
             bridges[cid] = new ArenaBridgeHopView(
                 BridgeId: cid.ToLowerInvariant(),
                 BridgeLabel: BestLabel(la.Label, lb.Label, cid),
@@ -384,15 +385,13 @@ internal sealed partial class ArenaService
 
             foreach (var row in field.Rows)
             {
-                if (string.IsNullOrWhiteSpace(row.EntityId)) continue;
+                if (row.ClaimId is null || row.Witnesses is not > 0 || string.IsNullOrWhiteSpace(row.EntityId)) continue;
                 if (string.Equals(row.EntityId, idA, StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(row.EntityId, idB, StringComparison.OrdinalIgnoreCase))
                     continue;
 
-                bool fromA = string.Equals(row.AnchorId, idA, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(row.Anchor, labelA, StringComparison.OrdinalIgnoreCase);
-                bool fromB = string.Equals(row.AnchorId, idB, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(row.Anchor, labelB, StringComparison.OrdinalIgnoreCase);
+                bool fromA = string.Equals(row.AnchorId, idA, StringComparison.OrdinalIgnoreCase);
+                bool fromB = string.Equals(row.AnchorId, idB, StringComparison.OrdinalIgnoreCase);
 
                 if (fromA) sideARows.TryAdd(row.EntityId, row);
                 if (fromB) sideBRows.TryAdd(row.EntityId, row);
@@ -404,7 +403,7 @@ internal sealed partial class ArenaService
                 double muA = (ra.Rating ?? 0.0) - 2.0 * (ra.Deviation ?? 0.0);
                 double muB = (rb.Rating ?? 0.0) - 2.0 * (rb.Deviation ?? 0.0);
                 double mu = (muA + muB) * 0.5;
-                long wits = Math.Max(1L, (ra.Witnesses ?? 0L) + (rb.Witnesses ?? 0L));
+                long wits = ra.Witnesses.GetValueOrDefault() + rb.Witnesses.GetValueOrDefault();
 
                 if (!bridges.TryGetValue(cid, out var existing) || mu > existing.EffMu)
                 {
@@ -440,7 +439,7 @@ internal sealed partial class ArenaService
                         ClaimIdA: conn.ClaimId,
                         ClaimIdB: conn.ClaimId,
                         EffMu: 1500.0,
-                        Witnesses: Math.Max(1L, conn.Witnesses ?? 1L),
+                        Witnesses: conn.Witnesses ?? 0L,
                         Source: "lexicon_connection"));
                 }
             }
@@ -463,7 +462,7 @@ internal sealed partial class ArenaService
                     ClaimIdA: rA.Paths.FirstOrDefault()?.FirstOrDefault()?.ClaimId,
                     ClaimIdB: rB.Paths.FirstOrDefault()?.FirstOrDefault()?.ClaimId,
                     EffMu: mu,
-                    Witnesses: Math.Max(1L, rA.Witnesses + rB.Witnesses),
+                    Witnesses: rA.Witnesses + rB.Witnesses,
                     Source: "matchup_reading"));
             }
         }
