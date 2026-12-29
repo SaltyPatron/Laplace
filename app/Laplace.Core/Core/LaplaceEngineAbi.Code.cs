@@ -9,10 +9,14 @@ public sealed record CodeDeclaration(Hash128 KindId, Hash128 NameId, Hash128 Sou
 public sealed record CodeFile(int Ordinal, Hash128 File, string Path, string? Source,
     CodeDeclaration[] Declarations);
 public sealed record CodeHit(Hash128 File, Hash128 Unit, Hash128 Excerpt, long MatchedKeys, long TotalHits,
-    string Path, string Snippet, short Tier);
+    string Path, string Snippet, short Tier)
+{
+    public int MatchedKeyCount => System.Numerics.BitOperations.PopCount(unchecked((ulong)MatchedKeys));
+}
 
 public interface ICodeReader
 {
+    const int PreviewBytes = 2048;
     CodeFile[] CodeSymbols(Hash128[] files, bool includeText, Hash128 declaration,
         string? snapshot, CancellationToken ct);
     CodeHit[] CodeSearch(Hash128[] terms, string? filter, int limit, int offset, int previewBytes,

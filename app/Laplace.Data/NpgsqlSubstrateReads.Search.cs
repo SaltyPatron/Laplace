@@ -6,16 +6,6 @@ namespace Laplace.Data;
 
 public static partial class NpgsqlSubstrateReads
 {
-    public readonly record struct HeldCodeFileRow(
-        string FileIdHex,
-        string FilePath,
-        string UnitIdHex,
-        short UnitTier,
-        long MatchedKeys,
-        string Snippet)
-    {
-        public int MatchedKeyCount => System.Numerics.BitOperations.PopCount(unchecked((ulong)MatchedKeys));
-    }
 
     // laplace_search_code returns a bigint mask for its distinct keys.
     public const int MaxFileSearchKeys = sizeof(long) * 8;
@@ -76,47 +66,4 @@ public static partial class NpgsqlSubstrateReads
         return result;
     }
 
-    public static async Task<IReadOnlyList<HeldCodeFileRow>> SearchCodeFilesAsync(
-        NpgsqlDataSource dataSource,
-        byte[][] termIds,
-        string? pathFilter,
-        int limit,
-        int offset,
-        CancellationToken ct = default,
-        NpgsqlRead.ErrorTranslator? onError = null)
-    {
-        ct.ThrowIfCancellationRequested();
-        ArgumentOutOfRangeException.ThrowIfNegative(limit);
-        ArgumentOutOfRangeException.ThrowIfNegative(offset);
-        if (termIds.Length == 0 || limit == 0)
-            return [];
-        if (termIds.Length > MaxFileSearchKeys && termIds.Select(static id => Hash128.FromBytes(id)).Distinct().Count() > MaxFileSearchKeys)
-            throw new ArgumentException($"File search supports up to {MaxFileSearchKeys} distinct keys.", nameof(termIds));
-
-        string? trimmedFilter = string.IsNullOrWhiteSpace(pathFilter) ? null : pathFilter.Trim();
-
-        const string sql = SqlCatalog.Search.SearchCodeFiles;
-
-        return await NpgsqlRead.ReadRowsAsync(
-            dataSource,
-            sql,
-            static r => new HeldCodeFileRow(
-                FileIdHex: r.GetString(0),
-                FilePath: r.GetString(1),
-                UnitIdHex: r.GetString(2),
-                UnitTier: r.GetInt16(3),
-                MatchedKeys: r.GetInt64(4),
-                Snippet: r.IsDBNull(5) ? string.Empty : r.GetString(5)),
-            p =>
-            {
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = termIds });
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)trimmedFilter ?? DBNull.Value });
-                p.AddWithValue(limit);
-                p.AddWithValue(offset);
-            },
-            timeoutSeconds: 30,
-            ct: ct,
-            label: "search_code_files",
-            onError: onError).ConfigureAwait(false);
-    }
 }

@@ -334,14 +334,13 @@ public sealed partial class SubstrateTools
             var keys = NpgsqlSubstrateReads.FileSearchKeys(query);
             if (keys.Length > NpgsqlSubstrateReads.MaxFileSearchKeys)
                 return ($"File search supports up to {NpgsqlSubstrateReads.MaxFileSearchKeys} distinct keys.", true);
-            const int previewBytes = 2048;
-            var files = _engine.Value.CodeSearch(keys, pathFilter, limit, offset, previewBytes, null, ct);
+            var files = _engine.Value.CodeSearch(keys, pathFilter, limit, offset, ICodeReader.PreviewBytes, null, ct);
 
             // The native walk ranks the entire result before pagination. A
             // preview may contain just one of many matching expressions.
             foreach (var file in files)
             {
-                int matched = System.Numerics.BitOperations.PopCount(unchecked((ulong)file.MatchedKeys));
+                int matched = file.MatchedKeyCount;
                 double coverage = NpgsqlSubstrateReads.FileSearchCoverage(matched, keys.Length);
                 hits.Add(new JsonObject
                 {

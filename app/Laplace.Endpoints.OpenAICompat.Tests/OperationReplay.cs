@@ -104,6 +104,13 @@ internal static class OperationReplay
             Assert.Equal(1, hit["matched_key_count"]!.GetValue<int>());
             Assert.Equal(1d, hit["score"]!.GetValue<double>());
             Assert.Contains(query, hit["snippet"]!.GetValue<string>(), StringComparison.Ordinal);
+            using var search = await client.PostAsJsonAsync("/v1/code/search", new { query, limit = 1, offset });
+            search.EnsureSuccessStatusCode();
+            var api = await search.Content.ReadFromJsonAsync<JsonObject>();
+            Assert.Equal(1, api!["distinct_query_keys"]!.GetValue<int>());
+            var apiHit = Assert.Single(api["rows"]!.AsArray())!;
+            foreach (string field in new[] { "file_id", "unit_id", "kind", "path", "snippet", "matched_key_count", "word_overlap" })
+                Assert.True(JsonNode.DeepEquals(hit[field], apiHit[field]), $"Code search differs at {offset} for {field}.");
         }
         using var empty = await client.PostAsJsonAsync("/mcp", new { jsonrpc = "2.0", id = 21,
             method = "tools/call", @params = new { name = "code_search", arguments = new { query, path = Guid.NewGuid().ToString() } } });

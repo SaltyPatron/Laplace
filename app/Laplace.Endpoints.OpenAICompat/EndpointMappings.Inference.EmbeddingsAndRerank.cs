@@ -198,7 +198,7 @@ internal static partial class InferenceEndpoints
 
             var limit = payload.Limit ?? 20;
             var offset = payload.Offset ?? 0;
-            if (limit is < 1 or > 200 || offset < 0)
+            if (limit is < 1 or > 200 || offset < 0 || offset > int.MaxValue - limit)
                 return EndpointJson.BadRequest("invalid_request_error", "Use a limit of 1–200 and a nonnegative offset.");
             NativeTextDecomposition.Trace queryTrace;
             try
@@ -209,7 +209,7 @@ internal static partial class InferenceEndpoints
             {
                 return EndpointJson.ServiceUnavailable("code_search_unavailable", ex.Message);
             }
-            int keyCount = queryTrace.WordCounts.Count;
+            int keyCount = NpgsqlSubstrateReads.FileSearchKeys(payload.Query).Length;
             if (keyCount > NpgsqlSubstrateReads.MaxFileSearchKeys)
                 return EndpointJson.BadRequest("invalid_request_error",
                     $"File search supports up to {NpgsqlSubstrateReads.MaxFileSearchKeys} distinct keys.");

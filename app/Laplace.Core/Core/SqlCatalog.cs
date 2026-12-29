@@ -1323,16 +1323,6 @@ public static class SqlCatalog
             WHERE s.id IS NOT NULL
             """;
 
-        public const string SearchCodeFiles =
-            """
-            SELECT encode(s.file, 'hex'),
-                   s.file_path,
-                   encode(s.unit, 'hex'),
-                   s.unit_tier,
-                   s.matched_keys,
-                   s.snippet
-            FROM public.laplace_search_code($1::bytea[], $2::text, $3::int4, $4::int4) s
-            """;
     }
 
     public static class EditionStore

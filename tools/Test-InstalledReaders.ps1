@@ -149,6 +149,26 @@ try {
             $report.postings = $weights.Df
             $report.total = $weights[0].Total
             $report.ranking = $rank
+            # Coverage uses occurrence information, including original layout.
+            # Verify the projection against independently returned weights.
+            $layout = $id::Text(' ')
+            $frequent = $id::Text('a')
+            $terms = [Laplace.Engine.Core.Hash128[]]@($frequent,$layout,$seed)
+            $expected = $reader.Salience($terms,$snap,$ct)
+            $sum = $expected[0].InfoBits + $expected[1].InfoBits + $expected[2].InfoBits
+            $watch.Restart()
+            $ranked = $reader.Rerank('a dog',[string[]]@('a cat','a dog','dog','dog a'),4,$snap,$ct)
+            $report.rerankMs = $watch.Elapsed.TotalMilliseconds
+            $partial = $ranked | Where-Object Index -eq 0
+            $single = $ranked | Where-Object Index -eq 2
+            if ($expected.Count -ne 3 -or $expected[0].Df -le $expected[2].Df -or
+                $ranked[0].Index -ne 1 -or $ranked[0].Frechet -ne 0 -or
+                $partial.Shared -ne 2 -or $single.Shared -ne 1 -or
+                $partial.Coverage -ne (($expected[0].InfoBits + $expected[1].InfoBits) / $sum) -or
+                $single.Coverage -ne ($expected[2].InfoBits / $sum)) {
+                throw 'Ranked document coverage differs from ordered occurrence weights.'
+            }
+            $report.layoutRanking = $ranked
         }
         'Library' {
             if (!$WriterScope) { throw 'Supply an authorized Writer scope.' }

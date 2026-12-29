@@ -184,31 +184,33 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
         return result;
     }
 
-    public async Task<IReadOnlyList<CodeSymbolHit>> SearchCodeSymbolsAsync(
+    public Task<IReadOnlyList<CodeSymbolHit>> SearchCodeSymbolsAsync(
         string query, string? path, int limit, int offset, CancellationToken ct)
     {
-        var termBytes = NpgsqlSubstrateReads.FileSearchKeys(query)
-            .Select(static id => id.ToBytes()).ToArray();
-        if (termBytes.Length == 0)
-            return Array.Empty<CodeSymbolHit>();
+        ct.ThrowIfCancellationRequested();
+        var keys = NpgsqlSubstrateReads.FileSearchKeys(query);
+        if (keys.Length == 0 || limit == 0)
+            return Task.FromResult<IReadOnlyList<CodeSymbolHit>>([]);
+        if (_engineRuntime.Runtime is not ICodeReader reader)
+            throw new SubstrateUnavailableException(_engineRuntime.Unavailable ?? "Engine code reader unavailable.");
 
-        var rows = await NpgsqlSubstrateReads.SearchCodeFilesAsync(
-            _dataSourceReadOnly, termBytes, path, limit, offset, ct, TranslateSubstrateError).ConfigureAwait(false);
-
-        return rows.Select(static r =>
+        var rows = reader.CodeSearch(keys, string.IsNullOrWhiteSpace(path) ? null : path.Trim(),
+            limit, offset, ICodeReader.PreviewBytes, null, ct);
+        return Task.FromResult<IReadOnlyList<CodeSymbolHit>>(rows.Select(static r =>
         {
-            string fileName = Path.GetFileName(r.FilePath);
-            string ext = Path.GetExtension(r.FilePath).TrimStart('.');
+            string fileName = Path.GetFileName(r.Path);
+            string ext = Path.GetExtension(r.Path).TrimStart('.');
+            string unit = r.Unit.ToHex();
             return new CodeSymbolHit(
-                FileIdHex: r.FileIdHex,
-                FilePath: r.FilePath,
-                Kind: $"tier-{r.UnitTier}",
-                Name: string.IsNullOrEmpty(fileName) ? r.UnitIdHex[..Math.Min(12, r.UnitIdHex.Length)] : fileName,
-                UnitIdHex: r.UnitIdHex,
+                FileIdHex: r.File.ToHex(),
+                FilePath: r.Path,
+                Kind: $"tier-{r.Tier}",
+                Name: string.IsNullOrEmpty(fileName) ? unit[..12] : fileName,
+                UnitIdHex: unit,
                 MatchedKeyCount: r.MatchedKeyCount,
                 Snippet: r.Snippet,
                 Language: ext);
-        }).ToArray();
+        }).ToArray());
     }
 
 
