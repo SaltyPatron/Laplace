@@ -49,9 +49,9 @@ public unsafe struct LpEngineCodeHit
 
 public static unsafe partial class LaplaceEngineAbi
 {
-    private static byte[]? NativeCodeArgument(string? value)
+    private static byte[]? NativeStringArgument(string? value)
     {
-        if (value?.Contains('\0') == true) throw new ArgumentException("Embedded NUL in code read argument.");
+        if (value?.Contains('\0') == true) throw new ArgumentException("Embedded NUL in native string argument.");
         return value == null ? null : Encoding.UTF8.GetBytes(value + "\0");
     }
 
@@ -78,7 +78,7 @@ public static unsafe partial class LaplaceEngineAbi
         try
         {
             fixed (lp_id* ids = Array.ConvertAll(files, id => id.ToNative()))
-            fixed (byte* snap = NativeCodeArgument(snapshot))
+            fixed (byte* snap = NativeStringArgument(snapshot))
             {
                 int rc = read(handle, ids, files.Length, includeText ? 1 : 0, &predicate, snap, null,
                     &IsCancelled, GCHandle.ToIntPtr(token), &page, &count, error, 512);
@@ -135,8 +135,8 @@ public static unsafe partial class LaplaceEngineAbi
         try
         {
             fixed (lp_id* ids = Array.ConvertAll(terms, id => id.ToNative()))
-            fixed (byte* path = NativeCodeArgument(filter))
-            fixed (byte* snap = NativeCodeArgument(snapshot))
+            fixed (byte* path = NativeStringArgument(filter))
+            fixed (byte* snap = NativeStringArgument(snapshot))
             {
                 int rc = read(handle, ids, terms.Length, path, limit, offset, previewBytes, snap, null,
                     &IsCancelled, GCHandle.ToIntPtr(token), &page, &count, error, 512);

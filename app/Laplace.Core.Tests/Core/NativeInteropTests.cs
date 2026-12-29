@@ -7,6 +7,22 @@ namespace Laplace.Engine.Core.Tests;
 public class NativeInteropTests
 {
     [Fact]
+    public void ExplorerLayouts()
+    {
+        Assert.Equal(32, Marshal.SizeOf<LaplaceEngineAbi.NativeLabel>());
+        Assert.Equal(240, Marshal.SizeOf<LaplaceEngineAbi.NativeEdge>());
+        Assert.Equal(128, Marshal.OffsetOf<LaplaceEngineAbi.NativeEdge>("mask").ToInt32());
+        Assert.Equal(224, Marshal.OffsetOf<LaplaceEngineAbi.NativeEdge>("hops").ToInt32());
+        Assert.Equal(232, Marshal.OffsetOf<LaplaceEngineAbi.NativeEdge>("tier").ToInt32());
+        Assert.Equal(136, Marshal.SizeOf<LaplaceEngineAbi.NativePlayer>());
+        Assert.Equal(112, Marshal.OffsetOf<LaplaceEngineAbi.NativePlayer>("games").ToInt32());
+        Assert.Equal(48, Marshal.SizeOf<LaplaceEngineAbi.NativeLeaders>());
+        Assert.Equal(56, Marshal.SizeOf<LaplaceEngineAbi.NativeWalk>());
+        Assert.Equal(72, Marshal.SizeOf<LaplaceEngineAbi.NativeWeb>());
+        Assert.Equal(72, Marshal.SizeOf<LaplaceEngineAbi.NativeRoster>());
+    }
+
+    [Fact]
     public void CodePageLayouts()
     {
         static void Check<T>(int size, string[] fields, int[] offsets)
