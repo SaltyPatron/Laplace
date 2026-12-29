@@ -264,6 +264,20 @@ public sealed class UciEngineTests
         Assert.Equal(milliseconds, limits.MaxTimeMs);
     }
 
+    [Theory]
+    [InlineData("go wtime 100 btime 100", 30000UL)]
+    [InlineData("go wtime 50 btime 50", 5000UL)]
+    [InlineData("go movetime 50", 30000UL)]
+    [InlineData("go movetime 1", 1000UL)]
+    [InlineData("go infinite", ulong.MaxValue)]
+    public void SearchDeadline_ReservesCancellationAndEmissionOnBothSides(string command, ulong budget)
+    {
+        using var engine = new UciEngine();
+        Assert.Equal(budget, ParsedLimits(engine, command).SearchBudgetUs);
+        engine.Handle("position startpos moves e2e4", TextWriter.Null);
+        Assert.Equal(budget, ParsedLimits(engine, command).SearchBudgetUs);
+    }
+
     [Fact]
     public void GoLimits_UseOnlyTheMovingSidesClockAndIncrement()
     {

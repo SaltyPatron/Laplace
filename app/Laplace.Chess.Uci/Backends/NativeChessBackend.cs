@@ -164,7 +164,7 @@ public sealed class NativeChessBackend : IChessBackend
             var response = engine.ChessPlay(new EngineChessRequest(start,
                 Variant: state.Board.Rules.IsStandard ? null : state.Board.Rules.Law,
                 MaxDepth: limits.MaxDepth, MaxNodes: (ulong)limits.MaxNodes,
-                MaxWallUs: limits.MaxTimeMs == int.MaxValue ? ulong.MaxValue : (ulong)limits.MaxTimeMs * 1000,
+                MaxWallUs: limits.SearchBudgetUs,
                 Temperature: temperature, Seed: seed, UciMoves: moves, CancellationToken: read ? stop : local.Token,
                 ReadSubstrate: read, Completed: Report));
             if (response.StatusCode != 0)
@@ -178,7 +178,14 @@ public sealed class NativeChessBackend : IChessBackend
         };
     }
 
-    internal readonly record struct SearchLimits(int MaxDepth, long MaxNodes, int MaxTimeMs);
+    internal readonly record struct SearchLimits(int MaxDepth, long MaxNodes, int MaxTimeMs)
+    {
+        // The native guard covers lane acquisition, replay and live libpq work.
+        // Reserve time for PQcancel, draining the connection and writing bestmove.
+        internal const int EmissionReserveMs = 20;
+        public ulong SearchBudgetUs => MaxTimeMs == int.MaxValue ? ulong.MaxValue :
+            (ulong)Math.Max(1, MaxTimeMs - EmissionReserveMs) * 1000;
+    }
     internal SearchLimits ToSearchLimits(UciLimits l)
     {
         int depth = l.Depth is > 0 and var requestedDepth ? requestedDepth : 64;
