@@ -13,6 +13,23 @@ namespace Laplace.Endpoints.OpenAICompat.Tests;
 public sealed class LiveRecordReaderTests(ITestOutputHelper output)
 {
     [SkippableFact]
+    public async Task EntityDetailRetainsTheWitnessedSurfaceAndOrderedTrajectory()
+    {
+        var connection = Environment.GetEnvironmentVariable("LAPLACE_TEST_CONNINFO");
+        Skip.If(string.IsNullOrWhiteSpace(connection), "Requires the populated substrate.");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(55));
+        await using var client = new SubstrateClient(connection);
+        var id = Hash128.Text("dog").ToHex();
+        var entity = await client.ExploreEntityAsync(id, 80, 40, timeout.Token);
+        Assert.NotNull(entity);
+        Assert.True(entity.Exists);
+        Assert.Equal(id, entity.IdHex);
+        Assert.NotEmpty(entity.Senses);
+        Assert.Equal(new[] { "d", "o", "g" }.Select(s => Hash128.Text(s).ToHex()),
+            entity.Constituents.Select(c => c.ChildIdHex));
+    }
+
+    [SkippableFact]
     public async Task WriterReadsTheWitnessedSenseInComponentOrder()
     {
         var connection = Environment.GetEnvironmentVariable("LAPLACE_TEST_CONNINFO");
