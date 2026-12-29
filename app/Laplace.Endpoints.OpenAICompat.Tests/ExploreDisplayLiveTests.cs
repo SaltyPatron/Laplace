@@ -28,7 +28,8 @@ public sealed class ExploreDisplayLiveTests
             cmd.Parameters.AddWithValue(term);
             root = (string)(await cmd.ExecuteScalarAsync())!;
         }
-        await using var client = new SubstrateClient();
+        using var runtime = new EngineRuntimeService();
+        await using var client = new SubstrateClient(null, runtime);
         var small = await client.ExploreBrowseAsync(term, root, [root], 0, 1, 1, CancellationToken.None);
         var large = await client.ExploreBrowseAsync(term, root, [root], 0, 50, 2048, CancellationToken.None);
         Assert.True(large.Hits.Count > 1, "Expected a seeded term with multiple holders");
@@ -37,6 +38,15 @@ public sealed class ExploreDisplayLiveTests
         Assert.Equal(0, small.Receipt.CandidateCapacity);
         Assert.False(small.Receipt.CandidateTruncated);
         Assert.False(large.Receipt.CandidateTruncated);
+        var count = await client.ExploreBrowseAsync(term, root, [root], 0, 0, 1, CancellationToken.None);
+        Assert.Empty(count.Hits);
+        Assert.Equal(large.Receipt.MatchedEntities, count.Receipt.MatchedEntities);
+        var direct = await client.ExploreBrowseAsync(root, root, [root], [], false, 0, 1, 1, CancellationToken.None);
+        var exact = Assert.Single(direct.Hits);
+        Assert.Equal(root, exact.MatchedNameIdHex);
+        Assert.Equal(term, exact.Label);
+        Assert.Equal("exact", exact.MatchKind);
+        Assert.Equal(1, exact.Tier);
     }
 
     [SkippableFact]

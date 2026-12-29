@@ -242,16 +242,16 @@ public sealed class LiveSubstrateQueriesTests
         var kingTitle = await ResolveTextIdAsync(conn, "King");
         var kingUpper = await ResolveTextIdAsync(conn, "KING");
 
-        var hits = await NpgsqlBrowseReads.NamedEntitiesAsync(
-            conn,
-            memberIds: [kingLower, kingTitle, kingUpper],
-            exactRootId: kingLower,
-            variantRootIds: [kingTitle, kingUpper],
-            discover: true,
-            offset: 0,
-            limit: 25,
-            candidateCapacity: 2048,
-            CancellationToken.None);
+        using var engine = new LaplaceEngineRuntime(LaplaceEngineRuntime.FormatLibpqConnInfo(ds.ConnectionString));
+        var lower = Hash128.FromBytes(kingLower);
+        var title = Hash128.FromBytes(kingTitle);
+        var upper = Hash128.FromBytes(kingUpper);
+        var query = new NameQuery(lower, [title, upper], [lower, title, upper], true, 25, 0, 2048);
+        var hits = engine.Names(query, CancellationToken.None).Hits;
+        Assert.Contains(hits, h => h.Id == lower && h.Matched == lower && h.MatchKind == "exact" &&
+            h.Tier == 1 && h.Text == "king" && h.EntityMask.HasValue && h.PathMask.HasValue);
+        Assert.Contains(hits, h => h.Id == title && h.Matched == title && h.Text == "King" &&
+            h.MatchKind == "case_variant");
 
         Assert.NotEmpty(hits);
         Assert.Contains(hits, h => h.MatchKind is "exact" or "case_variant" or "member");

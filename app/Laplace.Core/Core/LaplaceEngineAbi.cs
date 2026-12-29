@@ -218,7 +218,7 @@ public unsafe struct LpEngineConfig
     public int abi_trace;
 }
 
-public static unsafe class LaplaceEngineAbi
+public static unsafe partial class LaplaceEngineAbi
 {
     public const string LibraryName = "laplace_engine_abi";
 
