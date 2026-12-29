@@ -178,6 +178,25 @@ public unsafe struct LpEngineChessResponse
 }
 
 [StructLayout(LayoutKind.Sequential)]
+public unsafe struct LpEngineChessRequestV2
+{
+    public LpEngineChessRequest request;
+    public double temperature;
+    public long seed;
+    public byte** uci_moves;
+    public uint nuci_moves;
+    public int* cancel_flag;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct LpEngineChessResponseV2
+{
+    public LpEngineChessResponse response;
+    public uint npv;
+    public fixed byte pv[32 * 8];
+}
+
+[StructLayout(LayoutKind.Sequential)]
 public unsafe struct LpEngineMoldRequest
 {
     public byte* out_path;
@@ -434,6 +453,14 @@ public static unsafe partial class LaplaceEngineAbi
         return _chessPlay(h, req, @out);
     }
 
+    internal static int ChessPlay(nint handle, LpEngineChessRequestV2* request, LpEngineChessResponseV2* response)
+    {
+        EnsureLoaded();
+        var play = (delegate* unmanaged[Cdecl]<nint, LpEngineChessRequestV2*, LpEngineChessResponseV2*, int>)
+            NativeLibrary.GetExport(Handle.Value, "lp_engine_chess_play_v2");
+        return play(handle, request, response);
+    }
+
     public static int ChessTrajectoryCap()
     {
         EnsureLoaded();
@@ -633,7 +660,11 @@ public sealed record EngineChessRequest(
     int MaxDepth = 0,
     int QuiesceDepth = 0,
     ulong MaxNodes = 0,
-    ulong MaxWallUs = 0);
+    ulong MaxWallUs = 0,
+    double Temperature = 0,
+    long Seed = 0,
+    IReadOnlyList<string>? UciMoves = null,
+    CancellationToken CancellationToken = default);
 
 public sealed record EngineChessResponse(
     int StatusCode,
@@ -651,7 +682,10 @@ public sealed record EngineChessResponse(
     string BestUci,
     string BestSan,
     string Source,
-    string Error);
+    string Error)
+{
+    public IReadOnlyList<string> PrincipalVariation { get; init; } = [];
+}
 
 public sealed record EngineMoldRequest(
     string OutPath,

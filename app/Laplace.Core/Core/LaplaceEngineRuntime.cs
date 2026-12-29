@@ -513,8 +513,39 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimS
                     max_wall_us = request.MaxWallUs,
                 };
 
-                LpEngineChessResponse nativeOut = default;
-                int rc = LaplaceEngineAbi.lp_engine_chess_play(_handle, &nativeReq, &nativeOut);
+                var ct = request.CancellationToken;
+                ct.ThrowIfCancellationRequested();
+                int n = request.UciMoves?.Count ?? 0;
+                var moves = n == 0 ? 0 : Marshal.AllocHGlobal(checked(n * IntPtr.Size));
+                if (moves != 0) allocs.Add(moves);
+                for (int i = 0; i < n; i++)
+                {
+                    string move = request.UciMoves![i];
+                    if (string.IsNullOrEmpty(move) || move.Contains('\0'))
+                        throw new ArgumentException("Empty or malformed UCI move.", nameof(request));
+                    ((byte**)moves)[i] = AllocZ(move);
+                }
+                int stop = 0;
+                using var cancellation = ct.CanBeCanceled
+                    ? ct.UnsafeRegister(static p => Interlocked.Exchange(ref *(int*)(nint)p!, 1), (nint)(&stop))
+                    : default;
+                LpEngineChessRequestV2 v2 = new()
+                {
+                    request = nativeReq,
+                    temperature = request.Temperature,
+                    seed = request.Seed,
+                    uci_moves = (byte**)moves,
+                    nuci_moves = (uint)n,
+                    cancel_flag = ct.CanBeCanceled ? &stop : null,
+                };
+                LpEngineChessResponseV2 result = default;
+                int rc = LaplaceEngineAbi.ChessPlay(_handle, &v2, &result);
+                if (rc != 0) ct.ThrowIfCancellationRequested();
+                if (result.npv > 32) throw new InvalidDataException("Native principal variation exceeds the ABI.");
+                var pv = new string[result.npv];
+                for (int i = 0; i < pv.Length; i++)
+                    pv[i] = LaplaceEngineAbi.ReadFixedUtf8(result.pv + 8 * i, 8);
+                var nativeOut = result.response;
                 return new EngineChessResponse(
                     StatusCode: rc != 0 ? rc : nativeOut.status_code,
                     ScoreCp: nativeOut.score_cp,
@@ -531,7 +562,10 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimS
                     BestUci: LaplaceEngineAbi.ReadFixedUtf8(nativeOut.best_uci, 8),
                     BestSan: LaplaceEngineAbi.ReadFixedUtf8(nativeOut.best_san, 16),
                     Source: LaplaceEngineAbi.ReadFixedUtf8(nativeOut.source, 24),
-                    Error: LaplaceEngineAbi.ReadFixedUtf8(nativeOut.error, 256));
+                    Error: LaplaceEngineAbi.ReadFixedUtf8(nativeOut.error, 256))
+                {
+                    PrincipalVariation = pv,
+                };
             }
             finally
             {

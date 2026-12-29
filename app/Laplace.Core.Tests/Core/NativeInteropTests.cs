@@ -24,6 +24,21 @@ public class NativeInteropTests
     }
 
     [Fact]
+    public void ExtendedChessLayout()
+    {
+        Assert.Equal(48, Marshal.SizeOf<LpEngineChessRequest>());
+        Assert.Equal(416, Marshal.SizeOf<LpEngineChessResponse>());
+        Assert.Equal(88, Marshal.SizeOf<LpEngineChessRequestV2>());
+        Assert.Equal(680, Marshal.SizeOf<LpEngineChessResponseV2>());
+        string[] fields = ["request", "temperature", "seed", "uci_moves", "nuci_moves", "cancel_flag"];
+        int[] offsets = [0,48,56,64,72,80];
+        for (int i = 0; i < fields.Length; i++)
+            Assert.Equal(offsets[i], Marshal.OffsetOf<LpEngineChessRequestV2>(fields[i]).ToInt32());
+        Assert.Equal(416, Marshal.OffsetOf<LpEngineChessResponseV2>("npv").ToInt32());
+        Assert.Equal(420, Marshal.OffsetOf<LpEngineChessResponseV2>("pv").ToInt32());
+    }
+
+    [Fact]
     public void PoolStatusLayout()
     {
         Assert.Equal(112, Marshal.SizeOf<LpEnginePoolStatus>());
