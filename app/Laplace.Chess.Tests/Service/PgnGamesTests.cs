@@ -104,14 +104,14 @@ public sealed class PgnGamesTests
     private static PgnMovetext.PgnWalkResult WalkMovetext(string movetext)
     {
         var bytes = Encoding.UTF8.GetBytes(movetext + " 1-0");
-        using var ast = GrammarDecomposer.Parse(bytes, "pgn");
+        using var ast = LaplaceEngineAbi.ParseAst(bytes, "pgn");
         return PgnMovetext.Walk(ast, bytes);
     }
 
     private static List<string> ExtractMainline(string movetext)
     {
         var bytes = Encoding.UTF8.GetBytes(movetext + " 1-0");
-        using var ast = GrammarDecomposer.Parse(bytes, "pgn");
+        using var ast = LaplaceEngineAbi.ParseAst(bytes, "pgn");
         return PgnMovetext.Extract(ast, bytes).Moves;
     }
 

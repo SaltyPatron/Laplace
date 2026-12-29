@@ -88,6 +88,8 @@ public sealed class NativeChessBackend : IChessBackend
                 var health = _engine.Health(default);
                 if (!health.RegistryReady || !health.MaskPresent)
                     throw new InvalidOperationException("Native chess registry or mask is unavailable.");
+                if (_modality.Terminal(_state) is null)
+                    _engine.PrepareChessPosition(_state.Board.ToFen(), _rules.IsStandard ? null : _rules.Law, default);
                 info(ChessDatabaseIdentity.ProtocolPrefix + JsonSerializer.Serialize(id));
             }
             else _engine ??= new LaplaceEngineRuntime();
@@ -188,9 +190,10 @@ public sealed class NativeChessBackend : IChessBackend
             long myTime = Math.Min(remaining, int.MaxValue);
             long myInc = Math.Min((white ? l.WIncMs : l.BIncMs) ?? 0, int.MaxValue);
             long moves = l.MovesToGo is > 0 and var movesToGo ? movesToGo : 30;
-            // Preserve the clock allocation policy, now using the caller's moves-to-go and
-            // wide arithmetic. A zero/exhausted clock cannot become an absent time limit.
-            int budget = (int)Math.Clamp(Math.Min(myTime - 30, myTime / moves + myInc * 4 / 5), 1, int.MaxValue);
+            // Apply the native UCI minimum thinking interval and half-clock guard to
+            // the moves-to-go allocation. Never enlarge an explicit movetime.
+            long share = myTime / moves + myInc * 4 / 5;
+            int budget = (int)Math.Max(1, Math.Min(myTime / 2, Math.Max(50, share)));
             milliseconds = Math.Min(milliseconds, budget);
         }
         return new SearchLimits(MaxDepth: depth, MaxNodes: nodes, MaxTimeMs: milliseconds);

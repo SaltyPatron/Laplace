@@ -489,6 +489,27 @@ public static unsafe partial class LaplaceEngineAbi
         return _chessPlay(h, req, @out);
     }
 
+    internal static void ChessPrepare(nint handle, string fen, string? variant, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        ArgumentException.ThrowIfNullOrWhiteSpace(fen);
+        var prepare = (delegate* unmanaged[Cdecl]<nint, byte*, byte*, delegate* unmanaged[Cdecl]<nint, int>, nint, byte*, nuint, int>)
+            NativeLibrary.GetExport(EnsureLoaded(), "lp_engine_chess_prepare");
+        var token = GCHandle.Alloc(ct);
+        try
+        {
+            byte* error = stackalloc byte[512];
+            fixed (byte* position = Encoding.UTF8.GetBytes(fen + '\0'))
+            fixed (byte* law = variant is null ? null : Encoding.UTF8.GetBytes(variant + '\0'))
+            {
+                int rc = prepare(handle, position, law, &IsCancelled, GCHandle.ToIntPtr(token), error, 512);
+                ct.ThrowIfCancellationRequested();
+                if (rc != 0) throw new IOException(ReadFixedUtf8(error, 512));
+            }
+        }
+        finally { token.Free(); }
+    }
+
     private sealed class ProgressSink(Action<EngineChessIteration> publish)
     {
         internal readonly Action<EngineChessIteration> Publish = publish;

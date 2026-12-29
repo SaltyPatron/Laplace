@@ -42,6 +42,7 @@ internal static class PgnMovetext
             var name = ast.NodeTypeName(node.NodeTypeId);
             switch (name)
             {
+                case "line_comment":
                 case "comment":
                     ApplyComment(all, CommentBody(utf8, node), ref pendingComment);
                     break;
@@ -51,7 +52,7 @@ internal static class PgnMovetext
                 case "annotation":
                     ApplyStandalone(all, Text(utf8, node), ref pendingStandalone);
                     break;
-                case "san_move":
+                case "san":
                     {
                         bool inVar = InsideVariation(ast, node);
                         string raw = Text(utf8, node);
@@ -69,7 +70,7 @@ internal static class PgnMovetext
                         pendingStandalone = null;
                         break;
                     }
-                case "game_result":
+                case "result" when node.IsMissing == 0 && !InsideVariation(ast, node):
                     result = ParseResult(Text(utf8, node));
                     break;
             }
@@ -105,7 +106,7 @@ internal static class PgnMovetext
         string raw = Text(utf8, node);
         if (raw.Length >= 2 && raw[0] == '{' && raw[^1] == '}')
             return raw[1..^1].Trim();
-        return raw;
+        return raw.StartsWith(';') ? raw[1..].Trim() : raw;
     }
 
     private static int? ParseNag(string text)

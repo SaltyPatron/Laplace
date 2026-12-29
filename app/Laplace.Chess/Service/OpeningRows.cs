@@ -11,14 +11,13 @@ internal static class OpeningRows
 {
     internal static List<string> ExtractSans(string movetext)
     {
-        // TSV supplies a movetext fragment. The fixed header/unknown termination frame it for the PGN grammar.
         var tail = movetext.AsSpan().TrimEnd();
         bool terminated = tail.EndsWith("*", StringComparison.Ordinal)
             || tail.EndsWith("1-0", StringComparison.Ordinal)
             || tail.EndsWith("0-1", StringComparison.Ordinal)
             || tail.EndsWith("1/2-1/2", StringComparison.Ordinal);
-        var bytes = Encoding.UTF8.GetBytes("[Event \"Opening fragment\"]\n\n" + movetext + (terminated ? "\n" : "\n*"));
-        using var ast = GrammarDecomposer.Parse(bytes, "pgn");
+        var bytes = Encoding.UTF8.GetBytes(movetext);
+        using var ast = LaplaceEngineAbi.ParseAst(bytes, terminated ? "pgn" : "pgn_moves");
         if (!ast.Diagnostics.SyntaxComplete)
             throw new InvalidDataException($"Opening movetext has incomplete native PGN syntax (errors={ast.Diagnostics.ErrorNodeCount}, missing={ast.Diagnostics.MissingNodeCount}).");
         return PgnMovetext.Extract(ast, bytes).Moves;

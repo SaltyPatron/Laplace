@@ -491,6 +491,13 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimS
     public ChessPositionEvidence ChessPositionAudit(PositionQuery query, string? snapshot, CancellationToken ct) =>
         WithHandle(h => LaplaceEngineAbi.ReadPosition(h, query, null, snapshot, ct));
 
+    public void PrepareChessPosition(string fen, string? variant, CancellationToken ct) =>
+        WithHandle(h =>
+        {
+            LaplaceEngineAbi.ChessPrepare(h, fen, variant, ct);
+            return true;
+        });
+
     public EngineChessResponse ChessPlay(EngineChessRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);

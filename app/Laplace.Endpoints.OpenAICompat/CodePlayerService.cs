@@ -73,7 +73,7 @@ internal sealed class CodePlayerService
             "ll" => "llvm",
             _ => value,
         };
-        return modality.Length > 0 && GrammarDecomposer.LookupById(modality) != IntPtr.Zero;
+        return modality.Length > 0 && LaplaceEngineAbi.HasGrammar(modality);
     }
 
     public async Task<Result> GenerateAsync(
@@ -230,18 +230,8 @@ internal sealed class CodePlayerService
             if (utf8.Length > MaxCandidateBytes)
                 return new Result(modality, candidate, lastId, false, "candidate_too_large", receipts, abi, envelopePreset);
 
-            GrammarAstDiagnostics syntax;
-            if (GrammarDecomposer.SupportsManagedParse(modality))
-            {
-                using var syntaxAst = GrammarDecomposer.Parse(utf8, modality);
-                syntax = GrammarSourceSupport.RequireNativeSourceAst(syntaxAst);
-            }
-            else
-            {
-                // Non-PGN/JSON modalities are parsed by native Tree-sitter inside Laplace-Engine;
-                // do not fabricate a 1-node dummy AST in managed code.
-                syntax = new GrammarAstDiagnostics(0, 0, 0, 0, 0);
-            }
+            using var syntaxAst = LaplaceEngineAbi.ParseAst(utf8, modality);
+            var syntax = GrammarSourceSupport.RequireNativeSourceAst(syntaxAst);
             var tool = await CodeToolchain.VerifyAsync(candidate, modality, syntax, ct).ConfigureAwait(false);
 
             receipts.Add(new AttemptReceipt(attempt, lastId ?? "", tool.Verified, tool.Tool,

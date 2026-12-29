@@ -65,7 +65,7 @@ public sealed class CodeToolchainTests
     public async Task JsonVerificationProducesTreeAndToolchainReceipts()
     {
         const string valid = "{\"value\":1}";
-        using var validAst = GrammarDecomposer.Parse(Encoding.UTF8.GetBytes(valid), "json");
+        using var validAst = LaplaceEngineAbi.ParseAst(Encoding.UTF8.GetBytes(valid), "json");
         var accepted = await CodeToolchain.VerifyAsync(
             valid, "json", validAst.Diagnostics, CancellationToken.None);
         Assert.True(accepted.ToolAvailable);
@@ -75,7 +75,7 @@ public sealed class CodeToolchainTests
         Assert.Contains("laplace.code-toolchain/v2", accepted.CanonicalJson, StringComparison.Ordinal);
 
         const string invalid = "{\"value\":}";
-        using var invalidAst = GrammarDecomposer.Parse(Encoding.UTF8.GetBytes(invalid), "json");
+        using var invalidAst = LaplaceEngineAbi.ParseAst(Encoding.UTF8.GetBytes(invalid), "json");
         var rejected = await CodeToolchain.VerifyAsync(
             invalid, "json", invalidAst.Diagnostics, CancellationToken.None);
         Assert.True(rejected.ToolAvailable);

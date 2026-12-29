@@ -7,22 +7,19 @@ namespace Laplace.Core.Tests.Core;
 public sealed class StandardizationContractTests
 {
     [Fact]
-    public void GrammarDecomposer_RejectsUnsupportedManagedModalitiesLoudly()
+    public void NativeSyntax_ParsesInstalledGrammarsAndRejectsUnknownNames()
     {
-        Assert.True(GrammarDecomposer.SupportsManagedParse("pgn"));
-        Assert.True(GrammarDecomposer.SupportsManagedParse("json"));
-        Assert.False(GrammarDecomposer.SupportsManagedParse("c"));
-        Assert.False(GrammarDecomposer.SupportsManagedParse("python"));
-        Assert.False(GrammarDecomposer.SupportsManagedParse("rust"));
-
-        Assert.Throws<NotSupportedException>(() =>
-            GrammarDecomposer.Parse(Encoding.UTF8.GetBytes("int main(void) { return 0; }"), "c"));
-        Assert.Throws<NotSupportedException>(() =>
-            GrammarDecomposer.Parse(Encoding.UTF8.GetBytes("def f(): return 1"), "python"));
-
-        using var jsonAst = GrammarDecomposer.Parse(Encoding.UTF8.GetBytes("{\"ok\":true}"), "json");
+        Assert.True(LaplaceEngineAbi.HasGrammar("pgn"));
+        Assert.True(LaplaceEngineAbi.HasGrammar("pgn_moves"));
+        Assert.True(LaplaceEngineAbi.HasGrammar("json"));
+        Assert.True(LaplaceEngineAbi.HasGrammar("c"));
+        Assert.False(LaplaceEngineAbi.HasGrammar("unknown/grammar"));
+        Assert.Throws<InvalidDataException>(() => LaplaceEngineAbi.ParseAst("input"u8, "unknown/grammar"));
+        using var cAst = LaplaceEngineAbi.ParseAst("int main(void) { return 0; }"u8, "c");
+        Assert.True(cAst.Diagnostics.SyntaxComplete);
+        using var jsonAst = LaplaceEngineAbi.ParseAst(Encoding.UTF8.GetBytes("{\"ok\":true}"), "json");
         Assert.True(jsonAst.Diagnostics.SyntaxComplete);
-        using var pgnAst = GrammarDecomposer.Parse(Encoding.UTF8.GetBytes("1. e4 e5 1-0"), "pgn");
+        using var pgnAst = LaplaceEngineAbi.ParseAst(Encoding.UTF8.GetBytes("1. e4 e5 1-0"), "pgn");
         Assert.True(pgnAst.Diagnostics.SyntaxComplete);
     }
 

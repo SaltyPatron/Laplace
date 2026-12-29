@@ -38,7 +38,7 @@ public static class ChessGameReview
     {
         var bytes = Encoding.UTF8.GetBytes(gameText);
         List<string> sans; GameOutcome? result;
-        using (var ast = GrammarDecomposer.Parse(bytes, "pgn"))
+        using (var ast = LaplaceEngineAbi.ParseAst(bytes, "pgn"))
             (sans, result) = PgnMovetext.Extract(ast, bytes);
         if (sans.Count == 0) return null;
         if (result is null) return null;
