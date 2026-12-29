@@ -71,7 +71,8 @@ public sealed class ConversationProvenanceGateTests
     {
         var turns = StripComments(Read("app/Laplace.Endpoints.OpenAICompat/IConversationTurns.cs"));
         var abi = StripComments(Read("app/Laplace.Core/Core/LaplaceEngineAbi.cs"));
-        Assert.Contains(".Turn(", turns);
+        Assert.Contains("await engine.TurnAsync(request, ct)", turns);
+        Assert.Contains("Turn(request, ct)", StripComments(Read("app/Laplace.Core/Core/LaplaceEngineRuntime.cs")));
         Assert.Contains("lp_engine_turn", abi);
         foreach (var forbidden in new[]
                  {
