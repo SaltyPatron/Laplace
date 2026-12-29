@@ -7,6 +7,23 @@ namespace Laplace.Engine.Core.Tests;
 public class NativeInteropTests
 {
     [Fact]
+    public void CodePageLayouts()
+    {
+        static void Check<T>(int size, string[] fields, int[] offsets)
+        {
+            Assert.Equal(size, Marshal.SizeOf<T>());
+            for (int i = 0; i < fields.Length; i++)
+                Assert.Equal(offsets[i], Marshal.OffsetOf<T>(fields[i]).ToInt32());
+        }
+        Check<LpEngineCodeFile>(56, ["file","path","source","sourceBytes","declarations","ordinal","count"],
+            [0,16,24,32,40,48,52]);
+        Check<LpEngineDeclaration>(96, ["kind","name","source","kindText","nameText","sourceText",
+            "kindBytes","nameBytes","sourceBytes"], [0,16,32,48,56,64,72,80,88]);
+        Check<LpEngineCodeHit>(96, ["file","unit","excerpt","matchedKeys","totalHits","path","snippet",
+            "snippetBytes","tier"], [0,16,32,48,56,64,72,80,88]);
+    }
+
+    [Fact]
     public void PoolStatusLayout()
     {
         Assert.Equal(112, Marshal.SizeOf<LpEnginePoolStatus>());

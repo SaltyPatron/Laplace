@@ -10,7 +10,7 @@ namespace Laplace.Engine.Core;
 /// Readers hold the handle alive while the native scheduler leases concurrent lanes.
 /// Disposal waits for all in-flight calls.
 /// </summary>
-public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimSubjectReader, INameReader, IFieldReader, IEnginePoolReader
+public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimSubjectReader, INameReader, IFieldReader, IEnginePoolReader, ICodeReader
 {
     private readonly ReaderWriterLockSlim _disposeLock = new();
     private nint _handle;
@@ -652,6 +652,30 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimS
         {
             ObjectDisposedException.ThrowIf(_disposed || _handle == nint.Zero, this);
             return LaplaceEngineAbi.ResolveNameKeys(query, discover);
+        }
+        finally { _disposeLock.ExitReadLock(); }
+    }
+
+    public CodeFile[] CodeSymbols(Hash128[] files, bool includeText, Hash128 declaration,
+        string? snapshot, CancellationToken ct)
+    {
+        _disposeLock.EnterReadLock();
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed || _handle == nint.Zero, this);
+            return LaplaceEngineAbi.CodeSymbols(_handle, files, includeText, declaration, snapshot, ct);
+        }
+        finally { _disposeLock.ExitReadLock(); }
+    }
+
+    public CodeHit[] CodeSearch(Hash128[] terms, string? filter, int limit, int offset, int previewBytes,
+        string? snapshot, CancellationToken ct)
+    {
+        _disposeLock.EnterReadLock();
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed || _handle == nint.Zero, this);
+            return LaplaceEngineAbi.CodeSearch(_handle, terms, filter, limit, offset, previewBytes, snapshot, ct);
         }
         finally { _disposeLock.ExitReadLock(); }
     }
