@@ -10,7 +10,7 @@ namespace Laplace.Engine.Core;
 /// Readers hold the handle alive while the native scheduler leases concurrent lanes.
 /// Disposal waits for all in-flight calls.
 /// </summary>
-public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimSubjectReader, INameReader, IFieldReader, IEnginePoolReader, ICodeReader, IExplorerReader, IEngineInventory, IEngineRanking, IEditionReader, IEntityReader
+public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimSubjectReader, INameReader, IFieldReader, IEnginePoolReader, ICodeReader, IExplorerReader, IEngineInventory, IEngineRanking, IEditionReader, IEntityReader, IChessPositionReader
 {
     private readonly ReaderWriterLockSlim _disposeLock = new();
     private nint _handle;
@@ -467,6 +467,27 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimS
         return tcs.Task;
     }
 
+    internal static byte** AllocMoves(IReadOnlyList<string>? history, List<nint> allocs)
+    {
+        if (history is not { Count: > 0 }) return null;
+        var moves = Marshal.AllocHGlobal(checked(history.Count * IntPtr.Size));
+        allocs.Add(moves);
+        for (int i = 0; i < history.Count; i++)
+        {
+            string move = history[i];
+            if (string.IsNullOrEmpty(move) || move.Contains('\0'))
+                throw new ArgumentException("Empty or malformed UCI move.", nameof(history));
+            ((byte**)moves)[i] = AllocHGlobalUtf8(move, allocs, out _);
+        }
+        return (byte**)moves;
+    }
+
+    public ChessPositionEvidence ChessExplore(PositionQuery query, int limit, string? snapshot, CancellationToken ct) =>
+        WithHandle(h => LaplaceEngineAbi.ReadPosition(h, query, limit, snapshot, ct));
+
+    public ChessPositionEvidence ChessPositionAudit(PositionQuery query, string? snapshot, CancellationToken ct) =>
+        WithHandle(h => LaplaceEngineAbi.ReadPosition(h, query, null, snapshot, ct));
+
     public EngineChessResponse ChessPlay(EngineChessRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -516,15 +537,7 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimS
                 var ct = request.CancellationToken;
                 ct.ThrowIfCancellationRequested();
                 int n = request.UciMoves?.Count ?? 0;
-                var moves = n == 0 ? 0 : Marshal.AllocHGlobal(checked(n * IntPtr.Size));
-                if (moves != 0) allocs.Add(moves);
-                for (int i = 0; i < n; i++)
-                {
-                    string move = request.UciMoves![i];
-                    if (string.IsNullOrEmpty(move) || move.Contains('\0'))
-                        throw new ArgumentException("Empty or malformed UCI move.", nameof(request));
-                    ((byte**)moves)[i] = AllocZ(move);
-                }
+                var moves = AllocMoves(request.UciMoves, allocs);
                 int stop = 0;
                 using var cancellation = ct.CanBeCanceled
                     ? ct.UnsafeRegister(static p => Interlocked.Exchange(ref *(int*)(nint)p!, 1), (nint)(&stop))
