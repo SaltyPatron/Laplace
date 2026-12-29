@@ -114,7 +114,7 @@ internal sealed class EngineConversationTurns : IConversationTurns
         try
         {
             ct.ThrowIfCancellationRequested();
-            EngineTurnResponse result = await Task.Run(() => engine.Turn(request), ct).ConfigureAwait(false);
+            EngineTurnResponse result = await engine.TurnAsync(request, ct).ConfigureAwait(false);
 
             if (result.StatusCode != 0 && string.IsNullOrEmpty(result.Text) && !string.IsNullOrWhiteSpace(result.Error))
                 throw new InvalidOperationException(result.Error);

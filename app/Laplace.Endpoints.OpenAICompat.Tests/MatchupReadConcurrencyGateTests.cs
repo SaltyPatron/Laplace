@@ -11,16 +11,26 @@ namespace Laplace.Endpoints.OpenAICompat.Tests;
 public sealed class MatchupReadConcurrencyGateTests
 {
     [Theory]
-    [InlineData("public async Task<MatchupResponse?> MatchupAsync")]
-    [InlineData("public async Task<MatchupVerdictResponse?> MatchupVerdictAsync")]
-    public void IndependentTopicResolution_UsesOneBatch(string signature)
+    [InlineData("public Task<MatchupResponse?> MatchupAsync", "ResolvePair(view, [xRef, yRef])")]
+    [InlineData("public async Task<MatchupVerdictResponse?> MatchupVerdictAsync", "ResolveTopicsAsync([xRef, yRef], ct)")]
+    public void IndependentTopicResolution_UsesOneBatch(string signature, string batch)
     {
         var text = Read("app/Laplace.Endpoints.OpenAICompat/SubstrateClient.Matchup.cs");
         var method = ExtractMethod(text, signature);
 
-        Assert.Contains("ResolveTopicsAsync([xRef, yRef], ct)", method);
+        Assert.Equal(2, method.Split(batch, StringSplitOptions.None).Length);
         Assert.DoesNotContain("ResolveTopicAsync(xRef", method);
         Assert.DoesNotContain("ResolveTopicAsync(yRef", method);
+    }
+
+    [Fact]
+    public void SnapshotResolution_SubmitsAllReferencesTogether()
+    {
+        var text = Read("app/Laplace.Endpoints.OpenAICompat/SubstrateClient.Matchup.cs");
+        var method = ExtractMethod(text, "[] ResolvePair(Snapshot view");
+        Assert.Equal(2, method.Split("view.Read(", StringSplitOptions.None).Length);
+        Assert.Contains("EntitySection.ResolveRefs, prepared.Select(x => x.Id).ToArray()", method);
+        Assert.Contains("terms: prepared.Select(x => x.Text).ToArray()", method);
     }
 
     private static string ExtractMethod(string text, string signaturePrefix)
@@ -29,7 +39,8 @@ public sealed class MatchupReadConcurrencyGateTests
         Assert.True(start >= 0, $"'{signaturePrefix}' not found");
         var nextMethod = text.IndexOf("\n    /// <summary>", start + signaturePrefix.Length, StringComparison.Ordinal);
         var nextPrivate = text.IndexOf("\n    private ", start + signaturePrefix.Length, StringComparison.Ordinal);
-        var ends = new[] { nextMethod, nextPrivate }.Where(i => i > start).ToArray();
+        var nextInternal = text.IndexOf("\n    internal ", start + signaturePrefix.Length, StringComparison.Ordinal);
+        var ends = new[] { nextMethod, nextPrivate, nextInternal }.Where(i => i > start).ToArray();
         var end = ends.Length == 0 ? text.Length : ends.Min();
         return text[start..end];
     }

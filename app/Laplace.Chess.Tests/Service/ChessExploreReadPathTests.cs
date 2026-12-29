@@ -14,8 +14,9 @@ public sealed class ChessExploreReadPathTests
         string reads = File.ReadAllText(Path.Combine(
             root, "app", "Laplace.Data", "NpgsqlSubstrateReads.cs"));
 
-        Assert.Contains("NpgsqlChessTransitionStandings.ReadAsync", service, StringComparison.Ordinal);
-        Assert.Contains("ChessNativeRatings.Claim", service, StringComparison.Ordinal);
+        Assert.Contains("reader.ChessPositionAudit(new PositionQuery(", service, StringComparison.Ordinal);
+        Assert.Contains("reader.ChessExplore(new PositionQuery(", service, StringComparison.Ordinal);
+        Assert.DoesNotContain("NpgsqlChessTransitionStandings", service, StringComparison.Ordinal);
         Assert.DoesNotContain("ChessTrajectorySuccessorsAsync", service, StringComparison.Ordinal);
         Assert.DoesNotContain("chess_trajectory_successors", reads, StringComparison.Ordinal);
     }
