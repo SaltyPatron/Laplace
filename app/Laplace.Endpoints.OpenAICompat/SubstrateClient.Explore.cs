@@ -591,7 +591,8 @@ internal sealed partial class SubstrateClient
 
             var (consensusOut, moreOut) = claims.Slice(await ReadConsensusAsync(conn, id, "out", claims.Probe, ct));
             var (consensusIn, moreIn) = claims.Slice(await ReadConsensusAsync(conn, id, "in", claims.Probe, ct));
-            var senses = await ReadSensesAsync(conn, id, ct);
+            var snapshot = await NpgsqlSubstrateReads.ExportSnapshotAsync(conn, ct);
+            var senses = ReadSenses(id, snapshot, ct);
             var lexicon = await ReadLexiconEntryAsync(conn, id, preferredLang, fanout, lexiconRounds, ct);
             var trajectory = await NpgsqlSubstrateReads.TrajectoryAsync(conn, id, ct);
             var constituents = trajectory.Select(v => new ExploreConstituentRow(

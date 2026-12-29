@@ -93,6 +93,9 @@ public class NativeInteropTests
     public void ExplorerLayouts()
     {
         Assert.Equal(32, Marshal.SizeOf<LaplaceEngineAbi.NativeLabel>());
+        Assert.Equal(24, Marshal.SizeOf<LaplaceEngineAbi.NativeSenseQuery>());
+        Assert.Equal(168, Marshal.SizeOf<LaplaceEngineAbi.NativeSense>());
+        Assert.Equal(144, Marshal.OffsetOf<LaplaceEngineAbi.NativeSense>("confidence").ToInt32());
         Assert.Equal(240, Marshal.SizeOf<LaplaceEngineAbi.NativeEdge>());
         Assert.Equal(128, Marshal.OffsetOf<LaplaceEngineAbi.NativeEdge>("mask").ToInt32());
         Assert.Equal(224, Marshal.OffsetOf<LaplaceEngineAbi.NativeEdge>("hops").ToInt32());

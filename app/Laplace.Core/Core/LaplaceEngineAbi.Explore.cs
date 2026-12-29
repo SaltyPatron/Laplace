@@ -5,6 +5,18 @@ using Laplace.Native;
 namespace Laplace.Engine.Core;
 
 public sealed record EvidenceLabel(Hash128 Id, string Text);
+public sealed record LexicalSense(Hash128 Sense, EvidenceLabel Lemma, EvidenceLabel Language, EvidenceLabel Synset,
+    EvidenceLabel? Gloss, double Confidence, long Witnesses, long Arity)
+{
+    public string SenseIdHex => Sense.ToHex();
+    public string SynsetIdHex => Synset.Id.ToHex();
+    public string SynsetLabel => Gloss is { Text.Length: > 0 } ? Gloss.Text : Synset.Text;
+    public decimal EffMu => (decimal)Confidence;
+}
+public interface ILexicalReader
+{
+    LexicalSense[] LexicalSenses(Hash128 term, int limit, bool edition, string? snapshot, CancellationToken ct);
+}
 public sealed record EvidenceEdge(EvidenceLabel? Source, EvidenceLabel? Relation, EvidenceLabel? Target,
     EvidenceLabel Claim, TrajectoryMask? Mask, double Rating, double Deviation, double Volatility,
     double Confidence, double Cost, double CompleteWeight, long Matches, long Witnesses, int Hops, int Parent,
@@ -46,6 +58,36 @@ public static unsafe partial class LaplaceEngineAbi
         public nuint length;
         public readonly EvidenceLabel? Read() => text == null ? null :
             new(Hash128.FromNative(id), Encoding.UTF8.GetString(text, checked((int)length)));
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeSenseQuery
+    {
+        public lp_id term;
+        public int limit, edition;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeSense
+    {
+        public lp_id sense;
+        public NativeLabel lemma, language, synset, gloss;
+        public double confidence;
+        public long witnesses, arity;
+
+        public readonly LexicalSense Read() => new(Hash128.FromNative(sense),
+            lemma.Read() ?? throw new InvalidDataException("Missing sense lemma."),
+            language.Read() ?? throw new InvalidDataException("Missing sense language."),
+            synset.Read() ?? throw new InvalidDataException("Missing sense synset."),
+            gloss.Read(), confidence, witnesses, arity);
+    }
+
+    internal static LexicalSense[] LexicalSenses(nint handle, Hash128 term, int limit, bool edition,
+        string? snapshot, CancellationToken ct)
+    {
+        NativeSenseQuery query = new() { term = term.ToNative(), limit = limit, edition = edition ? 1 : 0 };
+        return ReadProjection<NativeSense, LexicalSense>(handle, "lp_engine_lexical_senses",
+            "lp_engine_senses_free", &query, snapshot, ct, static row => row.Read());
     }
 
     [StructLayout(LayoutKind.Sequential)]

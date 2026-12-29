@@ -396,8 +396,7 @@ public sealed partial class SubstrateTools : IMcpTools
         string term = Req(args, "term");
         var id = NpgsqlSubstrateReads.ResolveRefAsync(_dbReadOnly, term, ct).GetAwaiter().GetResult()
             ?? Hash128.Text(term).ToBytes();
-        using var conn = _dbReadOnly.OpenConnectionAsync(ct).AsTask().GetAwaiter().GetResult();
-        var rows = NpgsqlSubstrateReads.SensesAsync(conn, id, ct).GetAwaiter().GetResult();
+        var rows = _engine.Value.LexicalSenses(Hash128.FromBytes(id), int.MaxValue, false, null, ct);
         return JsonRows(rows.Select(r => new JsonObject
         {
             ["sense_id"] = r.SenseIdHex,

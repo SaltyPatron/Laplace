@@ -1,5 +1,4 @@
 using Laplace.Engine.Core;
-using Npgsql;
 
 namespace Laplace.Data.Writer;
 
@@ -14,7 +13,7 @@ public sealed class WriterCatalog(WriterRuntime runtime, EditionStore editions)
 
     public async Task<WriterChoice[]> OptionsAsync(string list, string term, CancellationToken ct)
     {
-        if (list == "sense") return await SensesAsync(term, ct);
+        if (list == "sense") return Senses(term, ct);
         if (list is not ("language" or "upos" or "deprel" or "vnrole" or "lexfile" or "fnframe"))
             throw new ArgumentException("Unknown Laplace list.");
         if (manifest is null) throw new IOException("Laplace manifest missing.");
@@ -41,23 +40,17 @@ public sealed class WriterCatalog(WriterRuntime runtime, EditionStore editions)
             .Select(row => new WriterChoice(row[1], slots[row[0]], [row[0]], row[0])).ToArray();
     }
 
-    private async Task<WriterChoice[]> SensesAsync(string term, CancellationToken ct)
+    private WriterChoice[] Senses(string term, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(term)) return [];
-        await using var db = await runtime.Open(ct);
-        await using var tx = await db.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
-        await using var cmd = NpgsqlCatalog.Create(SqlCatalog.WriterCatalog.Senses, db);
-        cmd.Parameters.AddWithValue("termId", Hash128.Text(term).ToBytes());
-        var senses = new List<(Hash128 Id, string Detail)>();
-        await using (var r = await cmd.ExecuteReaderAsync(ct))
-            while (await r.ReadAsync(ct))
-                senses.Add((Hash128.ParseHex(r.GetString(0)), r.IsDBNull(1) ? "" : r.GetString(1)));
-        var components = await runtime.ComponentsAsync(senses.Select(s => s.Id), false, db, ct);
+        var senses = runtime.Reader.LexicalSenses(Hash128.Text(term), 24, true, null, ct);
         var values = new List<WriterChoice>();
-        foreach (var (id, detail) in senses)
+        foreach (var sense in senses)
         {
-            if (!components.TryGetValue(id, out var parts) || parts.Length != 3 || parts.Any(string.IsNullOrEmpty)) continue;
-            values.Add(new(string.Join(" · ", parts), id.ToHex(), parts, detail));
+            if (sense.Arity != 3) continue;
+            string[] parts = [sense.Lemma.Text, sense.Language.Text, sense.Synset.Text];
+            if (parts.Any(string.IsNullOrEmpty)) continue;
+            values.Add(new(string.Join(" · ", parts), sense.SenseIdHex, parts, sense.SynsetLabel));
         }
         return values.DistinctBy(x => x.Id).ToArray();
     }

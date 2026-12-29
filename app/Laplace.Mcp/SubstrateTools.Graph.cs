@@ -18,21 +18,16 @@ public sealed partial class SubstrateTools
         var id = NpgsqlSubstrateReads.ResolveRefAsync(_dbReadOnly, term, ct).GetAwaiter().GetResult()
             ?? Hash128.Text(term).ToBytes();
 
-        using (var conn = _dbReadOnly.OpenConnectionAsync(ct).AsTask().GetAwaiter().GetResult())
-        {
-            var senses = NpgsqlSubstrateReads.SensesAsync(conn, id, ct).GetAwaiter().GetResult();
-            if (senses.Count > 0)
+        var senses = _engine.Value.LexicalSenses(Hash128.FromBytes(id), k, false, null, ct);
+        if (senses.Length > 0)
+            return JsonRows(senses.Select(r => new JsonObject
             {
-                return JsonRows(senses.Take(k).Select(r => new JsonObject
-                {
-                    ["sense_id"] = r.SenseIdHex,
-                    ["synset_id"] = r.SynsetIdHex,
-                    ["synset"] = r.SynsetLabel,
-                    ["eff_mu"] = r.EffMu,
-                    ["witnesses"] = r.Witnesses,
-                }));
-            }
-        }
+                ["sense_id"] = r.SenseIdHex,
+                ["synset_id"] = r.SynsetIdHex,
+                ["synset"] = r.SynsetLabel,
+                ["eff_mu"] = r.EffMu,
+                ["witnesses"] = r.Witnesses,
+            }));
 
         var mesh = NpgsqlSubstrateReads.MeshPositionAsync(_dbReadOnly, id, k, k, ct)
             .GetAwaiter().GetResult();

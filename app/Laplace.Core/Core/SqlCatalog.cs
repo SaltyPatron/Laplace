@@ -1234,16 +1234,6 @@ public static class SqlCatalog
             ORDER BY c.occ, c.confidence DESC, c.claim
             """;
 
-        public const string Senses =
-            """
-            SELECT encode(s.sense, 'hex'),
-                   encode(s.synset, 'hex'),
-                   s.synset_label,
-                   s.confidence::numeric,
-                   s.witnesses
-            FROM public.laplace_lexical_senses($1::bytea, $2::text[], $3::int4) s
-            """;
-
         public const string Translations =
             """
             SELECT t.translation,
@@ -1384,15 +1374,6 @@ public static class SqlCatalog
             """;
 
         public const string Translations = "SELECT translation, language, witnesses FROM laplace_lexical_translations(@term,256)";
-    }
-
-    public static class WriterCatalog
-    {
-        public const string Senses =
-            """
-            SELECT encode(s.sense,'hex'),s.synset_label
-            FROM laplace_lexical_senses(@termId,ARRAY['definition'],24) s
-            """;
     }
 
     public static class IngestJournalFiles

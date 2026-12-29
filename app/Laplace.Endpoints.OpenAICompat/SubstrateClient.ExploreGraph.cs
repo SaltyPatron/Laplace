@@ -405,19 +405,20 @@ internal sealed partial class SubstrateClient
         return rows;
     }
 
-    private static async Task<IReadOnlyList<SalientFactRow>> ReadPreviewFactsAsync(NpgsqlConnection conn,byte[] id,CancellationToken ct)
+    private async Task<IReadOnlyList<SalientFactRow>> ReadPreviewFactsAsync(NpgsqlConnection conn,byte[] id,CancellationToken ct)
     {
-        var senses=await ReadSensesAsync(conn,id,ct);
+        var senses = ReadSenses(id, null, ct);
         var meanings=senses.Where(s=>IsReadableLexiconValue(s.SynsetLabel,null)).Take(3)
             .Select(s=>new SalientFactRow("meaning",s.SynsetLabel,s.EffMu,s.Witnesses)).ToArray();
         return meanings.Length>0?meanings:(await ReadSalientFactsAsync(conn,id,12,ct))
             .Where(f=>IsReadableLexiconValue(f.Type,null)&&IsReadableLexiconValue(f.Fact,null)).Take(3).ToArray();
     }
 
-    private static async Task<IReadOnlyList<ExploreSenseRow>> ReadSensesAsync(
-        NpgsqlConnection conn, byte[] id, CancellationToken ct)
+    private IReadOnlyList<ExploreSenseRow> ReadSenses(byte[] id, string? snapshot, CancellationToken ct)
     {
-        var rows = await NpgsqlSubstrateReads.SensesAsync(conn, id, ct);
+        if (_engineRuntime.Runtime is not ILexicalReader reader)
+            throw new IOException("Native lexical reader unavailable.");
+        var rows = reader.LexicalSenses(Hash128.FromBytes(id), int.MaxValue, false, snapshot, ct);
         var result = rows.Select(s => new ExploreSenseRow(
             SenseIdHex: s.SenseIdHex,
             SynsetIdHex: s.SynsetIdHex,

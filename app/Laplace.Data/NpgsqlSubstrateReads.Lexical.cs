@@ -21,16 +21,6 @@ public static partial class NpgsqlSubstrateReads
         "instance_hyponym",
     ];
 
-    private static readonly string[] SenseDefinitionRelations =
-    [
-        "definition",
-        "definition of the synset",
-        "standard definition of the synset in the ILI",
-        "English definition",
-        "synset gloss",
-        "skos:definition",
-    ];
-
     public readonly record struct TaxonomyTreeRow(
         string Dir, int Ord, string IdHex, string Label, decimal? EffMu);
 
@@ -144,24 +134,6 @@ public static partial class NpgsqlSubstrateReads
         return rows.GroupBy(static row => Hash128.FromBytes(row.WordId))
             .ToDictionary(static g => g.Key,
                 static g => g.Select(static row => Hash128.FromBytes(row.PeerId)).ToArray());
-    }
-
-    public readonly record struct MatchupSenseRow(
-        string SenseIdHex, string SynsetIdHex, string SynsetLabel, decimal EffMu, long Witnesses);
-
-    public static Task<IReadOnlyList<MatchupSenseRow>> SensesAsync(
-        NpgsqlConnection conn, byte[] id, CancellationToken ct,
-        NpgsqlRead.ErrorTranslator? onError = null)
-    {
-        const string sql = SqlCatalog.Lexical.Senses;
-        return NpgsqlRead.ReadRowsAsync(conn, sql,
-            static r => new MatchupSenseRow(r.GetString(0), r.GetString(1), r.GetString(2), r.GetDecimal(3), r.GetInt64(4)),
-            p =>
-            {
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id });
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text, Value = SenseDefinitionRelations });
-                p.AddWithValue(int.MaxValue);
-            }, ct: ct, label: "senses", onError: onError);
     }
 
     public readonly record struct TranslationRow(
