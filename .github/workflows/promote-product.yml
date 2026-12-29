@@ -84,6 +84,13 @@ jobs:
           name: ${{ inputs.bundle-id }}
           path: ${{ steps.bundle.outputs.path }}
 
+      - name: Pull missing production bytes for verification against the sealed release
+        if: inputs.target == 'production' && vars.LAPLACE_ARTIFACT_UPLOAD == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.bundle-id }}-production
+          path: ${{ steps.bundle.outputs.path }}
+
       - name: Receive verified bundle from release fallback
         if: vars.LAPLACE_ARTIFACT_UPLOAD != 'true'
         env:
@@ -92,7 +99,9 @@ jobs:
           TAG: promotion-${{ inputs.bundle-id }}
         run: |
           set -euo pipefail
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern laplace-site.tar.gz --dir "$BUNDLE_DIR"
+          files=(--pattern laplace-site.tar.gz)
+          if [[ "$LAPLACE_DELIVERY_ENVIRONMENT" == production ]]; then files+=(--pattern laplace-production.gz); fi
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" "${files[@]}" --dir "$BUNDLE_DIR"
 
       - name: Reject superseded release inputs before activation
         env:

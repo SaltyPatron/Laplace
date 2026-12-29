@@ -414,11 +414,22 @@ jobs:
           retention-days: 7
           compression-level: 0
           overwrite: true
+      - name: Retain missing production bytes separately from the metered staging download
+        if: steps.bundle.outcome == 'success' && vars.LAPLACE_ARTIFACT_UPLOAD == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.bundle.outputs.identity }}-production
+          path: ${{ steps.bundle.outputs.supplement }}
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
       - name: Publish verified production bundle via release fallback when artifact storage is full
         if: steps.bundle.outcome == 'success' && vars.LAPLACE_ARTIFACT_UPLOAD != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           ARCHIVE: ${{ steps.bundle.outputs.path }}
+          SUPPLEMENT: ${{ steps.bundle.outputs.supplement }}
           TAG: promotion-${{ steps.bundle.outputs.identity }}
         run: |
           set -euo pipefail
@@ -428,7 +439,7 @@ jobs:
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease \
               --target "$GITHUB_SHA" --title "$TAG" --notes "Cloud candidate for $GITHUB_SHA"
           fi
-          gh release upload "$TAG" "$ARCHIVE" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" "$ARCHIVE" "$SUPPLEMENT" --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Clean qualification work before cloud lease release
         if: always()

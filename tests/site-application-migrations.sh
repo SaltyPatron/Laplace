@@ -19,9 +19,13 @@ source "$SITE_WORK/functions.sh"
 mkdir -p "$SITE_WORK/bin"
 cat > "$SITE_WORK/bin/dotnet" <<'DOTNET'
 #!/usr/bin/env bash
-  [[ "$1" == "$SITE_WORK/stage/app/migrations/Laplace.Migrations.dll" && "$2" == app-up ]]
-  printf 'migrate\n' >> "$SITE_WORK/order"
-  exit "${MIGRATION_EXIT:-0}"
+  [[ "$1" == "$SITE_WORK/stage/app/migrations/Laplace.Migrations.dll" ]] || exit 13
+  printf '%s\n' "$2" >> "$SITE_WORK/order"
+  case "$2" in
+    app-up) exit "${MIGRATION_EXIT:-0}" ;;
+    app-check) exit "${CHECK_EXIT:-0}" ;;
+    *) exit 14 ;;
+  esac
 DOTNET
 chmod +x "$SITE_WORK/bin/dotnet"
 export PATH="$SITE_WORK/bin:$PATH"
@@ -33,31 +37,39 @@ if env -u LAPLACE_APP_DB bash "$work/run.sh" > "$work/result" 2>&1; then echo 'F
 [[ ! -e "$work/order" ]]
 echo 'PASS missing application database blocks migration and publication'
 if LAPLACE_APP_DB=fixture MIGRATION_EXIT=1 bash "$work/run.sh" > "$work/result" 2>&1; then echo 'FAIL accepted migration failure'; exit 1; fi
-[[ "$(cat "$work/order")" == migrate ]]
+[[ "$(cat "$work/order")" == app-up ]]
 echo 'PASS failed migration blocks publication'
 rm "$work/order"
+if LAPLACE_APP_DB=fixture CHECK_EXIT=1 bash "$work/run.sh" > "$work/result" 2>&1; then echo 'FAIL accepted application drift'; exit 1; fi
+[[ "$(cat "$work/order")" == $'app-up\napp-check' ]]
+echo 'PASS failed schema verification blocks publication'
+rm "$work/order"
 LAPLACE_APP_DB=fixture bash "$work/run.sh"
-[[ "$(cat "$work/order")" == $'migrate\npublish' ]]
+[[ "$(cat "$work/order")" == $'app-up\napp-check\npublish' ]]
 echo 'PASS successful staged migration precedes publication'
 # Receiving a release must not replace serving caches before migrations succeed.
-sed -n '/^runtime_inventory() {/,/^}/p; /^record_runtime() (/,/^)/p; /^verify_runtime() {/,/^}/p; /^phase_receive() {/,/^}/p; /^verify_cli_package() {/,/^}/p' "$root/deploy/linux/site.sh" >> "$work/functions.sh"
+sed -n '/^site_caches=/p; /^prepare_connector() {/,/^}/p; /^runtime_inventory() {/,/^}/p; /^record_runtime() (/,/^)/p; /^verify_runtime() {/,/^}/p; /^phase_receive() {/,/^}/p; /^verify_cli_package() {/,/^}/p' "$root/deploy/linux/site.sh" >> "$work/functions.sh"
 mkdir -p "$work/bundle/app/wwwroot" "$work/bundle/share/laplace" "$work/installed/share/laplace"
 cp "$work/stage/app/.laplace-source-revision" "$work/bundle/app/"
 cp "$work/stage/app/wwwroot/.laplace-web-source-revision" "$work/bundle/app/wwwroot/"
 for file in wwwroot/index.html Laplace.Endpoints.OpenAICompat.dll mcp-runtime/Laplace.Endpoints.Mcp.dll \
     migrations/Laplace.Migrations.dll lichess-runtime/Laplace.Endpoints.Lichess.dll cli/Laplace.Cli.dll \
     bin/lpm uci/laplace-uci uci-connector/laplace-uci-connect uci-connector/revision.txt \
-    {.,cli,mcp-runtime,uci,lichess-runtime}/{liblaplace.so,liblaplace_engine_abi.so} \
+    uci-connector/setup.py uci-connector/installations/{hart-server,hart-prod}.json \
     {.,cli,mcp-runtime}/share/laplace/{firmware/program.firmware,manifest/banks.tsv}; do
   mkdir -p "$work/bundle/app/$(dirname "$file")"
-  printf '%s\n' "$file" > "$work/bundle/app/$file"
+  printf '%s\n' "${file##*/}" > "$work/bundle/app/$file"
 done
-mkdir -p "$work/bundle/app/cli/share/laplace"
-for cache in tier0 highway; do
-  printf fixture > "$work/bundle/app/cli/share/laplace/$cache.bin"
-done
-for cache in tier0.flags tier0.flags.layout tier0.chess; do
-  printf fixture > "$work/bundle/app/cli/share/laplace/$cache"
+source "$work/functions.sh"
+for component in . cli mcp-runtime uci lichess-runtime migrations; do
+  for library in liblaplace.so liblaplace_engine_abi.so; do
+    printf '%s' "$library" > "$work/bundle/app/$component/$library"
+  done
+  [[ "$component" != migrations ]] || continue
+  mkdir -p "$work/bundle/app/$component/share/laplace"
+  for cache in "${site_caches[@]}"; do
+    printf '%s' "$cache" > "$work/bundle/app/$component/share/laplace/$cache"
+  done
 done
 printf '#!/bin/sh\nexit 0\n' > "$work/bundle/app/cli/Laplace.Cli"
 chmod 755 "$work/bundle/app/cli/Laplace.Cli"
@@ -67,6 +79,8 @@ set -euo pipefail
 [[ $1 == firmware && $2 == --operation && $3 == pull && $4 == --firmware && -s $5 ]]
 [[ -s "$LAPLACE_TIER0" && -s "$LAPLACE_HIGHWAY" ]]
 [[ "$LAPLACE_GRAMMARS" == "$(dirname "$0")/grammars" ]]
+[[ $6 == --routes ]]
+cp "$(dirname "$LAPLACE_TIER0")/tier0.routes" "$7"
 printf '{"paths":[]}\n'
 ENGINE
 chmod 755 "$work/bundle/app/cli/laplace"
@@ -75,9 +89,9 @@ printf old > "$work/installed/share/laplace/cache"
 unset LAPLACE_DELIVERY_ENVIRONMENT LAPLACE_OPERATIONS_REVISION
 source "$work/functions.sh"
 record_runtime "$work/bundle/app"
-python3 "$root/deploy/linux/deduplicate-release.py" "$work/bundle/app" "$work/bundle/share/laplace" > "$work/bundle/laplace-site.tar"
+python3 "$root/deploy/linux/deduplicate-release.py" "$work/bundle/app" "$work/bundle/share/laplace" | gzip -n > "$work/bundle/laplace-site.tar.gz"
 export LAPLACE_BUNDLE_SHA256
-LAPLACE_BUNDLE_SHA256=$(sha256sum "$work/bundle/laplace-site.tar" | cut -d' ' -f1)
+LAPLACE_BUNDLE_SHA256=$(sha256sum "$work/bundle/laplace-site.tar.gz" | cut -d' ' -f1)
 if LAPLACE_BUNDLE_SHA256=$(printf '%064d' 0) bash -c 'set -euo pipefail; fail() { echo "$*" >&2; exit 1; }; say() { :; }; source "$SITE_WORK/functions.sh"; phase_receive' > "$work/mismatch" 2>&1; then
   echo 'FAIL accepted a different archive'; exit 1
 fi
@@ -163,7 +177,8 @@ echo 'PASS API/MCP substrate identities and MCP writable state remain separate f
 # The seed child receives corpus input without rewriting the persistent state root.
 sed -n '/^phase_seed() {/,/^}/p' "$root/deploy/linux/site.sh" >> "$work/functions.sh"
 mkdir -p "$work/source/scripts" "$LAPLACE_INSTALL_PREFIX/lib" "$SITE_WORK/cli"
-printf fixture > "$LAPLACE_INSTALL_PREFIX/lib/liblaplace_fixture.so"
+printf fixture > "$LAPLACE_INSTALL_PREFIX/lib/liblaplace.so"
+printf fixture > "$LAPLACE_INSTALL_PREFIX/lib/liblaplace_engine_abi.so"
 printf 'printf "%%s\\n" "$INGEST" "$LAPLACE_DATA_ROOT" > "$SITE_WORK/seed-roots"\n' > "$work/source/scripts/ensure-foundation.sh"
 ROOT="$work/source" LAPLACE_DBNAME=fixture LAPLACE_SEED_ARGS= bash -c 'set -euo pipefail; say(){ :; }; dotnet_app(){ :; }; source "$SITE_WORK/functions.sh"; phase_seed'
 printf '%s\n' "$LAPLACE_DATA" "$LAPLACE_DATA_ROOT" > "$work/expected-seed-roots"

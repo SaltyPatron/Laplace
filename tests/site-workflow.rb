@@ -8,28 +8,38 @@ class SiteWorkflow < Minitest::Test
   def setup
     @workflow = YAML.load_file(File.expand_path('../.github/workflows/laplace.yml', __dir__))
     @jobs = @workflow.fetch('jobs')
+    @activate = YAML.load_file(File.expand_path('../.github/workflows/promote-product.yml', __dir__)).fetch('jobs').fetch('activate')
   end
 
-  def test_production_requires_staging_and_cloud_qualification_is_explicit
+  def test_production_requires_cloud_qualification_and_successful_staging_activation
     assert_equal 'deliver', @jobs.fetch('cloud-host').fetch('needs')
-    assert_equal %w[deliver cloud-host], @jobs.fetch('production-build').fetch('needs')
+    assert_equal %w[inventory deliver cloud-host], @jobs.fetch('production-build').fetch('needs')
     production = @jobs.fetch('production')
-    assert_equal %w[deliver production-build], production.fetch('needs')
-    assert_includes production.fetch('if'), "needs.deliver.result == 'success'"
-    assert_includes production.fetch('if'), "inputs.qualify_cloud != true || needs.production-build.result == 'success'"
-    assert_includes @jobs.fetch('cloud-host').fetch('if'), 'inputs.qualify_cloud == true'
-    %w[deliver production-build production].each do |name|
-      refute @jobs.fetch(name).fetch('steps').any? { |step| step['continue-on-error'] }
+    assert_equal %w[deliver production-build stage-candidate], production.fetch('needs')
+    staged = @jobs.fetch('stage-candidate')
+    assert_equal %w[deliver production-build cloud-host-release], staged.fetch('needs')
+    %w[deliver production-build cloud-host-release].each { |name| assert_includes staged.fetch('if'), "needs.#{name}.result == 'success'" }
+    assert_includes production.fetch('if'), "needs.stage-candidate.result == 'success'"
+    assert_includes @jobs.fetch('cloud-host').fetch('if'), "inputs.qualify_cloud || github.event_name == 'push' || inputs.promote"
+    assert_equal './.github/workflows/promote-product.yml', staged.fetch('uses')
+    assert_equal staged.fetch('uses'), production.fetch('uses')
+    assert_equal staged.dig('with', 'bundle-sha256'), production.dig('with', 'bundle-sha256')
+    assert_equal 'staging', staged.dig('with', 'target')
+    assert_equal 'production', production.dig('with', 'target')
+    [@jobs.fetch('deliver'), @jobs.fetch('production-build'), @activate].each do |job|
+      refute job.fetch('steps').any? { |step| step['continue-on-error'] }
     end
   end
 
   def test_hosting_migration_precedes_publication_and_readback
-    runs = @jobs.fetch('production').fetch('steps').filter_map { |step| step['run'] }
+    runs = @activate.fetch('steps').filter_map { |step| step['run'] }
     deploy = runs.index('deploy/linux/site.sh receive migrate_app publish restart')
     smoke = runs.index('deploy/linux/site.sh smoke')
     refute_nil deploy
     refute_nil smoke
-    assert_operator deploy, :<, smoke
+    connector = runs.index('bash deploy/linux/activate-connector.sh "$SITE"')
+    assert_operator deploy, :<, connector
+    assert_operator connector, :<, smoke
   end
 
   def test_lease_release_waits_for_cloud_qualification_and_handles_failure
@@ -48,16 +58,18 @@ class SiteWorkflow < Minitest::Test
     steps = storage.dig('runs', 'steps')
     assert_includes steps.find { |step| step['id'] == 'controller' }.fetch('run'), 'LAPLACE_OPERATIONS_REVISION'
     assert_equal '${{ steps.controller.outputs.revision }}', steps.find { |step| step['uses']&.start_with?('actions/checkout@') }.dig('with', 'ref')
-    assert_equal '${{ needs.deliver.outputs.operations-revision }}', @jobs.dig('production', 'env', 'LAPLACE_OPERATIONS_REVISION')
+    assert_equal '${{ needs.deliver.outputs.operations-revision }}', @jobs.dig('production', 'with', 'operations-revision')
+    assert_equal '${{ inputs.operations-revision }}', @activate.dig('env', 'LAPLACE_OPERATIONS_REVISION')
   end
 
   def test_bundle_keeps_receipts_and_missing_artifact_fails
-    upload = @jobs.fetch('deliver').fetch('steps').find { |step| step.fetch('name', '') == 'Retain the verified production package' }
+    upload = @jobs.fetch('production-build').fetch('steps').find { |step| step.fetch('name', '') == 'Retain the verified production package' }
     assert_equal true, upload.fetch('with').fetch('include-hidden-files')
     assert_equal 'error', upload.fetch('with').fetch('if-no-files-found')
     assert_equal '${{ steps.bundle.outputs.identity }}', upload.dig('with', 'name')
-    assert_equal '${{ steps.bundle.outputs.sha256 }}', @jobs.dig('deliver', 'outputs', 'bundle-sha256')
-    assert_equal '${{ needs.deliver.outputs.bundle-sha256 }}', @jobs.dig('production', 'env', 'LAPLACE_BUNDLE_SHA256')
+    assert_equal '${{ steps.bundle.outputs.sha256 }}', @jobs.dig('production-build', 'outputs', 'bundle-sha256')
+    assert_equal '${{ needs.production-build.outputs.bundle-sha256 }}', @jobs.dig('production', 'with', 'bundle-sha256')
+    assert_equal '${{ inputs.bundle-sha256 }}', @activate.dig('env', 'LAPLACE_BUNDLE_SHA256')
   end
 
   def test_delivery_is_automatic_and_accepts_verified_component_promotions
@@ -66,14 +78,15 @@ class SiteWorkflow < Minitest::Test
     assert triggers.fetch('workflow_dispatch').fetch('inputs').key?('promote')
     assert triggers.fetch('workflow_dispatch').fetch('inputs').key?('operations_revision')
     lock = @jobs.fetch('deliver').fetch('steps').find { |step| step['id'] == 'component-lock' }
-    assert_equal '${{ inputs.operations_revision }}', lock.dig('with', 'operations-revision')
+    assert_equal '${{ needs.components.outputs.operations }}', lock.dig('with', 'operations-revision')
+    assert_equal '${{ inputs.operations_revision }}', @jobs.fetch('components').fetch('steps').find { |s| s['id']=='select' }.dig('env','OPERATIONS_REVISION')
     refute triggers.key?('pull_request')
     paths = triggers.fetch('push').fetch('paths')
     assert_includes paths, '!tests/**'
     assert_includes paths, '!app/*.Tests/**'
     assert_includes paths, '!web/scripts/verify-*.mjs'
     assert_equal false, @workflow.fetch('concurrency').fetch('cancel-in-progress')
-    assert_equal 'single', @workflow.fetch('concurrency').fetch('queue')
+    assert_equal 'max', @workflow.fetch('concurrency').fetch('queue')
     refute @jobs.key?('mainline-qualification')
     groups = %w[deliver production-build production].map do |name|
       concurrency = @jobs.fetch(name).fetch('concurrency')
@@ -95,9 +108,9 @@ class SiteWorkflow < Minitest::Test
     assert_operator steps.index { |step| step['run'] == 'deploy/linux/site.sh readback' }, :<,
                     steps.index { |step| step['id'] == 'build' }
     runs = @jobs.fetch('deliver').fetch('steps').filter_map { |step| step['run'] }
-    phases = runs.grep(/\Adeploy\/linux\/site.sh /)
-    assert_equal ['externals build', 'install database extensions migrate', 'app', 'publish restart', 'smoke'],
-                 phases.first(5).map { |run| run.delete_prefix('deploy/linux/site.sh ') }
+    phases = runs.flat_map(&:lines).map(&:strip).grep(%r{\Adeploy/linux/site.sh }).map { |run| run.delete_prefix('deploy/linux/site.sh ') }
+    assert_equal ['externals build', 'install database extensions migrate', 'seal_caches', 'app publish restart', 'smoke'], phases.first(5)
+    assert_includes @jobs.fetch('deliver').fetch('steps').find { |s| s.fetch('run', '').include?('site.sh app publish restart') }.fetch('if'), '!inputs.promote'
     refute runs.any? { |run| run.include?('site.sh checks') }
   end
 

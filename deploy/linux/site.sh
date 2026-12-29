@@ -139,11 +139,15 @@ runtime_inventory() {
   if [[ -e .laplace-operations-revision ]]; then
     files+=(.laplace-operations-revision .laplace-components.tsv)
   fi
-  local component library cache
+  local component library cache LC_ALL=C
   for component in . cli mcp-runtime uci lichess-runtime migrations; do
     for library in liblaplace.so liblaplace_engine_abi.so; do
       cmp -s "$library" "$component/$library" || fail "Mismatched $library in $component"
       files+=("$component/$library")
+    done
+    for library in "$component"/lib*.so*; do
+      case "${library##*/}" in liblaplace.so|liblaplace_engine_abi.so) continue ;; esac
+      files+=("$library")
     done
     if [[ "$component" != migrations ]]; then
       for cache in "${site_caches[@]}"; do
@@ -465,6 +469,13 @@ phase_install() {
   cp -a "$firmware_src/." "$stage$LAPLACE_INSTALL_PREFIX/share/laplace/firmware/"
   mkdir -p "$stage$LAPLACE_INSTALL_PREFIX/share/laplace/manifest"
   cp -a "$native_source/manifest/." "$stage$LAPLACE_INSTALL_PREFIX/share/laplace/manifest/"
+  local libdir="$stage$LAPLACE_INSTALL_PREFIX/lib" mcp_pkg
+  mcp_pkg=$(<"$SITE_BUILD/.mcp-package")
+  cp -L "$mcp_pkg/lib/liblpm.so" "$libdir/"
+  stage_native_runtime "$libdir" "$stage$LAPLACE_INSTALL_PREFIX/bin/laplace" \
+    "$mcp_pkg/bin/lpm" "$libdir/postgresql/$PG_MAJOR/"*.so ||
+    fail "Unable to resolve the selected native release"
+  (cd "$libdir" && export LC_ALL=C && sha256sum lib*.so*) > "$SITE_BUILD/.native-runtime.sha256.new"
   rm -rf "$LAPLACE_INSTALL_PREFIX/lib/cmake/LaplaceNative"
   # The recipe tree is data no process maps, and the Engine loads every .recipe in a source's directory: it is
   # replaced whole, so a recipe removed from Laplace-Engine is gone from the installation too.
@@ -482,30 +493,8 @@ phase_install() {
   done < <(find "$stage$LAPLACE_INSTALL_PREFIX" \( -type f -o -type l \) -print0)
   rm -rf "$stage"
   echo "  $n files"
-  # ldd resolves the transitive native dependencies too. Carry every dependency
-  # except the host's C/C++ platform runtime; the receiving host has no build
-  # prefixes from which to load ICU, libxml2, or another declared dependency.
-  # MKL's dynamically selected kernels are added explicitly below.
-  local lib resolved; local -A want=()
-  local -a native_inputs=()
-  while IFS= read -r -d '' lib; do native_inputs+=("$lib"); done < <(
-    find "$LAPLACE_INSTALL_PREFIX/lib" -maxdepth 3 -name '*.so*' -type f -print0)
-  [[ -x "$LAPLACE_INSTALL_PREFIX/bin/laplace" ]] || fail "Native recipe executable was not installed"
-  native_inputs+=("$LAPLACE_INSTALL_PREFIX/bin/laplace")
-  resolved=$(native_runtime_libraries "${native_inputs[@]}") || fail "Native release dependency discovery failed"
-  while IFS= read -r lib; do [[ -z "$lib" ]] || want[$lib]=1; done <<< "$resolved"
-  for lib in "${MKLROOT:-/opt/intel/oneapi/mkl/latest}"/lib/libmkl_{core,def,mc3,avx2,avx512,vml_def,vml_mc3,vml_avx2,vml_avx512,vml_cmpt,intel_thread,sequential,tbb_thread,intel_lp64,intel_ilp64}.so.[0-9]; do
-    [[ -e "$lib" ]] && want[$lib]=1; done
-  # SDL opens this runtime dynamically, so it may have no DT_NEEDED edge for
-  # ldd to discover. Resolve it from the same compiler used for this release.
-  local openmp_runtime
-  openmp_runtime="$(icx -print-file-name=libiomp5.so)"
-  [[ "$openmp_runtime" == /* && -s "$openmp_runtime" ]] || fail "the selected Intel compiler cannot resolve libiomp5.so"
-  want[$openmp_runtime]=1
-  for lib in "${!want[@]}"; do cp -fL "$lib" "$LAPLACE_INSTALL_PREFIX/lib/.$(basename "$lib").new" && mv -f "$LAPLACE_INSTALL_PREFIX/lib/.$(basename "$lib").new" "$LAPLACE_INSTALL_PREFIX/lib/$(basename "$lib")"; done
-  echo "  native dependencies beside the libraries: ${#want[@]} files"
-  LD_LIBRARY_PATH="$LAPLACE_INSTALL_PREFIX/lib" native_runtime_libraries "${native_inputs[@]}" >/dev/null \
-    || fail "Native release dependencies do not resolve"
+  (cd "$LAPLACE_INSTALL_PREFIX/lib" && sha256sum --strict --quiet --check "$SITE_BUILD/.native-runtime.sha256.new")
+  mv -f "$SITE_BUILD/.native-runtime.sha256.new" "$SITE_BUILD/.native-runtime.sha256"
   # The opening catalog is a.tsv through e.tsv. A declared or partially present catalog installs whole or fails.
   local openings_src="${LAPLACE_CHESS_OPENINGS:-}" candidate letter
   if [[ -n "${LAPLACE_QUALIFIED_CACHES:-}" ]]; then
@@ -723,7 +712,7 @@ phase_app() {
   git -C "$ROOT" rev-parse HEAD | tee "$stage/app/.laplace-source-revision" > "$stage/app/wwwroot/.laplace-web-source-revision"
   # The install phase collected the complete non-platform native closure. Keep
   # it together in every API, CLI, MCP and chess payload sent to another host.
-  cp -fL "$LAPLACE_INSTALL_PREFIX"/lib/*.so* "$stage/app/"
+  copy_native_runtime "$LAPLACE_INSTALL_PREFIX/lib" "$stage/app" "$SITE_BUILD/.native-runtime.sha256" || fail "Selected native libraries changed before packaging"
   local f
   for f in liblaplace.so liblaplace_engine_abi.so; do
     [[ -f "$stage/app/$f" ]] || fail "native runtime not staged: $f"
@@ -782,7 +771,7 @@ phase_app() {
   local mcp_pkg
   mcp_pkg=$(<"$SITE_BUILD/.mcp-package")
   install -D -m 0775 "$mcp_pkg/bin/lpm" "$stage/app/bin/lpm"
-  for f in "$mcp_pkg"/lib/*.so*; do [[ -e "$f" ]] && cp -fL "$f" "$stage/app/"; done
+  cmp -s "$mcp_pkg/lib/liblpm.so" "$stage/app/liblpm.so" || fail "Stale MCP library"
   ( cd "$stage/app" && LD_LIBRARY_PATH="$stage/app" ldd bin/lpm | grep -q 'not found' ) && fail "staged lpm has unresolved libraries"
   if [[ -e "$stage/app/grammars/pdfium.so" ]]; then
     install -m 0644 "$LAPLACE_INSTALL_PREFIX/lib/grammars/pdfium-LICENSES.txt" "$stage/app/cli/grammars/"
@@ -803,6 +792,7 @@ phase_app() {
   [[ -x "$stage/app/cli/Laplace.Cli" ]] || fail "CLI not staged"
   verify_cli_package "$stage/app/cli" || fail "staged CLI runtime verification failed"
   record_runtime "$stage/app"
+  prepare_connector
   echo "  staged $(du -sh "$stage/app" | cut -f1) at $stage/app"
 }
 
@@ -1043,12 +1033,14 @@ phase_bundle() {
   # verified archive intact and its partial output in the managed scratch tree.
   archive="$b/laplace-site.tar.gz"
   digest=$(python3 "$ROOT/deploy/linux/deduplicate-release.py" "$SITE_WORK/stage/app" \
-    "$LAPLACE_INSTALL_PREFIX/share/laplace" | gzip -1n | tee "$archive" | sha256sum)
+    "$LAPLACE_INSTALL_PREFIX/share/laplace" "$b/laplace-production.gz" | gzip -1n | tee "$archive" | sha256sum)
   if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     # Keep just the most recent verified staging bundle across scratch cleanup.
     # The transfer job refuses a replacement with a different SHA-256.
     mv -fT -- "$archive" "$SITE_WORK/laplace-site.tar.gz"
     archive="$SITE_WORK/laplace-site.tar.gz"
+    [[ -s "$b/laplace-production.gz" ]] || fail "Missing production supplement"
+    printf 'supplement=%s\n' "$b/laplace-production.gz" >> "$GITHUB_OUTPUT"
     printf 'path=%s\nidentity=laplace-site-%s-%s\nsha256=%s\n' \
       "$archive" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "${digest%% *}" >> "$GITHUB_OUTPUT"
   fi
@@ -1105,6 +1097,14 @@ print("Compiled firmware image:", identity, "managed and native source:", tree)
 PY
 }
 
+prepare_connector() {
+  case "${LAPLACE_DELIVERY_ENVIRONMENT:-}" in
+    staging|production)
+      OPERATIONS="${LAPLACE_OPERATIONS_REVISION:?}" LAPLACE_APP_DIR="$SITE_WORK/stage/app" \
+        bash "$ROOT/deploy/linux/activate-connector.sh" "$(hostname -s)" --prepare-only ;;
+  esac
+}
+
 phase_receive() {
   say "receive the bundle"
   local b="$SITE_WORK/bundle"
@@ -1118,8 +1118,12 @@ phase_receive() {
   rm -rf "$SITE_WORK/stage"; mkdir -p "$SITE_WORK/stage/share"
   tar -xzf "$b/laplace-site.tar.gz" -C "$SITE_WORK/stage" --no-same-owner
   if [[ "${LAPLACE_DELIVERY_ENVIRONMENT:-}" == production || -f "$SITE_WORK/stage/laplace-reuse.json" ]]; then
+    local -a supplement=()
+    if [[ "${LAPLACE_DELIVERY_ENVIRONMENT:-}" == production ]]; then
+      supplement+=("$b/laplace-production.gz")
+    fi
     python3 "$ROOT/deploy/linux/deduplicate-release.py" restore "$SITE_WORK/stage" \
-      "$LAPLACE_APP_DIR" "$LAPLACE_INSTALL_PREFIX/share/laplace"
+      "$LAPLACE_APP_DIR" "$LAPLACE_INSTALL_PREFIX/share/laplace" "${supplement[@]}"
   fi
   if [[ "${LAPLACE_DELIVERY_ENVIRONMENT:-}" == staging ]]; then
     [[ "$(cache_digest "$SITE_WORK/stage/share/laplace")" == "$(cache_digest "$LAPLACE_INSTALL_PREFIX/share/laplace")" ]] ||
@@ -1131,6 +1135,7 @@ phase_receive() {
   [[ -d "$SITE_WORK/stage/share/laplace" ]] || fail "bundle perf-caches are missing"
   [[ -x "$SITE_WORK/stage/app/cli/Laplace.Cli" ]] || fail "bundle CLI is missing or not executable"
   verify_cli_package "$SITE_WORK/stage/app/cli" || fail "received CLI runtime verification failed"
+  prepare_connector
   echo "  $(cat "$SITE_WORK/stage/app/.laplace-source-revision")"
 }
 
@@ -1276,7 +1281,7 @@ phase_seed() {
   local cli="$SITE_WORK/cli"
   dotnet_app publish "$ROOT/app/Laplace.Cli/Laplace.Cli.csproj" -c Release --no-self-contained -o "$cli" -v minimal --nologo
   # the CLI runs on the installed native closure (ingest-source.sh compares the two byte for byte)
-  cp -fL "$LAPLACE_INSTALL_PREFIX"/lib/liblaplace*.so* "$cli/"
+  cp -fL "$LAPLACE_INSTALL_PREFIX"/lib/{liblaplace.so,liblaplace_engine_abi.so} "$cli/"
   mkdir -p "$SITE_WORK/scratch" "$SITE_WORK/ingest-logs/ops"
   # shellcheck disable=SC2086
   INGEST="$LAPLACE_DATA" \
@@ -1360,6 +1365,9 @@ verify_substrate_selection() {
 substrate_install_matches() {
   [[ -z "${LAPLACE_FORCE_SUBSTRATE_INSTALL:-}" && -n "$PG_MAJOR" ]] || return 1
   [[ -r "$SITE_BUILD/.native-package" && -r "$SITE_BUILD/.engine-package" ]] || return 1
+  [[ -s "$SITE_BUILD/.native-runtime.sha256" && -s "$SITE_BUILD/.mcp-package" ]] || return 1
+  (cd "$LAPLACE_INSTALL_PREFIX/lib" && sha256sum --strict --quiet --check "$SITE_BUILD/.native-runtime.sha256") || return 1
+  cmp -s "$(<"$SITE_BUILD/.mcp-package")/lib/liblpm.so" "$LAPLACE_INSTALL_PREFIX/lib/liblpm.so" || return 1
   local native_pkg engine_pkg recipes_src avail installed
   native_pkg=$(<"$SITE_BUILD/.native-package")
   engine_pkg=$(<"$SITE_BUILD/.engine-package")
