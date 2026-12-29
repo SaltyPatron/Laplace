@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { useCodeWorkspace } from './CodeWorkspace';
 import { EntityChip } from '../domain/EntityChip/EntityChip';
 import {
@@ -84,8 +85,14 @@ export function CodeView() {
     }
   }
 
+  const searchAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => { searchAbortRef.current?.abort(); }, []);
+
   async function runCodeSearch(start=0) {
-    if (!searchQuery.trim() || searchBusy) return;
+    if (!searchQuery.trim()) return;
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
     setSearchBusy(true);
     setSearchErr(null);
     try {
@@ -95,14 +102,15 @@ export function CodeView() {
         limit: 20,
         offset:start,
         reindex:false,
-      }, { tenant, quoteId });
+      }, { tenant, quoteId, signal: controller.signal });
+      if (controller.signal.aborted) return;
       if(!Array.isArray(data?.rows)) throw new Error('Missing code search rows.');
       setOffset(start);
       setSearchData(data);
     } catch (e) {
-      setSearchErr(describeFailure(e).message);
+      if (!controller.signal.aborted) setSearchErr(describeFailure(e).message);
     } finally {
-      setSearchBusy(false);
+      if (searchAbortRef.current === controller) setSearchBusy(false);
     }
   }
 

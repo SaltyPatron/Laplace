@@ -8,7 +8,7 @@
  */
 import { useAppStore } from '../store';
 import { orderedPaths } from './occurrence';
-import { apiGet, type ApiOptions } from '../api/client';
+import { apiGet, apiGetCached, type ApiOptions } from '../api/client';
 import { exploreContainers, exploreEntity, exploreNeighbors, exploreNextTo, exploreOccursWith, type ExploreEntityQuery } from '../explore/api';
 import type { ExploreEntityResponse, ExploreSpiderRow, LabeledEvidenceItem } from '../explore/types';
 import type { EntityRef, Facet, FacetName, FacetQuery, Identity, Spider, Strand, StrandState } from './contract';
@@ -48,12 +48,11 @@ function query(q: FacetQuery = {}) {
   return text ? `?${text}` : '';
 }
 
-// apiGet coalesces concurrent metadata requests and drops them on settlement.
-// A failed capability read must never select a different implementation.
+// Coalesce and briefly cache capability metadata so every entity tab/facet does not re-probe.
 async function servesContract(opts: ApiOptions): Promise<boolean> {
   opts.signal?.throwIfAborted();
-  const capabilities = await apiGet<{ endpoints?: { entity_facets?: { status?: string } } }>(
-    '/v1/capabilities', { tenant: opts.tenant, operatorToken: opts.operatorToken });
+  const capabilities = await apiGetCached<{ endpoints?: { entity_facets?: { status?: string } } }>(
+    '/v1/capabilities', 60_000, { tenant: opts.tenant, operatorToken: opts.operatorToken });
   opts.signal?.throwIfAborted();
   return capabilities.endpoints?.entity_facets?.status === 'live';
 }
@@ -66,17 +65,33 @@ function scope(opts: ApiOptions) {
 export const readEntity = (id: string, opts: ApiOptions = {}, params?: ExploreEntityQuery) => entity(id, opts, params ?? {});
 type EntityRead = { controller: AbortController; pending: Promise<ExploreEntityResponse>; readers: number };
 const pendingEntities = new Map<string, EntityRead>();
+const settledEntities = new Map<string, { value: ExploreEntityResponse; expiresAt: number }>();
+const ENTITY_CACHE_TTL_MS = 15_000;
+const ENTITY_CACHE_MAX = 32;
 // The lenses share one subject snapshot. A second field expansion is a
 // separate selection and must not block identity, direct claims or readings.
 async function entity(id: string, opts: ApiOptions, params: ExploreEntityQuery = { lexicon_rounds: 1 }) {
   const { signal } = opts;
   signal?.throwIfAborted();
   const key = JSON.stringify([scope(opts), id.toLowerCase(), params ?? null]);
+  if (!opts.operatorToken) {
+    const cached = settledEntities.get(key);
+    if (cached && cached.expiresAt > Date.now()) return cached.value;
+    if (cached) settledEntities.delete(key);
+  }
   let entry = opts.operatorToken ? undefined : pendingEntities.get(key);
   if (!entry) {
     const controller = new AbortController();
     const pending = exploreEntity(id.toLowerCase(), { ...opts, signal: controller.signal }, params).then(result => {
       if (result.entity.id_hex.toLowerCase() !== id.toLowerCase()) throw new Error('Unexpected entity identity.');
+      if (!opts.operatorToken) {
+        settledEntities.set(key, { value: result.entity, expiresAt: Date.now() + ENTITY_CACHE_TTL_MS });
+        while (settledEntities.size > ENTITY_CACHE_MAX) {
+          const oldest = settledEntities.keys().next().value as string | undefined;
+          if (oldest === undefined) break;
+          settledEntities.delete(oldest);
+        }
+      }
       return result.entity;
     });
     entry = { controller, pending, readers: 0 };

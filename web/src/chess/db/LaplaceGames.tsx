@@ -25,13 +25,14 @@ export function LaplaceGames() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const controller = new AbortController();
     let stale = false;
     setData(null);
     setError(null);
-    chessLaplaceGames({ limit: PAGE, offset })
+    chessLaplaceGames({ limit: PAGE, offset }, { signal: controller.signal })
       .then((next) => { if (!stale) setData(next); })
-      .catch((e) => { if (!stale) setError(e instanceof Error ? e.message : String(e)); });
-    return () => { stale = true; };
+      .catch((e) => { if (!stale && !controller.signal.aborted) setError(e instanceof Error ? e.message : String(e)); });
+    return () => { stale = true; controller.abort(); };
   }, [offset]);
 
   // One batched opening read for the loaded page, not per filter.

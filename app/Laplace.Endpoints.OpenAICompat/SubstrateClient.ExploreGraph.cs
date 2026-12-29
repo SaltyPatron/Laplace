@@ -16,7 +16,7 @@ internal sealed partial class SubstrateClient
     public Task<ExploreGraphResponse?> ExploreConsensusGraphAsync(
         string idHex, int hops, int fanout, int maxNodes,
         ExploreGraphWalkOptions? options, CancellationToken ct) =>
-        Task.FromResult(ReadSnapshot(view => ReadGraph(view, idHex, hops, fanout, maxNodes, options), ct));
+        Task.Run(() => ReadSnapshot(view => ReadGraph(view, idHex, hops, fanout, maxNodes, options), ct), ct);
 
     private static ExploreGraphResponse? ReadGraph(LaplaceEngineAbi.EntitySnapshot view,
         string idHex, int hops, int fanout, int maxNodes, ExploreGraphWalkOptions? options)

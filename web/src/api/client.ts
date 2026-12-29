@@ -129,7 +129,14 @@ export async function apiGetArrayBuffer(path: string, opts: ApiOptions = {}): Pr
   }
 }
 
-const inflightGets = new Map<string, Promise<unknown>>();
+type InflightGet = {
+  controller: AbortController;
+  pending: Promise<unknown>;
+  readers: number;
+  pinned: boolean;
+  settled: boolean;
+};
+const inflightGets = new Map<string, InflightGet>();
 
 function getRequestKey(path: string, opts: ApiOptions): string {
   return JSON.stringify([path, browserWorkspace, opts.tenant ?? null, opts.quoteId ?? null,
@@ -173,19 +180,61 @@ export function invalidateApiGetCache(pathPrefix?: string): void {
 }
 
 export function apiGet<T>(path: string, opts: ApiOptions = {}): Promise<T> {
-  // A caller-owned AbortSignal has its own cancellation lifetime and therefore
-  // cannot safely share transport ownership. Signal-free duplicate reads can.
-  if (opts.signal) return request<T>(path, {}, opts);
+  const { signal } = opts;
+  if (opts.operatorToken) return request<T>(path, {}, opts);
+  if (signal?.aborted) {
+    return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+  }
   const key = getRequestKey(path, opts);
-  const existing = inflightGets.get(key);
-  if (existing) return existing as Promise<T>;
-  const pending = request<T>(path, {}, opts);
-  inflightGets.set(key, pending);
-  const release = () => {
-    if (inflightGets.get(key) === pending) inflightGets.delete(key);
+  let entry = inflightGets.get(key);
+  if (!entry) {
+    const controller = new AbortController();
+    const pending = request<T>(path, {}, { ...opts, signal: controller.signal });
+    entry = { controller, pending, readers: 0, pinned: false, settled: false };
+    inflightGets.set(key, entry);
+    const active = entry;
+    const clear = () => {
+      active.settled = true;
+      if (inflightGets.get(key) === active) inflightGets.delete(key);
+    };
+    void pending.then(clear, clear);
+  }
+  const shared = entry;
+  if (!signal) {
+    shared.pinned = true;
+    return shared.pending as Promise<T>;
+  }
+  shared.readers++;
+  let released = false;
+  const release = (reason?: unknown) => {
+    if (released) return;
+    released = true;
+    if (--shared.readers === 0 && !shared.pinned && !shared.settled) {
+      if (inflightGets.get(key) === shared) inflightGets.delete(key);
+      shared.controller.abort(reason);
+    }
   };
-  void pending.then(release, release);
-  return pending;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      const reason = signal.reason ?? new DOMException('Aborted', 'AbortError');
+      release(reason);
+      reject(reason);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    (shared.pending as Promise<T>).then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        release();
+        if (signal.aborted) reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+        else resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        release();
+        reject(signal.aborted ? (signal.reason ?? new DOMException('Aborted', 'AbortError')) : error);
+      },
+    );
+  });
 }
 
 /** Preserve authored text byte-for-byte; the server owns its validation. */

@@ -12,7 +12,7 @@ namespace Laplace.Endpoints.OpenAICompat;
 internal sealed partial class SubstrateClient
 {
     public Task<MeshResponse?> MeshAsync(string idHex, int relationLimit, int memberLimit, CancellationToken ct) =>
-        Task.FromResult(ReadSnapshot(view => Mesh(view, idHex, relationLimit, memberLimit), ct));
+        Task.Run(() => ReadSnapshot(view => Mesh(view, idHex, relationLimit, memberLimit), ct), ct);
 
     internal static MeshResponse? Mesh(LaplaceEngineAbi.EntitySnapshot view, string idHex, int relationLimit, int memberLimit)
     {

@@ -41,13 +41,14 @@ export function PlayersIndex() {
   useEffect(() => setDraft(search), [search]);
 
   useEffect(() => {
+    const controller = new AbortController();
     let stale = false;
     setData(null);
     setErr(null);
-    chessPlayers({ search, limit: PAGE, offset })
+    chessPlayers({ search, limit: PAGE, offset }, { signal: controller.signal })
       .then((next) => { if (!stale) setData(next); })
-      .catch((e) => { if (!stale) setErr(e instanceof Error ? e.message : String(e)); });
-    return () => { stale = true; };
+      .catch((e) => { if (!stale && !controller.signal.aborted) setErr(e instanceof Error ? e.message : String(e)); });
+    return () => { stale = true; controller.abort(); };
   }, [search, offset]);
 
   function updateParams(updates: Record<string, string | null>) {

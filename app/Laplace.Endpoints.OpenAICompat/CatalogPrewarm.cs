@@ -8,12 +8,18 @@ internal sealed class CatalogPrewarmService : BackgroundService
 {
     private readonly ISubstrateClient _substrate;
     private readonly ArenaService _arena;
+    private readonly NativeChessReaderService _chess;
     private readonly ILogger<CatalogPrewarmService> _logger;
 
-    public CatalogPrewarmService(ISubstrateClient substrate, ArenaService arena, ILogger<CatalogPrewarmService> logger)
+    public CatalogPrewarmService(
+        ISubstrateClient substrate,
+        ArenaService arena,
+        NativeChessReaderService chess,
+        ILogger<CatalogPrewarmService> logger)
     {
         _substrate = substrate;
         _arena = arena;
+        _chess = chess;
         _logger = logger;
     }
 
@@ -25,6 +31,10 @@ internal sealed class CatalogPrewarmService : BackgroundService
             () => _substrate.ReadinessAsync(stoppingToken), stoppingToken);
         await WarmAsync("Arena candidate catalog",
             () => _arena.LoadCatalogAsync(stoppingToken), stoppingToken);
+        await WarmAsync("explore home leaders",
+            () => _substrate.LeadersAsync([1, 2, 4, 5], 5, stoppingToken), stoppingToken);
+        await WarmAsync("chess player roster",
+            () => _chess.ReadAsync("chess_players", new { search = "", limit = 1, offset = 0 }, stoppingToken), stoppingToken);
     }
 
     private async Task WarmAsync(string what, Func<Task> load, CancellationToken ct)

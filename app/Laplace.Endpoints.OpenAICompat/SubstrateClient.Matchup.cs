@@ -18,13 +18,15 @@ internal sealed partial class SubstrateClient
         LeadersAsync(bands, perBand, null, ct);
 
     /// <summary>Top consensus edges per salience band, fully labeled in the preferred language.</summary>
-    public Task<IReadOnlyList<BandLeaders>> LeadersAsync(int[] bands, int perBand, string? preferredLang, CancellationToken ct)
-    {
-        if (_engineRuntime.Runtime is not IExplorerReader reader)
-            throw new IOException("Native leaderboard reader unavailable.");
-        var claims = reader.BandLeaders(bands, perBand, preferredLang, null, ct);
-        return Task.FromResult(ProjectLeaders(claims));
-    }
+    public Task<IReadOnlyList<BandLeaders>> LeadersAsync(int[] bands, int perBand, string? preferredLang, CancellationToken ct) =>
+        Task.Run<IReadOnlyList<BandLeaders>>(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_engineRuntime.Runtime is not IExplorerReader reader)
+                throw new IOException("Native leaderboard reader unavailable.");
+            var claims = reader.BandLeaders(bands, perBand, preferredLang, null, ct);
+            return ProjectLeaders(claims);
+        }, ct);
 
     internal static IReadOnlyList<BandLeaders> ProjectLeaders(IEnumerable<NamedLeader> claims)
     {
@@ -69,11 +71,12 @@ internal sealed partial class SubstrateClient
     /// and groups the counts server-side; nothing is re-derived from μ here.
     /// </summary>
     public Task<EntityRecordResponse?> EntityRecordAsync(string idHex, CancellationToken ct) =>
-        Task.FromResult(TryParseIdHex(idHex) is { } id
-            ? ReadSnapshot(v => Record(v, idHex.ToLowerInvariant(), id), ct) : null);
+        TryParseIdHex(idHex) is { } id
+            ? Task.Run<EntityRecordResponse?>(() => ReadSnapshot(v => Record(v, idHex.ToLowerInvariant(), id), ct), ct)
+            : Task.FromResult<EntityRecordResponse?>(null);
 
     public Task<MatchupResponse?> MatchupAsync(string xRef, string yRef, CancellationToken ct) =>
-        Task.FromResult(ReadSnapshot(view => Matchup(view, ResolvePair(view, [xRef, yRef])), ct));
+        Task.Run(() => ReadSnapshot(view => Matchup(view, ResolvePair(view, [xRef, yRef])), ct), ct);
 
     internal static (byte[] Id, string Label)?[] ResolvePair(Snapshot view, string[] references)
     {
@@ -137,8 +140,8 @@ internal sealed partial class SubstrateClient
 
     private Task<ResponseFieldResponse?> ReadComparisonAsync(
         string xRef, string? yRef, int? fanout, int nearest, bool lexical, string? preferredLang, CancellationToken ct, int rounds = 2) =>
-        Task.FromResult(ReadSnapshot(view => Compare(view, ResolvePair(view, yRef is null ? [xRef] : [xRef, yRef]),
-            fanout, nearest, lexical, preferredLang, rounds), ct));
+        Task.Run(() => ReadSnapshot(view => Compare(view, ResolvePair(view, yRef is null ? [xRef] : [xRef, yRef]),
+            fanout, nearest, lexical, preferredLang, rounds), ct), ct);
 
     internal static ResponseFieldResponse? Compare(Snapshot view, (byte[] Id, string Label)?[] roots,
         int? fanout, int nearest, bool lexical, string? language, int rounds)

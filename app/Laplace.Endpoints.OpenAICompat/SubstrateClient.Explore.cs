@@ -441,7 +441,7 @@ internal sealed partial class SubstrateClient
         var id = TryParseIdHex(idHex);
         if (id is null) return Task.FromResult<ExploreEntityPreviewResponse?>(null);
 
-        return Task.FromResult(ReadSnapshot<ExploreEntityPreviewResponse?>(view =>
+        return Task.Run(() => ReadSnapshot<ExploreEntityPreviewResponse?>(view =>
         {
             var detail = Facets(view, id);
             var normHex = idHex.ToLowerInvariant();
@@ -472,7 +472,7 @@ internal sealed partial class SubstrateClient
                 EntityMask: entityMask,
                 PathMask: detail?.PathMask,
                 Statement: detail is { } ds ? ParseFacetStatement(ds) : null);
-        }, ct));
+        }, ct), ct);
     }
 
     // Neighbour search from a computed anchor (ExploreDecomposeService): the id has no
@@ -538,7 +538,7 @@ internal sealed partial class SubstrateClient
 
     public Task<ExploreEntityResponse?> ExploreEntityAsync(
         string idHex, ExploreEntityReadOptions options, CancellationToken ct)
-        => Task.FromResult(ReadSnapshot(view => EntityPage(view, idHex, options), ct));
+        => Task.Run(() => ReadSnapshot(view => EntityPage(view, idHex, options), ct), ct);
 
     internal static ExploreEntityResponse? EntityPage(LaplaceEngineAbi.EntitySnapshot view, string idHex,
         ExploreEntityReadOptions options)
@@ -575,8 +575,6 @@ internal sealed partial class SubstrateClient
         string? category = detail?.Category;
         long? entityMask = detail?.EntityMask;
 
-        var evidenceCount = EvidenceCount(view, id);
-
         var physicalities = Physicalities(view, id);
 
         var (consensusOut, moreOut) = claims.Slice(ReadConsensus(view, id, "out", claims.Probe));
@@ -605,6 +603,9 @@ internal sealed partial class SubstrateClient
         var realized = trajectory.Select(v => new ExploreRealizedVertexRow(
             v.Ordinal, v.X, v.Y, v.Z, v.M, v.ChildIdHex, v.ChildLabel, v.Radius)).ToArray();
         var evidence = ReadEvidenceItems(view, id, evidenceLimit, evidenceDirection);
+        var evidenceCount = evidenceDirection == 0 && evidenceLimit < 0
+            ? evidence.Count
+            : EvidenceCount(view, id);
 
         var claimHexSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var c in consensusOut)
