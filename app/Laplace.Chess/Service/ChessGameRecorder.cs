@@ -1,8 +1,5 @@
-using System.Diagnostics;
-using System.Globalization;
 using System.Text;
 using Laplace.Engine.Core;
-using Laplace.Ops;
 
 namespace Laplace.Chess.Service;
 
@@ -16,7 +13,7 @@ internal sealed record ChessNativeWitnessRequest(string? Witness, string TrustCl
 /// result scored for the side that moved, and folds the standings; nothing here composes an identity or
 /// writes a substrate row. A game is admitted after it ends (Sequence 27.9).
 /// </summary>
-public sealed class ChessGameRecorder
+public sealed class ChessGameRecorder : IDisposable
 {
     /// <summary>The witness of the games Laplace plays, as <c>recipes/laplace-chess/source</c> names it.</summary>
     public const string Witness = "Laplace";
@@ -36,25 +33,28 @@ public sealed class ChessGameRecorder
     /// <summary>The declared recipe source name for curated FIDE-to-provider identity links (<c>recipes/fide-links</c>).</summary>
     public const string CuratedFideLinksSource = "fide-links";
 
-    private readonly string _connectionString;
+    internal Lazy<LaplaceEngineRuntime> Runtime { get; }
+
+    public void Dispose()
+    {
+        if (Runtime.IsValueCreated) Runtime.Value.Dispose();
+    }
     private readonly string _directory;
     private readonly Func<ChessNativeWitnessRequest, Stream, Stream, CancellationToken, Task<int>> _execute;
 
     public ChessGameRecorder(string connectionString, string? directory = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        _connectionString = connectionString;
+        Runtime = new(() => new LaplaceEngineRuntime(ToLibpqConnInfo(connectionString)));
         _directory = directory ?? GamesDirectory();
-        _execute = ExecuteNativeCliAsync;
+        _execute = PublishFileAsync;
     }
 
     internal ChessGameRecorder(
         string connectionString, string? directory,
         Func<ChessNativeWitnessRequest, Stream, Stream, CancellationToken, Task<int>> execute)
+        : this(connectionString, directory)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        _connectionString = connectionString;
-        _directory = directory ?? GamesDirectory();
         _execute = execute ?? throw new ArgumentNullException(nameof(execute));
     }
 
@@ -127,148 +127,15 @@ public sealed class ChessGameRecorder
             throw new InvalidOperationException($"The Engine did not ingest {path} under source '{sourceName}' ({code}): {Tail(error)}");
     }
 
-    private async Task<int> ExecuteNativeCliAsync(
+    private async Task<int> PublishFileAsync(
         ChessNativeWitnessRequest request, Stream output, Stream error, CancellationToken ct)
     {
-        string exe = ResolveNativeBinary()
-            ?? throw new InvalidOperationException(
-                "Native C engine executable ('laplace') not found; set LAPLACE_ENGINE_EXE or LAPLACE_BUILD.");
-
-        string connInfo = ToLibpqConnInfo(_connectionString);
-        var psi = new ProcessStartInfo(exe)
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        EnsureWritableWorkDir(psi);
-        ConfigureResourceBounds(psi);
-        ConfigureJournalConnInfo(psi);
-        int threads = CpuTopology.ResolveCpuBoundWorkers();
-
-        string fullPath = Path.GetFullPath(request.Path);
-        string rootDir = Path.GetDirectoryName(fullPath) ?? _directory;
-        if (!string.IsNullOrWhiteSpace(request.SourceName))
-        {
-            string trimmedSource = request.SourceName.Trim();
-            string targetPath = string.Equals(trimmedSource, CuratedFideLinksSource, StringComparison.Ordinal)
-                                && !Directory.Exists(fullPath)
-                ? rootDir
-                : fullPath;
-            psi.ArgumentList.Add("ingest");
-            psi.ArgumentList.Add("-d");
-            psi.ArgumentList.Add(connInfo);
-            if (threads > 0)
-            {
-                psi.ArgumentList.Add("-j");
-                psi.ArgumentList.Add(threads.ToString(CultureInfo.InvariantCulture));
-            }
-            psi.ArgumentList.Add("-s");
-            psi.ArgumentList.Add(trimmedSource);
-            psi.ArgumentList.Add(targetPath);
-        }
-        else if (!string.IsNullOrWhiteSpace(request.Witness))
-        {
-            psi.ArgumentList.Add("witness");
-            psi.ArgumentList.Add("-d");
-            psi.ArgumentList.Add(connInfo);
-            if (threads > 0)
-            {
-                psi.ArgumentList.Add("-j");
-                psi.ArgumentList.Add(threads.ToString(CultureInfo.InvariantCulture));
-            }
-            psi.ArgumentList.Add("--as");
-            psi.ArgumentList.Add(request.Witness);
-            psi.ArgumentList.Add("--class");
-            psi.ArgumentList.Add(request.TrustClass);
-            psi.ArgumentList.Add("--lineage");
-            psi.ArgumentList.Add(request.Witness);
-            psi.ArgumentList.Add("--root");
-            psi.ArgumentList.Add(rootDir);
-            psi.ArgumentList.Add(fullPath);
-        }
-        else
-        {
-            psi.ArgumentList.Add("ingest");
-            psi.ArgumentList.Add("-d");
-            psi.ArgumentList.Add(connInfo);
-            if (threads > 0)
-            {
-                psi.ArgumentList.Add("-j");
-                psi.ArgumentList.Add(threads.ToString(CultureInfo.InvariantCulture));
-            }
-            psi.ArgumentList.Add(fullPath);
-        }
-
-        using var proc = CapturedProcess.Start(psi);
-        CapturedProcess.Result res;
-        try
-        {
-            res = await proc.Completion.WaitAsync(ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            await proc.TerminateAsync().ConfigureAwait(false);
-            throw;
-        }
-        if (!string.IsNullOrEmpty(res.Stdout))
-        {
-            var outBytes = Encoding.UTF8.GetBytes(res.Stdout);
-            await output.WriteAsync(outBytes, ct).ConfigureAwait(false);
-        }
-        if (!string.IsNullOrEmpty(res.Stderr))
-        {
-            var errBytes = Encoding.UTF8.GetBytes(res.Stderr);
-            await error.WriteAsync(errBytes, ct).ConfigureAwait(false);
-        }
-        return res.ExitCode;
-    }
-
-    private static void EnsureWritableWorkDir(ProcessStartInfo psi)
-    {
-        var work = LaplaceInstall.TryResolveWorkDir();
-        if (string.IsNullOrWhiteSpace(work))
-        {
-            var opsLogs = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_OPS_LOG_DIR");
-            work = !string.IsNullOrWhiteSpace(opsLogs)
-                ? Path.GetDirectoryName(Path.GetFullPath(opsLogs.Trim()))
-                : null;
-        }
-        if (string.IsNullOrWhiteSpace(work))
-            work = Path.Combine(Path.GetTempPath(), "laplace-work");
-        else
-            work = Path.GetFullPath(work.Trim());
-
-        try
-        {
-            Directory.CreateDirectory(Path.Combine(work, "logs", "ingest", "runs"));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            work = Path.Combine(Path.GetTempPath(), "laplace-work");
-            try { Directory.CreateDirectory(Path.Combine(work, "logs", "ingest", "runs")); }
-            catch { }
-        }
-        psi.Environment["LAPLACE_WORK"] = work;
-    }
-
-    private static void ConfigureJournalConnInfo(ProcessStartInfo psi)
-    {
-        if (psi.Environment.TryGetValue("LAPLACE_JOURNAL_CONNINFO", out var existing) && !string.IsNullOrWhiteSpace(existing))
-            return;
-        var journalConn = LaplaceEngineRuntime.TryResolveJournalLibpqConnInfo();
-        if (!string.IsNullOrWhiteSpace(journalConn))
-            psi.Environment["LAPLACE_JOURNAL_CONNINFO"] = journalConn;
-    }
-
-    private static void ConfigureResourceBounds(ProcessStartInfo psi)
-    {
-        if (psi.Environment.TryGetValue("LAPLACE_WORKING_SET_BYTES", out var existing) && !string.IsNullOrWhiteSpace(existing))
-            return;
-        long budget = MemoryTopology.WorkingSetFlushEnvelopeBytes;
-        if (MemoryTopology.TotalPhysicalBytes < 8L * 1024 * 1024 * 1024)
-            budget = Math.Min(budget, 256L * 1024 * 1024);
-        psi.Environment["LAPLACE_WORKING_SET_BYTES"] =
-            Math.Max(16L * 1024 * 1024, budget).ToString(CultureInfo.InvariantCulture);
+        string file = Path.GetFullPath(request.Path);
+        string root = Path.GetDirectoryName(file) ?? throw new ArgumentException("Missing file directory.");
+        var witness = string.IsNullOrWhiteSpace(request.Witness) ? null : request.Witness;
+        await Runtime.Value.PublishAsync(new(root, file, witness,
+            witness is null ? null : request.TrustClass, witness, request.SourceName), ct).ConfigureAwait(false);
+        return 0;
     }
 
     internal static string ToLibpqConnInfo(string npgsqlConn)
@@ -277,8 +144,6 @@ public sealed class ChessGameRecorder
         return !string.IsNullOrWhiteSpace(formatted) ? formatted : LaplaceEngineRuntime.ResolveLibpqConnInfo();
     }
 
-    internal static string? ResolveNativeBinary()
-        => LaplaceInstall.TryResolveNativeEngineExecutable();
 
     /// <summary>
     /// What the Engine said, bounded: its first lines carry the cause (a grammar that did not load, a recipe that did

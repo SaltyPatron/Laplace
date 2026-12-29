@@ -54,7 +54,7 @@ public sealed partial class ChessLiveGameHost : IChessLiveGameHost
     {
         _ds = ds;
         _recorder = recorder;
-        _nativeSearch = new(() => new LaplaceEngineRuntime(ChessGameRecorder.ToLibpqConnInfo(ds.ConnectionString)));
+        _nativeSearch = recorder.Runtime;
     }
 
     public static Task<ChessLiveGameHost> CreateAsync(

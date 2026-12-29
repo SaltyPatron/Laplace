@@ -10,8 +10,28 @@ namespace Laplace.Engine.Core;
 /// Readers hold the handle alive while the native scheduler leases concurrent lanes.
 /// Disposal waits for all in-flight calls.
 /// </summary>
-public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimSubjectReader, INameReader, IFieldReader, IEnginePoolReader, ICodeReader, IExplorerReader, IEngineInventory, IEngineRanking, IEditionReader, IEntityReader, IEntitySnapshotReader, IChessPositionReader, IChessDocumentReader
+public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimSubjectReader, INameReader, IFieldReader, IEnginePoolReader, ICodeReader, IExplorerReader, IEngineInventory, IEngineRanking, IEditionReader, IEntityReader, IEntitySnapshotReader, IChessPositionReader, IChessDocumentReader, IEnginePublisher
 {
+    private T WithHandle<T>(Func<nint, T> action)
+    {
+        _disposeLock.EnterReadLock();
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed || _handle == nint.Zero, this);
+            return action(_handle);
+        }
+        finally { _disposeLock.ExitReadLock(); }
+    }
+
+    public Task<PublishedFile> PublishAsync(FileAdmission file, CancellationToken ct) =>
+        Task.Run(() => WithHandle(h => LaplaceEngineAbi.Publish(h, file, ct)), ct);
+
+    public Task ForgetAsync(Hash128 trunk, CancellationToken ct) =>
+        Task.Run(() => WithHandle(h => { LaplaceEngineAbi.Forget(h, trunk, ct); return true; }), ct);
+
+    public string FirmwareInfo(string path, CancellationToken ct) =>
+        WithHandle(h => LaplaceEngineAbi.FirmwareInfo(h, path, ct));
+
     public T ReadSnapshot<T>(Func<LaplaceEngineAbi.EntitySnapshot, T> read, CancellationToken ct)
     {
         _disposeLock.EnterReadLock();

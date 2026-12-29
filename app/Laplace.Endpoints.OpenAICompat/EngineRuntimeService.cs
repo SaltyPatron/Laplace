@@ -34,6 +34,9 @@ internal sealed class EngineRuntimeService : IDisposable
 
     public ILaplaceEngineRuntime? Runtime => _holder.Value.Runtime;
 
+    public LaplaceEngineRuntime Native => Runtime as LaplaceEngineRuntime
+        ?? throw new InvalidOperationException(Unavailable ?? "The in-process Engine is unavailable.");
+
     public string? Unavailable => _holder.Value.Unavailable;
 
     public void Dispose()

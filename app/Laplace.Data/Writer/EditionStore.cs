@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Laplace.Engine.Core;
 using Npgsql;
 
@@ -9,8 +8,9 @@ public sealed class EditionStore(WriterRuntime runtime)
     private static readonly SemaphoreSlim gate = new(1, 1);
     private string Lineage => runtime.Scope ?? throw new InvalidOperationException("A writer identity is required.");
     private string Prefix(Guid project) => $"{Lineage}/{project:N}/";
-    public bool Available => runtime.Scope is not null && File.Exists(runtime.Engine)
-        && Directory.Exists(runtime.Recipes) && !string.IsNullOrWhiteSpace(runtime.ConnInfo);
+    public bool Available => runtime.Scope is not null && runtime.Editions is not null;
+    private IEnginePublisher Publisher => runtime.Reader as IEnginePublisher
+        ?? throw new InvalidOperationException("The native edition publisher is unavailable.");
 
     // The Engine verifies the registered lineage, root testimony and header
     // in one snapshot. Scope always comes from the authenticated host.
@@ -100,48 +100,26 @@ public sealed class EditionStore(WriterRuntime runtime)
         return records.ToArray();
     }
 
-    private async Task<string?> NativeAsync(string operation, params string[] args)
+    private static async Task<string?> CommitAsync(Func<CancellationToken, Task> commit, CancellationToken ct)
     {
-        var start = new ProcessStartInfo(runtime.Engine!)
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-        foreach (var part in new[] { operation, "-d", runtime.ConnInfo!, "-j", "2" }.Concat(args))
-            start.ArgumentList.Add(part);
-        using var child = Process.Start(start) ?? throw new InvalidOperationException("Laplace could not start.");
-        var output = child.StandardOutput.ReadToEndAsync();
-        var error = child.StandardError.ReadToEndAsync();
-        try { await child.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(3)); }
-        catch (TimeoutException)
-        {
-            if (!child.HasExited) child.Kill(true);
-            await child.WaitForExitAsync();
-            await Task.WhenAll(output, error);
-            return $"Laplace {operation} timed out.";
-        }
-        await Task.WhenAll(output, error);
-        return child.ExitCode == 0 ? null : $"Laplace {operation} exited with code {child.ExitCode}.";
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromMinutes(3));
+        try { await commit(deadline.Token); return null; }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return "Edition publication timed out."; }
+        catch (InvalidOperationException ex) { return ex.Message; }
     }
 
-    private async Task<string?> AdmitAsync(EditionGraph graph, Guid project)
+    private async Task<string?> AdmitAsync(EditionGraph graph, Guid project, CancellationToken ct)
     {
         var temp = Directory.CreateTempSubdirectory("ScriptWriter-");
         try
         {
-            var recipes = temp.CreateSubdirectory("recipes");
-            var formats = recipes.CreateSubdirectory("formats");
-            File.Copy(Path.Combine(runtime.Recipes!, "formats", "xml.format"), Path.Combine(formats.FullName, "xml.format"));
-            File.Copy(Path.Combine(runtime.Recipes!, "file.recipe"), Path.Combine(recipes.FullName, "file.recipe"));
-            File.Copy(Path.Combine(AppContext.BaseDirectory, "Recipes", "manuscript.recipe"), Path.Combine(recipes.FullName, "manuscript.recipe"));
             var file = Path.Combine(temp.FullName, "edition.floor");
             graph.WriteXml(file);
             var name = Prefix(project) + graph.Root;
             if (System.Text.Encoding.UTF8.GetByteCount(name) >= 128) throw new ArgumentException("Witness name is too long.");
-            return await NativeAsync("witness", "-r", recipes.FullName, "--class", "UserPromptContent", "--as",
-                name, "--lineage", Lineage, file);
+            return await CommitAsync(token => Publisher.PublishAsync(
+                new(temp.FullName, file, name, "UserPromptContent", Lineage), token), ct);
         }
         finally { temp.Delete(true); }
     }
@@ -161,16 +139,16 @@ public sealed class EditionStore(WriterRuntime runtime)
             var editions = await FindAsync(input.Project, ct);
             if (action == "record" && !editions.Any(x => x.Root == graph.Root))
             {
-                // A CLI failure can follow publication. Always reconcile against
+                // A disconnect can follow publication. Always reconcile against
                 // the registered scope and actual paths before reporting the result.
-                warning = await AdmitAsync(graph, input.Project);
+                warning = await AdmitAsync(graph, input.Project, ct);
                 editions = await FindAsync(input.Project, CancellationToken.None);
             }
             if (action == "forget")
             {
                 var target = editions.SingleOrDefault(x => x.Witness == remove) ??
                     throw new ArgumentException("Select a witness belonging to this project in this workspace.");
-                warning = await NativeAsync("forget", "--trunk", target.Witness);
+                warning = await CommitAsync(token => Publisher.ForgetAsync(Hash128.ParseHex(target.Witness), token), ct);
                 editions = await FindAsync(input.Project, CancellationToken.None);
                 if (editions.Any(x => x.Witness == target.Witness) ||
                     (await ReadAsync(db, [target.Root], target.Witness, CancellationToken.None)).Length != 0)

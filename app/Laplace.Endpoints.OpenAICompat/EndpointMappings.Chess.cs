@@ -465,9 +465,8 @@ internal static class ChessEndpoints
                 }
                 else
                 {
-                    await NativeEngineCli.RunIngestSourceFileAsync(
-                        ChessGameRecorder.CuratedFideLinksSource,
-                        written.FilePath,
+                    await ctx.RequestServices.GetRequiredService<EngineRuntimeService>().Native.PublishAsync(
+                        new(written.RootDirectory, written.FilePath, DeclaredSource: ChessGameRecorder.CuratedFideLinksSource),
                         ct).ConfigureAwait(false);
                 }
             }

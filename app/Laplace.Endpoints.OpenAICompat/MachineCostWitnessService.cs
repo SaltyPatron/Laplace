@@ -10,7 +10,7 @@ namespace Laplace.Endpoints.OpenAICompat;
 /// measured at <c>AppDerived</c>: one canonical JSON artifact read by the C Engine's
 /// <c>laplace witness</c> under its runtime trunk.
 /// </summary>
-internal sealed class MachineCostWitnessService
+internal sealed class MachineCostWitnessService(EngineRuntimeService engine)
 {
     private const string AnalyzerName = "MachineCostAnalyzer";
     private const string TrustClass = "AppDerived";
@@ -123,8 +123,8 @@ internal sealed class MachineCostWitnessService
         {
             var artifactPath = Path.Combine(workDir, "machine-cost.json");
             await File.WriteAllBytesAsync(artifactPath, json, ct).ConfigureAwait(false);
-            await NativeEngineCli.RunWitnessAsync(
-                AnalyzerName, TrustClass, workDir, [artifactPath], AnalyzerName, ct).ConfigureAwait(false);
+            await engine.Native.PublishAsync(
+                new(workDir, artifactPath, AnalyzerName, TrustClass, AnalyzerName), ct).ConfigureAwait(false);
             return new Deposit(calculationId, witnessId);
         }
         catch (InvalidOperationException ex)

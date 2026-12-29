@@ -53,7 +53,8 @@ internal static class CoreEndpoints
         app.MapGet("/v1/models", () => Results.Json(new ModelList("list", ModelCatalog.All)))
             .WithTags("core").Produces<ModelList>();
 
-        app.MapGet("/v1/firmwares", () => Results.Json(new FirmwareListResponse("list", FirmwareCatalog.List())))
+        app.MapGet("/v1/firmwares", (EngineRuntimeService engine, CancellationToken ct) =>
+            Results.Json(new FirmwareListResponse("list", FirmwareCatalog.List(path => engine.Native.FirmwareInfo(path, ct)))))
             .WithTags("core").Produces<FirmwareListResponse>();
 
         app.MapGet("/v1/pulse", async (ISubstrateClient substrate, CancellationToken ct) =>

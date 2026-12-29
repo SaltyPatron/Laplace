@@ -1,10 +1,7 @@
-using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Laplace.Engine.Core;
-using Laplace.Ops;
 
 namespace Laplace.Endpoints.OpenAICompat;
 
@@ -47,13 +44,11 @@ internal static class FirmwareCatalog
         new("without-layout", "without-layout", "Layout-free navigation refusing SpaceAfter and punctuation"),
     ];
 
-    private static readonly ConcurrentDictionary<string, (DateTime UtcMtime, long Bytes, IReadOnlyDictionary<string, string> Directives)> NativeParseCache =
-        new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
     private static readonly StringComparer PathComparer =
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
-    public static IReadOnlyList<FirmwareDescriptor> List()
+    public static IReadOnlyList<FirmwareDescriptor> List(Func<string, string>? inspect = null)
     {
         var discovered = ScanDiskFirmwares();
         var canonicalById = CanonicalProfiles.ToDictionary(static m => m.Id, StringComparer.OrdinalIgnoreCase);
@@ -62,7 +57,7 @@ internal static class FirmwareCatalog
         foreach (var meta in CanonicalProfiles)
         {
             if (discovered.TryGetValue(meta.Id, out var file))
-                entries.Add(ParseFile(meta.Id, meta.Label, meta.Summary, file));
+                entries.Add(ParseFile(meta.Id, meta.Label, meta.Summary, file, inspect));
             else
                 entries.Add(EmptyDescriptor(meta.Id, meta.Label, meta.Summary));
         }
@@ -71,7 +66,7 @@ internal static class FirmwareCatalog
         {
             if (canonicalById.ContainsKey(pair.Key))
                 continue;
-            entries.Add(ParseFile(pair.Key, pair.Key, summaryOverride: null, pair.Value));
+            entries.Add(ParseFile(pair.Key, pair.Key, summaryOverride: null, pair.Value, inspect));
         }
 
         return entries;
@@ -101,22 +96,30 @@ internal static class FirmwareCatalog
             return false;
         }
 
-        foreach (var candidate in List())
+        // A named turn resolves only its selected profile. The Engine validates
+        // and hashes its complete include graph when the turn takes its lane.
+        var discovered = ScanDiskFirmwares();
+        var meta = CanonicalProfiles.FirstOrDefault(m => string.Equals(m.Id, normalized, StringComparison.OrdinalIgnoreCase));
+        if (discovered.TryGetValue(normalized, out var path))
         {
-            if (string.Equals(candidate.Id, normalized, StringComparison.OrdinalIgnoreCase))
-            {
-                entry = candidate;
-                return true;
-            }
-            if (trimmed.Length == 32
-                && !string.IsNullOrEmpty(candidate.IdHex)
-                && string.Equals(candidate.IdHex, trimmed, StringComparison.OrdinalIgnoreCase))
-            {
-                entry = candidate;
-                return true;
-            }
+            var id = meta?.Id ?? Path.GetFileNameWithoutExtension(path);
+            entry = ParseFile(id, meta?.Label ?? id, meta?.Summary, path);
+            return true;
         }
-
+        if (meta is not null)
+        {
+            entry = EmptyDescriptor(meta.Id, meta.Label, meta.Summary);
+            return true;
+        }
+        if (trimmed.Length == 32 && trimmed.All(Uri.IsHexDigit))
+        {
+            foreach (var candidate in List())
+                if (string.Equals(candidate.IdHex, trimmed, StringComparison.OrdinalIgnoreCase))
+                {
+                    entry = candidate;
+                    return true;
+                }
+        }
         entry = default!;
         return false;
     }
@@ -262,7 +265,8 @@ internal static class FirmwareCatalog
             AvailableOnDisk: false,
             Modality: ModalityFor(id));
 
-    private static FirmwareDescriptor ParseFile(string id, string label, string? summaryOverride, string filePath)
+    private static FirmwareDescriptor ParseFile(string id, string label, string? summaryOverride, string filePath,
+        Func<string, string>? inspect = null)
     {
         byte[] bytes;
         try
@@ -278,14 +282,19 @@ internal static class FirmwareCatalog
         string text = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
         var (headerSummary, textDirectives) = ParseContent(text, filePath);
         IReadOnlyDictionary<string, string> directives = textDirectives;
-        if (!string.Equals(id, "chess", StringComparison.OrdinalIgnoreCase)
-            && TryReadNativeDirectives(filePath, bytes.LongLength) is { Count: > 0 } nativeDirectives)
+        if (inspect is not null && ModalityFor(id, textDirectives) != "chess")
         {
-            var merged = new Dictionary<string, string>(nativeDirectives, StringComparer.Ordinal);
-            foreach (var kv in textDirectives)
+            var merged = new Dictionary<string, string>(textDirectives, StringComparer.Ordinal);
+            try
             {
-                if (!merged.ContainsKey(kv.Key))
-                    merged[kv.Key] = kv.Value;
+                foreach (var (key, value) in ReadNativeDirectives(inspect(filePath)))
+                    merged[key] = value;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or JsonException or IOException)
+            {
+                // Includes and non-turn profiles remain discoverable. An inspection
+                // failure must be distinguishable from a resolved program.
+                merged["resolution_error"] = ex.Message;
             }
             directives = merged;
         }
@@ -307,69 +316,26 @@ internal static class FirmwareCatalog
             Modality: ModalityFor(id, directives));
     }
 
-    private static IReadOnlyDictionary<string, string>? TryReadNativeDirectives(string filePath, long bytes)
+    private static IReadOnlyDictionary<string, string> ReadNativeDirectives(string stdout)
     {
-        DateTime mtime;
-        try { mtime = File.GetLastWriteTimeUtc(filePath); }
-        catch { return null; }
-
-        if (NativeParseCache.TryGetValue(filePath, out var cached)
-            && cached.UtcMtime == mtime && cached.Bytes == bytes)
-            return cached.Directives;
-
-        var cli = IngestProcessRunner.ResolveCliBinary();
-        if (string.IsNullOrWhiteSpace(cli) || !File.Exists(cli))
-            return null;
-
-        try
+        using var doc = JsonDocument.Parse(stdout);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Expected a resolved firmware object.");
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var prop in doc.RootElement.EnumerateObject())
         {
-            var psi = new ProcessStartInfo(cli)
+            if (prop.Name is "firmware_id" or "path") continue;
+            string formatted = prop.Value.ValueKind switch
             {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-                StandardOutputEncoding = Encoding.UTF8,
+                JsonValueKind.String => prop.Value.GetString() ?? "",
+                JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => prop.Value.GetRawText(),
+                JsonValueKind.Array => FormatJsonArraySummary(prop.Value),
+                _ => prop.Value.GetRawText(),
             };
-            psi.ArgumentList.Add("firmware");
-            psi.ArgumentList.Add("--firmware");
-            psi.ArgumentList.Add(filePath);
-            psi.ArgumentList.Add("--json");
-            using var proc = Process.Start(psi);
-            if (proc is null) return null;
-            string stdout = proc.StandardOutput.ReadToEnd();
-            if (!proc.WaitForExit(3000))
-            {
-                try { proc.Kill(entireProcessTree: true); } catch { }
-                return null;
-            }
-            if (proc.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
-                return null;
-
-            using var doc = JsonDocument.Parse(stdout);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
-                return null;
-            var map = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var prop in doc.RootElement.EnumerateObject())
-            {
-                if (prop.Name is "firmware_id" or "path") continue;
-                string formatted = prop.Value.ValueKind switch
-                {
-                    JsonValueKind.String => prop.Value.GetString() ?? "",
-                    JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => prop.Value.GetRawText(),
-                    JsonValueKind.Array => FormatJsonArraySummary(prop.Value),
-                    _ => prop.Value.GetRawText(),
-                };
-                if (formatted.Length > 0)
-                    map[prop.Name] = Truncate(formatted, 120);
-            }
-            NativeParseCache[filePath] = (mtime, bytes, map);
-            return map;
+            if (formatted.Length > 0)
+                map[prop.Name] = Truncate(formatted, 120);
         }
-        catch
-        {
-            return null;
-        }
+        return map;
     }
 
     private static string FormatJsonArraySummary(JsonElement arr)

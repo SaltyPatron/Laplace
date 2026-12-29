@@ -95,8 +95,8 @@ internal static class FeedbackEndpoints
                     string line = string.Create(CultureInfo.InvariantCulture,
                         $"{payload.Subject}\t{payload.Relation}\t{objText}\t{score}\n");
                     await File.WriteAllTextAsync(stmtPath, line, new UTF8Encoding(false), ct);
-                    await NativeEngineCli.RunWitnessAsync(
-                        participant, TrustClass, workDir, [stmtPath], actorLineageName, ct);
+                    await substrate.Publisher.PublishAsync(
+                        new(workDir, stmtPath, participant, TrustClass, actorLineageName), ct);
                 }
                 finally
                 {

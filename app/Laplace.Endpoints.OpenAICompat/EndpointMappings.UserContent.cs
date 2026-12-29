@@ -139,11 +139,11 @@ internal static class UserContentEndpointMappings
             Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
             await File.WriteAllBytesAsync(destPath, bytes, ct);
 
-            var progress = Path.Combine(workDir, Guid.NewGuid().ToString("N") + ".jsonl");
-            await NativeEngineCli.RunWitnessAsync(
-                participant!, TrustClass, workDir, [destPath], participant!, ct, progress);
-
-            var (file, source) = ContentAdmissions.Publication(File.ReadLines(progress), bytes.LongLength);
+            var published = await substrate.Publisher.PublishAsync(
+                new(workDir, destPath, participant!, TrustClass, participant!), ct);
+            if (published.Bytes != (ulong)bytes.LongLength)
+                throw new InvalidOperationException("Published byte count differs from the uploaded file.");
+            var (file, source) = (published.File.ToHex(), published.Witness.ToHex());
             var parts = await ContentAdmissions.PartsAsync(substrate.DataSource, source, file, ct)
                 ?? throw new InvalidOperationException("Published file and source paths could not be confirmed.");
             var receipt = new UserContentWriteResponse(file, parts.Content, parts.Metadata, source,

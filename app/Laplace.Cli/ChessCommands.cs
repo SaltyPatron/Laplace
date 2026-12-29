@@ -40,7 +40,8 @@ internal static class ChessCommands
         try
         {
             string path = Path.GetFullPath(args[0]);
-            await new ChessGameRecorder(ChessEngineService.ResolveConnString()).IngestFileAsync(null, path, cancellation.Token);
+            using var recorder = new ChessGameRecorder(ChessEngineService.ResolveConnString());
+            await recorder.IngestFileAsync(null, path, cancellation.Token);
             Console.WriteLine($"recorded {path}");
             return 0;
         }

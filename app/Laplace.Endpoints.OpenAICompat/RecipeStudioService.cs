@@ -260,7 +260,7 @@ internal sealed partial class RecipeStudioService
         }
 
         return candidates.Select(Path.GetFullPath).FirstOrDefault(File.Exists)
-            ?? NativeEngineCli.ResolveBinary();
+            ?? LaplaceInstall.TryResolveNativeEngineExecutable();
     }
 
     public static string? ResolveRecipesDir()

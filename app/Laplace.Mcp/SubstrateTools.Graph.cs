@@ -1,11 +1,9 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using Laplace.Agents;
 using Laplace.Data;
 using Laplace.Engine.Core;
-using Laplace.Ops;
 
 namespace Laplace.Mcp;
 
@@ -233,14 +231,18 @@ public sealed partial class SubstrateTools
         {
             string notePath = Path.Combine(workDir, "note.txt");
             File.WriteAllText(notePath, text, new UTF8Encoding(false));
-            var (stdout, stderr) = RunNativeWitness(workDir, [notePath]);
+            var result = PublishWitness(workDir, notePath, ct);
             return (new JsonObject
             {
                 ["witness"] = McpTenant,
                 ["trust_class"] = FeedbackTrustClass,
                 ["content_id"] = Hash128.Text(text).ToHex(),
-                ["stdout"] = stdout,
-                ["stderr"] = stderr,
+                ["file_id"] = result.File.ToHex(),
+                ["witness_id"] = result.Witness.ToHex(),
+                ["bytes"] = result.Bytes,
+                ["attestations"] = result.Attestations,
+                ["stdout"] = string.Empty,
+                ["stderr"] = string.Empty,
             }.ToJsonString(), false);
         }
         finally
@@ -276,7 +278,7 @@ public sealed partial class SubstrateTools
         {
             string stmtPath = Path.Combine(workDir, "feedback.statement");
             File.WriteAllText(stmtPath, line, new UTF8Encoding(false));
-            RunNativeWitness(workDir, [stmtPath]);
+            PublishWitness(workDir, stmtPath, ct);
         }
         finally
         {
@@ -303,99 +305,17 @@ public sealed partial class SubstrateTools
         }.ToJsonString(), false);
     }
 
-    private (string Stdout, string Stderr) RunNativeWitness(string rootDir, IReadOnlyList<string> files)
+    private PublishedFile PublishWitness(string root, string path, CancellationToken ct)
     {
-        string exe = ResolveNativeBinary()
-            ?? throw new InvalidOperationException("Native C engine executable ('laplace') not found; set LAPLACE_ENGINE_EXE or LAPLACE_BUILD.");
-
-        string connInfo = string.IsNullOrWhiteSpace(_explicitConnectionString)
-            ? LaplaceEngineRuntime.ResolveLibpqConnInfo()
-            : ToLibpqConnInfo(_explicitConnectionString);
-
-        var psi = new ProcessStartInfo(exe)
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        psi.Environment["LAPLACE_CONNINFO"] = connInfo;
-        psi.ArgumentList.Add("witness");
-        psi.ArgumentList.Add("--as");
-        psi.ArgumentList.Add(McpTenant);
-        psi.ArgumentList.Add("--class");
-        psi.ArgumentList.Add(FeedbackTrustClass);
-        psi.ArgumentList.Add("--lineage");
-        psi.ArgumentList.Add(McpTenant);
-        psi.ArgumentList.Add("--root");
-        psi.ArgumentList.Add(rootDir);
-        foreach (var file in files)
-            psi.ArgumentList.Add(file);
-
-        using var proc = CapturedProcess.Start(psi);
-        try
-        {
-            var result = proc.Completion.WaitAsync(TimeSpan.FromSeconds(120)).GetAwaiter().GetResult();
-            if (result.ExitCode != 0)
-            {
-                string detail = string.IsNullOrWhiteSpace(result.Stderr) ? result.Stdout : result.Stderr;
-                throw new InvalidOperationException($"Native witness command exited with code {result.ExitCode}: {detail.Trim()}");
-            }
-            return (result.Stdout, result.Stderr);
-        }
-        catch (TimeoutException)
-        {
-            proc.Dispose();
-            throw new TimeoutException("Native witness command timed out after 120 seconds.");
-        }
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(120));
+        return _engine.Value.PublishAsync(new(root, path, McpTenant, FeedbackTrustClass, McpTenant),
+            deadline.Token).GetAwaiter().GetResult();
     }
 
     private static string ToLibpqConnInfo(string npgsqlConn)
         => LaplaceEngineRuntime.FormatLibpqConnInfo(npgsqlConn);
 
-    private static string? ResolveNativeBinary()
-    {
-        var explicitExe = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_ENGINE_EXE")
-            ?? LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_ENGINE_BIN");
-        var exeName = OperatingSystem.IsWindows() ? "laplace.exe" : "laplace";
-        if (!string.IsNullOrWhiteSpace(explicitExe))
-            return File.Exists(explicitExe.Trim()) ? Path.GetFullPath(explicitExe.Trim()) : null;
-
-        foreach (var probe in new[]
-        {
-            Path.Combine(AppContext.BaseDirectory, exeName),
-            Path.Combine(AppContext.BaseDirectory, "bin", exeName),
-        })
-            if (File.Exists(probe)) return Path.GetFullPath(probe);
-
-        var declaredBuild = LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_BUILD");
-        if (!string.IsNullOrWhiteSpace(declaredBuild))
-        {
-            foreach (var sub in new[]
-            {
-                Path.Combine("Laplace-Engine", "icx-release", exeName),
-                Path.Combine("Laplace-Engine", "icx-release", "src", exeName),
-            })
-            {
-                var candidate = Path.Combine(declaredBuild.Trim(), sub);
-                if (File.Exists(candidate)) return Path.GetFullPath(candidate);
-            }
-        }
-
-        if (LaplaceInstall.TryDefaultBuildRoot(out var buildRoot))
-        {
-            foreach (var sub in new[]
-            {
-                Path.Combine("Laplace-Engine", "icx-release", exeName),
-                Path.Combine("Laplace-Engine", "icx-release", "src", exeName),
-                Path.Combine("icx-release", exeName),
-            })
-            {
-                var candidate = Path.Combine(buildRoot, sub);
-                if (File.Exists(candidate)) return Path.GetFullPath(candidate);
-            }
-        }
-
-        return null;
-    }
 
     private ExternalAgentClient AgentClient => _agents.Value;
 }

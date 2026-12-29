@@ -80,6 +80,7 @@ internal static partial class McpEndpoints
             return Refuse("Unsupported chat argument. The transport supplies the participant identity.");
         if (args.ContainsKey("firmware") && ReadOptionalString(args, "firmware") is null)
             return Refuse("Invalid firmware profile.");
+        var clock = Stopwatch.StartNew();
         var (firmware, path, error) = InferenceEndpoints.ResolveFirmwareSelection(ReadOptionalString(args, "firmware"), "program");
         if (error is not null) return Refuse($"Invalid text firmware. Available profiles include {ValidFirmwareList()}.");
         var key = args.ContainsKey("session") ? ReadOptionalString(args, "session") : session.Id;
@@ -124,8 +125,9 @@ internal static partial class McpEndpoints
         if (!gate.Allowed) return Refuse(gate.Code);
         if (gate.Quote is not null) await billing.MarkConsumedAndRecordAsync(gate.Quote, ct);
 
-        var clock = Stopwatch.StartNew();
+        var turnStart = Stopwatch.GetTimestamp();
         var receipt = await turns.TurnAsync(turn, envelope.PresetName, envelope.EstimatedUs, null, ct);
+        var turnMs = Stopwatch.GetElapsedTime(turnStart).TotalMilliseconds;
         var abi = receipt.AbiResult;
         if (gate.Quote is not null && abi?.Shares is { Count: > 0 } shares)
             await billing.RecordRoyaltiesAsync(gate.Quote, BillingOrchestrator.FromWitnessShares(shares), ct);
@@ -150,6 +152,7 @@ internal static partial class McpEndpoints
                 ForwardProofHelper.WorkFromAbi(abi.Work, envelope.PresetName, envelope.EstimatedUs),
                 JsonSerializerOptions.Default),
             ["quote_id"] = gate.Quote?.QuoteId,
+            ["turn_ms"] = Math.Round(turnMs, 2),
             ["elapsed_ms"] = Math.Round(clock.Elapsed.TotalMilliseconds, 2)
         };
         return (true, ToolResultReply(id, obj.ToJsonString(JsonSerializerOptions.Default), isError: false));

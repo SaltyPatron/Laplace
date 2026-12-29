@@ -19,6 +19,43 @@ public sealed class ReadPathArchitectureGateTests
     }
 
     [Fact]
+    public void ServingProjects_DoNotLaunchTheEngineCli()
+    {
+        string[] projects = ["Laplace.Mcp", "Laplace.Data", "Laplace.Chess", "Laplace.Endpoints.OpenAICompat"];
+        var violations = new List<string>();
+        foreach (var project in projects)
+        {
+            var dir = Path.Combine(ResolveRepoRoot(), "app", project);
+            foreach (var path in Directory.EnumerateFiles(dir, "*.cs", SearchOption.AllDirectories))
+            {
+                var relative = Path.GetRelativePath(dir, path).Replace('\\', '/');
+                if (relative.StartsWith("obj/") || relative.StartsWith("bin/")) continue;
+                var text = File.ReadAllText(path);
+                if (!text.Contains("Process", StringComparison.Ordinal)) continue;
+                var tree = CSharpSyntaxTree.ParseText(text).GetRoot();
+                var launches = tree.DescendantNodes().OfType<InvocationExpressionSyntax>().Where(call =>
+                    call.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Start" } member
+                    && member.Expression.ToString().Split('.').Last() is "Process" or "CapturedProcess");
+                foreach (var launch in launches)
+                {
+                    // Recipe Studio runs administrative corpus jobs. Other external
+                    // tools may never select the Engine as their executable.
+                    if (project == "Laplace.Endpoints.OpenAICompat" && relative == "RecipeStudioService.Execution.cs"
+                        && launch.Ancestors().OfType<MethodDeclarationSyntax>().First().Identifier.ValueText == "RunNativeCliAsync")
+                        continue;
+                    var external = (project, relative) is
+                        ("Laplace.Chess", "Service/Uci/UciProcess.cs" or "Service/ChessLabPaths.cs" or "Service/CutechessRunner.cs")
+                        or ("Laplace.Endpoints.OpenAICompat", "CodeToolchain.cs" or "ServiceControl.cs" or "MachineCostAnalyzer.cs");
+                    if (!external || Regex.IsMatch(text,
+                        @"(?i)LAPLACE_ENGINE_(?:BIN|EXE)|Resolve(?:Native|Cli)Binary|TryResolveNativeEngineExecutable|""laplace(?:\.exe)?"""))
+                        violations.Add($"{project}/{relative}:{launch.GetLocation().GetLineSpan().StartLinePosition.Line + 1}");
+                }
+            }
+        }
+        Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
+    }
+
+    [Fact]
     public void LaplaceData_HoldsNoLegacySchemaOrWriterSymbols()
     {
         var dataDir = Path.Combine(ResolveRepoRoot(), "app", "Laplace.Data");

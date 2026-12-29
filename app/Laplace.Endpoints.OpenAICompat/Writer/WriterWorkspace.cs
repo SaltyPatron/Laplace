@@ -14,7 +14,7 @@ internal static class WriterWorkspace
         services.AddWriterOperations();
         services.AddScoped(sp =>
         {
-            var engine = NativeEngineCli.ResolveBinary();
+            var engine = LaplaceInstall.TryResolveNativeEngineExecutable();
             string? Asset(string key, string name)
             {
                 var configured = LaplaceInstall.TryGetProcessOrMachineSetting(key);

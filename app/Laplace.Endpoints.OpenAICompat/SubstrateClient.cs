@@ -36,6 +36,7 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
     }
 
     internal NpgsqlDataSource DataSource => _dataSource;
+    internal IEnginePublisher Publisher => _engineRuntime.Native;
 
     public Task<IReadOnlyDictionary<Hash128, Hash128[]>?> ResolveSemanticPeersAsync(
         IEnumerable<Hash128> wordIds, CancellationToken ct) =>
