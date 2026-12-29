@@ -155,7 +155,7 @@
            Text="The Engine package $(_ResolvedEnginePackageDir) resolved without its tree-sitter grammar bundle (lib/grammars, bin/grammars or LAPLACE_GRAMMARS). A runtime without grammars cannot ingest pgn, code or table files." />
     <!-- Only the coordinated Linux site publish has an existing parser
          tree in its private stage. Standalone outputs own their parsers. -->
-    <Error Condition="'$(OS)' != 'Windows_NT' And '$(LaplaceStagedGrammarRoot)' != '' And !Exists('$(LaplaceStagedGrammarRoot)/libtree-sitter-pgn.so')"
+    <Error Condition="'$(OS)' != 'Windows_NT' And '$(LaplaceStagedGrammarRoot)' != '' And !Exists('$(LaplaceStagedGrammarRoot)')"
            Text="The shared staging grammar tree is missing at $(LaplaceStagedGrammarRoot)." />
     <ItemGroup Condition="'$(OS)' != 'Windows_NT' And '$(_LinuxGrammarDir)' != '' And '$(LaplaceStagedGrammarRoot)' == ''">
       <_LinuxGrammarFile Include="$(_LinuxGrammarDir)/*.so*" />

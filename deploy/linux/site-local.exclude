@@ -1,0 +1,5 @@
+laplace-api.env
+laplace-mcp.env
+agents.json
+logs/
+releases/

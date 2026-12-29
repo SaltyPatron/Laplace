@@ -118,7 +118,35 @@ concurrency:
 # Host groups also coordinate jobs with other workflows. Status and verification
 # remain independently callable; the promotion queue is not a machine lock.
 jobs:
+  inventory:
+    name: Identify reusable files on hart-prod
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.promote)
+    runs-on: [self-hosted, laplace, Laplace, production]
+    permissions:
+      contents: read
+    outputs:
+      part0: ${{ steps.inventory.outputs.part0 }}
+      part1: ${{ steps.inventory.outputs.part1 }}
+      part2: ${{ steps.inventory.outputs.part2 }}
+      part3: ${{ steps.inventory.outputs.part3 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: deploy/linux
+      - name: Inventory installed content without publishing or restarting
+        id: inventory
+        run: |
+          prefix="${LAPLACE_INSTALL_PREFIX:-/opt/laplace}"
+          python3 deploy/linux/deduplicate-release.py inventory "${LAPLACE_APP_DIR:-$prefix/app}" \
+            "$prefix/share/laplace" >> "$GITHUB_OUTPUT"
+
   deliver:
+    needs: inventory
+    if: >-
+      ${{ !cancelled() && (needs.inventory.result == 'success' ||
+          (github.event_name != 'push' && !inputs.promote && needs.inventory.result == 'skipped')) }}
     environment: staging
     outputs:
       operations-revision: ${{ steps.component-lock.outputs.operations-revision }}
@@ -200,6 +228,11 @@ jobs:
       - name: Bundle the verified application for production
         if: github.event_name == 'push' || inputs.promote
         id: bundle
+        env:
+          LAPLACE_REUSE_0: ${{ needs.inventory.outputs.part0 }}
+          LAPLACE_REUSE_1: ${{ needs.inventory.outputs.part1 }}
+          LAPLACE_REUSE_2: ${{ needs.inventory.outputs.part2 }}
+          LAPLACE_REUSE_3: ${{ needs.inventory.outputs.part3 }}
         run: deploy/linux/site.sh bundle
 
       # The local sealed archive is shared. Publish it before relinquishing

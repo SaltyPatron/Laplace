@@ -421,7 +421,7 @@ phase_install() {
   compgen -G "$grammar_dir/*.so*" >/dev/null || grammar_dir="$engine_pkg/lib/grammars"
   compgen -G "$grammar_dir/*.so*" >/dev/null || grammar_dir="$grammars"
   cp -fL "$grammar_dir"/*.so* "$stage$LAPLACE_INSTALL_PREFIX/lib/grammars/"
-  ln "$stage$LAPLACE_INSTALL_PREFIX/lib/grammars/"*.so* "$stage$LAPLACE_INSTALL_PREFIX/bin/grammars/"
+  ln -f "$stage$LAPLACE_INSTALL_PREFIX/lib/grammars/"*.so* "$stage$LAPLACE_INSTALL_PREFIX/bin/grammars/"
   if [[ -f "$recipe_engine/recipes/pdf.recipe" ]]; then
     [[ -s "$grammar_dir/pdfium.so" && -s "$grammar_dir/pdfium-LICENSES.txt" ]] ||
       fail "PDF recipe runtime or redistribution notices missing from $grammar_dir"
@@ -657,6 +657,7 @@ recreate_substrate() {
 stage_companion() {
   local app=$1 project=$2 dest="$1/$3"
   local parsers="$app/grammars"
+  compgen -G "$parsers/*.so*" >/dev/null || fail "no staged grammar libraries at $parsers"
   dotnet_app publish "$ROOT/app/$project/$project.csproj" -c Release --no-self-contained \
     -o "$dest" -v minimal --nologo -p:LaplaceStagedGrammarRoot="$parsers"
   mkdir -p "$dest/grammars"
@@ -854,7 +855,7 @@ phase_publish() {
     rsync -a --delete "$SITE_WORK/stage/share/laplace/" "$LAPLACE_INSTALL_PREFIX/share/laplace/"
   fi
   rsync -aH --delete --delay-updates \
-    --exclude 'laplace-api.env' --exclude 'laplace-mcp.env' --exclude 'agents.json' --exclude 'logs/' --exclude 'releases/' \
+    --exclude-from="$ROOT/deploy/linux/site-local.exclude" \
     "$SITE_WORK/stage/app/" "$LAPLACE_APP_DIR/"
   verify_runtime "$LAPLACE_APP_DIR" "$SITE_WORK/stage/app"
   mkdir -p "$LAPLACE_APP_DIR/logs"
@@ -1079,6 +1080,10 @@ phase_receive() {
   fi
   rm -rf "$SITE_WORK/stage"; mkdir -p "$SITE_WORK/stage/share"
   tar -xzf "$b/laplace-site.tar.gz" -C "$SITE_WORK/stage" --no-same-owner
+  if [[ "${LAPLACE_DELIVERY_ENVIRONMENT:-}" == production || -f "$SITE_WORK/stage/laplace-reuse.json" ]]; then
+    python3 "$ROOT/deploy/linux/deduplicate-release.py" restore "$SITE_WORK/stage" \
+      "$LAPLACE_APP_DIR" "$LAPLACE_INSTALL_PREFIX/share/laplace"
+  fi
   [[ -f "$SITE_WORK/stage/app/Laplace.Endpoints.OpenAICompat.dll" ]] || fail "bundle API is missing"
   revision "$SITE_WORK/stage/app" >/dev/null
   verify_runtime "$SITE_WORK/stage/app"

@@ -1,27 +1,106 @@
 #!/usr/bin/env python3
-"""Stream one Linux promotion archive without modifying either source tree."""
+"""Seal a Linux release and materialize verified local bytes in a fresh stage."""
+import base64
 import hashlib
+import io
+import json
+import os
 from pathlib import Path
+import stat
 import sys
 import tarfile
 
+MANIFEST = 'laplace-reuse.json'
 
-def bundle(app, share, output):
+
+def local_exclusions():
+    # Match site.sh's rsync basename and directory exclusions before
+    # descending into host-owned configuration, logs or old releases.
+    return set(Path(__file__).with_name('site-local.exclude').read_text().splitlines())
+
+
+def digest_file(path, target=None):
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+            if target is not None:
+                target.write(block)
+    return digest.digest()
+
+
+def identity(name, digest):
+    return hashlib.sha256(os.fsencode(name) + b'\0' + digest).digest()
+
+
+def inventory(app, share):
+    # Visit the first hard link in tar order. No filenames, library contents
+    # or installation paths leave the host, only path-bound SHA-256 values.
+    seen = set()
+    exclude = local_exclusions()
+
+    def walk(path, name):
+        info = path.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            for entry in sorted(path.iterdir(), key=lambda p: p.name):
+                if name.startswith('app') and (entry.name in exclude or
+                        (entry.name + '/' in exclude and entry.is_dir())):
+                    continue
+                yield from walk(entry, name + '/' + entry.name)
+        elif stat.S_ISREG(info.st_mode) and info.st_size:
+            inode = (info.st_dev, info.st_ino)
+            if inode not in seen:
+                seen.add(inode)
+                yield identity(name, digest_file(path))
+
+    for root, name in ((Path(app), 'app'), (Path(share), 'share/laplace')):
+        if root.is_symlink() or not root.is_dir():
+            raise ValueError('Missing or redirected installed tree: ' + str(root))
+        yield from walk(root, name)
+
+
+def report_inventory(app, share):
+    data = base64.b64encode(b''.join(inventory(app, share))).decode('ascii')
+    # Linux execve limits each environment string to 32 pages. Four
+    # outputs fit the Actions job output budget (1 MiB measured in UTF-16).
+    width = 120 * 1024
+    if not data or len(data) > 4 * width:
+        raise ValueError('Installed inventory empty or exceeds the Actions output transport')
+    for i in range(4):
+        print(f'part{i}={data[i*width:(i+1)*width]}')
+
+
+def read_inventory():
+    raw = base64.b64decode(''.join(os.environ[f'LAPLACE_REUSE_{i}'] for i in range(4)), validate=True)
+    width = hashlib.sha256().digest_size
+    if not raw or len(raw) % width:
+        raise ValueError('Missing or incomplete production inventory')
+    return {raw[i:i+width] for i in range(0, len(raw), width)}
+
+
+def bundle(app, share, output, installed=None):
     seen = {}
+    reuse = {}
+    payload = 0
     # TarFile already recognizes hard links within the source trees. For
     # independent copies, emit a link only when content and permissions match.
     def add(tree, base, name):
         def member(info):
+            nonlocal payload
             if info.isreg() and info.size:
                 path = base / Path(info.name).relative_to(name)
-                digest = hashlib.sha256()
-                with path.open('rb') as stream:
-                    for block in iter(lambda: stream.read(1024 * 1024), b''):
-                        digest.update(block)
-                key = (info.size, info.mode, digest.digest())
+                digest = digest_file(path)
+                key = (info.size, info.mode, digest)
                 first = seen.setdefault(key, info.name)
                 if first != info.name:
                     info.type, info.size, info.linkname = tarfile.LNKTYPE, 0, first
+                elif installed is not None and identity(info.name, digest) in installed:
+                    # Extract a private, empty inode. Subsequent links point
+                    # to it. Never link writable staging files to a live site.
+                    reuse[info.name] = [digest.hex(), info.size, info.mode]
+                    info.size, info.mode = 0, 0o600
+                else:
+                    payload += info.size
             return info
 
         if not base.is_dir() or base.is_symlink():
@@ -32,7 +111,57 @@ def bundle(app, share, output):
                       copybufsize=1024 * 1024, dereference=False) as archive:
         add(archive, Path(app), 'app')
         add(archive, Path(share), 'share/laplace')
+        if installed is not None:
+            if not reuse:
+                raise ValueError('No installed files matched. Refusing a full upload.')
+            data = json.dumps(reuse, separators=(',', ':')).encode()
+            meta = tarfile.TarInfo(MANIFEST)
+            meta.size = len(data)
+            archive.addfile(meta, io.BytesIO(data))
+            print(f'Release transfer: {len(reuse)} files reused, '
+                  f'{sum(v[1] for v in reuse.values())} local bytes, {payload} changed bytes',
+                  file=sys.stderr)
+
+
+def regular(root, relative):
+    root = Path(root).resolve(strict=True)
+    path = root / relative
+    if (not path.is_relative_to(root) or path.resolve(strict=True) != path
+            or not stat.S_ISREG(path.lstat().st_mode)):
+        raise ValueError('Invalid reuse path: ' + str(relative))
+    return path
+
+
+def restore(stage, app, share):
+    # Called only after checking the archive against the staging job digest.
+    # Copy and verify the exact same byte stream, before migrate or publish.
+    manifest = regular(stage, MANIFEST)
+    entries = json.loads(manifest.read_bytes())
+    for name, (expected, size, mode) in entries.items():
+        if name.startswith('app/'):
+            source = regular(app, name[len('app/'):])
+        elif name.startswith('share/laplace/'):
+            source = regular(share, name[len('share/laplace/'):])
+        else:
+            raise ValueError('Unknown reuse tree: ' + name)
+        dest = regular(stage, name)
+        if dest.stat().st_size or source.stat().st_size != size:
+            raise ValueError('Release input size changed: ' + name)
+        with dest.open('r+b') as target:
+            actual = digest_file(source, target)
+            if actual.hex() != expected or target.tell() != size:
+                raise ValueError('Installed file differs from staged digest: ' + name)
+        dest.chmod(mode)
+    manifest.unlink()
+    print(f'Release transfer: verified {len(entries)} local files against staging')
 
 
 if __name__ == '__main__':
-    bundle(sys.argv[1], sys.argv[2], sys.stdout.buffer)
+    if sys.argv[1] == 'inventory':
+        report_inventory(*sys.argv[2:])
+    elif sys.argv[1] == 'restore':
+        restore(*sys.argv[2:])
+    else:
+        app, share = sys.argv[1:]
+        installed = read_inventory() if os.environ.get('LAPLACE_DELIVERY_ENVIRONMENT') == 'staging' else None
+        bundle(app, share, sys.stdout.buffer, installed)
