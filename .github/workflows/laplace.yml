@@ -144,6 +144,15 @@ jobs:
           clean: false
       - name: Check activation before changing the shared database
         run: bash deploy/linux/check-publisher.sh
+      - name: Load the Operations watcher before dispatching a component check
+        if: inputs.operations_revision == ''
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: SaltyPatron/Laplace-Operations
+          ref: main
+          path: .ci-dependencies/Laplace-Operations
+          token: ${{ secrets.LAPLACE_CHECKOUT }}
+          persist-credentials: false
       - name: Qualify components or reuse the verified lock
         id: select
         env:

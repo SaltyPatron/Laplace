@@ -9,13 +9,15 @@ if [[ "${GITHUB_REF:?}" == refs/heads/main ]]; then
 fi
 revision=${OPERATIONS_REVISION:-}
 if [[ -z "$revision" ]]; then
+  watcher=".ci-dependencies/Laplace-Operations/audit/watch-run.mjs"
+  [[ -r "$watcher" ]] && command -v node >/dev/null || { echo "::error::Missing Operations run watcher or Node.js"; exit 1; }
   output=$(gh workflow run laplace.yml --repo "$repository" --ref main \
     -f advance=true -f components_only=true -f drop=false -f reseed=false -f rebuild_runtime=false)
   echo "$output"
   [[ "$output" =~ /actions/runs/([0-9]+) ]] || { echo "::error::No component run ID returned"; exit 1; }
   run=${BASH_REMATCH[1]}
   echo "Component verification [run $run](https://github.com/$repository/actions/runs/$run)" >> "$GITHUB_STEP_SUMMARY"
-  gh run watch "$run" --repo "$repository" --interval 15 --exit-status
+  node "$watcher" "$repository" "$run"
   [[ "$(gh api "repos/$repository/actions/runs/$run/jobs" --jq '.jobs[] | select(.name=="lock") | .conclusion')" == success ]] ||
     { echo "::error::Component selection did not complete verification and lock publication"; exit 1; }
   revision=$(gh api "repos/$repository/commits/main" --jq .sha)

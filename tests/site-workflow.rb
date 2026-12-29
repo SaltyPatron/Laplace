@@ -80,6 +80,14 @@ class SiteWorkflow < Minitest::Test
     lock = @jobs.fetch('deliver').fetch('steps').find { |step| step['id'] == 'component-lock' }
     assert_equal '${{ needs.components.outputs.operations }}', lock.dig('with', 'operations-revision')
     assert_equal '${{ inputs.operations_revision }}', @jobs.fetch('components').fetch('steps').find { |s| s['id']=='select' }.dig('env','OPERATIONS_REVISION')
+    steps = @jobs.fetch('components').fetch('steps')
+    watcher = steps.index { |s| s.dig('with', 'path') == '.ci-dependencies/Laplace-Operations' }
+    assert_operator watcher, :<, steps.index { |s| s['id'] == 'select' }
+    assert_equal false, steps[watcher].dig('with', 'persist-credentials')
+    selector = File.read(File.expand_path('../deploy/linux/select-components.sh', __dir__))
+    assert_includes selector, 'audit/watch-run.mjs'
+    assert_includes selector, 'node "$watcher" "$repository" "$run"'
+    refute_includes selector, 'gh run watch'
     refute triggers.key?('pull_request')
     paths = triggers.fetch('push').fetch('paths')
     assert_includes paths, '!tests/**'
