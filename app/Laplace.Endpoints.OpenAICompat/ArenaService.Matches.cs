@@ -14,14 +14,11 @@ internal sealed partial class ArenaService
         if (string.IsNullOrWhiteSpace(b))
             throw new ArgumentException("Concept B must be non-empty.", nameof(b));
 
-        var trimmedA = a.Trim();
-        var trimmedB = b.Trim();
+        var sideAInfo = await ResolveSideAsync(a, ct).ConfigureAwait(false);
+        var sideBInfo = await ResolveSideAsync(b, ct).ConfigureAwait(false);
 
-        var sideAInfo = await ResolveSideAsync(trimmedA, ct).ConfigureAwait(false);
-        var sideBInfo = await ResolveSideAsync(trimmedB, ct).ConfigureAwait(false);
-
-        var matchupTask = TrySubstrateAsync(() => _substrate.MatchupAsync(trimmedA, trimmedB, ct), ct);
-        var fieldTask = TrySubstrateAsync(() => _substrate.ResponseFieldAsync(trimmedA, trimmedB, 256, 12, ct), ct);
+        var matchupTask = TrySubstrateAsync(() => _substrate.MatchupAsync(a, b, ct), ct);
+        var fieldTask = TrySubstrateAsync(() => _substrate.ResponseFieldAsync(a, b, 256, 12, ct), ct);
         var meshATask = TrySubstrateAsync(() => _substrate.MeshAsync(sideAInfo.IdHex, 32, 32, ct), ct);
         var meshBTask = TrySubstrateAsync(() => _substrate.MeshAsync(sideBInfo.IdHex, 32, 32, ct), ct);
         var entityATask = TrySubstrateAsync(() => _substrate.ExploreEntityAsync(sideAInfo.IdHex, 40, 20, ct), ct);

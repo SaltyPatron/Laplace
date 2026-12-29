@@ -240,37 +240,15 @@ internal sealed partial class ArenaService
             return new ResolvedSide(input, hex, hexId, label, entity?.Tier, coord, nodes);
         }
 
-        try
-        {
-            var decomp = _decompose.Decompose(input);
-            var anchor = _decompose.ComputeAnchor(input);
-            var idHash = Hash128.ParseHex(decomp.RootIdHex);
-            var nodes = decomp.Nodes
-                .Select(static n => new ArenaDecomposeNodeView(n.Ordinal, n.IdHex, n.Label, n.Tier))
-                .ToArray();
-            short? maxTier = nodes.Length > 0 ? nodes.Max(static n => (short)n.Tier) : null;
-            return new ResolvedSide(
-                input,
-                decomp.RootIdHex.ToLowerInvariant(),
-                idHash,
-                input,
-                maxTier,
-                [anchor.Cx, anchor.Cy, anchor.Cz, anchor.Cm],
-                nodes);
-        }
-        catch (InvalidOperationException)
-        {
-            var resolved = await TrySubstrateAsync(() => _substrate.ResolveTopicAsync(input, ct), ct).ConfigureAwait(false);
-            if (resolved is { } topic)
-            {
-                var id = Hash128.FromBytes(topic.Id);
-                return new ResolvedSide(input, id.ToHex(), id, topic.Label, 2, [0.0, 0.0, 0.0, 0.0],
-                    [new ArenaDecomposeNodeView(0, id.ToHex(), topic.Label, 2)]);
-            }
-            var fallback = Hash128.Blake3(Encoding.UTF8.GetBytes(input));
-            return new ResolvedSide(input, fallback.ToHex(), fallback, input, 2, [0.0, 0.0, 0.0, 0.0],
-                [new ArenaDecomposeNodeView(0, fallback.ToHex(), input, 2)]);
-        }
+        ct.ThrowIfCancellationRequested();
+        var anchor = _decompose.ComputeAnchor(input);
+        var idHash = Hash128.ParseHex(anchor.WordIdHex);
+        var decomposition = anchor.Decomposition
+            .Select(static n => new ArenaDecomposeNodeView(n.Ordinal, n.IdHex, n.Label, n.Tier))
+            .ToArray();
+        short? tier = decomposition.Length > 0 ? decomposition.Max(static n => (short)n.Tier) : null;
+        return new ResolvedSide(input, idHash.ToHex(), idHash, input, tier,
+            [anchor.Cx, anchor.Cy, anchor.Cz, anchor.Cm], decomposition);
     }
 
     private async Task<IReadOnlyList<CandidateEntity>> LoadCandidatePoolAsync(CancellationToken ct)
@@ -519,23 +497,11 @@ internal sealed partial class ArenaService
         return $"({Sign(c[0])}x, {Sign(c[1])}y, {Sign(c[2])}z, {Sign(c[3])}m)";
     }
 
-    private static Hash128 ComposeMerklePair(Hash128 a, Hash128 b)
-    {
-        try
-        {
-            return HashComposer.ComputeMerkleId(2, [a, b]);
-        }
-        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
-        {
-            var buf = new byte[32];
-            a.WriteBytes(buf.AsSpan(0, 16));
-            b.WriteBytes(buf.AsSpan(16, 16));
-            return Hash128.Blake3(buf);
-        }
-    }
+    private static Hash128 ComposeMerklePair(Hash128 a, Hash128 b) =>
+        Hash128.Merkle(0, [a, b]);
 
     private static string DeterministicLabelIdHex(string label) =>
-        Hash128.Blake3(Encoding.UTF8.GetBytes(label)).ToHex();
+        Hash128.Text(label).ToHex();
 
     private static bool LooksLikeHex(string? text) =>
         !string.IsNullOrWhiteSpace(text) && text.Length == 32 && text.All(Uri.IsHexDigit);
