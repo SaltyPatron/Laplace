@@ -1,5 +1,6 @@
 using Laplace.Api.Contracts;
 using Laplace.Data;
+using Laplace.Engine.Core;
 
 namespace Laplace.Endpoints.OpenAICompat;
 
@@ -21,7 +22,7 @@ internal static partial class ExploreEndpoints
             int? limit,
             int? capacity,
             string? mode,
-            ExploreDecomposeService decompose,
+            EngineRuntimeService engine,
             ISubstrateClient substrate,
             CancellationToken ct) =>
         {
@@ -30,36 +31,28 @@ internal static partial class ExploreEndpoints
 
             if (offset < 0 || limit < 0 || capacity < 1)
                 return EndpointJson.BadRequest("invalid_request_error", "Offset and limit must be nonnegative and capacity must be positive.");
-            var query = q.Trim();
             bool discover = !string.Equals(mode, "direct", StringComparison.OrdinalIgnoreCase);
-            DecomposeResponse decomposition;
-            IReadOnlyList<string> variantRootIds = Array.Empty<string>();
-            IReadOnlyList<string> variantMemberIds = Array.Empty<string>();
+            if (mode is not null && discover && !string.Equals(mode, "discover", StringComparison.OrdinalIgnoreCase))
+                return EndpointJson.BadRequest("invalid_request_error", "Mode must be discover or direct.");
+            if (engine.Runtime is not INameReader reader)
+                return EndpointJson.ServiceUnavailable("decompose_unavailable",
+                    engine.Unavailable ?? "Engine name reader unavailable.");
+            NameKeys keys;
             try
             {
-                decomposition = decompose.Decompose(query);
-                if (discover)
-                    (variantRootIds, variantMemberIds) = decompose.ExpandBrowseVariants(query);
+                ct.ThrowIfCancellationRequested();
+                keys = reader.ResolveNameKeys(q, discover);
             }
             catch (InvalidOperationException ex)
             {
                 return Unavailable(app, "decompose_unavailable", ex);
             }
 
-            // Browse members are multi-tier ids the native text spine emitted for the
-            // query and its invariant case variants, not substring scanning.
-            var memberIds = decomposition.Nodes
-                .Where(static n => n.Tier >= 1)
-                .Select(static n => n.IdHex)
-                .Concat(variantMemberIds)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-
             var result = await substrate.ExploreBrowseAsync(
-                query,
-                decomposition.RootIdHex,
-                memberIds,
-                variantRootIds,
+                q,
+                keys.Root.ToHex(),
+                keys.Members.Select(static id => id.ToHex()).ToArray(),
+                keys.Variants.Select(static id => id.ToHex()).ToArray(),
                 discover,
                 offset ?? 0,
                 limit ?? 50,

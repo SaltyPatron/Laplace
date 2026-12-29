@@ -18,8 +18,11 @@ public sealed record NameHit(Hash128 Id, Hash128 Matched, short Tier, string Mat
 
 public sealed record NamePage(NameHit[] Hits, long Total, bool Truncated);
 
+public sealed record NameKeys(Hash128 Root, Hash128[] Variants, Hash128[] Members);
+
 public interface INameReader
 {
+    NameKeys ResolveNameKeys(string query, bool discover);
     NamePage Names(NameQuery query, CancellationToken cancellationToken);
 }
 
@@ -48,6 +51,45 @@ public static unsafe partial class LaplaceEngineAbi
         public nuint length;
         public short tier, kind;
         public byte hasEntityMask, hasPath, hasStanding, truncated;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeNameKeys
+    {
+        public lp_id root;
+        public lp_id* variants, members;
+        public int nvariants, nmembers;
+    }
+
+    internal static NameKeys ResolveNameKeys(string query, bool discover)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(query);
+        EnsureLoaded();
+        var resolve = (delegate* unmanaged[Cdecl]<byte*, nuint, int, NativeNameKeys*, byte*, nuint, int>)
+            NativeLibrary.GetExport(Handle.Value, "lp_engine_name_keys");
+        var release = (delegate* unmanaged[Cdecl]<NativeNameKeys*, void>)
+            NativeLibrary.GetExport(Handle.Value, "lp_engine_name_keys_free");
+        static Hash128[] Copy(lp_id* keys, int n)
+        {
+            if (n < 0 || (n > 0 && keys == null)) throw new InvalidDataException("Invalid name key batch.");
+            var ids = new Hash128[n];
+            for (int i = 0; i < n; i++) ids[i] = Hash128.FromNative(keys[i]);
+            return ids;
+        }
+        var bytes = new UTF8Encoding(false, true).GetBytes(query);
+        byte* error = stackalloc byte[512];
+        NativeNameKeys keys = default;
+        try
+        {
+            fixed (byte* ptr = bytes)
+            {
+                if (resolve(ptr, (nuint)bytes.Length, discover ? 1 : 0, &keys, error, 512) != 0)
+                    throw new InvalidOperationException(ReadFixedUtf8(error, 512));
+            }
+            return new(Hash128.FromNative(keys.root), Copy(keys.variants, keys.nvariants),
+                Copy(keys.members, keys.nmembers));
+        }
+        finally { release(&keys); }
     }
 
     private static string NameMatch(short kind) => kind switch

@@ -632,6 +632,17 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimS
         finally { _disposeLock.ExitReadLock(); }
     }
 
+    public NameKeys ResolveNameKeys(string query, bool discover)
+    {
+        _disposeLock.EnterReadLock();
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed || _handle == nint.Zero, this);
+            return LaplaceEngineAbi.ResolveNameKeys(query, discover);
+        }
+        finally { _disposeLock.ExitReadLock(); }
+    }
+
     public NamePage Names(NameQuery query, CancellationToken cancellationToken)
     {
         _disposeLock.EnterReadLock();

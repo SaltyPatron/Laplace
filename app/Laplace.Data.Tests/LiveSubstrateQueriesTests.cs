@@ -232,6 +232,40 @@ public sealed class LiveSubstrateQueriesTests
     }
 
     [SkippableFact]
+    public async Task NameKeysPreserveTheWholeTrajectoryAndDistinctUnicodeReadings()
+    {
+        await using var ds = await TryOpenLiveDataSourceAsync();
+        Skip.If(ds is null, "Live laplace PostgreSQL database not reachable.");
+        await using var conn = await ds!.OpenConnectionAsync();
+        using var engine = new LaplaceEngineRuntime(LaplaceEngineRuntime.FormatLibpqConnInfo(ds.ConnectionString));
+        async Task<Hash128> Resolve(string input) => Hash128.FromBytes(await ResolveTextIdAsync(conn, input));
+        string[] inputs = ["a", "dog", "a dog", "a  dog", " a dog ", "What is a dog?",
+            "A dog. A cat.", "犬", "École", "Straße", "東京", "𐐀", "e\u0301", "é"];
+        foreach (var input in inputs)
+        {
+            var exact = await Resolve(input);
+            var direct = engine.ResolveNameKeys(input, false);
+            var expanded = engine.ResolveNameKeys(input, true);
+            Assert.Equal(exact, direct.Root);
+            Assert.Equal(exact, expanded.Root);
+            Assert.Empty(direct.Variants);
+            Assert.DoesNotContain(exact, expanded.Variants);
+            Assert.Equal(expanded.Variants.Length, expanded.Variants.Distinct().Count());
+            var byId = engine.ResolveNameKeys(exact.ToHex(), true);
+            Assert.Equal(exact, byId.Root);
+            Assert.Empty(byId.Members);
+            Assert.Empty(byId.Variants);
+        }
+        var phrase = engine.ResolveNameKeys("a dog", false);
+        Assert.Contains(await Resolve("a"), phrase.Members);
+        Assert.Contains(await Resolve("dog"), phrase.Members);
+        Assert.DoesNotContain(await Resolve(" "), phrase.Members);
+        Assert.NotEqual(phrase.Root, engine.ResolveNameKeys("a  dog", false).Root);
+        Assert.Contains(await Resolve("STRASSE"), engine.ResolveNameKeys("Straße", true).Variants);
+        Assert.Contains(await Resolve("école"), engine.ResolveNameKeys("École", true).Variants);
+    }
+
+    [SkippableFact]
     public async Task NamedEntitiesAsync_DiscoversCaseVariantsForKing()
     {
         await using var ds = await TryOpenLiveDataSourceAsync();
