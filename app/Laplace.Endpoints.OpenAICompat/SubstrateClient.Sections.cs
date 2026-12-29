@@ -15,6 +15,18 @@ internal sealed partial class SubstrateClient
         catch (IOException ex) { throw new SubstrateUnavailableException("Engine projection failed.", ex); }
     }
 
+    internal sealed record EntityHeader(string Label, bool Exists, short? Tier, string? Type,
+        IReadOnlyList<ExplorePhysicalityRow> Physicalities);
+
+    internal static EntityHeader Header(Snapshot view, Hash128 hash)
+    {
+        var id = hash.ToBytes();
+        var detail = Facets(view, id);
+        string hex = hash.ToHex();
+        return new(detail is { } d ? PreferredDisplayLabel(d.Label, hex, d.Category) : IdentityDisplayLabel(hex),
+            detail?.Present ?? false, detail?.Tier, detail?.Category, Physicalities(view, id));
+    }
+
     private static NpgsqlSubstrateReads.EntityFacetDetailRow? Facets(Snapshot view, byte[] id) =>
         view.Read(EntitySection.EntityFacetsDetail, [id], static r => (NpgsqlSubstrateReads.EntityFacetDetailRow?)new NpgsqlSubstrateReads.EntityFacetDetailRow(
             r.GetBoolean(0), r.IsDBNull(1) ? null : r.GetInt16(1), r.GetInt64(2), r.Text(3), r.Text(4),

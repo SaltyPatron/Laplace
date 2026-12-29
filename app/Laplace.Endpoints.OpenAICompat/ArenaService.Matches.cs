@@ -14,26 +14,52 @@ internal sealed partial class ArenaService
         if (string.IsNullOrWhiteSpace(b))
             throw new ArgumentException("Concept B must be non-empty.", nameof(b));
 
-        var (sideAInfo, sideBInfo, matchup, field, meshA, meshB, entityA, entityB, recordA, recordB,
-            attributed, shareLabels) = _substrate.ReadSnapshot(view =>
+        if (_turns.Unavailable is { } unavailable) throw new SubstrateUnavailableException(unavailable);
+        using var scope = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task<NativeTurnReceipt>? synthesis = null;
+
+        // Both labels are fixed before starting the independent, read-only
+        // turn. Release the projection lane before awaiting the turn lane.
+        var (sideAInfo, sideBInfo, matchup, bridges, meshA, meshB, entityA, entityB, recordA, recordB,
+            labelA, labelB, attributed, shareLabels) = _substrate.ReadSnapshot(view =>
         {
             var left = ResolveSide(view, a, ct);
             var right = ResolveSide(view, b, ct);
             var roots = SubstrateClient.ResolvePair(view, [a, b]);
-            var cards = SubstrateClient.Matchup(view, roots);
-            // Per-origin ranking runs before intersection. Both directions
-            // retain their actual evidence and authority on this same view.
-            var comparison = view.SharedTargets([left.Hash, right.Hash], 256, null);
+            var leftEntity = SubstrateClient.Header(view, left.Hash);
+            var rightEntity = SubstrateClient.Header(view, right.Hash);
             var leftMesh = SubstrateClient.Mesh(view, left.IdHex, 32, 32);
             var rightMesh = SubstrateClient.Mesh(view, right.IdHex, 32, 32);
-            var leftEntity = ReadEntity(view, left.IdHex, 40, 20);
-            var rightEntity = ReadEntity(view, right.IdHex, 40, 20);
-            var leftRecord = cards?.X.Record ?? ReadRecord(view, left.IdHex);
-            var rightRecord = cards?.Y.Record ?? ReadRecord(view, right.IdHex);
-            return (left, right, cards, comparison, leftMesh, rightMesh, leftEntity, rightEntity,
-                leftRecord, rightRecord, EntityAttribution(view, leftEntity, rightEntity), view.WitnessLabels());
+            bool paired = roots[0].HasValue && roots[1].HasValue;
+            string x = BestLabel(left.Label, paired ? roots[0]?.Label : null, leftEntity.Label, leftMesh?.Label, left.IdHex);
+            string y = BestLabel(right.Label, paired ? roots[1]?.Label : null, rightEntity.Label, rightMesh?.Label, right.IdHex);
+            synthesis = SynthesizeAsync(left, right, x, y, scope.Token);
+            try
+            {
+                var cards = SubstrateClient.Matchup(view, roots, includeFacts: false);
+                var leftRecord = cards?.X.Record ?? ReadRecord(view, left.IdHex);
+                var rightRecord = cards?.Y.Record ?? ReadRecord(view, right.IdHex);
+                var comparison = view.SharedTargets([left.Hash, right.Hash], 256, null);
+                var links = ExtractBridges(left.IdHex, right.IdHex, leftMesh, rightMesh, comparison, cards);
+                // Credit only evidence carried by displayed bridges. When there
+                // are no claim-bearing bridges, retain the entity evidence path.
+                var proof = links.SelectMany(link => new[] { link.ClaimIdA, link.ClaimIdB })
+                    .OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+                    .Select(hex => Hash128.ParseHex(hex)).ToArray();
+                var attribution = proof.Length > 0 ? view.Attribution(proof) :
+                    EntityAttribution(view, ReadEntity(view, left.IdHex, 40, 20), ReadEntity(view, right.IdHex, 40, 20));
+                return (left, right, cards, links, leftMesh, rightMesh, leftEntity, rightEntity,
+                    leftRecord, rightRecord, x, y, attribution, view.WitnessLabels());
+            }
+            catch
+            {
+                scope.Cancel();
+                _ = synthesis.ContinueWith(static failed => _ = failed.Exception, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                throw;
+            }
         }, ct);
-
+        var receipt = await (synthesis ?? throw new InvalidOperationException("Missing Arena turn.")).ConfigureAwait(false);
 
         var coordA = SelectCoord(sideAInfo.Coord, entityA);
         var coordB = SelectCoord(sideBInfo.Coord, entityB);
@@ -43,19 +69,12 @@ internal sealed partial class ArenaService
 
         var novelMerkleId = ComposeMerklePair(sideAInfo.Hash, sideBInfo.Hash).ToHex();
 
-        string labelA = BestLabel(sideAInfo.Label, matchup?.X.Label, entityA?.Label, meshA?.Label, sideAInfo.IdHex);
-        string labelB = BestLabel(sideBInfo.Label, matchup?.Y.Label, entityB?.Label, meshB?.Label, sideBInfo.IdHex);
-
         bool witnessedA = entityA?.Exists == true
             || (meshA is not null && (meshA.BelongsTo.Count > 0 || meshA.Roster.Count > 0))
             || (recordA is not null && (recordA.Confirmed + recordA.Contested + recordA.Refuted + recordA.Thin) > 0);
         bool witnessedB = entityB?.Exists == true
             || (meshB is not null && (meshB.BelongsTo.Count > 0 || meshB.Roster.Count > 0))
             || (recordB is not null && (recordB.Confirmed + recordB.Contested + recordB.Refuted + recordB.Thin) > 0);
-
-        var bridges = ExtractBridges(
-            sideAInfo.IdHex, sideBInfo.IdHex,
-            meshA, meshB, field, matchup);
 
         var sharedTape = (matchup?.Tape ?? Array.Empty<TapeRow>())
             .Where(static t => string.Equals(t.Holder, "both", StringComparison.OrdinalIgnoreCase))
@@ -66,28 +85,6 @@ internal sealed partial class ArenaService
         string? synthesisFirmware = null;
         IReadOnlyList<EngineWitnessShare>? turnShares = null;
 
-        if (_turns.Unavailable is { } unavailable) throw new SubstrateUnavailableException(unavailable);
-        var synthPrompt = $"{labelA} {labelB}";
-        var turnReq = new EngineTurnRequest(
-            FirmwarePath: null,
-            ModelName: "constructive",
-            Prompt: synthPrompt,
-            Messages: null,
-            SystemPrompt: null,
-            User: "arena-combine",
-            Session: $"arena-combine-{sideAInfo.IdHex[..8]}-{sideBInfo.IdHex[..8]}",
-            ReadOnly: true,
-            MaxTokens: 160,
-            Temperature: 0.0,
-            StopSequences: null,
-            Seed: 0,
-            Authority: new EngineAuthorityScope(
-                Scoped: false,
-                Capabilities: (uint)LaplaceNative.LP_CAP_READ,
-                AllowWrite: false),
-            Envelope: null);
-
-        var receipt = await _turns.TurnAsync(turnReq, "fast", 150_000, null, ct).ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(receipt.Response))
         {
             synthesisSummary = receipt.Response.Trim();
@@ -133,6 +130,31 @@ internal sealed partial class ArenaService
             SynthesisFirmware: synthesisFirmware,
             Shares: shares,
             SharesTotalBp: sharesTotalBp);
+    }
+
+    private Task<NativeTurnReceipt> SynthesizeAsync(ResolvedSide sideAInfo, ResolvedSide sideBInfo,
+        string labelA, string labelB, CancellationToken ct)
+    {
+        var synthPrompt = $"{labelA} {labelB}";
+        var turnReq = new EngineTurnRequest(
+            FirmwarePath: null,
+            ModelName: "constructive",
+            Prompt: synthPrompt,
+            Messages: null,
+            SystemPrompt: null,
+            User: "arena-combine",
+            Session: $"arena-combine-{sideAInfo.IdHex[..8]}-{sideBInfo.IdHex[..8]}",
+            ReadOnly: true,
+            MaxTokens: 160,
+            Temperature: 0.0,
+            StopSequences: null,
+            Seed: 0,
+            Authority: new EngineAuthorityScope(
+                Scoped: false,
+                Capabilities: (uint)LaplaceNative.LP_CAP_READ,
+                AllowWrite: false),
+            Envelope: null);
+        return _turns.TurnAsync(turnReq, "fast", 150_000, null, ct);
     }
 
     public Task<ArenaHighwayStepResponse> HighwayStepAsync(

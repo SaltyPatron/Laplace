@@ -97,13 +97,14 @@ internal sealed partial class SubstrateClient
         return result;
     }
 
-    internal static MatchupResponse? Matchup(Snapshot view, (byte[] Id, string Label)?[] pair)
+    internal static MatchupResponse? Matchup(Snapshot view, (byte[] Id, string Label)?[] pair, bool includeFacts = true)
     {
         if (pair[0] is not { } x || pair[1] is not { } y) return null;
         MatchupSide Side((byte[] Id, string Label) item)
         {
             string hex = Convert.ToHexStringLower(item.Id);
-            return new MatchupSide(hex, item.Label, Record(view, hex, item.Id), SalientFacts(view, item.Id, 6, false));
+            return new MatchupSide(hex, item.Label, Record(view, hex, item.Id),
+                includeFacts ? SalientFacts(view, item.Id, 6, false) : []);
         }
         var tape = view.Read(EntitySection.Contrast, [x.Id, y.Id], static r =>
             new TapeRow(r.GetString(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetDecimal(3)), 60);

@@ -365,7 +365,7 @@ internal sealed partial class ArenaService
         return list.ToArray();
     }
 
-    private static double[] SelectCoord(double[] decomposedCoord, ExploreEntityResponse? entity)
+    private static double[] SelectCoord(double[] decomposedCoord, SubstrateClient.EntityHeader entity)
     {
         if (entity?.Physicalities is { Count: > 0 } phys)
             return [phys[0].X, phys[0].Y, phys[0].Z, phys[0].M];
