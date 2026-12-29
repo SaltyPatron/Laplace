@@ -21,10 +21,9 @@ internal sealed partial class ArenaService
             var right = ResolveSide(view, b, ct);
             var roots = SubstrateClient.ResolvePair(view, [a, b]);
             var cards = SubstrateClient.Matchup(view, roots);
-            // Bridges need a source on each side. Shape nominations have
-            // occurrence zero, no source and no claim. Keep the complete
-            // anchored field for both rounds and both inputs.
-            var comparison = SubstrateClient.Compare(view, roots, 256, 0, false, null, 2);
+            // Per-origin ranking runs before intersection. Both directions
+            // retain their actual evidence and authority on this same view.
+            var comparison = view.SharedTargets([left.Hash, right.Hash], 256, null);
             var leftMesh = SubstrateClient.Mesh(view, left.IdHex, 32, 32);
             var rightMesh = SubstrateClient.Mesh(view, right.IdHex, 32, 32);
             var leftEntity = ReadEntity(view, left.IdHex, 40, 20);
@@ -336,7 +335,7 @@ internal sealed partial class ArenaService
         string idA, string idB,
         MeshResponse? meshA,
         MeshResponse? meshB,
-        ResponseFieldResponse? field,
+        IReadOnlyList<FieldEvidence> field,
         MatchupResponse? matchup)
     {
         var linksA = new Dictionary<string, MeshLink>(StringComparer.OrdinalIgnoreCase);
@@ -377,71 +376,38 @@ internal sealed partial class ArenaService
                 Source: "mesh_intersection");
         }
 
-        // 2. Response-field shared targets and connections
-        if (field is not null)
+        // Each returned common target carries the original strand on
+        // each side. Only the caller's two IDs identify those sides.
+        var sideARows = new Dictionary<string, FieldEvidence>(StringComparer.Ordinal);
+        var sideBRows = new Dictionary<string, FieldEvidence>(StringComparer.Ordinal);
+        foreach (var row in field)
         {
-            var sideARows = new Dictionary<string, ResponseFieldEntry>(StringComparer.OrdinalIgnoreCase);
-            var sideBRows = new Dictionary<string, ResponseFieldEntry>(StringComparer.OrdinalIgnoreCase);
+            if (row.Source is null || row.Claim is null || row.Route != 0 || row.Relation is null)
+                throw new InvalidDataException("Shared target has no direct strand.");
+            if (row.Witnesses is not > 0) continue;
+            string target = Convert.ToHexStringLower(row.Target);
+            if (target == idA || target == idB) continue;
+            string source = Convert.ToHexStringLower(row.Source);
+            if (source == idA) sideARows.TryAdd(target, row);
+            if (source == idB) sideBRows.TryAdd(target, row);
+        }
 
-            foreach (var row in field.Rows)
+        static string Relation(FieldEvidence row) => row.Source.AsSpan().SequenceEqual(row.Relation)
+            ? "member" : row.RelationLabel ?? throw new InvalidDataException("Missing strand relation label.");
+        foreach (var (cid, ra) in sideARows)
+        {
+            if (!sideBRows.TryGetValue(cid, out var rb)) continue;
+            double muA = (ra.Rating ?? 0.0) - 2.0 * (ra.Deviation ?? 0.0);
+            double muB = (rb.Rating ?? 0.0) - 2.0 * (rb.Deviation ?? 0.0);
+            double mu = (muA + muB) * 0.5;
+            long wits = ra.Witnesses.GetValueOrDefault() + rb.Witnesses.GetValueOrDefault();
+            if (!bridges.TryGetValue(cid, out var existing) || mu > existing.EffMu)
             {
-                if (row.ClaimId is null || row.Witnesses is not > 0 || string.IsNullOrWhiteSpace(row.EntityId)) continue;
-                if (string.Equals(row.EntityId, idA, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(row.EntityId, idB, StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                bool fromA = string.Equals(row.AnchorId, idA, StringComparison.OrdinalIgnoreCase);
-                bool fromB = string.Equals(row.AnchorId, idB, StringComparison.OrdinalIgnoreCase);
-
-                if (fromA) sideARows.TryAdd(row.EntityId, row);
-                if (fromB) sideBRows.TryAdd(row.EntityId, row);
-            }
-
-            foreach (var (cid, ra) in sideARows)
-            {
-                if (!sideBRows.TryGetValue(cid, out var rb)) continue;
-                double muA = (ra.Rating ?? 0.0) - 2.0 * (ra.Deviation ?? 0.0);
-                double muB = (rb.Rating ?? 0.0) - 2.0 * (rb.Deviation ?? 0.0);
-                double mu = (muA + muB) * 0.5;
-                long wits = ra.Witnesses.GetValueOrDefault() + rb.Witnesses.GetValueOrDefault();
-
-                if (!bridges.TryGetValue(cid, out var existing) || mu > existing.EffMu)
-                {
-                    bridges[cid] = new ArenaBridgeHopView(
-                        BridgeId: cid.ToLowerInvariant(),
-                        BridgeLabel: BestLabel(ra.Label, rb.Label, cid),
-                        RelationA: ra.Relation ?? ra.Route,
-                        RelationB: rb.Relation ?? rb.Route,
-                        ClaimIdA: ra.ClaimId,
-                        ClaimIdB: rb.ClaimId,
-                        EffMu: mu,
-                        Witnesses: wits,
-                        Source: "response_field");
-                }
-            }
-
-            if (field.Connections is { Count: > 0 } conns)
-            {
-                foreach (var conn in conns)
-                {
-                    string? candidateId = conn.ToId ?? conn.FromId;
-                    string candidateLabel = conn.ToId is not null ? conn.To : conn.From;
-                    if (string.IsNullOrWhiteSpace(candidateId) || !Hash128.TryParseHex(candidateId, out _))
-                        continue;
-                    if (string.Equals(candidateId, idA, StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(candidateId, idB, StringComparison.OrdinalIgnoreCase))
-                        continue;
-                    bridges.TryAdd(candidateId, new ArenaBridgeHopView(
-                        BridgeId: candidateId.ToLowerInvariant(),
-                        BridgeLabel: BestLabel(candidateLabel, candidateId),
-                        RelationA: conn.Relation,
-                        RelationB: conn.Relation,
-                        ClaimIdA: conn.ClaimId,
-                        ClaimIdB: conn.ClaimId,
-                        EffMu: 1500.0,
-                        Witnesses: conn.Witnesses ?? 0L,
-                        Source: "lexicon_connection"));
-                }
+                bridges[cid] = new ArenaBridgeHopView(
+                    BridgeId: cid, BridgeLabel: BestLabel(ra.TargetLabel, rb.TargetLabel, cid),
+                    RelationA: Relation(ra), RelationB: Relation(rb),
+                    ClaimIdA: Convert.ToHexStringLower(ra.Claim!), ClaimIdB: Convert.ToHexStringLower(rb.Claim!),
+                    EffMu: mu, Witnesses: wits, Source: "response_field");
             }
         }
 

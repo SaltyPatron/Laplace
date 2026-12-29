@@ -113,6 +113,8 @@ public static unsafe partial class LaplaceEngineAbi
 
         public LexicalSense[] Senses(Hash128 term) =>
             LexicalSenses(Active(), term, int.MaxValue, false, _snapshot, _ct);
+        public FieldEvidence[] SharedTargets(Hash128[] seeds, int? keep, string? language) =>
+            ReadField(Active(), seeds, keep, 1, 0, language, _snapshot, _ct, shared: true);
         public FieldEvidence[] Field(Hash128[] seeds, int? keep, int rounds, int nearest, string? language) =>
             ReadField(Active(), seeds, keep, rounds, nearest, language, _snapshot, _ct);
         public EntityPath[] Paths(Hash128[] ids) => ReadPaths(Active(), ids, _snapshot, _ct);

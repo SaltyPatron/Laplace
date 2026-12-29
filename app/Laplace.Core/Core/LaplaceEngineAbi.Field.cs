@@ -35,7 +35,7 @@ public static unsafe partial class LaplaceEngineAbi
     }
 
     internal static FieldEvidence[] ReadField(nint handle, Hash128[] seeds, int? keep, int rounds,
-        int nearest, string? language, string? snapshot, CancellationToken ct)
+        int nearest, string? language, string? snapshot, CancellationToken ct, bool shared = false)
     {
         ArgumentNullException.ThrowIfNull(seeds);
         if (keep is <= 0) throw new ArgumentOutOfRangeException(nameof(keep));
@@ -43,9 +43,8 @@ public static unsafe partial class LaplaceEngineAbi
             throw new ArgumentException("Invalid embedded NUL in response field arguments.");
         ct.ThrowIfCancellationRequested();
         EnsureLoaded();
-        var read = (delegate* unmanaged[Cdecl]<nint, lp_id*, int, int, int, int, byte*, byte*,
-            LpEngineAuthorityScope*, delegate* unmanaged[Cdecl]<nint, int>, nint, NativeField**, int*, byte*, nuint, int>)
-            NativeLibrary.GetExport(Handle.Value, "lp_engine_response_field");
+        if (shared && (rounds != 1 || nearest != 0)) throw new ArgumentException("Shared targets require direct strands.");
+        var export = NativeLibrary.GetExport(Handle.Value, shared ? "lp_engine_shared_targets" : "lp_engine_response_field");
         var release = (delegate* unmanaged[Cdecl]<NativeField*, int, void>)
             NativeLibrary.GetExport(Handle.Value, "lp_engine_response_field_free");
         NativeField* page = null;
@@ -58,8 +57,21 @@ public static unsafe partial class LaplaceEngineAbi
             fixed (byte* lang = language is null ? null : Encoding.UTF8.GetBytes(language + "\0"))
             fixed (byte* snap = snapshot is null ? null : Encoding.UTF8.GetBytes(snapshot + "\0"))
             {
-                int rc = read(handle, ids, seeds.Length, keep ?? -1, rounds, nearest, lang, snap,
-                    null, &IsCancelled, GCHandle.ToIntPtr(token), &page, &count, error, 512);
+                int rc;
+                if (shared)
+                {
+                    var read = (delegate* unmanaged[Cdecl]<nint, lp_id*, int, int, byte*, byte*,
+                        LpEngineAuthorityScope*, delegate* unmanaged[Cdecl]<nint, int>, nint, NativeField**, int*, byte*, nuint, int>)export;
+                    rc = read(handle, ids, seeds.Length, keep ?? -1, lang, snap,
+                        null, &IsCancelled, GCHandle.ToIntPtr(token), &page, &count, error, 512);
+                }
+                else
+                {
+                    var read = (delegate* unmanaged[Cdecl]<nint, lp_id*, int, int, int, int, byte*, byte*,
+                        LpEngineAuthorityScope*, delegate* unmanaged[Cdecl]<nint, int>, nint, NativeField**, int*, byte*, nuint, int>)export;
+                    rc = read(handle, ids, seeds.Length, keep ?? -1, rounds, nearest, lang, snap,
+                        null, &IsCancelled, GCHandle.ToIntPtr(token), &page, &count, error, 512);
+                }
                 ct.ThrowIfCancellationRequested();
                 if (rc != 0) throw new IOException(ReadFixedUtf8(error, 512));
             }
