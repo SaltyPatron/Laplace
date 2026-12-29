@@ -602,7 +602,11 @@ public sealed record ExploreCooccurrenceResponse(
     [property: JsonPropertyName("id_hex")] string IdHex,
     [property: JsonPropertyName("items")] IReadOnlyList<ExploreCooccurrenceRow> Items,
     [property: JsonPropertyName("offset")] int Offset = 0,
-    [property: JsonPropertyName("has_more")] bool HasMore = false);
+    [property: JsonPropertyName("has_more")] bool HasMore = false,
+    [property: JsonPropertyName("paths_examined")] long PathsExamined = 0,
+    [property: JsonPropertyName("paths_total")] long PathsTotal = 0,
+    [property: JsonPropertyName("radius_clipped")] long RadiusClipped = 0,
+    [property: JsonPropertyName("truncated")] bool Truncated = false);
 
 public sealed record ExploreHighwayDivisionSummary(
     [property: JsonPropertyName("division")] string Division,

@@ -977,11 +977,17 @@ internal sealed partial class SubstrateClient
         {
             await using var conn = await _dataSourceReadOnly.OpenConnectionAsync(ct);
             var rows = await NpgsqlSubstrateReads.EntityCooccurrenceAsync(conn, id, limit, ct);
+            if (rows.Count == 0)
+                throw new InvalidDataException("Missing co-occurrence scope.");
+            var scope = rows[0];
             var items = rows
+                .Where(static r => r.PeerIdHex is not null)
                 .Select(static r => new ExploreCooccurrenceRow(
-                    r.PeerIdHex, r.PeerLabel, r.CoPaths, r.Salience))
+                    r.PeerIdHex!, r.PeerLabel!, r.CoPaths!.Value, r.Salience!.Value))
                 .ToArray();
-            return new ExploreCooccurrenceResponse(idHex.ToLowerInvariant(), items);
+            return new ExploreCooccurrenceResponse(idHex.ToLowerInvariant(), items,
+                PathsExamined: scope.PathsExamined, PathsTotal: scope.PathsTotal,
+                RadiusClipped: scope.RadiusClipped, Truncated: scope.Truncated);
         }
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
         {

@@ -114,7 +114,8 @@ public static partial class NpgsqlSubstrateReads
     }
 
     public readonly record struct EntityCooccurrenceRow(
-        string PeerIdHex, string PeerLabel, long CoPaths, double Salience);
+        string? PeerIdHex, string? PeerLabel, long? CoPaths, double? Salience,
+        long PathsExamined, long PathsTotal, long RadiusClipped, bool Truncated);
 
     public static Task<IReadOnlyList<EntityCooccurrenceRow>> EntityCooccurrenceAsync(
         NpgsqlConnection conn, byte[] id, int limit, CancellationToken ct,
@@ -124,13 +125,15 @@ public static partial class NpgsqlSubstrateReads
             SELECT encode(peer_id, 'hex'),
                    coalesce(peer_label, encode(peer_id, 'hex')),
                    co_paths,
-                   salience
-            FROM public.laplace_entity_cooccurrence($1::bytea, greatest(1, $2), 160)
+                   salience, paths_examined, paths_total, radius_clipped, truncated
+            FROM public.laplace_entity_cooccurrence_page($1::bytea, greatest(1, $2), 160)
             """;
 
         return NpgsqlRead.ReadRowsAsync(conn, sql,
             static r => new EntityCooccurrenceRow(
-                r.GetString(0), r.GetString(1), r.GetInt64(2), r.GetDouble(3)),
+                r.IsDBNull(0) ? null : r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1),
+                r.IsDBNull(2) ? null : r.GetInt64(2), r.IsDBNull(3) ? null : r.GetDouble(3),
+                r.GetInt64(4), r.GetInt64(5), r.GetInt64(6), r.GetBoolean(7)),
             p =>
             {
                 p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id });

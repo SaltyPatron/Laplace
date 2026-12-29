@@ -55,11 +55,16 @@ public class ExploreWindowTests
     public void CooccurrenceDoesNotCountPathsAsPeers()
     {
         var read = new ExploreCooccurrenceResponse("subject",
-            [new("a", "first", 100, 0.2), new("b", "second", 100, 0.2)]);
+            [new("a", "first", 100, 0.2), new("b", "second", 100, 0.2)],
+            PathsExamined: 100, PathsTotal: 500, RadiusClipped: 2, Truncated: true);
         Assert.True(new ExploreWindow(1).Page(read).HasMore);
         var last = new ExploreWindow(1, 1).Page(read);
         Assert.False(last.HasMore);
         Assert.Equal("b", Assert.Single(last.Items).PeerIdHex);
+        Assert.True(last.Truncated);
+        Assert.Equal(100, last.PathsExamined);
+        Assert.Equal(500, last.PathsTotal);
+        Assert.Equal(2, last.RadiusClipped);
     }
 
     [Fact]
