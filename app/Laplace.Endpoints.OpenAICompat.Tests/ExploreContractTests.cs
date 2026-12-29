@@ -91,11 +91,24 @@ public sealed class ExploreContractTests : IClassFixture<ExploreFactory>
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData("𐐀犬", "𐐨犬")]
+    [InlineData("A猫", "A🐈猫")]
+    [InlineData("犬犬", "犬")]
+    [InlineData("é", "e")]
+    [InlineData(" a ", " a")]
+    public void NativeFormOrderKeepsEveryScalarAndIgnoresIdenticalReferences(string reference, string alternative)
+    {
+        var rows = LaplaceEngineAbi.RankForms(reference,
+            [(reference, 100), (alternative, 1), (alternative, 2)]);
+        Assert.Equal(new[] { 2, 1 }, rows.Select(r => r.Ordinal));
+        Assert.All(rows, r => Assert.Equal(1, r.Edits));
+    }
+
     [Fact]
     public async Task ExploreNotFound_SuggestsWitnessedEditNeighbor()
     {
-        // "wale" is one insertion from the witnessed "whale" — the edit-distance
-        // did-you-mean should surface it (not the frechet shape peers).
+        // The returned neighbor must also resolve to the same witnessed word.
         using var response = await _client.GetAsync("/v1/explore/notfound?reference=wale");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<ExploreNotFoundResponse>();

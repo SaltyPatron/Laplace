@@ -24,63 +24,6 @@ internal static partial class ExploreEndpoints
         return (int)total;
     }
 
-    // The edit-distance-1 neighbourhood of a lowercase surface: deletions,
-    // substitutions, insertions, and adjacent transpositions over [a-z], about 54n
-    // strings for length n, resolved in one batched existence probe.
-    private static IReadOnlyList<string> EditDistance1Candidates(string word)
-    {
-        if (string.IsNullOrEmpty(word))
-            return Array.Empty<string>();
-
-        const string alpha = "abcdefghijklmnopqrstuvwxyz";
-        var set = new HashSet<string>(StringComparer.Ordinal);
-        var n = word.Length;
-
-        for (var i = 0; i < n; i++)
-            set.Add(word.Remove(i, 1));                       // deletions
-        for (var i = 0; i < n - 1; i++)                       // transpositions
-            if (word[i] != word[i + 1])
-            {
-                var c = word.ToCharArray();
-                (c[i], c[i + 1]) = (c[i + 1], c[i]);
-                set.Add(new string(c));
-            }
-        for (var i = 0; i < n; i++)                           // substitutions
-            foreach (var ch in alpha)
-                if (word[i] != ch) set.Add(word.Remove(i, 1).Insert(i, ch.ToString()));
-        for (var i = 0; i <= n; i++)                          // insertions
-            foreach (var ch in alpha)
-                set.Add(word.Insert(i, ch.ToString()));
-
-        set.Remove(word);
-        return set.ToArray();
-    }
-
-    // Bounded Levenshtein: returns -1 once every cell in a row exceeds `max`
-    // (early-out for the re-rank), the true distance otherwise.
-    private static int Levenshtein(string a, string b, int max)
-    {
-        if (Math.Abs(a.Length - b.Length) > max) return -1;
-        var prev = new int[b.Length + 1];
-        var cur = new int[b.Length + 1];
-        for (var j = 0; j <= b.Length; j++) prev[j] = j;
-
-        for (var i = 1; i <= a.Length; i++)
-        {
-            cur[0] = i;
-            var rowMin = cur[0];
-            for (var j = 1; j <= b.Length; j++)
-            {
-                var cost = a[i - 1] == b[j - 1] ? 0 : 1;
-                cur[j] = Math.Min(Math.Min(prev[j] + 1, cur[j - 1] + 1), prev[j - 1] + cost);
-                if (cur[j] < rowMin) rowMin = cur[j];
-            }
-            if (rowMin > max) return -1;
-            (prev, cur) = (cur, prev);
-        }
-        return prev[b.Length];
-    }
-
     private static void MapMatchupEndpoints(WebApplication app)
     {
         // Mesh, source roster, taxonomy, and verdict record are served without the

@@ -212,7 +212,7 @@ internal static partial class ExploreEndpoints
             if (geodesic_k < 0 || frechet_k < 0 || suggestion_limit < 0 ||
                 (frechet_max is double distance && (!double.IsFinite(distance) || distance < 0)))
                 return EndpointJson.BadRequest("invalid_request_error", "Neighbor counts and distance must be finite and nonnegative.");
-            var surface = reference.Trim();
+            var surface = reference;
             var anchor = decompose.ComputeAnchor(surface);
             var neighbors = await substrate.ExploreAnchorNeighborsAsync(
                 anchor,
@@ -221,17 +221,17 @@ internal static partial class ExploreEndpoints
                 frechet_max ?? 0.5,
                 ct);
 
-            // Did-you-mean: the edit-distance-1 surfaces whose content id exists,
-            // ranked by distance then witness count. Exact index probes, no scan.
-            var refLower = surface.ToLowerInvariant();
-            var witnessed = await substrate.WitnessedWordsAsync(
-                EditDistance1Candidates(refLower), ct);
-            var suggestionRows = witnessed
-                .Select(w => (w, dist: Levenshtein(refLower, w.Surface.ToLowerInvariant(), 3)))
-                .Where(x => x.dist > 0)
-                .OrderBy(x => x.dist).ThenByDescending(x => x.w.Witnesses)
+            // Only nominate recorded neighbors. Confirm the exact label's own
+            // identity before ranking it, excluding shortened display strings.
+            var surfaces = neighbors.Where(n => !string.IsNullOrEmpty(n.Label) && n.Label != surface)
+                .Select(n => n.Label).Distinct(StringComparer.Ordinal).ToArray();
+            var witnessed = suggestion_limit == 0 ? [] : await substrate.WitnessedWordsAsync(surfaces, ct);
+            var confirmed = witnessed.Where(w => neighbors.Any(n => n.Label == w.Surface &&
+                StringComparer.OrdinalIgnoreCase.Equals(n.IdHex, w.IdHex))).ToArray();
+            var suggestionRows = LaplaceEngineAbi.RankForms(surface,
+                    confirmed.Select(w => (w.Surface, w.Witnesses)).ToArray())
                 .Take(suggestion_limit ?? 8)
-                .Select(x => new ExploreSuggestion(x.w.Surface, x.w.IdHex, x.dist))
+                .Select(m => new ExploreSuggestion(confirmed[m.Ordinal].Surface, confirmed[m.Ordinal].IdHex, m.Edits))
                 .ToList();
 
             return Results.Json(new ExploreNotFoundResponse(

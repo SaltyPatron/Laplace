@@ -209,6 +209,13 @@ public static unsafe class CodepointPerfcache
         return ref LookupCodepoint(scalar);
     }
 
+    internal static void RequireBreakProperties()
+    {
+        LoadDefault();
+        if (_flagsLayout == null || _fGcb == null || _fWb == null || _fSb == null || _fIncb == null || _fCcc == null)
+            throw new InvalidOperationException("Form nomination requires the complete tier0.flags break-property layout.");
+    }
+
     public static uint GetFlagsWord(uint codepoint)
     {
         if (!_ready || _flagsLayout == null) return 0u;
