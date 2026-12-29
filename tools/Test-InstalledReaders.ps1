@@ -1,0 +1,124 @@
+# Use a fresh PowerShell process so already loaded libraries cannot shadow the release.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Release,
+    [Parameter(Mandatory)][string]$ImageSha256,
+    [ValidateSet('Entity','Position','Ranking','Library')][string]$Check,
+    [string]$WriterScope
+)
+$ErrorActionPreference = 'Stop'
+if (!$env:LAPLACE_CONNINFO) { throw 'Set LAPLACE_CONNINFO for the populated substrate.' }
+if (!$Check) { throw 'Choose the live reader to verify.' }
+$client = laplace --where | ConvertFrom-Json
+$env:LAPLACE_FIRMWARE = $client.resolved.firmware
+$env:LAPLACE_GRAMMARS = $client.resolved.grammars
+$env:LAPLACE_RECIPES = $client.resolved.recipes
+$env:LAPLACE_HIGHWAY = $client.resolved.highway
+$env:LAPLACE_TIER0 = $client.resolved.tier0
+$env:LAPLACE_ENGINE_ABI = Join-Path $Release 'laplace_engine_abi.dll'
+$env:PATH = "$Release;$(Split-Path $client.executable);$env:PATH"
+$env:PGOPTIONS = '-c default_transaction_read_only=on -c statement_timeout=55000 -c application_name=laplace_live_readers'
+if ((Get-FileHash $env:LAPLACE_ENGINE_ABI).Hash -ne $ImageSha256) { throw 'Unexpected Engine image.' }
+foreach ($lib in 'Laplace.Native.Interop','Laplace.Ops','Laplace.Core') {
+    [void][Reflection.Assembly]::LoadFrom((Join-Path $Release "$lib.dll"))
+}
+
+$reader = [Laplace.Engine.Core.LaplaceEngineRuntime]::new($env:LAPLACE_CONNINFO)
+$deadline = [Threading.CancellationTokenSource]::new(55000)
+try {
+    if ([Laplace.Engine.Core.LaplaceEngineAbi]::LoadedWindowsImageSha256() -ne $ImageSha256) {
+        throw 'A different Engine image was loaded.'
+    }
+    $ct = $deadline.Token
+    $snap = [NullString]::Value
+    $id = [Laplace.Engine.Core.Hash128]
+    $seed = $id::Text('dog')
+    $report = [ordered]@{ hostName=$env:COMPUTERNAME; release=$Release; image=$ImageSha256; check=$Check }
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    switch ($Check) {
+        'Entity' {
+            $web = [Laplace.Engine.Core.WebQuery]::new($seed,$id::Text('member'),$id::Text('trajectory'),0.25,1,8,48)
+            $query = [Laplace.Engine.Core.EntityQuery]::new($web,32,16,128,160)
+            $item = $reader.ExploreEntity($query,$snap,$ct)
+            $report.firstMs = $watch.Elapsed.TotalMilliseconds
+            if ($item.Entity.Id -ne $seed -or $item.Tier -ne 1 -or $item.VertexTotal -ne 3 -or
+                ($item.Vertices.Child.Text -join '') -cne 'dog' -or !$item.Edges.Count -or
+                ($item.Edges | Where-Object { $_.Source.Id -ne $seed -or $_.Hops -ne 1 })) {
+                throw 'Word trajectory or one-hop evidence mismatch.'
+            }
+            $watch.Restart()
+            $again = $reader.ExploreEntity($query,$snap,$ct)
+            $report.warmMs = $watch.Elapsed.TotalMilliseconds
+            if (($item | ConvertTo-Json -Compress -Depth 14) -cne ($again | ConvertTo-Json -Compress -Depth 14)) {
+                throw 'Warm entity page changed.'
+            }
+            $peers = $reader.Cooccurrence([Laplace.Engine.Core.PeerQuery]::new($seed,16,128,160),$snap,$ct)
+            if (!$peers.Peers.Count -or $peers.Examined -gt 128 -or $peers.Total -lt $peers.Examined -or
+                ($peers | ConvertTo-Json -Compress -Depth 10) -cne ($item.Peers | ConvertTo-Json -Compress -Depth 10)) {
+                throw 'Peer scope or projection mismatch.'
+            }
+            $report.claims = $item.Edges.Claim.Id | ForEach-Object { $_.ToHex() }
+            $report.peers = $peers.Peers.Peer.Id | ForEach-Object { $_.ToHex() }
+            $report.paths = @($peers.Examined,$peers.Total,$peers.Clipped,$peers.Truncated)
+        }
+        'Position' {
+            $fen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
+            $query = [Laplace.Engine.Core.PositionQuery]::new($fen,$null,$null,2.0)
+            $audit = $reader.ChessPositionAudit($query,$snap,$ct)
+            $report.firstMs = $watch.Elapsed.TotalMilliseconds
+            $na3 = $audit.Moves | Where-Object Uci -eq 'b1a3'
+            if ($audit.Position.ToHex() -ne 'ba7daa3d44d91cbb3405ebf4efe40294' -or
+                $na3.Next.ToHex() -ne '21bf9158d77eb27e749ef886f9865bb2' -or
+                $audit.Legal -ne 20 -or $audit.Moves.Count -ne 20 -or $audit.Supported -lt 1) {
+                throw 'Initial position or Na3 identity mismatch.'
+            }
+            $watch.Restart()
+            $ranked = $reader.ChessExplore($query,20,$snap,$ct)
+            $report.warmMs = $watch.Elapsed.TotalMilliseconds
+            if ($ranked.Moves.Count -ne $audit.Supported) { throw 'Incorrect evidence coverage.' }
+            $prior = [long]::MaxValue
+            foreach ($move in $ranked.Moves) {
+                if ($move.Games -lt 1 -or $move.Games -gt $prior -or $move -notin $audit.Moves) {
+                    throw 'Unsupported, out-of-order or inconsistent move.'
+                }
+                $prior = $move.Games
+            }
+            $next = $reader.ChessPositionAudit([Laplace.Engine.Core.PositionQuery]::new(
+                $fen,$null,[string[]]@('b1a3'),2.0),$snap,$ct)
+            if ($next.Position -ne $na3.Next -or $next.Side -ne 1) { throw 'History was not replayed.' }
+            $report.moves = $ranked.Moves | Select-Object Uci,San,Games,Rating,Deviation
+        }
+        'Ranking' {
+            $entries = [Laplace.Engine.Core.LaplaceEngineAbi]::HighwayDivisions('ili',3,2)
+            if (($entries.Identifier -join ',') -cne 'i3,i4,i5' -or $reader.PoolStatus().Leases -ne 0) {
+                throw 'Highway ROM order or database independence failed.'
+            }
+            $ids = [Laplace.Engine.Core.Hash128[]]@($seed,$id::Text('is'),$seed)
+            $first = $reader.Salience($ids,$snap,$ct)
+            $report.firstMs = $watch.Elapsed.TotalMilliseconds
+            $watch.Restart()
+            $weights = $reader.Salience($ids,$snap,$ct)
+            $report.warmMs = $watch.Elapsed.TotalMilliseconds
+            if (($weights.Ordinal -join ',') -ne '1,2,3' -or $weights[0].Df -ne $weights[2].Df -or
+                $weights[0].Df -lt 1 -or $weights[1].Df -le $weights[0].Df -or
+                ($weights | ConvertTo-Json) -cne ($first | ConvertTo-Json)) { throw 'Repeated occurrence mismatch.' }
+            $rank = $reader.Rerank('dog dog',[string[]]@('dog','dog dog','dog dog','犬',''),5,$snap,$ct)
+            if ($rank[0].Index -ne 1 -or $rank[1].Index -ne 2 -or $rank[0].Coverage -ne 1 -or
+                $rank[0].Frechet -ne 0 -or $rank[2].Coverage -ge 1) { throw 'Trajectory or tie order mismatch.' }
+            $report.postings = $weights.Df
+            $report.total = $weights[0].Total
+            $report.ranking = $rank
+        }
+        'Library' {
+            if (!$WriterScope) { throw 'Supply an authorized Writer scope.' }
+            $items = $reader.WriterEditionRead($WriterScope,$null,$null,$snap,$ct)
+            if ($items | Where-Object { $_.Lineage -ne $id::Text($WriterScope) }) { throw 'Incorrect ownership.' }
+            $report.editions = $items.Count
+        }
+    }
+    $report.pool = $reader.PoolStatus()
+    $report | ConvertTo-Json -Depth 8
+} finally {
+    $deadline.Dispose()
+    $reader.Dispose()
+}
