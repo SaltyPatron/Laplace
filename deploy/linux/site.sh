@@ -90,6 +90,8 @@ else
 fi
 EXT_LIBDIR="$LAPLACE_INSTALL_PREFIX/lib/postgresql/${PG_MAJOR:-none}"
 EXT_SHARE="$LAPLACE_INSTALL_PREFIX/share/postgresql/${PG_MAJOR:-none}"
+site_caches=(tier0.bin tier0.flags tier0.flags.layout highway.bin tier0.chess tier0.routes)
+database_caches=(tier0:tier0.bin flags:tier0.flags highway:highway.bin chess:tier0.chess routes:tier0.routes)
 need_pg() { [[ -n "$PG_MAJOR" ]] || fail "no PostgreSQL build at $LAPLACE_PG_PREFIX: this phase runs on the database host"; }
 SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
 
@@ -132,13 +134,21 @@ runtime_inventory() {
     Laplace.Endpoints.OpenAICompat.dll mcp-runtime/Laplace.Endpoints.Mcp.dll
     migrations/Laplace.Migrations.dll lichess-runtime/Laplace.Endpoints.Lichess.dll
     cli/Laplace.Cli.dll cli/laplace bin/lpm uci/laplace-uci
-    uci-connector/laplace-uci-connect uci-connector/revision.txt)
+    uci-connector/laplace-uci-connect uci-connector/revision.txt uci-connector/setup.py
+    uci-connector/installations/hart-server.json uci-connector/installations/hart-prod.json)
   if [[ -e .laplace-operations-revision ]]; then
     files+=(.laplace-operations-revision .laplace-components.tsv)
   fi
-  local component
-  for component in . cli mcp-runtime uci lichess-runtime; do
-    files+=("$component/liblaplace.so" "$component/liblaplace_engine_abi.so")
+  local component library
+  for component in . cli mcp-runtime uci lichess-runtime migrations; do
+    for library in liblaplace.so liblaplace_engine_abi.so; do
+      cmp -s "$library" "$component/$library" || fail "Mismatched $library in $component"
+      files+=("$component/$library")
+    done
+    if [[ "$component" != migrations ]]; then
+      cmp -s share/laplace/tier0.routes "$component/share/laplace/tier0.routes" || fail "Mismatched pull routes in $component"
+      files+=("$component/share/laplace/tier0.routes")
+    fi
   done
   for component in . cli mcp-runtime; do
     files+=("$component/share/laplace/firmware/program.firmware" "$component/share/laplace/manifest/banks.tsv")
@@ -278,6 +288,8 @@ phase_build() {
       "LAPLACE_RECIPES=$recipe_engine/recipes" \
       "LAPLACE_INSTALL_RECIPE_RESOURCES=ON" \
       "LAPLACE_CONNINFO=") 8>&-
+  python3 "$ROOT/deploy/linux/verify-native-release.py" "$native_pkg/lib/liblaplace.so" \
+    "$engine_pkg/lib/liblaplace_engine_abi.so" "$recipe_engine" 8>&-
   printf '%s\n' "$native_pkg" > "$SITE_BUILD/.native-package"
   printf '%s\n' "$engine_pkg" > "$SITE_BUILD/.engine-package"
 
@@ -285,10 +297,10 @@ phase_build() {
   local native_sha prepared_inputs
   native_sha=$(git -c "safe.directory=$native_source" -C "$native_source" rev-parse HEAD)
   prepared_inputs="${LAPLACE_BUILD%/agents/*}/native-prepared-inputs/$native_sha"
-  if [[ -s "$prepared_inputs/tier0.bin" && -s "$prepared_inputs/tier0.flags" && ( -s "$prepared_inputs/tier0.highway" || -s "$prepared_inputs/highway.bin" ) ]]; then
+  if [[ -s "$prepared_inputs/tier0.bin" && -s "$prepared_inputs/tier0.flags" && -s "$prepared_inputs/tier0.flags.layout" && ( -s "$prepared_inputs/tier0.highway" || -s "$prepared_inputs/highway.bin" ) ]]; then
     cp -f "$prepared_inputs/tier0.bin" "$SITE_BUILD/share/laplace/tier0.bin"
     cp -f "$prepared_inputs/tier0.flags" "$SITE_BUILD/share/laplace/tier0.flags"
-    [[ ! -s "$prepared_inputs/tier0.flags.layout" ]] || cp -f "$prepared_inputs/tier0.flags.layout" "$SITE_BUILD/share/laplace/tier0.flags.layout"
+    cp -f "$prepared_inputs/tier0.flags.layout" "$SITE_BUILD/share/laplace/tier0.flags.layout"
     if [[ -s "$prepared_inputs/highway.bin" ]]; then
       cp -f "$prepared_inputs/highway.bin" "$SITE_BUILD/share/laplace/highway.bin"
     else
@@ -318,6 +330,13 @@ phase_build() {
   else
     fail "Prepared Native inputs missing for $native_sha and UCD directory unavailable at $ucd"
   fi
+  # Generate the image from this build's firmware and ROMs, even on a warm runner.
+  local prepared="$SITE_BUILD/share/laplace"
+  LD_LIBRARY_PATH="$native_pkg/lib:${LD_LIBRARY_PATH:-}" \
+    LAPLACE_TIER0="$prepared/tier0.bin" LAPLACE_FLAGS="$prepared/tier0.flags" \
+    LAPLACE_HIGHWAY="$prepared/highway.bin" LAPLACE_MANIFEST="$native_source/manifest" \
+    "$engine_pkg/bin/laplace" firmware --operation pull --firmware "$recipe_engine/firmware/program.firmware" \
+      --routes "$prepared/tier0.routes" >/dev/null 8>&-
   # The native chess/substrate reader (lpm) the API proxies; every serving host gets it in the bundle.
   local mcp_source="${LAPLACE_MCP_SOURCE:-$LAPLACE_DEPSRC/Laplace-MCP}" mcp_pkg
   [[ -f "$mcp_source/CMakeLists.txt" ]] || fail "Laplace-MCP source is missing at $mcp_source (LAPLACE_MCP_SOURCE)"
@@ -335,7 +354,7 @@ phase_build() {
     LD_LIBRARY_PATH="$native_pkg/lib:${LD_LIBRARY_PATH:-}" \
     LAPLACE_TIER0="$SITE_BUILD/share/laplace/tier0.bin" \
     LAPLACE_FIRMWARE="$recipe_engine/firmware/program.firmware" \
-    "$engine_pkg/bin/laplace" chess -o "$SITE_BUILD/share/laplace/tier0.chess" -t "$SITE_BUILD/share/laplace/tier0.bin" --fingerprint >/dev/null 2>&1; then
+    "$engine_pkg/bin/laplace" chess -o "$SITE_BUILD/share/laplace/tier0.chess" -t "$SITE_BUILD/share/laplace/tier0.bin" --verify >/dev/null 2>&1; then
     if [[ -s /hosting/laplace/modular/current/share/prepared/tier0.chess ]] && env -u LAPLACE_CHESS \
       LD_LIBRARY_PATH="$native_pkg/lib:${LD_LIBRARY_PATH:-}" \
       LAPLACE_TIER0="$SITE_BUILD/share/laplace/tier0.bin" \
@@ -431,8 +450,9 @@ phase_install() {
     done
   fi
   chmod 0775 "$stage$LAPLACE_INSTALL_PREFIX/lib/grammars"/*.so*
-  for f in tier0.bin tier0.flags tier0.flags.layout highway.bin tier0.chess; do
-    [[ ! -s "$SITE_BUILD/share/laplace/$f" ]] || install -D -m 0664 "$SITE_BUILD/share/laplace/$f" "$stage$LAPLACE_INSTALL_PREFIX/share/laplace/$f"
+  for f in "${site_caches[@]}"; do
+    [[ -s "$SITE_BUILD/share/laplace/$f" ]] || fail "Missing built cache $f"
+    install -D -m 0664 "$SITE_BUILD/share/laplace/$f" "$stage$LAPLACE_INSTALL_PREFIX/share/laplace/$f"
   done
   local recipes_src="$engine_pkg/share/laplace/recipes"
   [[ -f "$recipes_src/order" ]] || recipes_src="$recipe_engine/recipes"
@@ -447,7 +467,12 @@ phase_install() {
   rm -rf "$LAPLACE_INSTALL_PREFIX/lib/cmake/LaplaceNative"
   # The recipe tree is data no process maps, and the Engine loads every .recipe in a source's directory: it is
   # replaced whole, so a recipe removed from Laplace-Engine is gone from the installation too.
-  [[ -d "$stage$LAPLACE_INSTALL_PREFIX/share/laplace/recipes" ]] && rm -rf "$LAPLACE_INSTALL_PREFIX/share/laplace/recipes"
+  mkdir -p "$LAPLACE_INSTALL_PREFIX/share/laplace"
+  for f in recipes firmware manifest; do
+    [[ -d "$stage$LAPLACE_INSTALL_PREFIX/share/laplace/$f" ]] || fail "No staged $f"
+    rm -rf "$LAPLACE_INSTALL_PREFIX/share/laplace/$f"
+    mv "$stage$LAPLACE_INSTALL_PREFIX/share/laplace/$f" "$LAPLACE_INSTALL_PREFIX/share/laplace/$f"
+  done
   while IFS= read -r -d '' f; do
     rel="${f#"$stage$LAPLACE_INSTALL_PREFIX"/}"
     mkdir -p "$LAPLACE_INSTALL_PREFIX/$(dirname "$rel")"
@@ -523,12 +548,14 @@ phase_database() {
     sql -d postgres -c "ALTER SYSTEM RESET \"$q\"" >/dev/null
     echo "  $q reset: no longer declared"
   done < <(sql -d postgres -c "SELECT DISTINCT name FROM pg_file_settings WHERE name LIKE 'laplace\\_substrate.%' AND sourcefile LIKE '%postgresql.auto.conf'")
-  for g in tier0:tier0.bin flags:tier0.flags highway:highway.bin chess:tier0.chess; do
+  local -a settings=()
+  for g in "${database_caches[@]}"; do
     f="$dir/${g#*:}"
     [[ -s "$f" ]] || fail "laplace.${g%%:*}: missing installed cache $f"
-    sql -d postgres -c "ALTER DATABASE \"$LAPLACE_DBNAME\" SET laplace.${g%%:*} = '$f'" >/dev/null
+    settings+=(-c "ALTER DATABASE \"$LAPLACE_DBNAME\" SET laplace.${g%%:*} = '$f'")
     echo "  laplace.${g%%:*} = $f"
   done
+  sql -d postgres -1 "${settings[@]}" >/dev/null
   sql -d postgres -c "SELECT pg_reload_conf()" >/dev/null
 }
 
@@ -562,6 +589,7 @@ phase_migrate() {
   need_pg
   say "migrate $LAPLACE_DBNAME"
   migrations up   # the declared schema is applied in full on every deploy
+  verify_substrate_selection || fail "PostgreSQL did not select the installed module and prepared caches after migration"
   [[ "$(sql -c "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'p' AND ((n.nspname = 'public' AND c.relname = 'entity') OR (n.nspname = 'laplace' AND c.relname = 'entities'))")" -ge 1 ]] \
     || fail "partitioned entity storage is missing: the extension installed predates the schema"
 }
@@ -613,7 +641,7 @@ phase_extensions() {
           fi
         done
         [[ -n "$module" ]] || fail "laplace.control has no module_pathname"
-        PGOPTIONS="-c lock_timeout=${LAPLACE_DDL_LOCK_TIMEOUT:-20s}" sql \
+        PGOPTIONS="-c lock_timeout=${LAPLACE_DDL_LOCK_TIMEOUT:-20s}" sql -1 \
           -c "CREATE OR REPLACE FUNCTION public.laplace_restore_function_bindings() RETURNS void LANGUAGE c AS '$module', 'laplace_restore_function_bindings'" \
           -c "SELECT public.laplace_restore_function_bindings()" >/dev/null
       fi
@@ -730,10 +758,13 @@ phase_app() {
   # Each entry point can compose identities during assembly initialization,
   # before its host reads environment files. Ship its canonical floor alongside
   # the native libraries; the promotion bundle deduplicates identical files.
+  for f in liblaplace.so liblaplace_engine_abi.so; do
+    cp -fL "$stage/app/$f" "$stage/app/migrations/"
+  done
   local component cache cache_src
-  for cache in tier0.bin tier0.flags tier0.flags.layout highway.bin tier0.chess; do
+  for cache in "${site_caches[@]}"; do
     cache_src="$SITE_BUILD/share/laplace/$cache"
-    [[ -f "$cache_src" ]] || cache_src="$LAPLACE_INSTALL_PREFIX/share/laplace/$cache"
+    cmp -s "$cache_src" "$LAPLACE_INSTALL_PREFIX/share/laplace/$cache" || fail "Installed cache differs from build: $cache"
     install -D -m 0644 "$cache_src" "$stage/app/share/laplace/$cache"
     for component in cli mcp-runtime uci lichess-runtime; do
       mkdir -p "$stage/app/$component/share/laplace"
@@ -1021,10 +1052,7 @@ phase_bundle() {
 
 verify_cli_package() {
   local cli="$1" cache
-  for cache in tier0 highway; do
-    [[ -s "$cli/share/laplace/$cache.bin" ]] || { echo "CLI package is missing $cache.bin" >&2; return 1; }
-  done
-  for cache in tier0.flags tier0.flags.layout tier0.chess; do
+  for cache in "${site_caches[@]}"; do
     [[ -s "$cli/share/laplace/$cache" ]] || { echo "CLI package is missing $cache" >&2; return 1; }
   done
   local engine="$cli/laplace" estate="$cli/share/laplace" gdir="$cli/grammars"
@@ -1041,7 +1069,7 @@ verify_cli_package() {
     LD_LIBRARY_PATH="$cli" LAPLACE_RECIPES="$estate/recipes" LAPLACE_GRAMMARS="$gdir" \
     LAPLACE_TIER0="$cli/share/laplace/tier0.bin" LAPLACE_HIGHWAY="$cli/share/laplace/highway.bin" \
     python3 - "$SITE_WORK" "$cli/Laplace.Cli" "$engine" "$estate/firmware/program.firmware" <<'PY'
-import json, re, subprocess, sys
+import json, re, subprocess, sys, tempfile
 from pathlib import Path
 work, cli, engine, firmware = sys.argv[1:]
 def read(*args):
@@ -1050,7 +1078,11 @@ def read(*args):
         raise SystemExit(f"{args[0]} failed with exit {result.returncode}")
     return result.stdout
 
-program = json.loads(read(engine, "firmware", "--operation", "pull", "--firmware", firmware))
+with tempfile.TemporaryDirectory(dir=work) as temp:
+    routes = Path(temp) / "tier0.routes"
+    program = json.loads(read(engine, "firmware", "--operation", "pull", "--firmware", firmware, "--routes", str(routes)))
+    if routes.read_bytes() != (Path(firmware).parent.parent / "tier0.routes").read_bytes():
+        raise SystemExit("Installed routes differ from the packaged firmware and highway")
 identity = program.get("firmware_id")
 if program.get("operation") != "pull" or not re.fullmatch("[0-9a-f]{32}", identity or "") or not int(identity, 16):
     raise SystemExit("Native compiler returned no valid pull program identity")
@@ -1291,6 +1323,30 @@ phase_migrate_app() {
 
 source "$ROOT/deploy/linux/qualification.sh"
 
+# Check the active catalog in a new backend. Equal SQL versions alone do
+# not imply that the selected binary generation or database settings match.
+verify_substrate_selection() {
+  local module g path settings="" count
+  module=$(<"$SITE_BUILD/postgres/extension/laplace_module.txt") || return 1
+  [[ "$module" =~ ^laplace_[a-f0-9]{20}$ ]] || return 1
+  cmp -s "$SITE_BUILD/postgres/$module.so" "$EXT_LIBDIR/$module.so" || return 1
+  cmp -s "$SITE_BUILD/postgres/extension/laplace.control" "$EXT_SHARE/extension/laplace.control" || return 1
+  for g in "${database_caches[@]}"; do
+    path="$LAPLACE_INSTALL_PREFIX/share/laplace/${g#*:}"
+    settings+=" AND current_setting('laplace.${g%%:*}',true) = '$path'"
+  done
+  count=$(sql -c "SELECT count(*) FROM pg_extension e
+    JOIN pg_depend d ON d.refclassid='pg_extension'::regclass AND d.refobjid=e.oid AND d.deptype='e'
+    JOIN pg_proc p ON d.classid='pg_proc'::regclass AND p.oid=d.objid
+    WHERE e.extname='laplace' AND p.prolang=(SELECT oid FROM pg_language WHERE lanname='c')
+    HAVING count(*)>0 AND bool_and(p.probin='$module') $settings") || return 1
+  [[ "$count" =~ ^[1-9][0-9]*$ ]] || return 1
+  local fingerprint
+  fingerprint=$(sql -c 'SELECT public.laplace_routes_fingerprint()') || return 1
+  [[ "$fingerprint" =~ ^[a-f0-9]{64}$ ]] || return 1
+  echo "Verified $count C bindings to $module and five database cache paths. Route fingerprint $fingerprint"
+}
+
 substrate_install_matches() {
   [[ -z "${LAPLACE_FORCE_SUBSTRATE_INSTALL:-}" && -n "$PG_MAJOR" ]] || return 1
   [[ -r "$SITE_BUILD/.native-package" && -r "$SITE_BUILD/.engine-package" ]] || return 1
@@ -1304,11 +1360,15 @@ substrate_install_matches() {
   recipes_src="$engine_pkg/share/laplace/recipes"
   [[ -f "$recipes_src/order" ]] || recipes_src="${LAPLACE_RECIPE_ENGINE_SOURCE:-$LAPLACE_DEPSRC/Laplace-Engine}/recipes"
   cmp -s "$recipes_src/order" "$LAPLACE_INSTALL_PREFIX/share/laplace/recipes/order" || return 1
-  local ext_so
-  ext_so=$(find "$SITE_BUILD" -maxdepth 4 -name 'laplace.so' -type f 2>/dev/null | head -1 || true)
-  if [[ -n "$ext_so" && -f "$EXT_LIBDIR/laplace.so" ]]; then
-    cmp -s "$ext_so" "$EXT_LIBDIR/laplace.so" || return 1
-  fi
+  local cache
+  for cache in "${site_caches[@]}"; do
+    cmp -s "$SITE_BUILD/share/laplace/$cache" "$LAPLACE_INSTALL_PREFIX/share/laplace/$cache" || return 1
+  done
+  diff -qr "$recipes_src" "$LAPLACE_INSTALL_PREFIX/share/laplace/recipes" >/dev/null || return 1
+  local firmware_src="$engine_pkg/share/laplace/firmware"
+  [[ -d "$firmware_src" ]] || firmware_src="${LAPLACE_RECIPE_ENGINE_SOURCE:-$LAPLACE_DEPSRC/Laplace-Engine}/firmware"
+  diff -qr "$firmware_src" "$LAPLACE_INSTALL_PREFIX/share/laplace/firmware" >/dev/null || return 1
+  verify_substrate_selection || return 1
   local schema_ref="$LAPLACE_APP_DIR/migrations/db/schema"
   cmp -s "$ROOT/db/schema/10_substrate.sql" "$schema_ref/10_substrate.sql" || return 1
   cmp -s "$ROOT/db/schema/20_substrate_grants.sql" "$schema_ref/20_substrate_grants.sql" || return 1

@@ -88,6 +88,11 @@ jobs:
           set -euo pipefail
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern laplace-site.tar.gz --dir "$BUNDLE_DIR"
 
+      - name: Reject superseded release inputs before production writes
+        env:
+          GH_TOKEN: ${{ secrets.LAPLACE_CHECKOUT }}
+        run: bash deploy/linux/check-release-selection.sh
+
       - name: Receive, migrate application database, publish, restart
         run: deploy/linux/site.sh receive migrate_app publish restart
 

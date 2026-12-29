@@ -208,6 +208,11 @@ jobs:
         # Delivery staging remains owned across separate build/publish steps.
         run: deploy/linux/site.sh externals build
 
+      - name: Reject superseded release inputs before staging writes
+        env:
+          GH_TOKEN: ${{ secrets.LAPLACE_CHECKOUT }}
+        run: bash deploy/linux/check-release-selection.sh
+
       - name: Install and reconcile extensions and migrations under one write lock
         run: deploy/linux/site.sh install database extensions migrate
 
@@ -287,6 +292,30 @@ jobs:
           path: ${{ runner.temp }}/storage.json
           if-no-files-found: warn
           retention-days: 14
+
+  staging-connector:
+    name: Staging — activate the installed UCI connector on hart-server
+    needs: deliver
+    runs-on: [self-hosted, laplace, Laplace, staging]
+    timeout-minutes: 10
+    concurrency:
+      group: laplace-site-hart-server
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - name: Publish only the connector sealed with this application and lock
+        env:
+          OPERATIONS: ${{ needs.deliver.outputs.operations-revision }}
+        run: |
+          set -euo pipefail
+          cd "${LAPLACE_APP_DIR:-/opt/laplace/app}"
+          [[ "$(<.laplace-source-revision)" == "$GITHUB_SHA" ]]
+          [[ "$(<.laplace-operations-revision)" == "$OPERATIONS" ]]
+          sha256sum --quiet --check .laplace-runtime.sha256
+          revision=$(awk -F'\t' '$1=="uci"{print $3}' .laplace-components.tsv)
+          [[ "$revision" =~ ^[a-f0-9]{40}$ && "$revision" == "$(<uci-connector/revision.txt)" ]]
+          c="$PWD/uci-connector"
+          python3 "$c/setup.py" --publish "$c/installations/hart-server.json" --source "$c" --revision "$revision"
 
   cloud-host:
     name: Cloud qualification — start the explicitly requested host
