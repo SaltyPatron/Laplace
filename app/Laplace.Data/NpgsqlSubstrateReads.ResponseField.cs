@@ -135,84 +135,10 @@ public static partial class NpgsqlSubstrateReads
         short Tier, double? Distance, bool? Outbound, int[] Origins, int[] Targets,
         byte[][] BindingClaims, int[] Anchors, bool Textual, int[] ReadingOrigins);
 
-    public static Task<IReadOnlyList<ResponseFieldRow>> ResponseFieldAsync(
-        NpgsqlConnection connection, IReadOnlyList<byte[]> occurrences, int? fanout, int nearest,
-        CancellationToken ct = default, string? preferredLang = null) =>
-        ReadFieldAsync(connection, occurrences, fanout, nearest, false, preferredLang, ct);
-
-    public static Task<IReadOnlyList<ResponseFieldRow>> LexiconFieldAsync(
-        NpgsqlConnection connection, IReadOnlyList<byte[]> occurrences,
-        CancellationToken ct = default, string? preferredLang = null,
-        int? fanout = null, int rounds = 2) =>
-        ReadFieldAsync(connection, occurrences, fanout, 0, true, preferredLang, ct, rounds);
-
-    private static Task<IReadOnlyList<ResponseFieldRow>> ReadFieldAsync(
-        NpgsqlConnection connection, IReadOnlyList<byte[]> occurrences, int? fanout, int nearest,
-        bool lexical, string? preferredLang, CancellationToken ct, int rounds = 2)
-    {
-        if (occurrences.Count == 0)
-            return Task.FromResult<IReadOnlyList<ResponseFieldRow>>(Array.Empty<ResponseFieldRow>());
-
-        const string sql = """
-            SELECT rf.round,
-                   rf.occ,
-                   rf.source,
-                   rf.source_label,
-                   rf.target,
-                   coalesce(rf.target_label, encode(rf.target, 'hex')),
-                   rf.route,
-                   rf.claim,
-                   rf.relation,
-                   rf.relation_label,
-                   rf.rating,
-                   rf.deviation,
-                   rf.volatility,
-                   rf.matches,
-                   rf.witnesses,
-                   rf.tier,
-                   rf.distance,
-                   rf.outbound,
-                   rf.origins,
-                   rf.targets,
-                   rf.binding_claims
-            FROM public.laplace_response_field($1::bytea[], $2::int4, $3::int4, $4::int4, $5::int4, $6::text) rf
-            """;
-
-        return NpgsqlRead.ReadRowsAsync(connection, sql,
-            static r =>
-            {
-                var origins = r.GetFieldValue<int[]>(18);
-                return new ResponseFieldRow(
-                    r.GetInt32(0), r.GetInt32(1),
-                    r.IsDBNull(2) ? null : r.GetFieldValue<byte[]>(2),
-                    r.IsDBNull(3) ? null : r.GetString(3),
-                    r.GetFieldValue<byte[]>(4), r.GetString(5), r.GetInt16(6),
-                    r.IsDBNull(7) ? null : r.GetFieldValue<byte[]>(7),
-                    r.IsDBNull(8) ? null : r.GetFieldValue<byte[]>(8),
-                    r.IsDBNull(9) ? null : r.GetString(9),
-                    r.IsDBNull(10) ? null : r.GetDouble(10),
-                    r.IsDBNull(11) ? null : r.GetDouble(11),
-                    r.IsDBNull(12) ? null : r.GetDouble(12),
-                    r.IsDBNull(13) ? null : r.GetInt64(13),
-                    r.IsDBNull(14) ? null : r.GetInt64(14),
-                    r.GetInt16(15),
-                    r.IsDBNull(16) ? null : r.GetDouble(16),
-                    r.IsDBNull(17) ? null : r.GetBoolean(17),
-                    origins,
-                    r.GetFieldValue<int[]>(19),
-                    r.GetFieldValue<byte[][]>(20),
-                    origins,
-                    true,
-                    origins);
-            },
-            p =>
-            {
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = occurrences.ToArray() });
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = (object?)fanout ?? DBNull.Value });
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = rounds });
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = lexical ? 0 : nearest });
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = 0 });
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)preferredLang ?? DBNull.Value });
-            }, ct: ct, label: lexical ? "lexicon_field" : "response_field");
-    }
+    // A caller with an open repeatable-read transaction exports the same view
+    // to the native reader for field selection and final label resolution.
+    public static async Task<string> ExportSnapshotAsync(NpgsqlConnection connection, CancellationToken ct) =>
+        await NpgsqlRead.ExecuteScalarAsync<string>(connection, "SELECT pg_catalog.pg_export_snapshot()",
+            ct: ct, label: "field_snapshot").ConfigureAwait(false)
+        ?? throw new InvalidOperationException("Cannot share the response field snapshot.");
 }

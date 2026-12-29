@@ -110,6 +110,27 @@ internal sealed partial class SubstrateClient
         "example", "examples", "example sentence"
     ];
 
+    private async Task<IReadOnlyList<NpgsqlSubstrateReads.ResponseFieldRow>> ReadNativeFieldAsync(
+        global::Npgsql.NpgsqlConnection connection, IReadOnlyList<byte[]> ids, int? keep,
+        int rounds, int nearest, string? language, CancellationToken ct)
+    {
+        if (_engineRuntime?.Runtime is not IFieldReader reader)
+            throw new SubstrateUnavailableException(_engineRuntime?.Unavailable ?? "Engine field reader unavailable.");
+        var seeds = ids.Select(id => Hash128.FromBytes(id)).ToArray();
+        var snapshot = await NpgsqlSubstrateReads.ExportSnapshotAsync(connection, ct).ConfigureAwait(false);
+        try
+        {
+            var page = await Task.Run(() => reader.ReadField(seeds, keep, rounds, nearest, language, snapshot, ct), ct)
+                .ConfigureAwait(false);
+            return Array.ConvertAll(page, row => new NpgsqlSubstrateReads.ResponseFieldRow(
+                row.Round, row.Occurrence, row.Source, row.SourceLabel, row.Target, row.TargetLabel, row.Route,
+                row.Claim, row.Relation, row.RelationLabel, row.Rating, row.Deviation, row.Volatility,
+                row.Matches, row.Witnesses, row.Tier, row.Distance, row.Outbound, row.Origins, row.Targets,
+                row.Bindings, row.Origins, true, row.Origins));
+        }
+        catch (IOException ex) { throw new SubstrateUnavailableException(ex.Message); }
+    }
+
     private async Task<ResponseFieldResponse?> ReadComparisonAsync(
         string xRef, string? yRef, int? fanout, int nearest, bool lexical, string? preferredLang, CancellationToken ct, int rounds = 2)
     {
@@ -118,9 +139,8 @@ internal sealed partial class SubstrateClient
         await using var connection = await _dataSourceReadOnly.OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var snapshot = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct).ConfigureAwait(false);
         var occurrences = roots.Select(root => root!.Value.Id).ToArray();
-        var rows = lexical
-            ? await NpgsqlSubstrateReads.LexiconFieldAsync(connection, occurrences, ct, preferredLang, rounds: rounds).ConfigureAwait(false)
-            : await NpgsqlSubstrateReads.ResponseFieldAsync(connection, occurrences, fanout, nearest, ct, preferredLang).ConfigureAwait(false);
+        var rows = await ReadNativeFieldAsync(connection, occurrences, lexical ? null : fanout, rounds,
+            lexical ? 0 : nearest, preferredLang, ct).ConfigureAwait(false);
         // These are query criteria over recorded predicate content. No corpus
         // name, corpus identity, or corpus-specific traversal is selected here.
         var relations = await NpgsqlSubstrateReads.LexiconRelationsAsync(connection,
@@ -140,11 +160,11 @@ internal sealed partial class SubstrateClient
         return ProjectLexiconField(rows, relations, lexical, fanout ?? 0, nearest, roots.Count == 1, unresolved, occurrences, directReadings, rounds);
     }
 
-    private static async Task<ResponseFieldResponse> ReadLexiconEntryAsync(
+    private async Task<ResponseFieldResponse> ReadLexiconEntryAsync(
         global::Npgsql.NpgsqlConnection connection, byte[] id, string? preferredLang,
         int fanout, int rounds, CancellationToken ct)
     {
-        var rows = await NpgsqlSubstrateReads.LexiconFieldAsync(connection, [id], ct, preferredLang, fanout, rounds).ConfigureAwait(false);
+        var rows = await ReadNativeFieldAsync(connection, [id], fanout, rounds, 0, preferredLang, ct).ConfigureAwait(false);
         var relations = await NpgsqlSubstrateReads.LexiconRelationsAsync(connection,
             rows.Where(row => row.Relation is not null).Select(row => row.Relation!).DistinctBy(value => Convert.ToHexStringLower(value)).ToArray(),
             DescriptiveRelations, ct).ConfigureAwait(false);
