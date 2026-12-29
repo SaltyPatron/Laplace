@@ -139,15 +139,17 @@ runtime_inventory() {
   if [[ -e .laplace-operations-revision ]]; then
     files+=(.laplace-operations-revision .laplace-components.tsv)
   fi
-  local component library
+  local component library cache
   for component in . cli mcp-runtime uci lichess-runtime migrations; do
     for library in liblaplace.so liblaplace_engine_abi.so; do
       cmp -s "$library" "$component/$library" || fail "Mismatched $library in $component"
       files+=("$component/$library")
     done
     if [[ "$component" != migrations ]]; then
-      cmp -s share/laplace/tier0.routes "$component/share/laplace/tier0.routes" || fail "Mismatched pull routes in $component"
-      files+=("$component/share/laplace/tier0.routes")
+      for cache in "${site_caches[@]}"; do
+        cmp -s "share/laplace/$cache" "$component/share/laplace/$cache" || fail "Mismatched $cache in $component"
+        files+=("$component/share/laplace/$cache")
+      done
     fi
   done
   for component in . cli mcp-runtime; do
@@ -233,6 +235,19 @@ configure_site_build() {
   printf '%s\n' "$paths" > "$stamp"
 }
 
+cache_digest() (
+  cd "$1" || exit 1
+  sha256sum "${site_caches[@]}" | sha256sum | cut -d' ' -f1
+)
+
+# Exchange a digest over the release graph. No prepared data leaves staging.
+phase_seal_caches() {
+  local digest
+  digest=$(cache_digest "$LAPLACE_INSTALL_PREFIX/share/laplace")
+  echo "Staging cache digest $digest"
+  echo "digest=$digest" >> "${GITHUB_OUTPUT:?}"
+}
+
 # configure_native_build_tree's configuration (scripts/pipeline.sh), against the Operations cluster, staged install.
 phase_build() {
   need_pg
@@ -297,21 +312,12 @@ phase_build() {
   local native_sha prepared_inputs
   native_sha=$(git -c "safe.directory=$native_source" -C "$native_source" rev-parse HEAD)
   prepared_inputs="${LAPLACE_BUILD%/agents/*}/native-prepared-inputs/$native_sha"
-  if [[ -s "$prepared_inputs/tier0.bin" && -s "$prepared_inputs/tier0.flags" && -s "$prepared_inputs/tier0.flags.layout" && ( -s "$prepared_inputs/tier0.highway" || -s "$prepared_inputs/highway.bin" ) ]]; then
+  if [[ -d "$prepared_inputs" ]]; then
+    GITHUB_ENV=/dev/null python3 "$native_source/scripts/ci-inputs.py" verify "$prepared_inputs"
     cp -f "$prepared_inputs/tier0.bin" "$SITE_BUILD/share/laplace/tier0.bin"
     cp -f "$prepared_inputs/tier0.flags" "$SITE_BUILD/share/laplace/tier0.flags"
     cp -f "$prepared_inputs/tier0.flags.layout" "$SITE_BUILD/share/laplace/tier0.flags.layout"
-    if [[ -s "$prepared_inputs/highway.bin" ]]; then
-      cp -f "$prepared_inputs/highway.bin" "$SITE_BUILD/share/laplace/highway.bin"
-    else
-      cp -f "$prepared_inputs/tier0.highway" "$SITE_BUILD/share/laplace/highway.bin"
-    fi
-  elif [[ -n "${GH_TOKEN:-}" ]] && LAPLACE_TIER0="$SITE_BUILD/share/laplace/tier0.bin" \
-       LAPLACE_FLAGS="$SITE_BUILD/share/laplace/tier0.flags" \
-       LAPLACE_HIGHWAY="$SITE_BUILD/share/laplace/highway.bin" \
-       bash "$operations_source/native-inputs.sh" prepare "$native_source" 8>&-; then
-    [[ -s "$SITE_BUILD/share/laplace/highway.bin" || ! -s "$SITE_BUILD/share/laplace/tier0.highway" ]] \
-      || cp -f "$SITE_BUILD/share/laplace/tier0.highway" "$SITE_BUILD/share/laplace/highway.bin"
+    cp -f "$prepared_inputs/tier0.highway" "$SITE_BUILD/share/laplace/highway.bin"
   elif [[ -d "$ucd" && -f "$native_source/scripts/ci-inputs.py" ]]; then
     local stage_root stage_inputs
     # Only Native publishes shared inputs. Never remove another runner's
@@ -350,42 +356,37 @@ phase_build() {
   [[ -x "$mcp_pkg/bin/lpm" ]] || fail "Laplace-MCP package has no bin/lpm: $mcp_pkg"
   printf '%s\n' "$mcp_pkg" > "$SITE_BUILD/.mcp-package"
 
-  if [[ ! -s "$SITE_BUILD/share/laplace/tier0.chess" ]] || ! env -u LAPLACE_CHESS \
-    LD_LIBRARY_PATH="$native_pkg/lib:${LD_LIBRARY_PATH:-}" \
-    LAPLACE_TIER0="$SITE_BUILD/share/laplace/tier0.bin" \
-    LAPLACE_FIRMWARE="$recipe_engine/firmware/program.firmware" \
-    "$engine_pkg/bin/laplace" chess -o "$SITE_BUILD/share/laplace/tier0.chess" -t "$SITE_BUILD/share/laplace/tier0.bin" --verify >/dev/null 2>&1; then
-    if [[ -s /hosting/laplace/modular/current/share/prepared/tier0.chess ]] && env -u LAPLACE_CHESS \
-      LD_LIBRARY_PATH="$native_pkg/lib:${LD_LIBRARY_PATH:-}" \
-      LAPLACE_TIER0="$SITE_BUILD/share/laplace/tier0.bin" \
-      LAPLACE_FIRMWARE="$recipe_engine/firmware/program.firmware" \
-      "$engine_pkg/bin/laplace" chess -o /hosting/laplace/modular/current/share/prepared/tier0.chess -t "$SITE_BUILD/share/laplace/tier0.bin" --verify >/dev/null 2>&1; then
-      cp -f /hosting/laplace/modular/current/share/prepared/tier0.chess "$SITE_BUILD/share/laplace/tier0.chess"
-    else
-      local -a chess_openings_args=(openings)
-      if [[ ! -d "$LAPLACE_DATA/Games/Chess/openings" && -d "$ROOT/test-data/chess-openings" ]]; then
-        chess_openings_args=(-s openings "$ROOT/test-data/chess-openings"/*.tsv)
-      fi
-      env -u LAPLACE_CHESS \
-        LD_LIBRARY_PATH="$native_pkg/lib:${LD_LIBRARY_PATH:-}" \
-        LAPLACE_TIER0="$SITE_BUILD/share/laplace/tier0.bin" \
-        LAPLACE_FLAGS="$SITE_BUILD/share/laplace/tier0.flags" \
-        LAPLACE_HIGHWAY="$SITE_BUILD/share/laplace/highway.bin" \
-        LAPLACE_RECIPES="$recipe_engine/recipes" \
-        LAPLACE_GRAMMARS="$grammars" \
-        LAPLACE_MANIFEST="$native_source/manifest" \
-        LAPLACE_FIRMWARE="$recipe_engine/firmware/program.firmware" \
-        LAPLACE_DATA="$LAPLACE_DATA" \
-        LAPLACE_CONNINFO="host=127.0.0.1 port=1 connect_timeout=1 dbname=unused" \
-        "$engine_pkg/bin/laplace" chess -o "$SITE_BUILD/share/laplace/tier0.chess" -t "$SITE_BUILD/share/laplace/tier0.bin" -r "$recipe_engine/recipes" "${chess_openings_args[@]}" 8>&-
-      env -u LAPLACE_CHESS \
-        LD_LIBRARY_PATH="$native_pkg/lib:${LD_LIBRARY_PATH:-}" \
-        LAPLACE_TIER0="$SITE_BUILD/share/laplace/tier0.bin" \
-        LAPLACE_FIRMWARE="$recipe_engine/firmware/program.firmware" \
-        "$engine_pkg/bin/laplace" chess -o "$SITE_BUILD/share/laplace/tier0.chess" -t "$SITE_BUILD/share/laplace/tier0.bin" --verify 8>&-
-    fi
+  local modular_chess=/hosting/laplace/modular/current/share/prepared/tier0.chess
+  local openings="${LAPLACE_CHESS_OPENINGS:-$LAPLACE_DATA/Games/Chess/openings}"
+  if [[ -n "${LAPLACE_QUALIFIED_CACHES:-}" ]]; then
+    # Use exactly the public source revision that produced the staging ROM.
+    # This fetch and the compilation run on the cloud runner itself.
+    openings=$(bash "$ROOT/deploy/linux/opening-source.sh" "$SITE_BUILD" "$ROOT")
+    export LAPLACE_CHESS_OPENINGS="$openings"
   fi
-
+  if [[ -z "${LAPLACE_QUALIFIED_CACHES:-}" && -s "$modular_chess" ]]; then
+    cp -f "$modular_chess" "$prepared/tier0.chess"
+  else
+    local letter
+    for letter in a b c d e; do
+      [[ -s "$openings/$letter.tsv" ]] || fail "Missing chess opening catalog $openings/$letter.tsv"
+    done
+    env -u LAPLACE_CHESS LD_LIBRARY_PATH="$native_pkg/lib:${LD_LIBRARY_PATH:-}" \
+      LAPLACE_TIER0="$prepared/tier0.bin" LAPLACE_FLAGS="$prepared/tier0.flags" \
+      LAPLACE_HIGHWAY="$prepared/highway.bin" LAPLACE_RECIPES="$recipe_engine/recipes" \
+      LAPLACE_GRAMMARS="$grammars" LAPLACE_MANIFEST="$native_source/manifest" \
+      LAPLACE_FIRMWARE="$recipe_engine/firmware/program.firmware" LAPLACE_DATA="$LAPLACE_DATA" \
+      LAPLACE_CONNINFO="host=127.0.0.1 port=1 connect_timeout=1 dbname=unused" \
+      "$engine_pkg/bin/laplace" chess -o "$prepared/tier0.chess" -t "$prepared/tier0.bin" \
+        -r "$recipe_engine/recipes" -s openings "$openings"/{a,b,c,d,e}.tsv 8>&-
+  fi
+  env -u LAPLACE_CHESS LD_LIBRARY_PATH="$native_pkg/lib:${LD_LIBRARY_PATH:-}" \
+    LAPLACE_TIER0="$prepared/tier0.bin" LAPLACE_FIRMWARE="$recipe_engine/firmware/program.firmware" \
+    "$engine_pkg/bin/laplace" chess -o "$prepared/tier0.chess" -t "$prepared/tier0.bin" --verify 8>&-
+  if [[ -n "${LAPLACE_QUALIFIED_CACHES:-}" ]]; then
+    [[ "$(cache_digest "$prepared")" == "$LAPLACE_QUALIFIED_CACHES" ]] || fail "Cloud caches differ from staging"
+    echo "Verified all ${#site_caches[@]} staging caches on cloud: $LAPLACE_QUALIFIED_CACHES"
+  fi
   configure_site_build /opt/intel/oneapi \
     -DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/toolchains/intel-oneapi.cmake" \
     -DLAPLACE_REQUIRE_MKL=ON -DBUILD_TESTING="${LAPLACE_SITE_BUILD_TESTING:-OFF}" \
@@ -507,6 +508,9 @@ phase_install() {
     || fail "Native release dependencies do not resolve"
   # The opening catalog is a.tsv through e.tsv. A declared or partially present catalog installs whole or fails.
   local openings_src="${LAPLACE_CHESS_OPENINGS:-}" candidate letter
+  if [[ -n "${LAPLACE_QUALIFIED_CACHES:-}" ]]; then
+    openings_src=$(bash "$ROOT/deploy/linux/opening-source.sh" "$SITE_BUILD" "$ROOT")
+  fi
   if [[ -z "$openings_src" ]]; then
     for candidate in "$LAPLACE_DATA/Games/Chess/lichess-openings" "$LAPLACE_DATA/Games/Chess/openings"; do
       for letter in a b c d e; do [[ -e "$candidate/$letter.tsv" ]] && { openings_src="$candidate"; break 2; }; done
@@ -589,6 +593,8 @@ phase_migrate() {
   need_pg
   say "migrate $LAPLACE_DBNAME"
   migrations up   # the declared schema is applied in full on every deploy
+  migrations status
+  if [[ -n "${LAPLACE_APP_DB:-}" ]]; then migrations app-check; fi
   verify_substrate_selection || fail "PostgreSQL did not select the installed module and prepared caches after migration"
   [[ "$(sql -c "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'p' AND ((n.nspname = 'public' AND c.relname = 'entity') OR (n.nspname = 'laplace' AND c.relname = 'entities'))")" -ge 1 ]] \
     || fail "partitioned entity storage is missing: the extension installed predates the schema"
@@ -1030,9 +1036,8 @@ phase_bundle() {
   [[ -d "$SITE_WORK/stage/app" ]] || fail "nothing staged: run the app phase first"
   revision "$SITE_WORK/stage/app" >/dev/null
   verify_runtime "$SITE_WORK/stage/app"
-  if [[ "${LAPLACE_DELIVERY_ENVIRONMENT:-}" == staging ]]; then
-    cmp -s "$LAPLACE_APP_DIR/.laplace-runtime.sha256" "$SITE_WORK/stage/app/.laplace-runtime.sha256" || fail "active selection changed after smoke"
-  fi
+  [[ "${GITHUB_ACTIONS:-}" != true || ( "$(hostname -s)" == hart-cloud && -n "${LAPLACE_QUALIFIED_CACHES:-}" ) ]] ||
+    fail "Only the qualified cloud builder can seal a production deployment"
   mkdir -p "$b"
   # Compress once for both transports. A failed pipeline leaves the previous
   # verified archive intact and its partial output in the managed scratch tree.
@@ -1115,6 +1120,10 @@ phase_receive() {
   if [[ "${LAPLACE_DELIVERY_ENVIRONMENT:-}" == production || -f "$SITE_WORK/stage/laplace-reuse.json" ]]; then
     python3 "$ROOT/deploy/linux/deduplicate-release.py" restore "$SITE_WORK/stage" \
       "$LAPLACE_APP_DIR" "$LAPLACE_INSTALL_PREFIX/share/laplace"
+  fi
+  if [[ "${LAPLACE_DELIVERY_ENVIRONMENT:-}" == staging ]]; then
+    [[ "$(cache_digest "$SITE_WORK/stage/share/laplace")" == "$(cache_digest "$LAPLACE_INSTALL_PREFIX/share/laplace")" ]] ||
+      fail "Received caches differ from the migrated staging database"
   fi
   [[ -f "$SITE_WORK/stage/app/Laplace.Endpoints.OpenAICompat.dll" ]] || fail "bundle API is missing"
   revision "$SITE_WORK/stage/app" >/dev/null
@@ -1319,6 +1328,7 @@ phase_migrate_app() {
   revision "$app" >/dev/null
   [[ -d "$app/migrations/db/schema" ]] || fail "staged migration scripts are missing"
   python3 "$ROOT/deploy/linux/platform-owner-policy.py" -- dotnet "$app/migrations/Laplace.Migrations.dll" app-up
+  python3 "$ROOT/deploy/linux/platform-owner-policy.py" -- dotnet "$app/migrations/Laplace.Migrations.dll" app-check
 }
 
 source "$ROOT/deploy/linux/qualification.sh"
@@ -1386,7 +1396,9 @@ if [[ "${phases[*]}" == "install database extensions migrate" ]] && substrate_in
     host_lock app
     say "migrate application database only (app-up)"
     migrations app-up
+    migrations app-check
   fi
+  migrations substrate-status
   exit 0
 fi
 lock_mode=$(site_lock_mode "${phases[@]}")
@@ -1394,7 +1406,7 @@ lock_mode=$(site_lock_mode "${phases[@]}")
 for p in "${phases[@]}"; do
   case "$p" in
     chess-lab) phase_chess_lab ;;
-    externals|build|install|database|reset|migrate|migrate_app|extensions|app|bundle|receive|publish|configure|restart|smoke|checks|readback|status|reconcile|seed|serve|qualification|competitive) "phase_$p" ;;
+    externals|build|install|database|reset|migrate|migrate_app|extensions|app|bundle|seal_caches|receive|publish|configure|restart|smoke|checks|readback|status|reconcile|seed|serve|qualification|competitive) "phase_$p" ;;
     *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
   esac
 done

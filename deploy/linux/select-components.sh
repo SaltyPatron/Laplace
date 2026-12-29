@@ -3,6 +3,10 @@
 # delivery already carries the Operations commit that completed these checks.
 set -euo pipefail
 repository="${GITHUB_REPOSITORY_OWNER:?}/Laplace-Operations"
+if [[ "${GITHUB_REF:?}" == refs/heads/main ]]; then
+  latest=$(gh api "repos/${GITHUB_REPOSITORY:?}/commits/main" --jq .sha)
+  [[ "$latest" == "${GITHUB_SHA:?}" ]] || { echo "::error::Superseded application before component deployment"; exit 1; }
+fi
 revision=${OPERATIONS_REVISION:-}
 if [[ -z "$revision" ]]; then
   output=$(gh workflow run laplace.yml --repo "$repository" --ref main \

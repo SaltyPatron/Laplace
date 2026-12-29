@@ -26,7 +26,7 @@ site_lock_mode() {
   local phase mode=none needs_app=0
   for phase in "$@"; do
     case "$phase" in
-      serve|smoke|readback|status|bundle) continue ;;
+      serve|smoke|readback|status|bundle|seal_caches) continue ;;
       app)
         if [[ ${GITHUB_ACTIONS:-} != true || ${LAPLACE_WORK:-} != */agents/Laplace ||
               ${LAPLACE_BUILD:-} != */agents/Laplace ||

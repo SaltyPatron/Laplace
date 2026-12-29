@@ -70,11 +70,11 @@ def report_inventory(app, share):
         print(f'part{i}={data[i*width:(i+1)*width]}')
 
 
-def read_inventory():
-    raw = base64.b64decode(''.join(os.environ[f'LAPLACE_REUSE_{i}'] for i in range(4)), validate=True)
+def read_inventory(prefix='LAPLACE_REUSE'):
+    raw = base64.b64decode(''.join(os.environ[f'{prefix}_{i}'] for i in range(4)), validate=True)
     width = hashlib.sha256().digest_size
     if not raw or len(raw) % width:
-        raise ValueError('Missing or incomplete production inventory')
+        raise ValueError('Missing or incomplete inventory: ' + prefix)
     return {raw[i:i+width] for i in range(0, len(raw), width)}
 
 
@@ -163,5 +163,10 @@ if __name__ == '__main__':
         restore(*sys.argv[2:])
     else:
         app, share = sys.argv[1:]
-        installed = read_inventory() if os.environ.get('LAPLACE_DELIVERY_ENVIRONMENT') == 'staging' else None
+        if os.environ.get('LAPLACE_QUALIFIED_CACHES'):
+            # One immutable archive for both receivers. Omit a file only if
+            # each site can reconstruct it at the same path with the same bytes.
+            installed = read_inventory() & read_inventory('LAPLACE_STAGING')
+        else:
+            installed = read_inventory() if os.environ.get('LAPLACE_DELIVERY_ENVIRONMENT') == 'staging' else None
         bundle(app, share, sys.stdout.buffer, installed)
