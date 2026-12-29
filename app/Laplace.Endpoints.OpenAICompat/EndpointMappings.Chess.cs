@@ -614,23 +614,21 @@ internal static class ChessEndpoints
         static bool IsId(string? id) => id is { Length: 32 } && id.All(Uri.IsHexDigit);
         static IResult InvalidPage() =>
             Results.BadRequest(new { error = "limit must be 1..200, offset nonnegative and opponents 0..200" });
-        static IResult NativeAnswer(JsonElement answer) =>
-            answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty("error", out _)
-                ? Results.BadRequest(answer)
-                : Results.Json(answer);
+        static IResult NativeAnswer(Laplace.Engine.Core.ChessDocument document) =>
+            Results.Json(document.Body, statusCode: document.Status);
 
         app.MapGet("/chess/db/position", async (string? fen, NativeChessReaderService native, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(fen) || fen.Length > 128)
                 return Results.BadRequest(new { error = "fen: a FEN, up to 128 characters" });
-            return NativeAnswer(await native.ReadAsync("/v1/chess_position", new { fen = fen.Trim() }, ct));
+            return NativeAnswer(await native.ReadAsync("chess_position", new { fen = fen.Trim() }, ct));
         }).WithTags("chess");
 
         app.MapGet("/chess/db/tablebase", async (string? fen, NativeChessReaderService native, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(fen) || fen.Length > 128)
                 return Results.BadRequest(new { error = "fen: a FEN, up to 128 characters" });
-            return NativeAnswer(await native.ReadAsync("/v1/chess_tablebase", new { fen = fen.Trim() }, ct));
+            return NativeAnswer(await native.ReadAsync("chess_tablebase", new { fen = fen.Trim() }, ct));
         }).WithTags("chess");
 
         app.MapPost("/chess/db/game-openings", async (JsonElement body, NativeChessReaderService native, CancellationToken ct) =>
@@ -642,7 +640,7 @@ internal static class ChessEndpoints
                 if (lines.ValueKind != JsonValueKind.Array || lines.GetArrayLength() > 512
                     || lines.EnumerateArray().Any(l => l.ValueKind != JsonValueKind.String || !IsId(l.GetString())))
                     return Results.BadRequest(new { error = "lines: up to 512 32-hex line IDs" });
-                return NativeAnswer(await native.ReadAsync("/v1/chess_game_openings",
+                return NativeAnswer(await native.ReadAsync("chess_game_openings",
                     new { lines = lines.EnumerateArray().Select(l => l.GetString()!.ToLowerInvariant()).ToArray() }, ct));
             }
             if (body.TryGetProperty("pgns", out var pgns))
@@ -650,17 +648,17 @@ internal static class ChessEndpoints
                 if (pgns.ValueKind != JsonValueKind.Array || pgns.GetArrayLength() > 512
                     || pgns.EnumerateArray().Any(p => p.ValueKind != JsonValueKind.String || p.GetString()!.Length > 65536))
                     return Results.BadRequest(new { error = "pgns: up to 512 PGN strings" });
-                return NativeAnswer(await native.ReadAsync("/v1/chess_game_openings",
+                return NativeAnswer(await native.ReadAsync("chess_game_openings",
                     new { pgns = pgns.EnumerateArray().Select(p => p.GetString()).ToArray() }, ct));
             }
             if (body.TryGetProperty("pgn", out var pgn))
             {
                 if (pgn.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(pgn.GetString()) || pgn.GetString()!.Length > 65536)
                     return Results.BadRequest(new { error = "pgn: a PGN string" });
-                return NativeAnswer(await native.ReadAsync("/v1/chess_game_openings", new { pgn = pgn.GetString() }, ct));
+                return NativeAnswer(await native.ReadAsync("chess_game_openings", new { pgn = pgn.GetString() }, ct));
             }
             if (body.TryGetProperty("line", out var line) && line.ValueKind == JsonValueKind.String && IsId(line.GetString()))
-                return NativeAnswer(await native.ReadAsync("/v1/chess_game_openings", new { line = line.GetString()!.ToLowerInvariant() }, ct));
+                return NativeAnswer(await native.ReadAsync("chess_game_openings", new { line = line.GetString()!.ToLowerInvariant() }, ct));
             return Results.BadRequest(new { error = "{ pgn } or { line } or { pgns: [...] } or { lines: [...] }" });
         }).WithTags("chess");
 
@@ -670,7 +668,7 @@ internal static class ChessEndpoints
             if (q.Length > 200)
                 return Results.BadRequest(new { error = "search: up to 200 characters" });
             if (!ValidChessPage(limit, offset)) return InvalidPage();
-            return NativeAnswer(await native.ReadAsync("/v1/chess_players",
+            return NativeAnswer(await native.ReadAsync("chess_players",
                 new { search = q, limit = limit ?? 25, offset = offset ?? 0 }, ct));
         }).WithTags("chess");
 
@@ -679,7 +677,7 @@ internal static class ChessEndpoints
             if (string.IsNullOrWhiteSpace(name) || name.Length > 400)
                 return Results.BadRequest(new { error = "name: as a White or Black tag writes it, up to 400 characters" });
             if (!ValidChessPage(limit, offset, opponents)) return InvalidPage();
-            return NativeAnswer(await native.ReadAsync("/v1/chess_player",
+            return NativeAnswer(await native.ReadAsync("chess_player",
                 new { name, limit = limit ?? 25, offset = offset ?? 0, opponents = opponents ?? 25 }, ct));
         }).WithTags("chess");
 
@@ -688,7 +686,7 @@ internal static class ChessEndpoints
             if (string.IsNullOrWhiteSpace(witness) || witness.Length > 200)
                 return Results.BadRequest(new { error = "witness: a source's witness, as its recipe names it" });
             if (!ValidChessPage(limit, offset)) return InvalidPage();
-            return NativeAnswer(await native.ReadAsync("/v1/chess_games",
+            return NativeAnswer(await native.ReadAsync("chess_games",
                 new { witness = witness.Trim(), limit = limit ?? 25, offset = offset ?? 0 }, ct));
         }).WithTags("chess");
 
@@ -738,14 +736,14 @@ internal static class ChessEndpoints
         {
             if (string.IsNullOrWhiteSpace(id) || !IsId(id))
                 return Results.BadRequest(new { error = "id: a record's 32-digit ID" });
-            return NativeAnswer(await native.ReadAsync("/v1/chess_game", new { id = id.ToLowerInvariant() }, ct));
+            return NativeAnswer(await native.ReadAsync("chess_game", new { id = id.ToLowerInvariant() }, ct));
         }).WithTags("chess");
 
         app.MapGet("/chess/db/game/audit", async (string? id, NativeChessReaderService native, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(id) || !IsId(id))
                 return Results.BadRequest(new { error = "id: a record's 32-digit ID" });
-            return NativeAnswer(await native.ReadAsync("/v1/chess_game_audit", new { id = id.ToLowerInvariant() }, ct));
+            return NativeAnswer(await native.ReadAsync("chess_game_audit", new { id = id.ToLowerInvariant() }, ct));
         }).WithTags("chess");
 
         app.MapGet("/chess/db/player/audit", async (string? name, int? limit, NativeChessReaderService native, CancellationToken ct) =>
@@ -753,7 +751,7 @@ internal static class ChessEndpoints
             if (string.IsNullOrWhiteSpace(name) || name.Length > 400)
                 return Results.BadRequest(new { error = "name: player handle or FIDE ID, up to 400 characters" });
             if (!ValidAuditLimit(limit)) return Results.BadRequest(new { error = "limit must be 1..100" });
-            return NativeAnswer(await native.ReadAsync("/v1/chess_player_audit",
+            return NativeAnswer(await native.ReadAsync("chess_player_audit",
                 new { name, limit = limit ?? 25 }, ct));
         }).WithTags("chess");
     }

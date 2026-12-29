@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -13,17 +12,23 @@ public sealed class LiveChessCareerTests(ITestOutputHelper output)
     {
         var name = Environment.GetEnvironmentVariable("LAPLACE_TEST_CHESS_PLAYER");
         Skip.If(string.IsNullOrWhiteSpace(name), "Supply a recorded player from the configured substrate.");
-        using var reader = new NativeChessReaderService(NullLogger<NativeChessReaderService>.Instance);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(6));
+        using var engine = new EngineRuntimeService();
+        var reader = new NativeChessReaderService(engine);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(55));
         var timer = Stopwatch.StartNew();
-        var page = await reader.ReadAsync("/v1/chess_player", new { name, limit = 1, offset = 0 }, timeout.Token);
+        var pageResult = await reader.ReadAsync("chess_player", new { name, limit = 1, offset = 0 }, timeout.Token);
+        Assert.Equal(200, pageResult.Status);
+        var page = pageResult.Body;
         output.WriteLine("Profile {0} ms", timer.ElapsedMilliseconds);
         var record = page.GetProperty("overall");
         var count = record.GetProperty("games").GetInt32();
         Assert.True(count > 0);
         Assert.Equal(1, page.GetProperty("games").GetArrayLength());
         timer.Restart();
-        var audit = await reader.ReadAsync("/v1/chess_player_audit", new { name, limit = 1 }, timeout.Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(55));
+        var auditResult = await reader.ReadAsync("chess_player_audit", new { name, limit = 1 }, timeout.Token);
+        Assert.Equal(200, auditResult.Status);
+        var audit = auditResult.Body;
         var scope = audit.GetProperty("coverage");
         var stats = audit.GetProperty("corpus_profile");
         output.WriteLine("Analysis {0} ms for {1} games", timer.ElapsedMilliseconds, count);

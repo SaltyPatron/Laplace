@@ -161,7 +161,7 @@ public sealed partial class SubstrateTools
     private (string, bool) McpRuntime()
     {
         var pool = _engine.Value.PoolStatus();
-        var readers = _serviceReaders?.Invoke() ?? new JsonArray();
+        var readers = new JsonArray();
         readers.Add(new JsonObject
         {
             ["name"] = "LaplaceEngine",

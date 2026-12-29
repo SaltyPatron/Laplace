@@ -26,9 +26,14 @@ public class ChessReadPolicyTests
         Assert.Equal(expected, ChessEndpoints.ValidAuditLimit(limit));
 
     [Fact]
-    public void AllNativeChessReadsUseRequestLifetime()
+    public async Task AllNativeChessReadsUseRequestLifetime()
     {
-        using var http = NativeChessReaderService.CreateReaderClient();
-        Assert.Equal(Timeout.InfiniteTimeSpan, http.Timeout);
+        using var engine = new EngineRuntimeService();
+        var reader = new NativeChessReaderService(engine);
+        using var caller = new CancellationTokenSource();
+        caller.Cancel();
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            reader.ReadAsync("chess_players", new { limit = 1 }, caller.Token));
+        Assert.Equal(caller.Token, error.CancellationToken);
     }
 }

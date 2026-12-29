@@ -10,7 +10,7 @@ namespace Laplace.Engine.Core;
 /// Readers hold the handle alive while the native scheduler leases concurrent lanes.
 /// Disposal waits for all in-flight calls.
 /// </summary>
-public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimSubjectReader, INameReader, IFieldReader, IEnginePoolReader, ICodeReader, IExplorerReader, IEngineInventory, IEngineRanking, IEditionReader, IEntityReader, IChessPositionReader
+public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimSubjectReader, INameReader, IFieldReader, IEnginePoolReader, ICodeReader, IExplorerReader, IEngineInventory, IEngineRanking, IEditionReader, IEntityReader, IChessPositionReader, IChessDocumentReader
 {
     private readonly ReaderWriterLockSlim _disposeLock = new();
     private nint _handle;
@@ -244,6 +244,17 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimS
             Encoding.UTF8.GetBytes(s.AsSpan(), span[..byteCount]);
         span[byteCount] = 0;
         return (byte*)p;
+    }
+
+    public ChessDocument ReadChess(string operation, byte[] input, CancellationToken cancellationToken)
+    {
+        _disposeLock.EnterReadLock();
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed || _handle == nint.Zero, this);
+            return LaplaceEngineAbi.ReadChess(_handle, operation, input, cancellationToken);
+        }
+        finally { _disposeLock.ExitReadLock(); }
     }
 
     public LpEnginePoolStatus PoolStatus()

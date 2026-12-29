@@ -14,7 +14,6 @@ namespace Laplace.Mcp;
 public sealed partial class SubstrateTools : IMcpTools
 {
     private readonly McpSessionOwner? _owner;
-    private readonly Func<JsonArray>? _serviceReaders;
     private string McpTenant => _owner?.Participant ?? "mcp-local";
     private const string FeedbackTrustClass = "UserPromptContent";
 
@@ -42,10 +41,9 @@ public sealed partial class SubstrateTools : IMcpTools
     }
 
     public SubstrateTools(NpgsqlDataSource db, NpgsqlDataSource dbReadOnly, McpSessionOwner? owner = null,
-        Func<JsonArray>? serviceReaders = null, Func<LaplaceEngineRuntime>? sharedEngine = null)
+        Func<LaplaceEngineRuntime>? sharedEngine = null)
     {
         _owner = owner;
-        _serviceReaders = serviceReaders;
         ArgumentNullException.ThrowIfNull(db);
         ArgumentNullException.ThrowIfNull(dbReadOnly);
         _explicitConnectionString = db.ConnectionString;
