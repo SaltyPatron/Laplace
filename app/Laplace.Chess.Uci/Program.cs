@@ -130,7 +130,7 @@ static int RunUciLoop(ChessCommandLine cmd, ILogger log)
             return UciProxy.Run(spec, cmd.Options, Console.In, Console.Out);
         }
 
-        var engine = new UciEngine();
+        using var engine = new UciEngine();
         foreach (var (name, value) in cmd.Options) engine.Handle($"setoption name {name} value {value}", TextWriter.Null);
         string? line;
         while ((line = Console.ReadLine()) is not null)

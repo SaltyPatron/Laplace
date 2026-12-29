@@ -9,7 +9,7 @@ public sealed class UciEngineTests
 
     private static string Run(params string[] commands)
     {
-        var engine = new UciEngine();
+        using var engine = new UciEngine();
         var sw = new StringWriter();
         engine.Handle("setoption name Substrate value off", sw);
         foreach (var c in commands)
@@ -80,7 +80,7 @@ public sealed class UciEngineTests
     [Fact]
     public void BareGo_FromStart_IsStoppedExplicitlyAndReturnsLegalOpeningMove()
     {
-        var engine = new UciEngine();
+        using var engine = new UciEngine();
         using var output = new ProgressWriter();
         engine.Handle("setoption name Substrate value off", output);
         engine.Handle("position startpos", output);
@@ -143,13 +143,17 @@ public sealed class UciEngineTests
         Assert.Contains("info string providers depth 1 ", output);
         Assert.Contains("info string providers depth 3 ", output);
         Assert.StartsWith("bestmove ", lines[^1]);
-        Assert.Equal(BestMove(output), progress[^1][^1]);
+        var pv = progress[^1].SkipWhile(t => t != "pv").Skip(1).ToArray();
+        Assert.Equal(BestMove(output), pv[0]);
+        var board = Board.FromFen(ChessModality.StartFen);
+        foreach (var move in pv)
+            MoveApply.Make(board, MoveGen.Legal(board).Single(m => m.ToUci() == move));
     }
 
     [Fact]
     public async Task CompletedDepthInfo_IsFlushedWhileLongSearchIsStillRunning()
     {
-        var engine = new UciEngine();
+        using var engine = new UciEngine();
         using var output = new ProgressWriter();
         engine.Handle("setoption name Substrate value off", output);
         engine.Handle("position startpos", output);
@@ -198,7 +202,7 @@ public sealed class UciEngineTests
     [Fact]
     public void MalformedFen_DoesNotThrow_AndKeepsPriorPosition()
     {
-        var engine = new UciEngine();
+        using var engine = new UciEngine();
         var sw = new StringWriter();
         engine.Handle("setoption name Substrate value off", sw);
         Assert.True(engine.Handle("position startpos moves e2e4", sw));
@@ -220,7 +224,7 @@ public sealed class UciEngineTests
     [Fact]
     public void Stop_DuringDepthSearch_ReturnsPromptlyWithoutAnImplicitTimeLimit()
     {
-        var engine = new UciEngine();
+        using var engine = new UciEngine();
         var sw = new StringWriter();
         engine.Handle("setoption name Substrate value off", sw);
         Assert.True(engine.Handle("position startpos", sw));
@@ -260,7 +264,7 @@ public sealed class UciEngineTests
     [Fact]
     public void GoLimits_UseOnlyTheMovingSidesClockAndIncrement()
     {
-        var engine = new UciEngine();
+        using var engine = new UciEngine();
         engine.Handle("position startpos moves e2e4", TextWriter.Null);
         var limits = ParsedLimits(engine,
             "go depth 6 nodes 4000 wtime 60000 btime 30000 winc 600 binc 100 movestogo 20");
@@ -270,14 +274,14 @@ public sealed class UciEngineTests
         Assert.Equal(int.MaxValue, ParsedLimits(engine, "go depth 6 wtime 1000").MaxTimeMs);
     }
 
-    private static Search.Limits ParsedLimits(UciEngine engine, string command)
-        => ((Laplace.Chess.Uci.Backends.ManagedSearchBackend)engine.Backend).ToSearchLimits(
+    private static Backends.NativeChessBackend.SearchLimits ParsedLimits(UciEngine engine, string command)
+        => ((Laplace.Chess.Uci.Backends.NativeChessBackend)engine.Backend).ToSearchLimits(
             Laplace.Chess.Service.Uci.UciLimits.Decode(command.Split(' ', StringSplitOptions.RemoveEmptyEntries)));
 
     [Fact]
     public void CombinedDepthAndNodeLimits_FinishAtTheNodeBoundOnTheWire()
     {
-        var engine = new UciEngine();
+        using var engine = new UciEngine();
         using var output = new ProgressWriter();
         engine.Handle("setoption name Substrate value off", output);
         engine.Handle("position startpos", output);
@@ -303,7 +307,7 @@ public sealed class UciEngineTests
     public async Task Infinite_DoesNotPublishBestMoveBeforeStopEvenWhenSearchCompletes(
         string position, string command, bool terminal)
     {
-        var engine = new UciEngine();
+        using var engine = new UciEngine();
         using var output = new ProgressWriter();
         engine.Handle("setoption name Substrate value off", output);
         engine.Handle(position, output);
@@ -335,7 +339,7 @@ public sealed class UciEngineTests
     {
         for (int i = 0; i < 12; i++)
         {
-            var engine = new UciEngine();
+            using var engine = new UciEngine();
             using var output = new ProgressWriter();
             engine.Handle("setoption name Substrate value off", output);
             engine.Handle("go infinite", output);

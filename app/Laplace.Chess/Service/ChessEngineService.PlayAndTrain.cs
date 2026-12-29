@@ -19,11 +19,9 @@ public sealed partial class ChessEngineService
         var rng = new Random();
         for (int g = 1; g <= games && !ct.IsCancellationRequested; g++)
         {
-            var search = new Search(
-                EvalTerm.All, _rootBias ??= new SubstrateRootBias(_ds!), ttBits: 18,
-                tablebase: ChessTablebaseRuntime.ProbeSearch);
-
             var state = _modality!.Initial();
+            var start = state.Board.ToFen();
+            var moves = new List<string>();
             var subjectKeys = new List<string>(); var objectKeys = new List<string>(); var movers = new List<int>();
             int plies = 0; bool adjudicated = false;
             var terminal = _modality.Terminal(state);
@@ -33,7 +31,8 @@ public sealed partial class ChessEngineService
                 var legal = _modality.LegalActions(state);
                 ChessMove mv = plies < openingPlies
                     ? legal[rng.Next(legal.Count)]
-                    : search.Think(state, new Search.Limits(MaxDepth: depth)).BestMove!.Value;
+                    : RequireMove(state.Board, NativeSearch(start, moves, state.Board.Rules, depth, true, ct));
+                moves.Add(mv.ToUci());
                 int mover = _modality.SideToMove(state);
                 var next = _modality.Apply(state, mv);
                 subjectKeys.Add(_modality.StateKey(state));
@@ -186,68 +185,32 @@ public sealed partial class ChessEngineService
             return new ChessBestMove(null, state.Board.ToFen(), 0, false, true, Describe(term));
 
         string startFen = session.Metadata?.StartFen ?? ChessModality.StartFen;
-        int boundedDepth = Math.Clamp(depth, 1, 12);
-        bool reads = substrate && !HasImmediateMate(_modality, state);
-        if (reads && TryNativeChessPlay(state.Board, state.Board.Rules, boundedDepth) is { StatusCode: 0 } native
-            && ResolveNativeMove(state.Board, native.BestUci) is { } nativeMove)
-        {
-            string nFrom = _modality.StateKey(state);
-            var nNext = _modality.Apply(state, nativeMove);
-            string nTo = _modality.StateKey(nNext);
-            var nStatus = _modality.Terminal(nNext) is { } tn ? Describe(tn) : "ongoing";
-            var nPv = new[] { nativeMove.ToUci() };
-            var nMotifs = ChessMotifs.DetectAtPly(state.Board, nativeMove, nNext.Board).ToList();
-            int nWhiteCp = state.Board.WhiteToMove ? native.ScoreCp : -native.ScoreCp;
+        var native = NativeSearch(startFen, session.Moves, state.Board.Rules, depth, substrate, ct);
+        var nativeMove = RequireMove(state.Board, native);
+        string nFrom = _modality.StateKey(state);
+        var nNext = _modality.Apply(state, nativeMove);
+        string nTo = _modality.StateKey(nNext);
+        var nStatus = _modality.Terminal(nNext) is { } tn ? Describe(tn) : "ongoing";
+        var nPv = NativeLine(native);
+        var nMotifs = ChessMotifs.DetectAtPly(state.Board, nativeMove, nNext.Board).ToList();
+        int nWhiteCp = state.Board.WhiteToMove ? native.ScoreCp : -native.ScoreCp;
 
-            var nAnalysis = new ChessLivePlyAnalysis(native.ScoreCp, native.DepthReached, (long)native.NodesSearched, nPv, nMotifs);
-            session.CommitMove(nNext, nativeMove.ToUci(), nAnalysis);
-
-            if (session.RecordToSubstrate)
-            {
-                await liveHost.RecordPlayPlyAsync(sessionId, session.PlyCount, nFrom, nTo, nativeMove.ToUci(), ct);
-                await liveHost.RecordPlayPlyAnalysisAsync(sessionId, session.PlyCount, nAnalysis, ct);
-            }
-            if (nStatus != "ongoing")
-                liveHost.FinishPlaySessionAfterReply(sessionId, ParseTerminalStatus(nStatus), adjudicated: false);
-
-            return new ChessBestMove(nativeMove.ToUci(), nNext.Board.ToFen(), native.ScoreCp, Rated: true,
-                nStatus != "ongoing", nStatus, ScoreCp: nWhiteCp, Depth: native.DepthReached,
-                Nodes: (long)native.NodesSearched, Pv: nPv, Motifs: nMotifs,
-                SyzygyWdl: native.SyzygyWdl, FromSyzygy: native.FromSyzygy,
-                WallUs: (long)native.WallUs, Source: native.Source, BestSan: native.BestSan);
-        }
-
-        var search = BuildEngine(
-            reads, continuations: ContinuationsFor(startFen, session.Moves, reads, movesIgnoreFen: false));
-        var result = search.Think(state, new Search.Limits(MaxDepth: boundedDepth));
-        ChessMove mv = result.BestMove!.Value;
-
-        string fromKey = _modality.StateKey(state);
-        var next = _modality.Apply(state, mv);
-        string toKey = _modality.StateKey(next);
-        var status = _modality.Terminal(next) is { } t ? Describe(t) : "ongoing";
-        var pv = search.ExtractPv(state);
-        var motifs = ChessMotifs.DetectAtPly(state.Board, mv, next.Board).ToList();
-        int whiteCp = state.Board.WhiteToMove ? result.Score : -result.Score;
-
-        var analysis = new ChessLivePlyAnalysis(result.Score, result.Depth, result.Nodes, pv, motifs);
-        session.CommitMove(next, mv.ToUci(), analysis);
+        var nAnalysis = new ChessLivePlyAnalysis(native.ScoreCp, native.DepthReached, (long)native.NodesSearched, nPv, nMotifs);
+        session.CommitMove(nNext, nativeMove.ToUci(), nAnalysis);
 
         if (session.RecordToSubstrate)
         {
-            await liveHost.RecordPlayPlyAsync(sessionId, session.PlyCount, fromKey, toKey, mv.ToUci(), ct);
-            await liveHost.RecordPlayPlyAnalysisAsync(
-                sessionId, session.PlyCount,
-                analysis, ct);
+            await liveHost.RecordPlayPlyAsync(sessionId, session.PlyCount, nFrom, nTo, nativeMove.ToUci(), ct);
+            await liveHost.RecordPlayPlyAnalysisAsync(sessionId, session.PlyCount, nAnalysis, ct);
         }
-        ReturnEngine(search);
+        if (nStatus != "ongoing")
+            liveHost.FinishPlaySessionAfterReply(sessionId, ParseTerminalStatus(nStatus), adjudicated: false);
 
-        if (status != "ongoing")
-            liveHost.FinishPlaySessionAfterReply(sessionId, ParseTerminalStatus(status), adjudicated: false);
-
-        return new ChessBestMove(mv.ToUci(), next.Board.ToFen(), result.Score, reads,
-            status != "ongoing", status, ScoreCp: whiteCp, Depth: result.Depth, Nodes: result.Nodes,
-            Pv: pv, Motifs: motifs);
+        return new ChessBestMove(nativeMove.ToUci(), nNext.Board.ToFen(), native.ScoreCp, Rated: substrate,
+            nStatus != "ongoing", nStatus, ScoreCp: nWhiteCp, Depth: native.DepthReached,
+            Nodes: (long)native.NodesSearched, Pv: nPv, Motifs: nMotifs,
+            SyzygyWdl: native.SyzygyWdl, FromSyzygy: native.FromSyzygy,
+            WallUs: (long)native.WallUs, Source: native.Source, BestSan: native.BestSan);
     }
 
     public Task FinishPlaySessionAsync(

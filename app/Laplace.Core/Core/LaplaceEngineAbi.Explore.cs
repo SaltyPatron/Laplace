@@ -20,9 +20,11 @@ public sealed record WalkQuery(Hash128 Seed, Hash128[]? Relations, double HopTax
 public sealed record WebQuery(Hash128 Seed, Hash128 Member, Hash128 Trajectory, double HopTax,
     int Hops, int Fanout, int MaxNodes);
 public readonly record struct EngineHealth(long Registrations, bool RegistryReady, bool MaskPresent, LpEnginePoolStatus Pool);
+public sealed record SubstrateInventory(string Fingerprint, bool HasEntities, bool HasStandings, string EstateJson);
 public interface IEngineInventory
 {
     EngineHealth Health(CancellationToken ct);
+    SubstrateInventory Inventory(CancellationToken ct);
     EvidenceEdge[] SourceRoster(Hash128 source, int limit, string? snapshot, CancellationToken ct);
     EngineWitnessShare[] WitnessAttributionBp(Hash128[] claims, string? snapshot, CancellationToken ct);
 }
@@ -137,6 +139,35 @@ public static unsafe partial class LaplaceEngineAbi
                 "lp_engine_witness_shares_free", &query, snapshot, ct, static row =>
                     new(Hash128.FromNative(row.witness), row.trust, row.fisher_info, row.games, row.share_bp));
         }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeInventory
+    {
+        public nint fingerprint, estateJson;
+        public int entities, standings;
+    }
+
+    internal static SubstrateInventory Inventory(nint handle, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var read = (delegate* unmanaged[Cdecl]<nint, delegate* unmanaged[Cdecl]<nint, int>, nint, NativeInventory*, byte*, nuint, int>)
+            NativeLibrary.GetExport(EnsureLoaded(), "lp_engine_inventory");
+        var release = (delegate* unmanaged[Cdecl]<NativeInventory*, void>)
+            NativeLibrary.GetExport(Handle.Value, "lp_engine_inventory_free");
+        NativeInventory result = default;
+        byte* error = stackalloc byte[512];
+        var token = GCHandle.Alloc(ct);
+        try
+        {
+            int rc = read(handle, &IsCancelled, GCHandle.ToIntPtr(token), &result, error, 512);
+            ct.ThrowIfCancellationRequested();
+            if (rc != 0) throw new IOException(ReadFixedUtf8(error, 512));
+            return new(Marshal.PtrToStringUTF8(result.fingerprint) ?? throw new InvalidDataException("Missing fingerprint."),
+                result.entities != 0, result.standings != 0,
+                Marshal.PtrToStringUTF8(result.estateJson) ?? throw new InvalidDataException("Missing substrate counts."));
+        }
+        finally { release(&result); token.Free(); }
     }
 
     internal static EngineHealth Health(nint handle, CancellationToken ct)

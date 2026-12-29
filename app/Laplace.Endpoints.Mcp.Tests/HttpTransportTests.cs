@@ -78,7 +78,7 @@ public sealed class HttpTransportTests
         public bool Disposed;
         public Action? BeforeCall;
         public JsonArray ListTools() => [new JsonObject { ["name"] = "probe", ["inputSchema"] = new JsonObject { ["type"] = "object" } }];
-        public (string Text, bool IsError) Call(string name, JsonObject? args)
+        public (string Text, bool IsError) Call(string name, JsonObject? args, CancellationToken ct = default)
         {
             BeforeCall?.Invoke();
             return ($"{{\"calls\":{++Calls}}}", false);
@@ -327,7 +327,7 @@ public sealed class HttpTransportTests
     private static async Task SubstrateToolsAgainstSourceRoot()
     {
         CodepointPerfcache.LoadDefault();
-        await using var tools = new SubstrateTools("Host=127.0.0.1;Port=5432;Database=laplace;Username=postgres");
+        await using var tools = new SubstrateTools();
         var catalog = tools.ListTools();
         Assert.Contains(catalog, t => (string?)t?["name"] == "embeddings");
         Assert.Contains(catalog, t => (string?)t?["name"] == "rerank");
@@ -423,7 +423,7 @@ public sealed class HttpTransportTests
     public async Task RerankTrajectory_SeparatesForwardOrderAndConstituentOverlap()
     {
         CodepointPerfcache.LoadDefault();
-        await using var tools = new SubstrateTools("Host=127.0.0.1;Port=5432;Database=laplace;Username=postgres");
+        await using var tools = new SubstrateTools();
         var (rerankJson, isError) = tools.Call("rerank", new JsonObject
         {
             ["query"] = "compute trajectory frechet distance",

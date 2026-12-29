@@ -7,21 +7,23 @@ using Xunit;
 
 namespace Laplace.Chess.Service.Tests;
 
-// DB-coupled tests in this project are INTEGRATION tests: they run only when LAPLACE_TEST_DB names an
-// explicit, disposable test database. Missing configuration fails the database tier. Tests never read or
-// write the installed substrate as a side effect of running the gate.
+// These two integration checks never publish testimony. Require an explicit
+// database and verify the connection and its read-only transaction policy
+// before handing it to the host. Recording tests must use a different setup.
 internal static class TestDb
 {
-    // LAPLACE_TEST_DB is a database NAME, not a connection string. The runner .env used to
-    // set LAPLACE_TEST_DB=laplace; treating that as a conn string blows up Npgsql at index 0.
-    public static string RequireConnectionString()
+    public static async Task<string> ReadOnlyConnectionAsync()
     {
-        var name = Environment.GetEnvironmentVariable("LAPLACE_TEST_DB")?.Trim();
-        if (string.IsNullOrWhiteSpace(name)
-            || new[] { "laplace", "laplace-mono", "laplace-app", "laplace-desktop-app" }
-                .Contains(name, StringComparer.OrdinalIgnoreCase))
-            throw new InvalidOperationException("LAPLACE_TEST_DB must name an explicit disposable test database.");
-        return LaplaceInstall.PostgresConnectionString(name);
+        string? name = Environment.GetEnvironmentVariable("LAPLACE_TEST_DB")?.Trim();
+        if (string.IsNullOrEmpty(name)) throw new InvalidOperationException("Set LAPLACE_TEST_DB explicitly.");
+        var config = new Npgsql.NpgsqlConnectionStringBuilder(LaplaceInstall.PostgresConnectionString(name));
+        Assert.Equal(name, config.Database);
+        config.Options = (config.Options + " -c default_transaction_read_only=on").Trim();
+        await using var connection = new Npgsql.NpgsqlConnection(config.ConnectionString);
+        await connection.OpenAsync();
+        await using var check = new Npgsql.NpgsqlCommand("SHOW transaction_read_only", connection);
+        Assert.Equal("on", await check.ExecuteScalarAsync());
+        return config.ConnectionString;
     }
 }
 
@@ -324,7 +326,7 @@ public sealed class ChessLiveGameHostTests
     [Trait("Category", "RequiresDatabase")]
     public async Task BuildSearch_WithAndWithoutRecordedEvidence()
     {
-        var cs = TestDb.RequireConnectionString();
+        var cs = await TestDb.ReadOnlyConnectionAsync();
 
         await using var host = await ChessLiveGameHost.CreateAsync(connString: cs);
         var classical = host.BuildSearch(substrate: false);

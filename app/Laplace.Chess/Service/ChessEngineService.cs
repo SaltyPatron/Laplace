@@ -46,7 +46,7 @@ public sealed record ChessPlayMoveResult(
     string Fen, bool Terminal, string Status, bool Legal, int Ply,
     IReadOnlyList<string>? Motifs = null);
 
-public sealed partial class ChessEngineService : IChessEngineService
+public sealed partial class ChessEngineService : IChessEngineService, IDisposable
 {
     private readonly Func<CancellationToken, Task<ChessLiveGameHost>> _getLiveHost;
     private readonly NpgsqlDataSource? _readOnlyDataSource;
@@ -58,7 +58,10 @@ public sealed partial class ChessEngineService : IChessEngineService
     private readonly Func<ILaplaceEngineRuntime?>? _nativeRuntime;
     private readonly object _nativeLock = new();
     private LaplaceEngineRuntime? _ownedRuntime;
-    private bool _nativeRuntimeAttempted;
+    public void Dispose()
+    {
+        _ownedRuntime?.Dispose();
+    }
     private NpgsqlDataSource? _ds;
     private ChessModality? _modality;
     private ModalityEngine<ChessState, ChessMove>? _engine;
@@ -272,26 +275,6 @@ public sealed partial class ChessEngineService : IChessEngineService
             .ConfigureAwait(false);
     }
 
-    private SubstrateRootBias? _rootBias;
-
-    private readonly System.Collections.Concurrent.ConcurrentBag<Search> _searchPool = new();
-
-    private Search BuildEngine(bool substrate, int ttBits = 20, SearchContinuationTable? continuations = null)
-    {
-        IRootBias? bias = substrate ? (_rootBias ??= new SubstrateRootBias(_ds!)) : null;
-        if (_searchPool.TryTake(out var pooled) && pooled.TtBits == ttBits)
-        {
-            pooled.Reconfigure(bias, null, null, null, ChessTablebaseRuntime.ProbeSearch, continuations);
-            return pooled;
-        }
-        return new Search(
-            EvalTerm.All, bias, ttBits,
-            tablebase: ChessTablebaseRuntime.ProbeSearch,
-            continuations: continuations);
-    }
-
-    private void ReturnEngine(Search search) => _searchPool.Add(search);
-
     public Task<ChessPositionEval> EvalPositionAsync(
         string fen, int depth = 4, bool substrate = true, CancellationToken ct = default)
         => EvalPositionAsync(fen, depth, substrate, variant: null, ct);
@@ -309,20 +292,11 @@ public sealed partial class ChessEngineService : IChessEngineService
             return new ChessPositionEval(whiteCp, 0, 0, substrate, true, Describe(term), Source: "terminal");
         }
 
-        int boundedDepth = Math.Clamp(depth, 1, 12);
-        if (substrate && TryNativeChessPlay(state.Board, rules, boundedDepth) is { StatusCode: 0 } native)
-        {
-            int nativeWhiteCp = state.Board.WhiteToMove ? native.ScoreCp : -native.ScoreCp;
-            return new ChessPositionEval(
-                nativeWhiteCp, native.DepthReached, (long)native.NodesSearched, Substrate: true, Terminal: false, "ongoing",
-                SyzygyWdl: native.SyzygyWdl, FromSyzygy: native.FromSyzygy, WallUs: (long)native.WallUs, Source: native.Source);
-        }
-
-        var search = BuildEngine(substrate, continuations: ContinuationsFor(fen, moves: null, substrate));
-        var result = search.Think(state, new Search.Limits(MaxDepth: boundedDepth));
-        ReturnEngine(search);
-        int score = state.Board.WhiteToMove ? result.Score : -result.Score;
-        return new ChessPositionEval(score, result.Depth, result.Nodes, substrate, false, "ongoing", Source: "managed");
+        var native = NativeSearch(state.Board.ToFen(), null, rules, depth, substrate, ct);
+        int score = state.Board.WhiteToMove ? native.ScoreCp : -native.ScoreCp;
+        return new ChessPositionEval(score, native.DepthReached, (long)native.NodesSearched, substrate, false,
+            "ongoing", SyzygyWdl: native.SyzygyWdl, FromSyzygy: native.FromSyzygy,
+            WallUs: (long)native.WallUs, Source: native.Source);
     }
 
     public Task<ChessBestMove> BestMoveSearchAsync(
@@ -340,78 +314,51 @@ public sealed partial class ChessEngineService : IChessEngineService
         if (_modality!.Terminal(state) is { } term)
             return new ChessBestMove(null, state.Board.ToFen(), 0, false, true, Describe(term), Source: "terminal");
 
-        int boundedDepth = Math.Clamp(depth, 1, 12);
-        bool reads = substrate && !HasImmediateMate(_modality, state);
-        if (reads && TryNativeChessPlay(state.Board, rules, boundedDepth) is { StatusCode: 0 } native
-            && ResolveNativeMove(state.Board, native.BestUci) is { } nativeMove)
-        {
-            var nextNative = _modality.Apply(state, nativeMove);
-            var nativeStatus = _modality.Terminal(nextNative) is { } tNative ? Describe(tNative) : "ongoing";
-            var nativeMotifs = ChessMotifs.DetectAtPly(state.Board, nativeMove, nextNative.Board).ToList();
-            int nativeWhiteCp = state.Board.WhiteToMove ? native.ScoreCp : -native.ScoreCp;
-            return new ChessBestMove(
-                nativeMove.ToUci(), nextNative.Board.ToFen(), native.ScoreCp, Rated: true,
-                nativeStatus != "ongoing", nativeStatus, ScoreCp: nativeWhiteCp,
-                Depth: native.DepthReached, Nodes: (long)native.NodesSearched,
-                Pv: [nativeMove.ToUci()], Motifs: nativeMotifs,
-                SyzygyWdl: native.SyzygyWdl, FromSyzygy: native.FromSyzygy,
-                WallUs: (long)native.WallUs, Source: native.Source, BestSan: native.BestSan);
-        }
-
-        var search = BuildEngine(reads, continuations: ContinuationsFor(fen, moves, reads, movesIgnoreFen: true));
-        var result = search.Think(state, new Search.Limits(MaxDepth: boundedDepth));
-        ChessMove mv = result.BestMove!.Value;
-
-        var next = _modality.Apply(state, mv);
-        var status = _modality.Terminal(next) is { } t ? Describe(t) : "ongoing";
-        var pv = search.ExtractPv(state);
-        ReturnEngine(search);
-        var motifs = ChessMotifs.DetectAtPly(state.Board, mv, next.Board).ToList();
-        int whiteCp = state.Board.WhiteToMove ? result.Score : -result.Score;
-
-        return new ChessBestMove(mv.ToUci(), next.Board.ToFen(), result.Score, reads,
-            status != "ongoing", status, ScoreCp: whiteCp, Depth: result.Depth, Nodes: result.Nodes,
-            Pv: pv, Motifs: motifs, Source: "managed", BestSan: San.ToSan(state.Board, mv));
+        var origin = moves is { Count: > 0 } ? ParseValidatedState(fen, rules).Board : state.Board;
+        var native = NativeSearch(origin.ToFen(), moves, rules, depth, substrate, ct);
+        var nativeMove = RequireMove(state.Board, native);
+        var nextNative = _modality.Apply(state, nativeMove);
+        var nativeStatus = _modality.Terminal(nextNative) is { } tNative ? Describe(tNative) : "ongoing";
+        var nativeMotifs = ChessMotifs.DetectAtPly(state.Board, nativeMove, nextNative.Board).ToList();
+        int nativeWhiteCp = state.Board.WhiteToMove ? native.ScoreCp : -native.ScoreCp;
+        return new ChessBestMove(
+            nativeMove.ToUci(), nextNative.Board.ToFen(), native.ScoreCp, Rated: substrate,
+            nativeStatus != "ongoing", nativeStatus, ScoreCp: nativeWhiteCp,
+            Depth: native.DepthReached, Nodes: (long)native.NodesSearched,
+            Pv: NativeLine(native), Motifs: nativeMotifs,
+            SyzygyWdl: native.SyzygyWdl, FromSyzygy: native.FromSyzygy,
+            WallUs: (long)native.WallUs, Source: native.Source, BestSan: native.BestSan);
     }
 
-    internal EngineChessResponse? TryNativeChessPlay(
-        Board board, ChessVariantRules rules, int maxDepth,
-        int quiesceDepth = 4, ulong maxNodes = 200_000, ulong maxWallUs = 250_000)
+    private static ChessMove RequireMove(Board board, EngineChessResponse result) =>
+        ResolveNativeMove(board, result.BestUci) ?? throw new InvalidDataException("Illegal move from native search.");
+
+    private static string[] NativeLine(EngineChessResponse result) =>
+        result.PrincipalVariation.Count > 0 ? result.PrincipalVariation.ToArray() : [result.BestUci];
+
+    private EngineChessResponse NativeSearch(string start, IReadOnlyList<string>? moves, ChessVariantRules rules,
+        int depth, bool substrate, CancellationToken ct)
     {
-        if (string.Equals(LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_CHESS_NATIVE"), "0", StringComparison.Ordinal))
-            return null;
-
-        var runtime = ResolveNativeRuntime();
-        if (runtime is null) return null;
-
-        try
-        {
-            string? variant = rules.IsStandard ? null : rules.Law;
-            return runtime.ChessPlay(new EngineChessRequest(
-                Fen: board.ToFen(),
-                Variant: variant,
-                MaxDepth: maxDepth,
-                QuiesceDepth: quiesceDepth,
-                MaxNodes: maxNodes,
-                MaxWallUs: maxWallUs));
-        }
-        catch (Exception ex) when (ex is DllNotFoundException or InvalidOperationException or ArgumentException)
-        {
-            _log.LogDebug(ex, "Native lp_engine_chess_play unavailable; falling back to managed Search.");
-            return null;
-        }
+        ArgumentOutOfRangeException.ThrowIfLessThan(depth, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(depth, 64);
+        ct.ThrowIfCancellationRequested();
+        var runtime = ResolveNativeRuntime() ?? throw new InvalidOperationException("The native chess engine is unavailable.");
+        var result = runtime.ChessPlay(new EngineChessRequest(start, Variant: rules.IsStandard ? null : rules.Law,
+            MaxDepth: depth, MaxWallUs: ulong.MaxValue, UciMoves: moves, CancellationToken: ct, ReadSubstrate: substrate));
+        if (result.StatusCode != 0)
+            throw new InvalidOperationException($"Native chess search failed ({result.StatusCode}) {result.Error}");
+        return result;
     }
 
     private ILaplaceEngineRuntime? ResolveNativeRuntime()
     {
-        if (_nativeRuntime is not null && _nativeRuntime() is { } supplied) return supplied;
+        if (_nativeRuntime is not null) return _nativeRuntime();
         if (_injectedRuntime is not null) return _injectedRuntime;
         if (_ownedRuntime is not null) return _ownedRuntime;
         lock (_nativeLock)
         {
             if (_ownedRuntime is not null) return _ownedRuntime;
-            if (_nativeRuntimeAttempted || _ds is null) return null;
-            _nativeRuntimeAttempted = true;
+            if (_ds is null) return _ownedRuntime = new LaplaceEngineRuntime();
             try
             {
                 var conn = _ds.ConnectionString;
@@ -481,14 +428,6 @@ public sealed partial class ChessEngineService : IChessEngineService
             if (modality.Terminal(modality.Apply(state, move)) is { IsDraw: false, IsUnknown: false } end && end.Winner == mover)
                 return true;
         return false;
-    }
-
-    private SearchContinuationTable ContinuationsFor(
-        string? fen, IReadOnlyList<string>? moves, bool substrate, bool movesIgnoreFen = false)
-    {
-        _ = substrate;
-        string? origin = movesIgnoreFen && moves is { Count: > 0 } ? null : fen;
-        return SearchContinuationSeed.ForUci(_modality!, origin, moves);
     }
 
     private ChessState ParseValidatedState(string fen, ChessVariantRules rules, string paramName = "fen")

@@ -23,6 +23,7 @@ public sealed partial class SubstrateTools : IMcpTools
     private readonly bool _ownsDataSources;
     private readonly string? _explicitConnectionString;
     private readonly Lazy<LaplaceEngineRuntime> _engine;
+    private readonly bool _ownsEngine = true;
     private readonly string _processSessionKey = $"s-{Guid.NewGuid():N}";
     private readonly Lazy<ExternalAgentClient> _agents = new(
         () => new ExternalAgentClient(),
@@ -41,7 +42,7 @@ public sealed partial class SubstrateTools : IMcpTools
     }
 
     public SubstrateTools(NpgsqlDataSource db, NpgsqlDataSource dbReadOnly, McpSessionOwner? owner = null,
-        Func<JsonArray>? serviceReaders = null)
+        Func<JsonArray>? serviceReaders = null, Func<LaplaceEngineRuntime>? sharedEngine = null)
     {
         _owner = owner;
         _serviceReaders = serviceReaders;
@@ -51,8 +52,9 @@ public sealed partial class SubstrateTools : IMcpTools
         _db = db;
         _dbReadOnly = dbReadOnly;
         _ownsDataSources = false;
-        _engine = new Lazy<LaplaceEngineRuntime>(() => new LaplaceEngineRuntime(
-            string.IsNullOrWhiteSpace(_explicitConnectionString) ? null : ToLibpqConnInfo(_explicitConnectionString)),
+        _ownsEngine = sharedEngine is null;
+        _engine = new Lazy<LaplaceEngineRuntime>(sharedEngine ?? (() => new LaplaceEngineRuntime(
+            string.IsNullOrWhiteSpace(_explicitConnectionString) ? null : ToLibpqConnInfo(_explicitConnectionString))),
             LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
@@ -60,7 +62,7 @@ public sealed partial class SubstrateTools : IMcpTools
     {
         if (_agents.IsValueCreated)
             _agents.Value.Dispose();
-        if (_engine.IsValueCreated)
+        if (_ownsEngine && _engine.IsValueCreated)
             _engine.Value.Dispose();
         if (_ownsDataSources)
         {
@@ -75,19 +77,19 @@ public sealed partial class SubstrateTools : IMcpTools
         string Summary,
         string Description,
         Func<JsonObject> BuildSchema,
-        Func<SubstrateTools, JsonObject?, (string Text, bool IsError)> Invoke);
+        Func<SubstrateTools, JsonObject?, CancellationToken, (string Text, bool IsError)> Invoke);
 
     private static readonly ToolSpec[] ToolCatalog =
     [
         new("api", "Search the installed SQL function catalog by substring.",
             "Search public.laplace_* / blake3* and ops.* routines by substring.",
             () => Schema(("query", "string", "substring to match, '' lists everything", true)),
-            (s, a) => s.Api(a)),
+            (s, a, ct) => s.Api(a, ct)),
         new("recall", "Ask the substrate about a topic (stateless read).",
             "Couples the topic across attested claims inside the canonical database (stateless read; use chat for session-carried turns).",
             () => Schema(
                 ("prompt", "string", "the topic (a word or phrase)", true)),
-            (s, a) => s.Recall(a)),
+            (s, a, ct) => s.Recall(a, ct)),
         new("query", "A structural read naming an explicit shape (define, is_a, walk, ...).",
             "Executes a structural pull over rated claims matching a named query shape.",
             () => Schema(
@@ -99,7 +101,7 @@ public sealed partial class SubstrateTools : IMcpTools
                 ("depth", "integer", "total hops for reason, is_a, what_is or walk", false),
                 ("breadth", "integer", "frontier width, measured in connected paths per source reading for reason", false),
                 ("limit", "integer", "maximum reply rows", false)),
-            (s, a) => s.Query(a)),
+            (s, a, ct) => s.Query(a, ct)),
         new("taxonomy", "The IS_A tree around a topic (up to root, or child kinds).",
             "Climbs hypernym or child chains from a resolved synset/entity.",
             () => Schema(
@@ -108,19 +110,19 @@ public sealed partial class SubstrateTools : IMcpTools
                 ("dir", "string", "up or child (default up)", false),
                 ("depth", "integer", "max hops (default 4)", false),
                 ("limit", "integer", "max child rows (default 24)", false)),
-            (s, a) => s.Taxonomy(a)),
+            (s, a, ct) => s.Taxonomy(a, ct)),
         new("translate", "Cross-lingual surfaces for a topic via the ILI hub.",
             "Pulls translation_of / has_translation surfaces for a term.",
             () => Schema(
                 ("term", "string", "the topic", true),
                 ("limit", "integer", "max rows (default 24)", false)),
-            (s, a) => s.Translate(a)),
+            (s, a, ct) => s.Translate(a, ct)),
         new("leaders", "Per-band leaderboards of the strongest consensus edges.",
             "Returns highest-confidence consensus claims per relation band.",
             () => Schema(
                 ("bands", "string", "comma-separated band numbers, default '1,2,4,5'", false),
                 ("limit", "integer", "rows per band (default 10)", false)),
-            (s, a) => s.Leaders(a)),
+            (s, a, ct) => s.Leaders(a, ct)),
         new("chat", "One turn of a session, answered by the forward program and witnessed.",
             "Runs in-process Engine lp_engine_turn across consensus and witnesses the turn.",
             () => Schema(
@@ -128,11 +130,11 @@ public sealed partial class SubstrateTools : IMcpTools
                 ("session", "string", "optional session key", false),
                 ("user", "string", "optional participant identifier", false),
                 ("read_only", "boolean", "do not witness turn when true", false)),
-            (s, a) => s.ChatTurn(a)),
+            (s, a, ct) => s.ChatTurn(a, ct)),
         new("witness", "Record a note as content this agent gives (the write lane).",
             "Writes content through native `laplace witness` as the current MCP participant.",
             () => Schema(("text", "string", "the note, as it is", true)),
-            (s, a) => s.WitnessFact(a)),
+            (s, a, ct) => s.WitnessFact(a, ct)),
         new("feedback", "Confirm or refute one claim (a statement this agent witnesses).",
             "Records a confirm/refute statement via native `laplace witness` and returns before/after standing.",
             () => Schema(
@@ -140,7 +142,7 @@ public sealed partial class SubstrateTools : IMcpTools
                 ("subject", "string", "claim subject", true),
                 ("relation", "string", "claim relation", true),
                 ("object", "string", "optional claim object", false)),
-            (s, a) => s.Feedback(a)),
+            (s, a, ct) => s.Feedback(a, ct)),
         new("walk", "Beam-walk the consensus graph from a prompt or entity.",
             "Best-first walk over rated claims in the consensus graph.",
             () => Schema(
@@ -150,55 +152,55 @@ public sealed partial class SubstrateTools : IMcpTools
                 ("depth", "integer", "max depth (default 3)", false),
                 ("breadth", "integer", "beam breadth (default 8)", false),
                 ("limit", "integer", "maximum returned paths (default 100)", false)),
-            (s, a) => s.Walk(a)),
+            (s, a, ct) => s.Walk(a, ct)),
         new("infer", "One forward pass: the topic's distribution reweighted by the prompt's bias tokens.",
             "Computes forward continuation candidates for a prompt.",
             () => Schema(
                 ("prompt", "string", "the prompt to complete", true),
                 ("limit", "integer", "max completions (default 12)", false)),
-            (s, a) => s.Infer(a)),
+            (s, a, ct) => s.Infer(a, ct)),
         new("sense_audit", "Why lexical senses returned what they returned — type, relation, strength.",
             "Inspects lexical sense candidates and consensus standings for a term.",
             () => Schema(("term", "string", "the surface word", true)),
-            (s, a) => s.SenseAudit(a)),
+            (s, a, ct) => s.SenseAudit(a, ct)),
         new("prompt_language", "Which language a prompt is written in, as a ranked tally.",
             "Counts prompt occurrences supported by language claims or lexical senses. No evidence returns an empty list.",
             () => Schema(
                 ("prompt", "string", "the prompt", true),
                 ("limit", "integer", "max languages (default 16)", false)),
-            (s, a) => s.PromptLanguage(a)),
+            (s, a, ct) => s.PromptLanguage(a, ct)),
         new("bubble", "Bubble a surface term to its sense/synset frontier.",
             "Resolves sense and neighbor links for a term so downstream queries can target exact IDs.",
             () => Schema(
                 ("term", "string", "the surface word or phrase", true),
                 ("k", "integer", "max rows (default 12)", false)),
-            (s, a) => s.Bubble(a)),
+            (s, a, ct) => s.Bubble(a, ct)),
         new("facts", "Salient rated facts about a word or entity.",
             "Reads salient consensus facts about a word or entity.",
             () => Schema(
                 ("term", "string", "the word (omit if entity given)", false),
                 ("entity", "string", "hex entity id", false),
                 ("limit", "integer", "max facts (default 24)", false)),
-            (s, a) => s.Facts(a)),
+            (s, a, ct) => s.Facts(a, ct)),
         new("health", "Substrate health and row-count inventory.",
             "Reports fingerprint, entity presence, and estimated substrate counts.",
             () => Schema(),
-            (s, _) => s.Health()),
+            (s, _, ct) => s.Health(ct)),
         new("mcp_runtime", "Identity of the deployed MCP process.",
             "Returns PID, binary path, and .NET runtime identity.",
             () => Schema(),
-            (s, _) => s.McpRuntime()),
+            (s, _, _) => s.McpRuntime()),
         new("source_status", "Is a source ingested, and how do we know.",
             "Counts stored testimony by registered witness. A registration alone has no evidence. Filter by source name or witness ID.",
             () => Schema(("source", "string", "declared source name; omit for all sources", false)),
-            (s, a) => s.SourceStatus(a)),
+            (s, a, ct) => s.SourceStatus(a, ct)),
         new("ingest", "Run a corpus ingest through the CLI's tested pipeline.",
             "Launches `Laplace.Cli ingest` under bounded supervision.",
             () => Schema(
                 ("source", "string", "registered ingest source name", true),
                 ("path", "string", "optional file or directory path", false),
                 ("timeout_seconds", "integer", "timeout in seconds (default 600)", false)),
-            (s, a) => s.Ingest(a)),
+            (s, a, ct) => s.Ingest(a, ct)),
         new("op", "Call an installed SQL operation by name, with bound arguments.",
             "Invokes whitelisted read-only SQL operations in public.* / ops.*.",
             () => Schema(
@@ -206,11 +208,11 @@ public sealed partial class SubstrateTools : IMcpTools
                 ("args", "object", "keys from api parameters, including typed ordinals for unnamed inputs", false),
                 ("max_rows", "integer", "max rows, 1–2000 (default 200)", false),
                 ("timeout_seconds", "integer", "timeout in seconds, 1–120 (default 15)", false)),
-            (s, a) => s.Op(a)),
+            (s, a, ct) => s.Op(a, ct)),
         new("pipeline", "Inspect Laplace pipeline build stamps and deployment status.",
             "Reports binary stamps, schema readiness, and substrate counts.",
             () => Schema(),
-            (s, a) => s.PipelineStatus(a)),
+            (s, a, ct) => s.PipelineStatus(a, ct)),
         new("ask", "Put one turn to an external model (OpenAI, Anthropic, xAI, Google, local).",
             "Routes one prompt to a configured external agent in agents.json.",
             () => Schema(
@@ -219,11 +221,11 @@ public sealed partial class SubstrateTools : IMcpTools
                 ("system", "string", "optional system prompt", false),
                 ("max_tokens", "integer", "optional token cap", false),
                 ("temperature", "number", "optional sampling temperature", false)),
-            (s, a) => s.Ask(a)),
+            (s, a, ct) => s.Ask(a, ct)),
         new("agents", "Which external models are routable from here, and which have credentials.",
             "Lists configured routes from AgentCatalog.",
             () => Schema(),
-            (s, _) => s.AgentRoutes()),
+            (s, _, _) => s.AgentRoutes()),
         new("embeddings", "Deterministic 4-D S^3 coordinate and Merkle content id for text or code.",
             "Decomposes text via TextDecomposer over tier0.bin to return canonical ID and 4D coords.",
             () => Schema(
@@ -231,14 +233,14 @@ public sealed partial class SubstrateTools : IMcpTools
                 ("inputs", "array", "array of strings", false),
                 ("include_meaning", "boolean", "include substrate neighbors when true", false),
                 ("meaning_limit", "integer", "max neighbors per item (default 8)", false)),
-            (s, a) => s.Embeddings(a)),
+            (s, a, ct) => s.Embeddings(a, ct)),
         new("rerank", "Deterministic 4-D Fréchet trajectory and Merkle constituent overlap reranker.",
             "Scores candidate documents using Math4d.SubTrajectoryFrechet and constituent overlap.",
             () => Schema(
                 ("query", "string", "the search query or code snippet", true),
                 ("documents", "array", "array of candidate strings", true),
                 ("top_n", "integer", "max results", false)),
-            (s, a) => s.Rerank(a)),
+            (s, a, ct) => s.Rerank(a, ct)),
         new("contrast", "Compare attested outcomes and identify missing experiments.",
             "Select witnesses and a relation/object pair or directly attested subjects. Returns controls, scoped requirements, alternatives and an unverified proposal.",
             () => Schema(
@@ -247,7 +249,7 @@ public sealed partial class SubstrateTools : IMcpTools
                 ("object", "string", "outcome object, with relation", false),
                 ("subject_ids", "string", "optional comma-separated state IDs", false),
                 ("paths", "boolean", "inspect ordered native child IDs instead of Unicode spans", false)),
-            (s, a) => s.Contrast(a, null)),
+            (s, a, _) => s.Contrast(a, null)),
         new("code_search", "Search recorded files in native match order, or explicitly select local workspace files.",
             "Substrate scores report distinct query key coverage across the recorded file. Peers are separate from ranked rows.",
             () => Schema(
@@ -257,15 +259,15 @@ public sealed partial class SubstrateTools : IMcpTools
                 ("offset", "integer", "skip this many ranked files", false),
                 ("limit", "integer", "max hits (default 16)", false),
                 ("include_peers", "boolean", "include semantic peers from DB", false)),
-            (s, a) => s.CodeSearch(a)),
+            (s, a, ct) => s.CodeSearch(a, ct)),
         new("reindex", "Refresh the workspace declaration index for code_search.",
             "Rebuilds the in-memory workspace source file index.",
             () => Schema(("force", "boolean", "force full reindex regardless of cache", false)),
-            (s, a) => s.Reindex(a)),
+            (s, a, ct) => s.Reindex(a, ct)),
         new("help", "List every tool (one-line each), or full detail for one name.",
             "Prints catalog summaries or schema details for one tool.",
             () => Schema(("name", "string", "tool name for full detail", false)),
-            (_, a) => Help(a)),
+            (_, a, _) => Help(a)),
     ];
 
     internal (string Text, bool IsError) Contrast(JsonObject? args, EngineAuthorityScope? authority)
@@ -286,7 +288,7 @@ public sealed partial class SubstrateTools : IMcpTools
     public JsonArray ListTools() => new(
         ToolCatalog.Select(t => (JsonNode)Tool(t.Name, t.Summary, t.BuildSchema())).ToArray());
 
-    public (string Text, bool IsError) Call(string name, JsonObject? args)
+    public (string Text, bool IsError) Call(string name, JsonObject? args, CancellationToken ct = default)
     {
         var spec = ToolCatalog.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.Ordinal));
         if (spec is null)
@@ -295,9 +297,11 @@ public sealed partial class SubstrateTools : IMcpTools
         var clock = Stopwatch.StartNew();
         try
         {
-            var result = spec.Invoke(this, args);
+            ct.ThrowIfCancellationRequested();
+            var result = spec.Invoke(this, args, ct);
             return AttachPerformance(result, clock.Elapsed.TotalMilliseconds);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             Laplace.Ops.LaplaceLogging.For<SubstrateTools>().LogWarning(ex, "MCP tool {ToolName} threw.", name);
@@ -328,7 +332,7 @@ public sealed partial class SubstrateTools : IMcpTools
         return Hash128.Merkle(0, [Hash128.Text(McpTenant), Hash128.Text(key)]).ToBytes();
     }
 
-    private (string, bool) TurnAsync(string prompt, string session, string participant, bool readOnly)
+    private (string, bool) TurnAsync(string prompt, string session, string participant, bool readOnly, CancellationToken ct)
     {
         EngineTurnResponse response = _engine.Value.TurnAsync(new EngineTurnRequest(
             FirmwarePath: null,
@@ -338,7 +342,7 @@ public sealed partial class SubstrateTools : IMcpTools
             SystemPrompt: null,
             User: participant,
             Session: session,
-            ReadOnly: readOnly)).GetAwaiter().GetResult();
+            ReadOnly: readOnly), ct).GetAwaiter().GetResult();
 
         var obj = new JsonObject
         {
@@ -358,11 +362,11 @@ public sealed partial class SubstrateTools : IMcpTools
         return (obj.ToJsonString(), false);
     }
 
-    private (string, bool) Recall(JsonObject? args)
+    private (string, bool) Recall(JsonObject? args, CancellationToken ct)
     {
         string prompt = Req(args, "prompt");
         var session = SessionBytes(Opt(args, "session") ?? _processSessionKey);
-        var rows = NpgsqlSubstrateReads.RecallSessionAsync(_dbReadOnly, prompt, session, default)
+        var rows = NpgsqlSubstrateReads.RecallSessionAsync(_dbReadOnly, prompt, session, ct)
             .GetAwaiter().GetResult();
         return JsonRows(rows.Select(r => new JsonObject
         {
@@ -372,12 +376,12 @@ public sealed partial class SubstrateTools : IMcpTools
         }));
     }
 
-    private (string, bool) Infer(JsonObject? args)
+    private (string, bool) Infer(JsonObject? args, CancellationToken ct)
     {
         string prompt = Req(args, "prompt");
         int limit = PositiveInt(args, "limit", 12);
-        using var conn = _dbReadOnly.OpenConnection();
-        var rows = NpgsqlSubstrateReads.CompletionsAsync(conn, prompt, limit, default)
+        using var conn = _dbReadOnly.OpenConnectionAsync(ct).AsTask().GetAwaiter().GetResult();
+        var rows = NpgsqlSubstrateReads.CompletionsAsync(conn, prompt, limit, ct)
             .GetAwaiter().GetResult();
         return JsonRows(rows.Select(r => new JsonObject
         {
@@ -389,13 +393,13 @@ public sealed partial class SubstrateTools : IMcpTools
         }));
     }
 
-    private (string, bool) SenseAudit(JsonObject? args)
+    private (string, bool) SenseAudit(JsonObject? args, CancellationToken ct)
     {
         string term = Req(args, "term");
-        var id = NpgsqlSubstrateReads.ResolveRefAsync(_dbReadOnly, term, default).GetAwaiter().GetResult()
+        var id = NpgsqlSubstrateReads.ResolveRefAsync(_dbReadOnly, term, ct).GetAwaiter().GetResult()
             ?? Hash128.Text(term).ToBytes();
-        using var conn = _dbReadOnly.OpenConnection();
-        var rows = NpgsqlSubstrateReads.SensesAsync(conn, id, default).GetAwaiter().GetResult();
+        using var conn = _dbReadOnly.OpenConnectionAsync(ct).AsTask().GetAwaiter().GetResult();
+        var rows = NpgsqlSubstrateReads.SensesAsync(conn, id, ct).GetAwaiter().GetResult();
         return JsonRows(rows.Select(r => new JsonObject
         {
             ["sense_id"] = r.SenseIdHex,
@@ -406,11 +410,11 @@ public sealed partial class SubstrateTools : IMcpTools
         }));
     }
 
-    private (string, bool) PromptLanguage(JsonObject? args)
+    private (string, bool) PromptLanguage(JsonObject? args, CancellationToken ct)
     {
         var prompt = Req(args, "prompt");
         int limit = PositiveInt(args, "limit", 16);
-        var rows = NpgsqlSubstrateReads.PromptLanguagesAsync(_dbReadOnly, prompt, limit, default)
+        var rows = NpgsqlSubstrateReads.PromptLanguagesAsync(_dbReadOnly, prompt, limit, ct)
             .GetAwaiter().GetResult();
         return JsonRows(rows.Select(r => new JsonObject
         {
@@ -420,7 +424,7 @@ public sealed partial class SubstrateTools : IMcpTools
         }));
     }
 
-    private (string, bool) Query(JsonObject? args)
+    private (string, bool) Query(JsonObject? args, CancellationToken ct)
     {
         string shape = Req(args, "shape").Trim().ToLowerInvariant();
         string topicRef = Req(args, "topic");
@@ -436,11 +440,11 @@ public sealed partial class SubstrateTools : IMcpTools
             if (error != null) return (error, true);
             if (depth == 0 || breadth == 0 || limit == 0) return JsonRows([]);
             var resolved = NpgsqlSubstrateReads.ResolveRefsWithLabelsAsync(
-                _dbReadOnly, paired ? [topicRef, second!] : [topicRef], default).GetAwaiter().GetResult();
+                _dbReadOnly, paired ? [topicRef, second!] : [topicRef], ct).GetAwaiter().GetResult();
             if (resolved[0] is not { } first) return ($"unknown topic: {topicRef}", true);
             if (paired && resolved[1] is null) return ($"unknown topic2: {second}", true);
             var rows = NpgsqlSubstrateReads.RecallIntentAsync(
-                _dbReadOnly, shape, first.Id, paired ? resolved[1]!.Id : null, relation, lang, null, default,
+                _dbReadOnly, shape, first.Id, paired ? resolved[1]!.Id : null, relation, lang, null, ct,
                 depth: depth, breadth: breadth, rowLimit: limit).GetAwaiter().GetResult();
             return JsonRows(rows.Select(r => new JsonObject
             {
@@ -455,7 +459,7 @@ public sealed partial class SubstrateTools : IMcpTools
         }
     }
 
-    private (string, bool) Taxonomy(JsonObject? args)
+    private (string, bool) Taxonomy(JsonObject? args, CancellationToken ct)
     {
         byte[]? id = null;
         if (Opt(args, "entity") is { } entityHex && !string.IsNullOrWhiteSpace(entityHex))
@@ -465,7 +469,7 @@ public sealed partial class SubstrateTools : IMcpTools
             id = parsed.ToBytes();
         }
         else if (Opt(args, "term") is { } term && !string.IsNullOrWhiteSpace(term))
-            id = NpgsqlSubstrateReads.ResolveRefAsync(_dbReadOnly, term, default).GetAwaiter().GetResult();
+            id = NpgsqlSubstrateReads.ResolveRefAsync(_dbReadOnly, term, ct).GetAwaiter().GetResult();
 
         if (id is null)
             return ("taxonomy requires 'term' or valid hex 'entity'", true);
@@ -476,7 +480,7 @@ public sealed partial class SubstrateTools : IMcpTools
         if (dir is not ("up" or "child" or "down" or "both"))
             return ($"taxonomy 'dir' must be 'up', 'child', 'down', or 'both' (got '{dir}')", true);
 
-        var rows = NpgsqlSubstrateReads.TaxonomyTreeAsync(_dbReadOnly, id, depth, limit, default, oneDirection: dir != "both")
+        var rows = NpgsqlSubstrateReads.TaxonomyTreeAsync(_dbReadOnly, id, depth, limit, ct, oneDirection: dir != "both")
             .GetAwaiter().GetResult();
         var filtered = dir switch
         {
@@ -494,7 +498,7 @@ public sealed partial class SubstrateTools : IMcpTools
         }));
     }
 
-    private (string, bool) Leaders(JsonObject? args)
+    private (string, bool) Leaders(JsonObject? args, CancellationToken ct)
     {
         var bandsStr = Opt(args, "bands") ?? "1,2,4,5";
         var bandList = new List<int>();
@@ -510,7 +514,7 @@ public sealed partial class SubstrateTools : IMcpTools
         int[] bands = bandList.ToArray();
         int per = PositiveInt(args, "limit", 10);
 
-        var rows = NpgsqlSubstrateReads.ClaimLeadersNamedAsync(_dbReadOnly, bands, per, default)
+        var rows = NpgsqlSubstrateReads.ClaimLeadersNamedAsync(_dbReadOnly, bands, per, ct)
             .GetAwaiter().GetResult();
         return JsonRows(rows.Where(r => r.ClaimId is not null).Select(r => new JsonObject
         {
@@ -524,7 +528,7 @@ public sealed partial class SubstrateTools : IMcpTools
         }));
     }
 
-    private (string, bool) Facts(JsonObject? args)
+    private (string, bool) Facts(JsonObject? args, CancellationToken ct)
     {
         byte[]? id = null;
         if (Opt(args, "entity") is { } entityHex && !string.IsNullOrWhiteSpace(entityHex))
@@ -534,14 +538,14 @@ public sealed partial class SubstrateTools : IMcpTools
             id = parsed.ToBytes();
         }
         else if (Opt(args, "term") is { } term && !string.IsNullOrWhiteSpace(term))
-            id = NpgsqlSubstrateReads.ResolveRefAsync(_dbReadOnly, term, default).GetAwaiter().GetResult()
+            id = NpgsqlSubstrateReads.ResolveRefAsync(_dbReadOnly, term, ct).GetAwaiter().GetResult()
                 ?? Hash128.Text(term).ToBytes();
 
         if (id is null)
             return ("facts requires 'term' or valid hex 'entity'", true);
 
         int limit = PositiveInt(args, "limit", 24);
-        var rows = NpgsqlSubstrateReads.SalientFactsAsync(_dbReadOnly, id, limit, default)
+        var rows = NpgsqlSubstrateReads.SalientFactsAsync(_dbReadOnly, id, limit, ct)
             .GetAwaiter().GetResult();
         return JsonRows(rows.Select(r => new JsonObject
         {

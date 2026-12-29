@@ -40,7 +40,7 @@ public sealed class ChessPlayIdentityTests
     [Trait("Category", "RequiresDatabase")]
     public async Task StartPlaySession_ThreadsIdentity_AndRejectsInvalid()
     {
-        var cs = TestDb.RequireConnectionString();
+        var cs = await TestDb.ReadOnlyConnectionAsync();
         await using var host = await ChessLiveGameHost.CreateAsync(connString: cs);
 
         var id = host.StartPlaySession(recordToSubstrate: false, tenantId: "acme", userId: "alice");

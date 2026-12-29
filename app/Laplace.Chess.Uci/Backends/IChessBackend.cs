@@ -3,10 +3,7 @@ using Laplace.Chess.Service.Uci;
 namespace Laplace.Chess.Uci.Backends;
 
 /// <summary>
-/// Laplace's own chess behind the UCI front: a position goes in; a move, its info lines and a receipt come out. The
-/// protocol, the CLI and the endpoint talk only to this interface, so the managed stand-in
-/// (<see cref="ManagedSearchBackend"/>) can be replaced by the native core over P/Invoke without touching them.
-/// Info is handed out as UCI lines, the form any backend (managed or native) can produce.
+/// A protocol adapter snapshots the position and limits for each native search.
 /// </summary>
 public interface IChessBackend : IDisposable
 {

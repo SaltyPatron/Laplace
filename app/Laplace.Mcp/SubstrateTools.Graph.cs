@@ -11,16 +11,16 @@ namespace Laplace.Mcp;
 
 public sealed partial class SubstrateTools
 {
-    private (string, bool) Bubble(JsonObject? args)
+    private (string, bool) Bubble(JsonObject? args, CancellationToken ct)
     {
         string term = Req(args, "term");
         int k = PositiveInt(args, "k", 12);
-        var id = NpgsqlSubstrateReads.ResolveRefAsync(_dbReadOnly, term, default).GetAwaiter().GetResult()
+        var id = NpgsqlSubstrateReads.ResolveRefAsync(_dbReadOnly, term, ct).GetAwaiter().GetResult()
             ?? Hash128.Text(term).ToBytes();
 
-        using (var conn = _dbReadOnly.OpenConnection())
+        using (var conn = _dbReadOnly.OpenConnectionAsync(ct).AsTask().GetAwaiter().GetResult())
         {
-            var senses = NpgsqlSubstrateReads.SensesAsync(conn, id, default).GetAwaiter().GetResult();
+            var senses = NpgsqlSubstrateReads.SensesAsync(conn, id, ct).GetAwaiter().GetResult();
             if (senses.Count > 0)
             {
                 return JsonRows(senses.Take(k).Select(r => new JsonObject
@@ -34,7 +34,7 @@ public sealed partial class SubstrateTools
             }
         }
 
-        var mesh = NpgsqlSubstrateReads.MeshPositionAsync(_dbReadOnly, id, k, k, default)
+        var mesh = NpgsqlSubstrateReads.MeshPositionAsync(_dbReadOnly, id, k, k, ct)
             .GetAwaiter().GetResult();
         return JsonRows(mesh.Select(r => new JsonObject
         {
@@ -47,10 +47,10 @@ public sealed partial class SubstrateTools
         }));
     }
 
-    private (string, bool) Api(JsonObject? args)
+    private (string, bool) Api(JsonObject? args, CancellationToken ct)
     {
         string query = Opt(args, "query") ?? string.Empty;
-        var rows = NpgsqlSubstrateReads.ApiCatalogAsync(_dbReadOnly, query, default).GetAwaiter().GetResult();
+        var rows = NpgsqlSubstrateReads.ApiCatalogAsync(_dbReadOnly, query, ct).GetAwaiter().GetResult();
         return JsonRows(rows.Where(r => !InstalledOpInvoker.IsWritable(r.Name)).Select(r => new JsonObject
         {
             ["name"] = r.Name,
@@ -63,7 +63,7 @@ public sealed partial class SubstrateTools
         }));
     }
 
-    private (string, bool) Op(JsonObject? args)
+    private (string, bool) Op(JsonObject? args, CancellationToken ct)
     {
         string name = Req(args, "name");
         if (InstalledOpInvoker.IsWritable(name))
@@ -79,7 +79,7 @@ public sealed partial class SubstrateTools
         int timeoutSeconds = args?.ContainsKey("timeout_seconds") == true ? OptInt(args, "timeout_seconds") ?? 0 : InstalledOpInvoker.DefaultCommandTimeoutSeconds;
         if (maxRows is < 1 or > 2000 || timeoutSeconds is < 1 or > 120)
             return ("max_rows must be 1–2000 and timeout_seconds must be 1–120", true);
-        var result = InstalledOpInvoker.InvokeAsync(_dbReadOnly, name, dictArgs, maxRows, timeoutSeconds, default)
+        var result = InstalledOpInvoker.InvokeAsync(_dbReadOnly, name, dictArgs, maxRows, timeoutSeconds, ct)
             .GetAwaiter().GetResult();
         if (!string.IsNullOrEmpty(result.Error))
             return (result.Error, true);
@@ -101,11 +101,11 @@ public sealed partial class SubstrateTools
         }.ToJsonString(), false);
     }
 
-    private (string, bool) Translate(JsonObject? args)
+    private (string, bool) Translate(JsonObject? args, CancellationToken ct)
     {
         string term = Req(args, "term");
         int limit = PositiveInt(args, "limit", 24);
-        var rows = NpgsqlSubstrateReads.TranslationsAsync(_dbReadOnly, term, limit, default).GetAwaiter().GetResult();
+        var rows = NpgsqlSubstrateReads.TranslationsAsync(_dbReadOnly, term, limit, ct).GetAwaiter().GetResult();
         return JsonRows(rows.Select(r => new JsonObject
         {
             ["translation"] = r.Translation,
@@ -115,7 +115,7 @@ public sealed partial class SubstrateTools
         }));
     }
 
-    private (string, bool) Walk(JsonObject? args)
+    private (string, bool) Walk(JsonObject? args, CancellationToken ct)
     {
         string? prompt = Opt(args, "prompt");
         string? entityHex = Opt(args, "entity");
@@ -126,7 +126,7 @@ public sealed partial class SubstrateTools
         int depth = PositiveInt(args, "depth", 3);
         int breadth = PositiveInt(args, "breadth", 8);
 
-        var rows = NpgsqlSubstrateReads.WalkBranchesAsync(_dbReadOnly, prompt, entityHex, relation, depth, breadth, default,
+        var rows = NpgsqlSubstrateReads.WalkBranchesAsync(_dbReadOnly, prompt, entityHex, relation, depth, breadth, ct,
             limit: PositiveInt(args, "limit", 100))
             .GetAwaiter().GetResult();
         return JsonRows(rows.Select(r => new JsonObject
@@ -139,35 +139,66 @@ public sealed partial class SubstrateTools
         }));
     }
 
-    private (string, bool) Health()
+    private (string, bool) Health(CancellationToken ct)
     {
-        var health = NpgsqlSubstrateReads.SubstrateHealthAsync(_dbReadOnly, default).GetAwaiter().GetResult();
-        var counts = NpgsqlSubstrateReads.SubstrateCountsAsync(_dbReadOnly, default).GetAwaiter().GetResult();
-        var root = new JsonObject();
-        foreach (var h in health) root[h.Metric] = h.Value;
-        var countObj = new JsonObject();
-        foreach (var c in counts) countObj[c.Metric] = c.Value;
-        root["counts"] = countObj;
+        var inventory = _engine.Value.Inventory(ct);
+        var estate = JsonNode.Parse(inventory.EstateJson)?.AsObject()
+            ?? throw new InvalidDataException("Substrate inventory is empty.");
+        var counts = new JsonObject();
+        foreach (var metric in estate.OrderBy(p => p.Key, StringComparer.Ordinal))
+            if (metric.Value is JsonValue value && value.TryGetValue<long>(out var count))
+                counts[metric.Key] = count;
+        var root = new JsonObject
+        {
+            ["fingerprint"] = inventory.Fingerprint,
+            ["has_entities"] = inventory.HasEntities ? "true" : "false",
+            ["has_standings"] = inventory.HasStandings ? "true" : "false",
+            ["counts"] = counts,
+        };
         return (root.ToJsonString(), false);
     }
 
     private (string, bool) McpRuntime()
     {
+        var pool = _engine.Value.PoolStatus();
+        var readers = _serviceReaders?.Invoke() ?? new JsonArray();
+        readers.Add(new JsonObject
+        {
+            ["name"] = "LaplaceEngine",
+            ["capacity"] = pool.Capacity,
+            ["active"] = pool.Active,
+            ["waiting"] = pool.Waiting,
+            ["peak"] = pool.Peak,
+            ["interactive"] = pool.Interactive,
+            ["turn"] = pool.Turn,
+            ["background"] = pool.Background,
+            ["chess"] = pool.Chess,
+            ["leases"] = pool.Leases,
+            ["cache_entries"] = pool.CacheEntries,
+            ["cache_bytes"] = pool.CacheBytes,
+            ["cache_hits"] = pool.CacheHits,
+            ["cache_misses"] = pool.CacheMisses,
+            ["path_hits"] = pool.PathHits,
+            ["path_misses"] = pool.PathMisses,
+            ["salience_hits"] = pool.SalienceHits,
+            ["registry_hits"] = pool.RegistryHits,
+            ["evictions"] = pool.Evictions,
+        });
         var obj = new JsonObject
         {
             ["process_id"] = Environment.ProcessId,
             ["binary"] = Environment.ProcessPath ?? AppContext.BaseDirectory,
             ["framework"] = Environment.Version.ToString(),
             ["machine"] = Environment.MachineName,
-            ["service_readers"] = _serviceReaders?.Invoke() ?? new JsonArray(),
+            ["service_readers"] = readers,
         };
         return (obj.ToJsonString(), false);
     }
 
-    private (string, bool) SourceStatus(JsonObject? args)
+    private (string, bool) SourceStatus(JsonObject? args, CancellationToken ct)
     {
         string? source = Opt(args, "source");
-        var rows = NpgsqlSubstrateReads.SourceStatusAsync(_dbReadOnly, source, default).GetAwaiter().GetResult();
+        var rows = NpgsqlSubstrateReads.SourceStatusAsync(_dbReadOnly, source, ct).GetAwaiter().GetResult();
         return JsonRows(rows.Select(r => new JsonObject
         {
             ["source"] = r.Source,
@@ -187,16 +218,16 @@ public sealed partial class SubstrateTools
         return (new JsonObject { ["rows"] = arr, ["count"] = arr.Count }.ToJsonString(), false);
     }
 
-    private (string, bool) ChatTurn(JsonObject? args)
+    private (string, bool) ChatTurn(JsonObject? args, CancellationToken ct)
     {
         string prompt = Req(args, "prompt");
         string session = Opt(args, "session") ?? _processSessionKey;
         string participant = Opt(args, "user") ?? McpTenant;
         bool readOnly = OptBool(args, "read_only") == true;
-        return TurnAsync(prompt, session, participant, readOnly);
+        return TurnAsync(prompt, session, participant, readOnly, ct);
     }
 
-    private (string, bool) WitnessFact(JsonObject? args)
+    private (string, bool) WitnessFact(JsonObject? args, CancellationToken ct)
     {
         string text = Req(args, "text");
         var workDir = Path.Combine(Path.GetTempPath(), "laplace-mcp-witness-" + Guid.NewGuid().ToString("N"));
@@ -221,7 +252,7 @@ public sealed partial class SubstrateTools
         }
     }
 
-    private (string, bool) Feedback(JsonObject? args)
+    private (string, bool) Feedback(JsonObject? args, CancellationToken ct)
     {
         string verdict = (Opt(args, "verdict") ?? string.Empty).Trim().ToLowerInvariant();
         if (verdict is not ("confirm" or "refute"))
@@ -238,7 +269,7 @@ public sealed partial class SubstrateTools
             .Replace("\n", "\\n", StringComparison.Ordinal)
             .Replace("\r", "\\r", StringComparison.Ordinal);
 
-        var before = NpgsqlClaimStanding.ReadAsync(_dbReadOnly, subject, relation, obj, default).GetAwaiter().GetResult();
+        var before = NpgsqlClaimStanding.ReadAsync(_dbReadOnly, subject, relation, obj, ct).GetAwaiter().GetResult();
         string score = verdict == "confirm" ? "1.0" : "0.0";
         string line = string.Create(CultureInfo.InvariantCulture, $"{Esc(subject)}\t{Esc(relation)}\t{Esc(obj)}\t{score}\n");
 
@@ -255,7 +286,7 @@ public sealed partial class SubstrateTools
             try { Directory.Delete(workDir, recursive: true); } catch { }
         }
 
-        var after = NpgsqlClaimStanding.ReadAsync(_db, subject, relation, obj, default).GetAwaiter().GetResult();
+        var after = NpgsqlClaimStanding.ReadAsync(_db, subject, relation, obj, ct).GetAwaiter().GetResult();
 
         static JsonObject? State(NpgsqlClaimStanding.Row? s) => s is null ? null : new JsonObject
         {

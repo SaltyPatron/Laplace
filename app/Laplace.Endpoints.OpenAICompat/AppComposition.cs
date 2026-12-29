@@ -98,9 +98,12 @@ internal static class AppComposition
         {
             var sc = sp.GetRequiredService<SubstrateClient>();
             var options = McpHttpOptions.FromEnvironment();
+            var engine = sp.GetRequiredService<EngineRuntimeService>();
             return new McpSessions(options, owner =>
                 new SubstrateTools(sc.DataSource, sc.ChessReadOnlyDataSource, owner,
-                    sp.GetRequiredService<NativeChessReaderService>().ActiveReaders));
+                    sp.GetRequiredService<NativeChessReaderService>().ActiveReaders,
+                    () => engine.Runtime as LaplaceEngineRuntime
+                        ?? throw new InvalidOperationException(engine.Unavailable ?? "MCP requires the native Engine.")));
         });
         services.AddSingleton<EngineRuntimeService>();
         services.AddSingleton<MachineCostWitnessService>();

@@ -78,6 +78,8 @@ public class NativeInteropTests
     [Fact]
     public void InventoryLayouts()
     {
+        Assert.Equal(24, Marshal.SizeOf<LaplaceEngineAbi.NativeInventory>());
+        Assert.Equal(16, Marshal.OffsetOf<LaplaceEngineAbi.NativeInventory>("entities").ToInt32());
         Assert.Equal(16, Marshal.SizeOf<LaplaceEngineAbi.NativeHealth>());
         Assert.Equal(8, Marshal.OffsetOf<LaplaceEngineAbi.NativeHealth>("ready").ToInt32());
         Assert.Equal(20, Marshal.SizeOf<LaplaceEngineAbi.NativeSource>());

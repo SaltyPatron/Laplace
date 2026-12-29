@@ -38,7 +38,7 @@ public sealed partial class SubstrateTools
         "Laplace-Refactor",
     };
 
-    private (string, bool) Ask(JsonObject? args)
+    private (string, bool) Ask(JsonObject? args, CancellationToken ct)
     {
         string prompt = Req(args, "prompt");
         string? agentRef = Opt(args, "agent");
@@ -48,7 +48,7 @@ public sealed partial class SubstrateTools
 
         var catalog = AgentCatalog.Load();
         var target = catalog.Resolve(agentRef ?? catalog.DefaultReference());
-        var reply = AgentClient.AskAsync(target, new AgentRequest(prompt, system, maxTokens, temperature), TimeSpan.FromSeconds(120), default)
+        var reply = AgentClient.AskAsync(target, new AgentRequest(prompt, system, maxTokens, temperature), TimeSpan.FromSeconds(120), ct)
             .GetAwaiter().GetResult();
 
         return (new JsonObject
@@ -80,7 +80,7 @@ public sealed partial class SubstrateTools
         }));
     }
 
-    private (string, bool) Ingest(JsonObject? args)
+    private (string, bool) Ingest(JsonObject? args, CancellationToken ct)
     {
         if (_owner is not null)
             return ("ingest is not available to remote sessions.", true);
@@ -175,10 +175,10 @@ public sealed partial class SubstrateTools
         return null;
     }
 
-    private (string, bool) PipelineStatus(JsonObject? _)
+    private (string, bool) PipelineStatus(JsonObject? _, CancellationToken ct)
     {
-        using var conn = _dbReadOnly.OpenConnection();
-        var readiness = NpgsqlSubstrateReads.ReadinessInventoryAsync(conn, default).GetAwaiter().GetResult();
+        using var conn = _dbReadOnly.OpenConnectionAsync(ct).AsTask().GetAwaiter().GetResult();
+        var readiness = NpgsqlSubstrateReads.ReadinessInventoryAsync(conn, ct).GetAwaiter().GetResult();
         return (new JsonObject
         {
             ["estimated_entities"] = readiness.EstimatedEntities,
@@ -210,7 +210,7 @@ public sealed partial class SubstrateTools
     private static bool? OptBool(JsonObject? args, string name) =>
         args?[name] is JsonValue val && val.TryGetValue<bool>(out var v) ? v : null;
 
-    private (string, bool) Embeddings(JsonObject? args)
+    private (string, bool) Embeddings(JsonObject? args, CancellationToken ct)
     {
         var inputs = new List<string>();
         if (Opt(args, "input") is { } single && !string.IsNullOrEmpty(single))
@@ -229,7 +229,7 @@ public sealed partial class SubstrateTools
         bool includeMeaning = OptBool(args, "include_meaning") == true;
         int meaningLimit = PositiveInt(args, "meaning_limit", 8);
 
-        NpgsqlConnection? conn = includeMeaning ? _dbReadOnly.OpenConnection() : null;
+        NpgsqlConnection? conn = includeMeaning ? _dbReadOnly.OpenConnectionAsync(ct).AsTask().GetAwaiter().GetResult() : null;
         try
         {
             var results = new JsonArray();
@@ -263,7 +263,7 @@ public sealed partial class SubstrateTools
                 {
                     var segs = TextDecomposer.WordSegments(utf8);
                     var words = segs.Select(s => Encoding.UTF8.GetString(utf8, s.Offset, s.Length)).Distinct().ToArray();
-                    var lookupRows = NpgsqlSubstrateReads.EmbeddingLookupAsync(conn, text, meaningLimit, true, default, constituentTerms: words)
+                    var lookupRows = NpgsqlSubstrateReads.EmbeddingLookupAsync(conn, text, meaningLimit, true, ct, constituentTerms: words)
                         .GetAwaiter().GetResult();
                     var neighbors = new JsonArray();
                     foreach (var nr in lookupRows.Where(r => r.Kind == 1))
@@ -290,98 +290,34 @@ public sealed partial class SubstrateTools
         }
     }
 
-    private (string, bool) Rerank(JsonObject? args)
+    private (string, bool) Rerank(JsonObject? args, CancellationToken ct)
     {
         string query = Req(args, "query");
         if (args?["documents"] is not JsonArray docsArray || docsArray.Count == 0)
             return ("rerank requires non-empty 'documents' array", true);
 
         int topN = PositiveInt(args, "top_n", docsArray.Count);
-        var qTraj = ExtractTrajectory(query, out var qOrderedIds, out _, out var qSegTraj);
-        int qCount = qOrderedIds.Count;
-
-        var rawCandidates = new List<(int Index, string Document, double Overlap, double FrechetDistance, double BaseScore, double[] Centroid)>();
-        for (int i = 0; i < docsArray.Count; i++)
+        string[] documents = new string[docsArray.Count];
+        for (int i = 0; i < documents.Length; i++)
         {
-            var item = docsArray[i];
-            string doc = item is JsonValue v && v.TryGetValue<string>(out var s)
-                ? s
-                : item is JsonObject obj && obj["text"] is JsonValue tv && tv.TryGetValue<string>(out var t)
-                    ? t
-                    : string.Empty;
-            if (string.IsNullOrEmpty(doc))
-            {
-                rawCandidates.Add((i, doc, 0.0, double.PositiveInfinity, 0.0, new double[4]));
-                continue;
-            }
-            if (string.Equals(query, doc, StringComparison.Ordinal))
-            {
-                var exactTraj = ExtractTrajectory(doc, out _, out _, out _);
-                var exactCen = ComputeCurveSummary4d(exactTraj);
-                rawCandidates.Add((i, doc, 1.0, 0.0, 2.0, exactCen));
-                continue;
-            }
-            var dTraj = ExtractTrajectory(doc, out _, out var dTokens, out var dSegTraj);
-            int matchedQueryTokens = 0;
-            for (int qi = 0; qi < qCount; qi++)
-            {
-                if (dTokens.Contains(qOrderedIds[qi]))
-                    matchedQueryTokens++;
-            }
-
-            double coverage = qCount > 0 ? (double)matchedQueryTokens / qCount : 0.0;
-            double cpFrechet = Math4d.SubTrajectoryFrechet(qTraj, dTraj);
-            double segFrechet = (qSegTraj.Length >= 8 && dSegTraj.Length >= 8)
-                ? Math4d.SubTrajectoryFrechet(qSegTraj, dSegTraj)
-                : cpFrechet;
-            double frechet = (qSegTraj.Length >= 8 && dSegTraj.Length >= 8)
-                ? 0.5 * (segFrechet + cpFrechet)
-                : cpFrechet;
-            double proximity = double.IsFinite(frechet) ? 1.0 / (1.0 + Math.Max(0.0, frechet)) : 0.0;
-            double score = matchedQueryTokens > 0 ? coverage + proximity : 0.20 * proximity;
-            rawCandidates.Add((i, doc, coverage, frechet, score, ComputeCurveSummary4d(dTraj)));
+            JsonNode? item = docsArray[i] is JsonObject obj ? obj["text"] : docsArray[i];
+            if (item is not JsonValue value || !value.TryGetValue<string>(out var text))
+                return ($"documents[{i}] must be a string or a text object", true);
+            documents[i] = text;
         }
 
-        // Order by primary relevance, then measure Gram-Schmidt orthogonal novelty across 4D curve moments so duplicate
-        // phrasings of the same statement do not crowd out distinct novel evidence on ties.
-        var preOrdered = rawCandidates
-            .OrderByDescending(x => x.Overlap)
-            .ThenBy(x => double.IsFinite(x.FrechetDistance) ? x.FrechetDistance : double.MaxValue)
-            .ThenByDescending(x => x.BaseScore)
-            .ThenBy(x => x.Index)
-            .ToArray();
-
-        var vecs = new double[preOrdered.Length * 4];
-        var novelty = new double[preOrdered.Length];
-        for (int i = 0; i < preOrdered.Length; i++)
-            preOrdered[i].Centroid.CopyTo(vecs, i * 4);
-        Math4d.GramSchmidtNovelty(vecs, preOrdered.Length, 4, novelty);
-
-        var scored = new List<(int Index, string Document, double Overlap, double FrechetDistance, double Novelty, double Score)>(preOrdered.Length);
-        for (int i = 0; i < preOrdered.Length; i++)
+        var rows = _engine.Value.Rerank(query, documents, Math.Min(documents.Length, topN), null, ct);
+        return JsonRows(rows.Select(row => new JsonObject
         {
-            var c = preOrdered[i];
-            scored.Add((c.Index, c.Document, c.Overlap, c.FrechetDistance, novelty[i], c.BaseScore));
-        }
-
-        return JsonRows(scored
-            .OrderByDescending(x => x.Overlap)
-            .ThenBy(x => double.IsFinite(x.FrechetDistance) ? x.FrechetDistance : double.MaxValue)
-            .ThenByDescending(x => x.Score)
-            .ThenByDescending(x => x.Novelty)
-            .ThenBy(x => x.Index)
-            .Take(topN)
-            .Select(x => new JsonObject
-            {
-                ["index"] = x.Index,
-                ["score"] = Math.Round(x.Score, 6),
-                ["word_overlap"] = Math.Round(x.Overlap, 6),
-                ["frechet_distance"] = double.IsFinite(x.FrechetDistance) ? Math.Round(x.FrechetDistance, 6) : null,
-                ["document"] = x.Document,
-            }));
+            ["index"] = row.Index,
+            ["score"] = Math.Round(row.Score, 6),
+            ["word_overlap"] = Math.Round(row.Coverage, 6),
+            ["frechet_distance"] = row.Frechet is double distance ? Math.Round(distance, 6) : null,
+            ["document"] = documents[row.Index],
+        }));
     }
 
-    private (string, bool) CodeSearch(JsonObject? args)
+    private (string, bool) CodeSearch(JsonObject? args, CancellationToken ct)
     {
         string query = Req(args, "query");
         int limit = Int(args, "limit", 16);
@@ -398,24 +334,24 @@ public sealed partial class SubstrateTools
             var keys = NpgsqlSubstrateReads.FileSearchKeys(query);
             if (keys.Length > NpgsqlSubstrateReads.MaxFileSearchKeys)
                 return ($"File search supports up to {NpgsqlSubstrateReads.MaxFileSearchKeys} distinct keys.", true);
-            var files = NpgsqlSubstrateReads.SearchCodeFilesAsync(_dbReadOnly,
-                keys.Select(static id => id.ToBytes()).ToArray(), pathFilter, limit, offset, default)
-                .GetAwaiter().GetResult();
+            const int previewBytes = 2048;
+            var files = _engine.Value.CodeSearch(keys, pathFilter, limit, offset, previewBytes, null, ct);
 
             // The native walk ranks the entire result before pagination. A
             // preview may contain just one of many matching expressions.
             foreach (var file in files)
             {
-                double coverage = NpgsqlSubstrateReads.FileSearchCoverage(file.MatchedKeyCount, keys.Length);
+                int matched = System.Numerics.BitOperations.PopCount(unchecked((ulong)file.MatchedKeys));
+                double coverage = NpgsqlSubstrateReads.FileSearchCoverage(matched, keys.Length);
                 hits.Add(new JsonObject
                 {
-                    ["file_id"] = file.FileIdHex,
-                    ["unit_id"] = file.UnitIdHex,
-                    ["path"] = file.FilePath,
-                    ["kind"] = $"tier-{file.UnitTier}",
-                    ["name"] = Path.GetFileName(file.FilePath),
+                    ["file_id"] = file.File.ToHex(),
+                    ["unit_id"] = file.Unit.ToHex(),
+                    ["path"] = file.Path,
+                    ["kind"] = $"tier-{file.Tier}",
+                    ["name"] = Path.GetFileName(file.Path),
                     ["snippet"] = file.Snippet,
-                    ["matched_key_count"] = file.MatchedKeyCount,
+                    ["matched_key_count"] = matched,
                     ["score"] = coverage,
                     ["word_overlap"] = coverage,
                 });
@@ -424,11 +360,11 @@ public sealed partial class SubstrateTools
             {
                 ["source"] = "substrate",
                 ["distinct_query_keys"] = keys.Length,
-                ["files_on_page"] = files.Count,
+                ["files_on_page"] = files.Length,
                 ["offset"] = offset,
                 ["rows"] = new JsonArray(hits.ToArray()),
             };
-            if (includePeers) result["peers"] = SearchPeers(keys);
+            if (includePeers) result["peers"] = SearchPeers(keys, ct);
             return (result.ToJsonString(), false);
         }
 
@@ -476,13 +412,13 @@ public sealed partial class SubstrateTools
             ["files_indexed"] = snapshot.FileCount,
             ["rows"] = new JsonArray(hits.ToArray()),
         };
-        if (includePeers) local["peers"] = SearchPeers(qTokens);
+        if (includePeers) local["peers"] = SearchPeers(qTokens, ct);
         return (local.ToJsonString(), false);
     }
 
-    private JsonArray SearchPeers(IEnumerable<Hash128> keys)
+    private JsonArray SearchPeers(IEnumerable<Hash128> keys, CancellationToken ct)
     {
-        var peers = NpgsqlSubstrateReads.ResolveSemanticPeersAsync(_dbReadOnly, keys, default)
+        var peers = NpgsqlSubstrateReads.ResolveSemanticPeersAsync(_dbReadOnly, keys, ct)
             .GetAwaiter().GetResult() ?? throw new InvalidOperationException("Peer lookup unavailable.");
         return new JsonArray(keys.Where(peers.ContainsKey).Select(id => (JsonNode)new JsonObject
         {
@@ -490,7 +426,7 @@ public sealed partial class SubstrateTools
             ["peers"] = new JsonArray(peers[id].Select(p => (JsonNode)JsonValue.Create(p.ToHex())!).ToArray()),
         }).ToArray());
     }
-    private (string, bool) Reindex(JsonObject? args)
+    private (string, bool) Reindex(JsonObject? args, CancellationToken ct)
     {
         if (_owner is not null)
             return ("reindex is not available to remote sessions.", true);
@@ -617,62 +553,6 @@ public sealed partial class SubstrateTools
         }
     }
 
-    private static double[] ComputeCurveSummary4d(double[] traj)
-    {
-        var summary = new double[4];
-        int n = traj.Length / 4;
-        if (n <= 0) return summary;
-        for (int i = 0; i < n; i++)
-            for (int d = 0; d < 4; d++)
-                summary[d] += traj[i * 4 + d];
-        double inv = 1.0 / n;
-        for (int d = 0; d < 4; d++)
-            summary[d] *= inv;
-        return summary;
-    }
-
-    private static double[] ExtractTrajectory(string text, out List<Hash128> orderedIds, out HashSet<Hash128> tokens)
-        => ExtractTrajectory(text, out orderedIds, out tokens, out _);
-
-    private static double[] ExtractTrajectory(string text, out List<Hash128> orderedIds, out HashSet<Hash128> tokens, out double[] segCoords)
-    {
-        orderedIds = [];
-        tokens = [];
-        segCoords = [];
-        if (string.IsNullOrWhiteSpace(text)) return [];
-
-        byte[] utf8 = Encoding.UTF8.GetBytes(text);
-
-        var segments = TextDecomposer.WordSegments(utf8);
-        if (segments.Length > 0)
-        {
-            orderedIds = new List<Hash128>(segments.Length);
-            var segPts = new List<double>(segments.Length * 4);
-            for (int i = 0; i < segments.Length; i++)
-            {
-                var seg = segments[i];
-                if (seg.Length <= 0) continue;
-                string surface = Encoding.UTF8.GetString(utf8, seg.Offset, seg.Length);
-                if (string.IsNullOrWhiteSpace(surface)) continue;
-                tokens.Add(seg.Id);
-                orderedIds.Add(seg.Id);
-                byte[] sbytes = Encoding.UTF8.GetBytes(surface);
-                using var stree = TextDecomposer.Run(sbytes);
-                var sroot = stree.GetNode(stree.NaturalUnitIndex());
-                unsafe { segPts.Add(sroot.Coord[0]); segPts.Add(sroot.Coord[1]); segPts.Add(sroot.Coord[2]); segPts.Add(sroot.Coord[3]); }
-            }
-            segCoords = segPts.ToArray();
-        }
-
-        if (orderedIds.Count == 0)
-        {
-            using var tree = TextDecomposer.Run(utf8);
-            var root = tree.GetNode(tree.NaturalUnitIndex());
-            tokens.Add(root.Id);
-            orderedIds.Add(root.Id);
-        }
-        return TextDecomposer.ScalarCurve(text);
-    }
     private static HashSet<Hash128> ExtractWordHashes(string text) =>
         string.IsNullOrWhiteSpace(text) ? [] : NpgsqlSubstrateReads.FileSearchKeys(text).ToHashSet();
     private static double TokenOverlap(HashSet<Hash128> queryTokens, HashSet<Hash128> docTokens)

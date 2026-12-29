@@ -8,7 +8,7 @@ public sealed record HighwayEntry(string Division, string Description, string? B
     uint? Slot, Hash128? Entity, string? Identifier);
 public readonly record struct OccurrenceWeight(Hash128 Id, long Df, long Total, double InfoBits, double SpanLift,
     double LossContrast, double Salience, int Ordinal, short Tier);
-public readonly record struct DocumentRank(int Index, int Shared, double Coverage, double? Frechet, ulong Bytes);
+public readonly record struct DocumentRank(int Index, int Shared, double Coverage, double? Frechet, ulong Bytes, double Score);
 
 public interface IEngineRanking
 {
@@ -118,9 +118,11 @@ public static unsafe partial class LaplaceEngineAbi
                 query = new() { text = text, bytes = (nuint)queryBytes },
                 documents = items, count = input.Length, limit = limit
             };
+            var score = (delegate* unmanaged[Cdecl]<double, double, double>)
+                NativeLibrary.GetExport(EnsureLoaded(), "lp_engine_rank_score");
             return ReadProjection<NativeRank, DocumentRank>(handle, "lp_engine_rerank",
-                "lp_engine_rerank_free", &request, snapshot, ct, static x =>
-                    new(x.index, x.shared, x.coverage, double.IsFinite(x.frechet) ? x.frechet : null, x.bytes));
+                "lp_engine_rerank_free", &request, snapshot, ct, x =>
+                    new(x.index, x.shared, x.coverage, double.IsFinite(x.frechet) ? x.frechet : null, x.bytes, score(x.coverage, x.frechet)));
         }
     }
 }

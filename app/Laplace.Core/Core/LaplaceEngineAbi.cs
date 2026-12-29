@@ -489,9 +489,46 @@ public static unsafe partial class LaplaceEngineAbi
         return _chessPlay(h, req, @out);
     }
 
-    internal static int ChessPlay(nint handle, LpEngineChessRequestV2* request, LpEngineChessResponseV2* response)
+    private sealed class ProgressSink(Action<EngineChessIteration> publish)
+    {
+        internal readonly Action<EngineChessIteration> Publish = publish;
+        internal Exception? Failure;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void CompletedDepth(nint state, int depth, int score, ulong nodes, ulong wallUs, ulong probes,
+        byte* line, uint length)
+    {
+        var sink = (ProgressSink)GCHandle.FromIntPtr(state).Target!;
+        try
+        {
+            if (length > 32) throw new InvalidDataException("Invalid native PV length.");
+            var pv = new string[length];
+            for (int i = 0; i < pv.Length; i++) pv[i] = ReadFixedUtf8(line + i * 8, 8);
+            sink.Publish(new(depth, score, nodes, wallUs, probes, pv));
+        }
+        catch (Exception ex) { sink.Failure ??= ex; }
+    }
+
+    internal static int ChessPlay(nint handle, LpEngineChessRequestV2* request, LpEngineChessResponseV2* response,
+        Action<EngineChessIteration>? completed = null)
     {
         EnsureLoaded();
+        if (completed is not null)
+        {
+            var analyse = (delegate* unmanaged[Cdecl]<nint, LpEngineChessRequestV2*, LpEngineChessResponseV2*,
+                delegate* unmanaged[Cdecl]<nint, int, int, ulong, ulong, ulong, byte*, uint, void>, nint, int>)
+                NativeLibrary.GetExport(Handle.Value, "lp_engine_chess_analyse");
+            var sink = new ProgressSink(completed);
+            var state = GCHandle.Alloc(sink);
+            try
+            {
+                int rc = analyse(handle, request, response, &CompletedDepth, GCHandle.ToIntPtr(state));
+                if (sink.Failure is { } error) throw new IOException("Chess progress delivery failed.", error);
+                return rc;
+            }
+            finally { state.Free(); }
+        }
         var play = (delegate* unmanaged[Cdecl]<nint, LpEngineChessRequestV2*, LpEngineChessResponseV2*, int>)
             NativeLibrary.GetExport(Handle.Value, "lp_engine_chess_play_v2");
         return play(handle, request, response);
@@ -697,6 +734,8 @@ public sealed record EngineTurnResponse(
     public EngineTurnDiagnostics? Diagnostics { get; init; }
 }
 
+public sealed record EngineChessIteration(int Depth, int ScoreCp, ulong Nodes, ulong WallUs, ulong Probes, string[] Pv);
+
 public sealed record EngineChessRequest(
     string Fen,
     string? Variant = null,
@@ -708,7 +747,9 @@ public sealed record EngineChessRequest(
     double Temperature = 0,
     long Seed = 0,
     IReadOnlyList<string>? UciMoves = null,
-    CancellationToken CancellationToken = default);
+    CancellationToken CancellationToken = default,
+    bool ReadSubstrate = true,
+    Action<EngineChessIteration>? Completed = null);
 
 public sealed record EngineChessResponse(
     int StatusCode,

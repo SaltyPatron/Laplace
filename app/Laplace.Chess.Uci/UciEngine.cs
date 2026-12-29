@@ -9,17 +9,23 @@ namespace Laplace.Chess.Uci;
 /// the search off the input thread so <c>stop</c> is read at once, and writes the wire format. The chess itself is the
 /// <see cref="IChessBackend"/>; this class holds no chess logic.
 /// </summary>
-public sealed class UciEngine
+public sealed class UciEngine : IDisposable
 {
     private readonly IChessBackend _backend;
     private readonly object _outputLock = new();
     private CancellationTokenSource? _searchCts;
     private Task? _searchTask;
 
-    public UciEngine() : this(new ManagedSearchBackend()) { }
+    public UciEngine() : this(new NativeChessBackend()) { }
     public UciEngine(IChessBackend backend) => _backend = backend;
 
     internal IChessBackend Backend => _backend;
+
+    public void Dispose()
+    {
+        StopSearch();
+        _backend.Dispose();
+    }
 
     public bool Handle(string line, TextWriter output)
     {
@@ -43,13 +49,17 @@ public sealed class UciEngine
                 int nameIdx = Array.IndexOf(tok, "name");
                 int valueIdx = Array.IndexOf(tok, "value");
                 if (nameIdx < 0 || nameIdx + 1 >= tok.Length) return true;
-                if (valueIdx < 0)
+                if (valueIdx >= 0 && (valueIdx <= nameIdx + 1 || valueIdx + 1 >= tok.Length)) return true;
+                StopSearch();
+                try
                 {
-                    _backend.SetOption(string.Join(' ', tok[(nameIdx + 1)..]), "");
-                    return true;
+                    _backend.SetOption(string.Join(' ', tok[(nameIdx + 1)..(valueIdx < 0 ? tok.Length : valueIdx)]),
+                        valueIdx < 0 ? "" : string.Join(' ', tok[(valueIdx + 1)..]));
                 }
-                if (valueIdx <= nameIdx + 1 || valueIdx + 1 >= tok.Length) return true;
-                _backend.SetOption(string.Join(' ', tok[(nameIdx + 1)..valueIdx]), string.Join(' ', tok[(valueIdx + 1)..]));
+                catch (Exception ex) when (ex is ArgumentException or FormatException or OverflowException)
+                {
+                    info("option refused: " + FirstLine(ex.Message));
+                }
                 return true;
 
             case "isready":
@@ -71,7 +81,11 @@ public sealed class UciEngine
                 if (!startpos && fenIdx < 0) return true;
                 string? fen = startpos ? null
                     : string.Join(' ', tok.Skip(fenIdx + 1).TakeWhile(static t => t != "moves"));       // every field: a law's checks follow the clocks
-                _backend.SetPosition(fen, movesIdx >= 0 ? tok[(movesIdx + 1)..] : []);
+                try { _backend.SetPosition(fen, movesIdx >= 0 ? tok[(movesIdx + 1)..] : []); }
+                catch (Exception ex) when (ex is ArgumentException or FormatException)
+                {
+                    info("position refused: " + FirstLine(ex.Message));
+                }
                 return true;
 
             case "go":

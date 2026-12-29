@@ -174,7 +174,7 @@ internal static partial class McpEndpoints
                     }
                     else
                     {
-                        reply = await Task.Run(() => session.Server.Handle(message.ToJsonString()), ct);
+                        reply = await Task.Run(() => session.Server.Handle(message.ToJsonString(), ct), ct);
                         if (string.Equals(method, "tools/list", StringComparison.Ordinal) && reply is not null)
                             reply = workload is not null ? WorkloadAuthorization.RestrictTools(workload, reply) : EnrichToolsListReply(reply);
                     }

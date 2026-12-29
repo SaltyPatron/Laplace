@@ -7,15 +7,16 @@ namespace Laplace.Mcp;
 public interface IMcpTools : IAsyncDisposable
 {
     JsonArray ListTools();
-    (string Text, bool IsError) Call(string name, JsonObject? args);
+    (string Text, bool IsError) Call(string name, JsonObject? args, CancellationToken ct = default);
 }
 
 public sealed class McpServer(IMcpTools tools)
 {
     public const string ProtocolVersion = "2025-06-18";
 
-    public string? Handle(string line)
+    public string? Handle(string line, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         using var operation = Laplace.Ops.LaplaceLogging.Scope("OperationId", Guid.NewGuid().ToString("N"));
         JsonNode? msg;
         try
@@ -68,7 +69,7 @@ public sealed class McpServer(IMcpTools tools)
                 if (msg?["params"]?["arguments"] is not (null or JsonObject))
                     return ErrorReply(id, -32602, "tool arguments must be an object");
                 var args = msg?["params"]?["arguments"] as JsonObject;
-                var (text, isError) = tools.Call(name, args);
+                var (text, isError) = tools.Call(name, args, ct);
                 if (isError) Laplace.Ops.LaplaceLogging.For<McpServer>().LogWarning("MCP tool {Tool} returned an error result.", name);
                 return Reply(id, new JsonObject
                 {

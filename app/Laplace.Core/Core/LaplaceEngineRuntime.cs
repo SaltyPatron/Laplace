@@ -82,7 +82,9 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimS
                 var json = LaplaceConfiguration.TryGetActiveJson();
                 var cfg = new LpEngineConfig
                 {
-                    config_path = AllocZ(json?.ConfigPath),
+                    // Passing a path to os_config_init makes it explicit for the whole process.
+                    // Preserve operator precedence for auto-discovered client installations.
+                    config_path = AllocZ(json is { Source: "cli" } ? json.ConfigPath : null),
                     profile = AllocZ(json?.Profile),
                     conninfo = AllocZ(effectiveConn),
                     tier0_path = AllocZ(ResolveAssetPath("LAPLACE_TIER0", Path.Combine("share", "laplace", "tier0.bin"))),
@@ -553,7 +555,9 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimS
                     cancel_flag = ct.CanBeCanceled ? &stop : null,
                 };
                 LpEngineChessResponseV2 result = default;
-                int rc = LaplaceEngineAbi.ChessPlay(_handle, &v2, &result);
+                if (!request.ReadSubstrate && request.Authority is not null)
+                    throw new InvalidOperationException("A scoped chess request requires its substrate.");
+                int rc = LaplaceEngineAbi.ChessPlay(request.ReadSubstrate ? _handle : nint.Zero, &v2, &result, request.Completed);
                 if (rc != 0) ct.ThrowIfCancellationRequested();
                 if (result.npv > 32) throw new InvalidDataException("Native principal variation exceeds the ABI.");
                 var pv = new string[result.npv];
@@ -740,6 +744,8 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimS
     public DocumentRank[] Rerank(string query, IReadOnlyList<string> documents, int limit,
         string? snapshot, CancellationToken ct) =>
         WithHandle(h => LaplaceEngineAbi.Rerank(h, query, documents, limit, snapshot, ct));
+
+    public SubstrateInventory Inventory(CancellationToken ct) => WithHandle(h => LaplaceEngineAbi.Inventory(h, ct));
 
     public EngineHealth Health(CancellationToken ct) => WithHandle(h => LaplaceEngineAbi.Health(h, ct));
 

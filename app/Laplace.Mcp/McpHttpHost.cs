@@ -199,7 +199,8 @@ public static class McpHttpHost
             if (session.Closed) { context.Response.StatusCode = 404; return; }
             session.Touch();
             string? reply;
-            try { reply = await Task.Run(() => session.Server.Handle(message.ToJsonString())); }
+            try { reply = await Task.Run(() => session.Server.Handle(message.ToJsonString(), context.RequestAborted), context.RequestAborted); }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { throw; }
             catch (Exception ex)
             {
                 context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("mcp")
