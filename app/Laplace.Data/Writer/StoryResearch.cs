@@ -15,11 +15,14 @@ public sealed class StoryResearch(WriterRuntime runtime)
 {
     // The Writer event lens. Send exact identities with the request so the
     // substrate selects eligible claims before scoring and realizing a page.
-    private static readonly byte[][] EventRelations = new[]
+    private static readonly Hash128[] EventRelations = new[]
     {
         "xNeed", "xIntent", "xWant", "oWant", "xEffect", "oEffect", "xReact",
         "oReact", "xAttr", "HinderedBy", "isBefore", "isAfter", "Causes"
-    }.Select(name => Hash128.Text(name).ToBytes()).ToArray();
+    }.Select(Hash128.Text).ToArray();
+    private static readonly byte[][] RelationBytes = Array.ConvertAll(EventRelations, r => r.ToBytes());
+    private static readonly Hash128 Absent = Hash128.Text("none");
+    private static readonly Hash128 Actor = Hash128.Text("PersonX");
 
     public sealed record Reading(int Sentence, string Passage, string Disposition, string Witness,
         string? Subject, string? Predicate, string? Target, string? Relation,
@@ -107,8 +110,8 @@ public sealed class StoryResearch(WriterRuntime runtime)
             cmd.Parameters.AddWithValue("termId", termBytes);
             if (eventQuery)
             {
-                cmd.Parameters.AddWithValue("relations", EventRelations);
-                cmd.Parameters.AddWithValue("absent", Hash128.Text("none").ToBytes());
+                cmd.Parameters.AddWithValue("relations", RelationBytes);
+                cmd.Parameters.AddWithValue("absent", Absent.ToBytes());
             }
             await using var r = await cmd.ExecuteReaderAsync(ct);
             while (await r.ReadAsync(ct))
@@ -126,17 +129,12 @@ public sealed class StoryResearch(WriterRuntime runtime)
         }
         else if (rows.Count == 0)
         {
-            // Candidate event labels are never evidence. The selected event must pass the exact subject probe above.
-            const string related = """
-                SELECT content FROM laplace_text_batch(ARRAY(SELECT entity FROM
-                laplace_holders(ARRAY[@termHex::blake3],ARRAY[@personX::blake3],false,-1::smallint,-1,3::smallint)
-                WHERE entity IS NOT NULL ORDER BY tier, entity LIMIT 16)) ORDER BY i
-                """;
-            await using var cmd = new NpgsqlCommand(related, db);
-            cmd.Parameters.AddWithValue("termHex", termHash.ToHex());
-            cmd.Parameters.AddWithValue("personX", Hash128.Text("PersonX").ToHex());
-            await using var r = await cmd.ExecuteReaderAsync(ct);
-            while (await r.ReadAsync(ct)) if (!r.IsDBNull(0)) suggestions.Add(r.GetString(0));
+            // Release the managed connection before acquiring the native reader.
+            await db.CloseAsync();
+            var reader = runtime.Subjects?.Invoke() ?? throw new IOException("Missing claim subject reader.");
+            var page = await Task.Run(() => reader.ClaimSubjects([termHash, Actor], EventRelations,
+                [Absent], 16, 0, ct), ct);
+            foreach (var subject in page) suggestions.Add(subject.Text);
         }
         return new([.. rows], [.. words], [.. suggestions]);
     }

@@ -118,10 +118,15 @@ internal static class WriterRoutes
             if (!Valid(req.Question) || req.Topics is not { Length: > 0 and <= 2048 } || !req.Topics.All(Valid)) return Results.BadRequest();
             return Results.Ok(await research.RecallAsync(req.Question, req.Topics, ct));
         });
-        group.MapPost("/research", async (Search req, StoryResearch research, CancellationToken ct) =>
+        group.MapPost("/research", async (Search req, StoryResearch research, ILogger<StoryResearch> log, CancellationToken ct) =>
         {
             if (!Valid(req.Term) || req.Mode is not ("event" or "word")) return Results.BadRequest();
-            return Results.Ok(await research.QueryAsync(req.Term, req.Mode == "event", ct));
+            try { return Results.Ok(await research.QueryAsync(req.Term, req.Mode == "event", ct)); }
+            catch (IOException ex)
+            {
+                log.LogWarning(ex, "Native research reader unavailable");
+                return Results.Problem(statusCode: 503, title: "The research reader is unavailable.");
+            }
         });
         group.MapPost("/tree", async (System.Text.Json.JsonElement tree, ManuscriptTree service, CancellationToken ct) =>
         {

@@ -6,6 +6,26 @@ using Laplace.Native;
 namespace Laplace.Engine.Core;
 
 [StructLayout(LayoutKind.Sequential)]
+public unsafe struct LpEngineSubject
+{
+    public lp_id subject, claim, relation, target;
+    public double confidence;
+    public long matches;
+    public byte* text;
+    public nuint length;
+    public short tier;
+}
+
+public sealed record ClaimSubject(Hash128 Subject, Hash128 Claim, Hash128 Relation, Hash128 Target,
+    double Confidence, long Matches, short Tier, string Text);
+
+public interface IClaimSubjectReader
+{
+    ClaimSubject[] ClaimSubjects(Hash128[] members, Hash128[] relations, Hash128[] excluded,
+        int limit, int offset, CancellationToken cancellationToken);
+}
+
+[StructLayout(LayoutKind.Sequential)]
 public unsafe struct LpEngineAuthorityScope
 {
     public lp_id* witnesses;
@@ -422,6 +442,55 @@ public static unsafe class LaplaceEngineAbi
             {
                 if (json != null) release(json);
             }
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int IsCancelled(nint context) =>
+        GCHandle.FromIntPtr(context).Target is CancellationToken { IsCancellationRequested: true } ? 1 : 0;
+
+    internal static ClaimSubject[] ClaimSubjects(nint handle, Hash128[] members, Hash128[] relations,
+        Hash128[] excluded, int limit, int offset, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        EnsureLoaded();
+        var select = (delegate* unmanaged[Cdecl]<nint, lp_id*, int, lp_id*, int, lp_id*, int,
+            int, int, LpEngineAuthorityScope*, delegate* unmanaged[Cdecl]<nint, int>, nint,
+            LpEngineSubject**, int*, byte*, nuint, int>)NativeLibrary.GetExport(Handle.Value, "lp_engine_claim_subjects");
+        var release = (delegate* unmanaged[Cdecl]<LpEngineSubject*, int, void>)
+            NativeLibrary.GetExport(Handle.Value, "lp_engine_claim_subjects_free");
+        LpEngineSubject* page = null;
+        int count = 0;
+        byte* error = stackalloc byte[512];
+        var token = GCHandle.Alloc(ct);
+        try
+        {
+            fixed (lp_id* m = Array.ConvertAll(members, id => id.ToNative()))
+            fixed (lp_id* r = Array.ConvertAll(relations, id => id.ToNative()))
+            fixed (lp_id* x = Array.ConvertAll(excluded, id => id.ToNative()))
+            {
+                int rc = select(handle, m, members.Length, r, relations.Length, x, excluded.Length,
+                    limit, offset, null, &IsCancelled, GCHandle.ToIntPtr(token), &page, &count, error, 512);
+                ct.ThrowIfCancellationRequested();
+                if (rc != 0) throw new IOException(ReadFixedUtf8(error, 512));
+            }
+            if (count < 0 || count > limit || (count > 0 && page == null))
+                throw new InvalidDataException("Invalid subject page.");
+            var result = new ClaimSubject[count];
+            for (int i = 0; i < count; i++)
+            {
+                ref readonly var p = ref page[i];
+                if (p.text == null) throw new InvalidDataException("Missing subject text.");
+                result[i] = new(Hash128.FromNative(p.subject), Hash128.FromNative(p.claim),
+                    Hash128.FromNative(p.relation), Hash128.FromNative(p.target), p.confidence,
+                    p.matches, p.tier, Encoding.UTF8.GetString(p.text, checked((int)p.length)));
+            }
+            return result;
+        }
+        finally
+        {
+            token.Free();
+            if (page != null) release(page, count);
         }
     }
 

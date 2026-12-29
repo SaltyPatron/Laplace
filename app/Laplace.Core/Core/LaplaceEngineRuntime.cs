@@ -10,7 +10,7 @@ namespace Laplace.Engine.Core;
 /// Native Engine calls serialize safely across concurrent managed callers and never retain
 /// unmanaged allocations across request boundaries.
 /// </summary>
-public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime
+public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimSubjectReader
 {
     private readonly ReaderWriterLockSlim _disposeLock = new();
     private nint _handle;
@@ -616,6 +616,18 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime
         {
             ObjectDisposedException.ThrowIf(_disposed || _handle == nint.Zero, this);
             return LaplaceEngineAbi.Contrast(_handle, witnesses, relation, target, subjects, paths, authority);
+        }
+        finally { _disposeLock.ExitReadLock(); }
+    }
+
+    public ClaimSubject[] ClaimSubjects(Hash128[] members, Hash128[] relations, Hash128[] excluded,
+        int limit, int offset, CancellationToken cancellationToken)
+    {
+        _disposeLock.EnterReadLock();
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed || _handle == nint.Zero, this);
+            return LaplaceEngineAbi.ClaimSubjects(_handle, members, relations, excluded, limit, offset, cancellationToken);
         }
         finally { _disposeLock.ExitReadLock(); }
     }

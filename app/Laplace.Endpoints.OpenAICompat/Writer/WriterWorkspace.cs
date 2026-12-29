@@ -44,7 +44,11 @@ internal static class WriterWorkspace
             var db = sp.GetRequiredService<SubstrateClient>().DataSource;
             return new WriterRuntime(db.OpenConnectionAsync, engine, Asset("LAPLACE_RECIPES", "recipes"),
                 Asset("LAPLACE_MANIFEST", "manifest"), isoNames,
-                LaplaceEngineRuntime.ResolveLibpqConnInfo());
+                LaplaceEngineRuntime.ResolveLibpqConnInfo())
+            {
+                Subjects = () => sp.GetRequiredService<EngineRuntimeService>().Runtime as IClaimSubjectReader
+                    ?? throw new IOException("The native subject reader is unavailable.")
+            };
         });
     }
 

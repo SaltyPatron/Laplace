@@ -1,4 +1,5 @@
 using Npgsql;
+using Laplace.Engine.Core;
 namespace Laplace.Data.Writer;
 
 // Scope is supplied by the host after resolving the principal, never by the manuscript.
@@ -6,4 +7,5 @@ public sealed record WriterRuntime(Func<CancellationToken, ValueTask<NpgsqlConne
     string? Engine, string? Recipes, string? Manifest, string? IsoNames, string? ConnInfo)
 {
     public string? Scope { get; set; }
+    public Func<IClaimSubjectReader>? Subjects { get; init; }
 }
