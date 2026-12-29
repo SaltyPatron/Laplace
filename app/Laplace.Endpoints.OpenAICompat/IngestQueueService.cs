@@ -79,6 +79,7 @@ internal sealed class IngestQueueService : IHostedService, IDisposable
     private long _memorySeq;
     private Guid? _activeQueueId;
     private Task? _activeObserver;
+    private Task? _notifications;
 
     public IngestQueueService(IServiceProvider services, ILogger<IngestQueueService> logger)
         : this(services, logger, DefaultCallbacks(), () => BuildCanonicalOrderMap(services))
@@ -156,6 +157,7 @@ internal sealed class IngestQueueService : IHostedService, IDisposable
                 }
             }
             await TryDispatchNextLockedAsync(cancellationToken).ConfigureAwait(false);
+            if (ds != null) _notifications ??= ListenAsync(ds, _shutdown.Token);
         }
         finally
         {
@@ -163,13 +165,50 @@ internal sealed class IngestQueueService : IHostedService, IDisposable
         }
     }
 
-    public Task StopAsync(CancellationToken cancellationToken)
+    // PostgreSQL notifies only after commit. Register before inspecting the
+    // durable queue, including on reconnect, so no commit can fall in the gap.
+    // No launch arguments are taken from the notification payload.
+    private async Task ListenAsync(NpgsqlDataSource database, CancellationToken stop)
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            try
+            {
+                await using var connection = await database.OpenConnectionAsync(stop).ConfigureAwait(false);
+                await using (var command = connection.CreateCommand())
+                {
+                    command.CommandText = SqlCatalog.IngestQueue.Listen;
+                    await command.ExecuteNonQueryAsync(stop).ConfigureAwait(false);
+                }
+                do
+                {
+                    await _gate.WaitAsync(stop).ConfigureAwait(false);
+                    try { await TryDispatchNextLockedAsync(stop).ConfigureAwait(false); }
+                    finally { _gate.Release(); }
+                    await connection.WaitAsync(stop).ConfigureAwait(false);
+                } while (!stop.IsCancellationRequested);
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { break; }
+            catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or TimeoutException or IOException)
+            {
+                if (stop.IsCancellationRequested) break;
+                _logger.LogWarning(ex, "Ingest queue listener disconnected. Rechecking committed work on reconnect.");
+                await Task.Delay(TimeSpan.FromSeconds(5), stop).ConfigureAwait(false);
+            }
+        }
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken)
     {
         if (Volatile.Read(ref _disposed) == 0)
         {
             try { _shutdown.Cancel(); } catch (ObjectDisposedException) { }
         }
-        return Task.CompletedTask;
+        if (_notifications is { } listening)
+        {
+            try { await listening.WaitAsync(cancellationToken).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { }
+        }
     }
 
     public void Dispose()

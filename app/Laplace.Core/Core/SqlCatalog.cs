@@ -1540,6 +1540,8 @@ public static class SqlCatalog
 
     public static class IngestQueue
     {
+        public const string Listen = "LISTEN laplace_ingest_queue";
+
         public const string Start =
             """
             UPDATE app.ingest_queue
