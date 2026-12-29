@@ -564,12 +564,6 @@ public static class SqlCatalog
             FROM public.laplace_entity_claims(ARRAY[$1::bytea], 2::smallint, $2, true, false, 160)
             """;
 
-        public const string TopRelations =
-            """
-            SELECT l.parts_json, l.confidence::numeric, l.witnesses
-            FROM public.laplace_leaderboard(ARRAY[1, 2, 3, 4], greatest(1, $1), 0, 1::bigint, 160, NULL, NULL::smallint, false) l
-            ORDER BY l.confidence DESC, l.witnesses DESC
-            """;
 
         public const string SourceAttribution =
             """

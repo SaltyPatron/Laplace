@@ -130,44 +130,6 @@ public static partial class NpgsqlSubstrateReads
             }, ct: ct, label: "consensus_in_labeled", onError: onError);
     }
 
-    public readonly record struct TopRelationEdgeRow(
-        string SubjectIdHex, string Subject, string TypeIdHex, string Type,
-        string ObjectIdHex, string Object, decimal EffMu, long Witnesses);
-
-    public static async Task<IReadOnlyList<TopRelationEdgeRow>> TopRelationsAsync(
-        NpgsqlConnection conn, int limit, CancellationToken ct,
-        NpgsqlRead.ErrorTranslator? onError = null)
-    {
-        if (limit <= 0)
-            return Array.Empty<TopRelationEdgeRow>();
-
-        const string sql = SqlCatalog.Substrate.TopRelations;
-        var raw = await NpgsqlRead.ReadRowsAsync(conn, sql,
-            static r => (PartsJson: r.IsDBNull(0) ? null : r.GetString(0), Confidence: r.GetDecimal(1), Witnesses: r.GetInt64(2)),
-            p => p.AddWithValue(limit),
-            ct: ct, label: "top_relations", onError: onError).ConfigureAwait(false);
-
-        var rows = new List<TopRelationEdgeRow>(Math.Min(raw.Count, limit));
-        foreach (var (partsJson, confidence, witnesses) in raw)
-        {
-            if (rows.Count >= limit || string.IsNullOrEmpty(partsJson)) continue;
-            using var doc = System.Text.Json.JsonDocument.Parse(partsJson);
-            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array) continue;
-            int len = doc.RootElement.GetArrayLength();
-            if (len < 3) continue;
-            var p0 = doc.RootElement[0];
-            var p1 = doc.RootElement[1];
-            var pLast = doc.RootElement[len - 1];
-            string sId = p0.TryGetProperty("id", out var v0) ? (v0.GetString() ?? "") : "";
-            string sLbl = p0.TryGetProperty("label", out var l0) && l0.ValueKind == System.Text.Json.JsonValueKind.String ? (l0.GetString() ?? sId) : sId;
-            string tId = p1.TryGetProperty("id", out var v1) ? (v1.GetString() ?? "") : "";
-            string tLbl = p1.TryGetProperty("label", out var l1) && l1.ValueKind == System.Text.Json.JsonValueKind.String ? (l1.GetString() ?? tId) : tId;
-            string oId = pLast.TryGetProperty("id", out var v2) ? (v2.GetString() ?? "") : "";
-            string oLbl = pLast.TryGetProperty("label", out var l2) && l2.ValueKind == System.Text.Json.JsonValueKind.String ? (l2.GetString() ?? oId) : oId;
-            rows.Add(new TopRelationEdgeRow(sId, sLbl, tId, tLbl, oId, oLbl, confidence, witnesses));
-        }
-        return rows;
-    }
 
     public readonly record struct SourceAttributionRow(
         string SourceIdHex, int ShareBp, long Games, double FisherWeight);

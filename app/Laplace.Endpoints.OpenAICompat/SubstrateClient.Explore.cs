@@ -98,7 +98,7 @@ internal sealed partial class SubstrateClient
             }
 
             var multiMatch = includeRelations ? await TryReadMultiMatchCountAsync(conn, budgetSeconds: 5, ct) : null;
-            IReadOnlyList<VisualizationEdge> topRelations = includeRelations ? await ReadTopRelationsAsync(conn, 20, ct) : [];
+            IReadOnlyList<VisualizationEdge> topRelations = includeRelations ? await ReadTopRelationsAsync(20, ct) : [];
 
             // Classify every live registered witness deterministically against declared recipes,
             // Merkle umbrella->group parenting, and trust class — eliminating legacy *Decomposer heuristics.

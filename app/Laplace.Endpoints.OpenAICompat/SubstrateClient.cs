@@ -253,7 +253,7 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
             if (includeConvergence)
                 multiMatch = await TryReadMultiMatchCountAsync(conn, budgetSeconds: 20, ct);
 
-            var topRelations = await ReadTopRelationsAsync(conn, Math.Max(0, topRelationLimit), ct);
+            var topRelations = await ReadTopRelationsAsync(Math.Max(0, topRelationLimit), ct);
             return new SubstrateAuditReport(counts, consensus, null, topRelations, multiMatch);
         }
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
@@ -456,18 +456,23 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
     /// index on every consensus leaf, so the top edges come from one bounded merge
     /// rather than a sort of the consensus table.
     /// </summary>
-    private static async Task<IReadOnlyList<VisualizationEdge>> ReadTopRelationsAsync(NpgsqlConnection conn, int limit, CancellationToken ct)
+    private async Task<IReadOnlyList<VisualizationEdge>> ReadTopRelationsAsync(int limit, CancellationToken ct)
     {
-        var rows = await NpgsqlSubstrateReads.TopRelationsAsync(conn, limit, ct);
-        return [.. rows.Select(t => new VisualizationEdge(
-            SubjectIdHex: t.SubjectIdHex,
-            Subject: t.Subject,
-            TypeIdHex: t.TypeIdHex,
-            Type: t.Type,
-            ObjectIdHex: t.ObjectIdHex,
-            Object: t.Object,
-            EffectiveMu: t.EffMu,
-            Witnesses: t.Witnesses))];
+        if (limit <= 0) return [];
+        var bands = await LeadersAsync([1, 2, 3, 4], limit, ct).ConfigureAwait(false);
+        return bands.SelectMany(b => b.Claims ?? [])
+            .Where(c => c.Parts.Count >= 3)
+            .OrderByDescending(c => c.Confidence).ThenByDescending(c => c.Witnesses)
+            .ThenBy(c => c.ClaimId, StringComparer.Ordinal)
+            .Take(limit)
+            .Select(static c =>
+            {
+                var s = c.Parts[0];
+                var p = c.Parts[1];
+                var o = c.Parts[^1];
+                return new VisualizationEdge(s.Id, s.Label ?? s.Id, p.Id, p.Label ?? p.Id,
+                    o.Id, o.Label ?? o.Id, (decimal)c.Confidence, c.Witnesses);
+            }).ToArray();
     }
 
 

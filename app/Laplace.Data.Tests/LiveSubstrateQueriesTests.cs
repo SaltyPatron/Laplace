@@ -95,8 +95,9 @@ public sealed class LiveSubstrateQueriesTests
         var witnesses = await NpgsqlSubstrateReads.SourceCountsApproxAsync(conn, CancellationToken.None, timeoutSeconds: 10);
         Assert.NotEmpty(witnesses);
 
-        var relations = await NpgsqlSubstrateReads.TopRelationsAsync(conn, limit: 10, CancellationToken.None);
-        Assert.NotNull(relations);
+        using var explorer = new LaplaceEngineRuntime(LaplaceEngineRuntime.FormatLibpqConnInfo(ds.ConnectionString));
+        var relations = explorer.BandLeaders([1, 2, 3, 4], 10, null, null, CancellationToken.None);
+        Assert.Equal(new[] { 1, 2, 3, 4 }, relations.Select(r => r.Band).Distinct().ToArray());
 
         var dogId = await ResolveTextIdAsync(conn, "dog");
         var record = await NpgsqlSubstrateReads.EntityRecordAsync(ds, dogId, CancellationToken.None);
@@ -227,8 +228,7 @@ public sealed class LiveSubstrateQueriesTests
         Assert.Contains(hotTrace, r => r.Event == "route" && r.OrderedContextCount > 0);
         Assert.Contains(hotTrace, r => r.Event == "emit" && r.OrderedContextCount > 0);
 
-        using var walks = new LaplaceEngineRuntime(LaplaceEngineRuntime.FormatLibpqConnInfo(ds.ConnectionString));
-        walks.ReadSnapshot(view =>
+        explorer.ReadSnapshot(view =>
         {
             var branches = view.WalkBranches("photosynthesis", null, null, depth: 2, breadth: 8, limit: 100);
             Assert.All(branches, b => Assert.InRange(b.Depth, 1, 2));
