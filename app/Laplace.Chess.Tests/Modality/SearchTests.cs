@@ -65,10 +65,35 @@ public sealed class SearchTests
     }
 
     [Fact]
+    public void RejectsSearchWhenPreviousMoverIsStillInCheck()
+    {
+        using var runtime = new LaplaceEngineRuntime();
+        var result = runtime.ChessPlay(new EngineChessRequest("7k/5K2/8/8/8/8/8/7Q w - - 0 1",
+            MaxDepth: 4, ReadSubstrate: true));
+        Assert.Equal(2, result.StatusCode);
+        Assert.True(string.IsNullOrEmpty(result.BestUci));
+    }
+
+    [Fact]
     public void FindsForcedMateInTwo()
     {
-        var r = Think("7k/5K2/8/8/8/8/8/7Q w - - 0 1", depth: 4);
+        // Qd7 leaves only Kg8, then Qg7#. Check the returned move against
+        // every legal defence, including any equivalent mating line.
+        const string fen = "7k/8/5K2/8/Q7/8/PPPPP3/8 w - - 0 1";
+        var modality = new ChessModality();
+        var root = modality.FromFen(fen);
+        Assert.DoesNotContain(modality.LegalActions(root), m => ChessMate.IsMate(modality.Apply(root, m).Board));
+        var r = Think(fen, depth: 4);
         Assert.True(r.Score >= MateThreshold, $"should force mate in two, score={r.Score}");
+        Assert.NotNull(r.BestMove);
+        var after = modality.Apply(root, r.BestMove.Value);
+        var replies = modality.LegalActions(after);
+        Assert.NotEmpty(replies);
+        foreach (var reply in replies)
+        {
+            var finish = modality.Apply(after, reply);
+            Assert.Contains(modality.LegalActions(finish), m => ChessMate.IsMate(modality.Apply(finish, m).Board));
+        }
     }
 
     [Fact]
