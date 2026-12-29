@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$Release,
     [Parameter(Mandatory)][string]$ImageSha256,
-    [ValidateSet('Turn','Entity','Position','Ranking','Library')][string]$Check,
+    [ValidateSet('Turn','Readings','Entity','Position','Ranking','Library')][string]$Check,
     [string]$WriterScope
 )
 $ErrorActionPreference = 'Stop'
@@ -90,6 +90,44 @@ try {
                 throw 'Unsupported prompt did not abstain with empty text.'
             }
             $report.unsupported = $other.Disposition
+        }
+        'Readings' {
+            $request = [Laplace.Engine.Core.EngineTurnRequest]::new()
+            $request.ModelName = 'constructive'
+            $request.FirmwarePath = Join-Path (Split-Path $env:LAPLACE_FIRMWARE) 'constructive.firmware'
+            $request.ReadOnly = $true
+            $request.Session = 'installed-reading-verification'
+            $request.Seed = 1
+            $request.IncludeDiagnostics = $true
+            $report.cases = foreach ($prompt in 'wolf hound','hound wolf','What is a dog?') {
+                $request.Prompt = $prompt
+                $watch.Restart()
+                $turn = $reader.TurnAsync($request,$ct).GetAwaiter().GetResult()
+                $elapsed = $watch.Elapsed.TotalMilliseconds
+                if ($turn.StatusCode -or !$turn.Diagnostics.Receipt) { throw "Missing receipt for $prompt $($turn.Error)" }
+                $events = $turn.Diagnostics.Receipt -split '\r?\n' | Where-Object { $_ } | ConvertFrom-Json
+                $resolve = $events | Where-Object event -eq 'resolve'
+                $frontier = $events | Where-Object event -eq 'frontier'
+                $bound = @($frontier.occurrences | Where-Object reading)
+                if ($prompt -eq 'What is a dog?') {
+                    foreach ($text in 'a dog','is a dog') {
+                        $spans = @($resolve.spans | Where-Object {
+                            $_.source -eq 'window' -and $_.id -eq $id::Text($text).ToHex() -and
+                            $_.probed -and $_.standing_claims -gt 0
+                        })
+                        if ($spans.Count -ne 1) { throw "Missing constructive interval $text" }
+                    }
+                } elseif (@($bound.index | Sort-Object -Unique).Count -ne 2) {
+                    throw "Missing concept binding for $prompt"
+                }
+                foreach ($occ in $bound) {
+                    if (!$occ.reading_list -or $occ.reading_list -in 'wordnet-pos','webster-pos','language','ptb','brown' -or
+                        $occ.reading -eq $id::Text('a').ToHex()) { throw "Non-concept binding for $prompt" }
+                }
+                [pscustomobject]@{prompt=$prompt; elapsedMs=$elapsed; disposition=$turn.Disposition
+                    bindings=$bound | Select-Object index,reading,reading_list,reading_slot
+                    spans=$resolve.spans | Where-Object probed}
+            }
         }
         'Entity' {
             $web = [Laplace.Engine.Core.WebQuery]::new($seed,$id::Text('member'),$id::Text('trajectory'),0.25,1,8,48)
