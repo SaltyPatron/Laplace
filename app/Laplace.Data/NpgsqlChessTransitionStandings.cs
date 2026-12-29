@@ -41,17 +41,7 @@ public static class NpgsqlChessTransitionStandings
 
         if (parentPos != Hash128.Zero)
         {
-            var rawChildren = new byte[childPositions.Count][];
-            for (int i = 0; i < childPositions.Count; i++)
-                rawChildren[i] = childPositions[i].ToBytes();
-
-            using var contCmd = NpgsqlCatalog.Command(conn, null, SqlCatalog.Get("chess.continuations"), parameters =>
-            {
-                parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = parentPos.ToBytes() });
-                parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = rawChildren });
-                // Request every rated trajectory. No posting prefix defines a standing.
-                parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = DBNull.Value });
-            });
+            using var contCmd = Continuations(conn, parentPos, childPositions);
             using var contReader = contCmd.ExecuteReader();
             var byChild = new Dictionary<Hash128, Row>(childPositions.Count);
             while (contReader.Read())
@@ -112,22 +102,14 @@ public static class NpgsqlChessTransitionStandings
         CancellationToken ct = default)
     {
         var map = new Dictionary<Hash128, Row>(claims.Count);
-        if (claims.Count == 0 || childPositions.Count != claims.Count) return map;
+        if (childPositions.Count != claims.Count)
+            throw new ArgumentException("Each move must have a child position and claim.", nameof(childPositions));
+        if (claims.Count == 0) return map;
         await using var conn = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
 
         if (parentPos != Hash128.Zero)
         {
-            var rawChildren = new byte[childPositions.Count][];
-            for (int i = 0; i < childPositions.Count; i++)
-                rawChildren[i] = childPositions[i].ToBytes();
-
-            await using (var contCmd = NpgsqlCatalog.Command(conn, null, SqlCatalog.Get("chess.continuations"), parameters =>
-            {
-                parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = parentPos.ToBytes() });
-                parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bytea, Value = rawChildren });
-                // Request every rated trajectory. No posting prefix defines a standing.
-                parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = DBNull.Value });
-            }))
+            await using (var contCmd = Continuations(conn, parentPos, childPositions))
             {
                 await using var contReader = await contCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
                 var byChild = new Dictionary<Hash128, Row>(childPositions.Count);
@@ -164,6 +146,19 @@ public static class NpgsqlChessTransitionStandings
         }
 
         return map;
+    }
+
+    private static NpgsqlCommand Continuations(NpgsqlConnection connection, Hash128 parent,
+                                               IReadOnlyList<Hash128> children)
+    {
+        // The server rejects overflowing evidence sets. A prefix is never a standing.
+        int cap = LaplaceEngineAbi.ChessTrajectoryCap();
+        return NpgsqlCatalog.Command(connection, null, SqlCatalog.Get("chess.continuations"), parameters =>
+        {
+            parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = parent.ToBytes() });
+            AddIds(parameters, children);
+            parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = cap });
+        });
     }
 
     private static void AddIds(NpgsqlParameterCollection parameters, IReadOnlyCollection<Hash128> claims)

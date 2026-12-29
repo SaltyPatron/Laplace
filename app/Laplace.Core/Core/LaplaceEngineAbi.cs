@@ -354,6 +354,14 @@ public static unsafe class LaplaceEngineAbi
         return _chessPlay(h, req, @out);
     }
 
+    public static int ChessTrajectoryCap()
+    {
+        EnsureLoaded();
+        var read = (delegate* unmanaged[Cdecl]<int>)NativeLibrary.GetExport(Handle.Value, "lp_engine_chess_trajectory_cap");
+        int cap = read();
+        return cap > 0 ? cap : throw new InvalidOperationException("Chess firmware must supply a positive trajectory cap.");
+    }
+
     public static int lp_engine_mold_checkpoint(nint h, LpEngineMoldRequest* req, LpEngineMoldResponse* @out)
     {
         EnsureLoaded();
