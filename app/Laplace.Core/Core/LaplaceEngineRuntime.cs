@@ -355,7 +355,8 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimS
                 LpEngineTurnResponse nativeOut = default;
                 try
                 {
-                    int rc = LaplaceEngineAbi.Turn(_handle, &nativeReq, &nativeOut, ct);
+                    int rc = LaplaceEngineAbi.Turn(_handle, &nativeReq, &nativeOut, ct,
+                        request.IncludeDiagnostics, out var diagnostics);
                     var shares = new List<EngineWitnessShare>(checked((int)nativeOut.nshares));
                     if (nativeOut.shares != null)
                     {
@@ -417,7 +418,7 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimS
                         Shares: shares,
                         Ordinal: nativeOut.ordinal > 0 ? nativeOut.ordinal : 1,
                         TurnsBefore: nativeOut.turns_before,
-                        Steps: steps);
+                        Steps: steps) { Diagnostics = diagnostics };
                 }
                 finally
                 {

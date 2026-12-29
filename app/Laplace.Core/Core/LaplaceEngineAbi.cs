@@ -422,9 +422,45 @@ public static unsafe partial class LaplaceEngineAbi
         return status;
     }
 
-    internal static int Turn(nint handle, LpEngineTurnRequest* request,
-        LpEngineTurnResponse* response, CancellationToken ct)
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeDiagnostics
     {
+        public byte* receipt;
+        public nuint receiptBytes;
+        public byte* trace;
+        public nuint traceBytes;
+    }
+
+    internal static int Turn(nint handle, LpEngineTurnRequest* request,
+        LpEngineTurnResponse* response, CancellationToken ct, bool capture, out EngineTurnDiagnostics? diagnostics)
+    {
+        diagnostics = null;
+        if (capture)
+        {
+            ct.ThrowIfCancellationRequested();
+            EnsureLoaded();
+            var read = (delegate* unmanaged[Cdecl]<nint, LpEngineTurnRequest*, LpEngineTurnResponse*,
+                delegate* unmanaged[Cdecl]<nint, int>, nint, NativeDiagnostics*, int>)
+                NativeLibrary.GetExport(Handle.Value, "lp_engine_turn_diagnostics");
+            var release = (delegate* unmanaged[Cdecl]<NativeDiagnostics*, void>)
+                NativeLibrary.GetExport(Handle.Value, "lp_engine_diagnostics_free");
+            var guard = GCHandle.Alloc(ct);
+            NativeDiagnostics channels = default;
+            try
+            {
+                int status = read(handle, request, response, &IsCancelled, GCHandle.ToIntPtr(guard), &channels);
+                if (status != 0) ct.ThrowIfCancellationRequested();
+                else diagnostics = new EngineTurnDiagnostics(
+                    Encoding.UTF8.GetString(channels.receipt, checked((int)channels.receiptBytes)),
+                    Encoding.UTF8.GetString(channels.trace, checked((int)channels.traceBytes)));
+                return status;
+            }
+            finally
+            {
+                release(&channels);
+                guard.Free();
+            }
+        }
         if (!ct.CanBeCanceled) return lp_engine_turn(handle, request, response);
         ct.ThrowIfCancellationRequested();
         EnsureLoaded();
@@ -610,7 +646,12 @@ public sealed record EngineTurnRequest(
     string? CodeLang = null,
     string? VerifyCommand = null,
     int OodaRounds = 0,
-    bool WriteFile = false);
+    bool WriteFile = false)
+{
+    public bool IncludeDiagnostics { get; init; }
+}
+
+public sealed record EngineTurnDiagnostics(string Receipt, string Trace);
 
 public sealed record EngineWitnessShare(
     Hash128 Witness,
@@ -651,7 +692,10 @@ public sealed record EngineTurnResponse(
     IReadOnlyList<EngineWitnessShare> Shares,
     int Ordinal = 1,
     int TurnsBefore = 0,
-    IReadOnlyList<EngineTurnStep>? Steps = null);
+    IReadOnlyList<EngineTurnStep>? Steps = null)
+{
+    public EngineTurnDiagnostics? Diagnostics { get; init; }
+}
 
 public sealed record EngineChessRequest(
     string Fen,

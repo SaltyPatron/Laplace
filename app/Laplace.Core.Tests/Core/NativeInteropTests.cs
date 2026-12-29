@@ -46,6 +46,8 @@ public class NativeInteropTests
     [Fact]
     public void RankingLayouts()
     {
+        Assert.Equal(32, Marshal.SizeOf<LaplaceEngineAbi.NativeDiagnostics>());
+        Assert.Equal(16, Marshal.OffsetOf<LaplaceEngineAbi.NativeDiagnostics>("trace").ToInt32());
         Assert.Equal(40, Marshal.SizeOf<LaplaceEngineAbi.NativePositionQuery>());
         Assert.Equal(104, Marshal.SizeOf<LaplaceEngineAbi.NativeContinuation>());
         Assert.Equal(72, Marshal.OffsetOf<LaplaceEngineAbi.NativeContinuation>("games").ToInt32());
