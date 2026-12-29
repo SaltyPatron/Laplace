@@ -94,6 +94,9 @@ public class NativeInteropTests
     {
         Assert.Equal(32, Marshal.SizeOf<LaplaceEngineAbi.NativeLabel>());
         Assert.Equal(24, Marshal.SizeOf<LaplaceEngineAbi.NativeSenseQuery>());
+        Assert.Equal(24, Marshal.SizeOf<LaplaceEngineAbi.NativeBands>());
+        Assert.Equal(64, Marshal.SizeOf<LaplaceEngineAbi.NativeBandRow>());
+        Assert.Equal(56, Marshal.OffsetOf<LaplaceEngineAbi.NativeBandRow>("band").ToInt32());
         Assert.Equal(168, Marshal.SizeOf<LaplaceEngineAbi.NativeSense>());
         Assert.Equal(144, Marshal.OffsetOf<LaplaceEngineAbi.NativeSense>("confidence").ToInt32());
         Assert.Equal(240, Marshal.SizeOf<LaplaceEngineAbi.NativeEdge>());

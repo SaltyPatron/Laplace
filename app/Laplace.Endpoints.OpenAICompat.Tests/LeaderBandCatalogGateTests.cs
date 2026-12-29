@@ -4,9 +4,7 @@ using Xunit;
 namespace Laplace.Endpoints.OpenAICompat.Tests;
 
 /// <summary>
-/// Leaders read the bounded leaderboard and the immutable band-name catalog in one
-/// set-wise command (<c>leaders.native_named</c>); the live <c>converse.relation_bands()</c>
-/// census is never on the request path.
+/// Both transports use the same bounded native page including band names.
 /// </summary>
 public sealed class LeaderBandCatalogGateTests
 {
@@ -14,10 +12,10 @@ public sealed class LeaderBandCatalogGateTests
     public void Leaders_UsesOneNamedSetWiseReadWithoutLiveCountAggregate()
     {
         var text = Read("app/Laplace.Endpoints.OpenAICompat/SubstrateClient.Matchup.cs");
-        var method = ExtractMethod(text, "public async Task<IReadOnlyList<BandLeaders>> LeadersAsync");
+        var method = ExtractMethod(text, "public Task<IReadOnlyList<BandLeaders>> LeadersAsync(int[] bands, int perBand, string?");
 
-        Assert.Contains("NpgsqlSubstrateReads.ClaimLeadersNamedAsync(", method);
-        Assert.DoesNotContain("NpgsqlSubstrateReads.BandLeadersAsync(", method);
+        Assert.Contains("reader.BandLeaders(bands, perBand, preferredLang, null, ct)", method);
+        Assert.DoesNotContain("NpgsqlSubstrateReads.", method);
         Assert.DoesNotContain("RelationBandsAsync(", method);
         Assert.DoesNotContain("Task.WhenAll", method);
     }
@@ -25,19 +23,15 @@ public sealed class LeaderBandCatalogGateTests
     [Fact]
     public void NamedLeaderRead_UsesNativeCatalogAndNeverLiveCensus()
     {
-        var text = Read("app/Laplace.Data/NpgsqlSubstrateReads.BandLeaders.cs");
+        var mcp = Read("app/Laplace.Mcp/SubstrateTools.cs");
+        var abi = Read("app/Laplace.Core/Core/LaplaceEngineAbi.Explore.cs");
         var catalog = Read("app/Laplace.Core/Core/SqlCatalog.cs");
-        Assert.Contains("SqlCatalog.Get(\"leaders.native_named\")", text);
-        Assert.DoesNotContain("SELECT ", text);
-        Assert.Contains("[\"leaders.native_named\"]", catalog);
-        int start = catalog.IndexOf("[\"leaders.native_named\"]", StringComparison.Ordinal);
-        int end = catalog.IndexOf("\n        [\"", start + 1, StringComparison.Ordinal);
-        string named = end < 0 ? catalog[start..] : catalog[start..end];
-        Assert.Contains("public.laplace_leaderboard(", named);
-        Assert.DoesNotContain("laplace_claims_each", named);
-        Assert.DoesNotContain("BandLeadersNamedAsync(", Read("app/Laplace.Endpoints.OpenAICompat/SubstrateClient.Matchup.cs"));
-        Assert.DoesNotContain("FROM converse.relation_bands()", named);
-        Assert.DoesNotContain("JOIN converse.relation_bands()", named);
+        Assert.Contains(".BandLeaders(bands, per, null, null, ct)", mcp);
+        Assert.Contains("ReadProjection<NativeBandRow, NamedLeader>", abi);
+        Assert.Contains("\"lp_engine_band_leaders\"", abi);
+        Assert.DoesNotContain("ClaimLeadersNamedAsync", mcp);
+        Assert.DoesNotContain("leaders.native_named", catalog);
+        Assert.DoesNotContain("LATERAL public.laplace_leaderboard", catalog);
     }
 
     private static string ExtractMethod(string text, string signaturePrefix)

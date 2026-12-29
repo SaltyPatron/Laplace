@@ -511,9 +511,8 @@ public sealed partial class SubstrateTools : IMcpTools
         int[] bands = bandList.ToArray();
         int per = PositiveInt(args, "limit", 10);
 
-        var rows = NpgsqlSubstrateReads.ClaimLeadersNamedAsync(_dbReadOnly, bands, per, ct)
-            .GetAwaiter().GetResult();
-        return JsonRows(rows.Where(r => r.ClaimId is not null).Select(r => new JsonObject
+        var rows = _engine.Value.BandLeaders(bands, per, null, null, ct);
+        return JsonRows(rows.Select(r => new JsonObject
         {
             ["band"] = r.Band,
             ["name"] = r.BandName,

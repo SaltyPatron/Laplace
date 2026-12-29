@@ -40,8 +40,11 @@ public interface IEngineInventory
     EvidenceEdge[] SourceRoster(Hash128 source, int limit, string? snapshot, CancellationToken ct);
     EngineWitnessShare[] WitnessAttributionBp(Hash128[] claims, string? snapshot, CancellationToken ct);
 }
+public sealed record NamedLeader(int Band, string BandName, string ClaimId, string Parts, double Confidence,
+    long Witnesses, string Trajectory);
 public interface IExplorerReader
 {
+    NamedLeader[] BandLeaders(int[] bands, int perBand, string? language, string? snapshot, CancellationToken ct);
     EvidenceEdge[] Leaderboard(LeaderQuery query, string? snapshot, CancellationToken ct);
     EvidenceEdge[] GraphWalk(WalkQuery query, string? snapshot, CancellationToken ct);
     EvidenceEdge[] EntityWeb(WebQuery query, string? snapshot, CancellationToken ct);
@@ -158,6 +161,38 @@ public static unsafe partial class LaplaceEngineAbi
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativeSource { public lp_id source; public int limit; }
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeBands { public int* bands; public byte* language; public int count, perBand; }
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeBandRow
+    {
+        public lp_id claim;
+        public nint name, parts, trajectory;
+        public double confidence;
+        public long witnesses;
+        public int band;
+        private static string Text(nint p) => Marshal.PtrToStringUTF8(p) ??
+            throw new InvalidDataException("Missing named leaderboard field.");
+        public readonly NamedLeader Read() => new(band, Text(name), Hash128.FromNative(claim).ToHex(),
+            Text(parts), confidence, witnesses, Text(trajectory));
+    }
+
+    internal static NamedLeader[] BandLeaders(nint handle, int[] bands, int perBand, string? language,
+        string? snapshot, CancellationToken ct)
+    {
+        if (bands is not { Length: > 0 } || bands.Any(x => x < 0))
+            throw new ArgumentException("At least one nonnegative band is required.", nameof(bands));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(perBand);
+        int[] ordered = bands.Distinct().Order().ToArray();
+        fixed (int* keys = ordered)
+        fixed (byte* lang = NativeStringArgument(string.IsNullOrWhiteSpace(language) ? null : language.Trim()))
+        {
+            NativeBands query = new() { bands = keys, language = lang, count = ordered.Length, perBand = perBand };
+            return ReadProjection<NativeBandRow, NamedLeader>(handle, "lp_engine_band_leaders",
+                "lp_engine_band_leaders_free", &query, snapshot, ct, static row => row.Read());
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativeAttribution { public lp_id* claims; public int count; }
     [StructLayout(LayoutKind.Sequential)]

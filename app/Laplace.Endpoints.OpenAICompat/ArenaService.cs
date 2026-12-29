@@ -461,23 +461,8 @@ internal sealed partial class ArenaService
         return decomposedCoord;
     }
 
-    private static double[] ComputeMidpoint4d(double[] a, double[] b)
-    {
-        try
-        {
-            return Math4d.Centroid(new[] { a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3] });
-        }
-        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
-        {
-            return
-            [
-                (a[0] + b[0]) * 0.5,
-                (a[1] + b[1]) * 0.5,
-                (a[2] + b[2]) * 0.5,
-                (a[3] + b[3]) * 0.5,
-            ];
-        }
-    }
+    private static double[] ComputeMidpoint4d(double[] a, double[] b) =>
+        Math4d.Centroid(new[] { a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3] });
 
     private static double Norm4d(double[] v) =>
         Math.Sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3]);

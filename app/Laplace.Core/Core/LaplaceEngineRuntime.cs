@@ -779,6 +779,9 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimS
     public EngineWitnessShare[] WitnessAttributionBp(Hash128[] claims, string? snapshot, CancellationToken ct) =>
         WithHandle(h => LaplaceEngineAbi.WitnessAttributionBp(h, claims, snapshot, ct));
 
+    public NamedLeader[] BandLeaders(int[] bands, int perBand, string? language, string? snapshot, CancellationToken ct) =>
+        WithHandle(h => LaplaceEngineAbi.BandLeaders(h, bands, perBand, language, snapshot, ct));
+
     public LexicalSense[] LexicalSenses(Hash128 term, int limit, bool edition, string? snapshot, CancellationToken ct) =>
         WithHandle(h => LaplaceEngineAbi.LexicalSenses(h, term, limit, edition, snapshot, ct));
 

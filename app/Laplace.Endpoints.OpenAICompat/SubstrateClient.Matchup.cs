@@ -17,20 +17,21 @@ internal sealed partial class SubstrateClient
         LeadersAsync(bands, perBand, null, ct);
 
     /// <summary>Top consensus edges per salience band, fully labeled in the preferred language.</summary>
-    public async Task<IReadOnlyList<BandLeaders>> LeadersAsync(int[] bands, int perBand, string? preferredLang, CancellationToken ct)
+    public Task<IReadOnlyList<BandLeaders>> LeadersAsync(int[] bands, int perBand, string? preferredLang, CancellationToken ct)
     {
-        var claims = await NpgsqlSubstrateReads.ClaimLeadersNamedAsync(
-            _dataSource, bands, perBand, preferredLang, ct, TranslateSubstrateError).ConfigureAwait(false);
-        return claims.GroupBy(r => new { r.Band, r.BandName }).OrderBy(g => g.Key.Band)
+        if (_engineRuntime.Runtime is not IExplorerReader reader)
+            throw new IOException("Native leaderboard reader unavailable.");
+        var claims = reader.BandLeaders(bands, perBand, preferredLang, null, ct);
+        var groups = claims.GroupBy(r => new { r.Band, r.BandName }).OrderBy(g => g.Key.Band)
             .Select(g =>
             {
-                var claimRows = g.Where(r => r.ClaimId is not null).Select(r => new ClaimLeaderRow(
-                    r.ClaimId!,
-                    System.Text.Json.JsonSerializer.Deserialize<ClaimLeaderPart[]>(r.Parts!)
+                var claimRows = g.Select(r => new ClaimLeaderRow(
+                    r.ClaimId,
+                    System.Text.Json.JsonSerializer.Deserialize<ClaimLeaderPart[]>(r.Parts)
                         ?? throw new InvalidDataException("Claim leaders returned no ordered constituents."),
-                    r.Confidence!.Value,
-                    r.Witnesses!.Value,
-                    r.Trajectory!)).ToArray();
+                    r.Confidence,
+                    r.Witnesses,
+                    r.Trajectory)).ToArray();
 
                 var edgeRows = claimRows
                     .Where(static c => c.Parts.Count >= 2)
@@ -54,6 +55,7 @@ internal sealed partial class SubstrateClient
 
                 return new BandLeaders(g.Key.Band, g.Key.BandName, edgeRows, claimRows);
             }).ToList();
+        return Task.FromResult<IReadOnlyList<BandLeaders>>(groups);
     }
 
     /// <summary>
