@@ -120,9 +120,20 @@ public static unsafe partial class LaplaceEngineAbi
             BandLeaders(Active(), bands, perBand, language, _snapshot, _ct);
         public EntityProjection? Entity(EntityQuery query) => ExploreEntity(Active(), query, _snapshot, _ct);
         public EngineWitnessShare[] Attribution(Hash128[] claims) => WitnessAttributionBp(Active(), claims, _snapshot, _ct);
-        public Dictionary<string, string> WitnessLabels() =>
-            Read(EntitySection.WitnessInventory, [], static r => (Id: r.Hex(0), Name: r.Text(5)))
-                .ToDictionary(r => r.Id, r => string.IsNullOrEmpty(r.Name) ? r.Id : r.Name, StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, string> WitnessLabels()
+        {
+            var sources = Read(EntitySection.WitnessInventory, [], static r =>
+                (Id: r.Hex(0), Root: r.IsDBNull(2) ? null : r.Hex(2), Name: r.Text(5)));
+            var labels = sources.ToDictionary(r => r.Id,
+                r => string.IsNullOrEmpty(r.Name) ? r.Id : r.Name, StringComparer.OrdinalIgnoreCase);
+            // Unrestricted attribution awards one share per dependence root.
+            // A root need not itself be a registered witness. Its label names
+            // the registered family, without splitting or duplicating credit.
+            foreach (var group in sources.Where(s => s.Root != null).GroupBy(s => s.Root!))
+                labels.TryAdd(group.Key, string.Join(" / ", group.Select(s => labels[s.Id])
+                    .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)));
+            return labels;
+        }
 
         public T[] Read<T>(EntitySection section, IReadOnlyList<byte[]> keys, SectionMap<T> map,
             int limit = -1, int fanout = 0, int nodes = 0, IReadOnlyList<string?>? terms = null,

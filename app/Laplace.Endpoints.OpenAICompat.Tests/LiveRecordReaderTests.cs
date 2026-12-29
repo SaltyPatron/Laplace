@@ -88,8 +88,16 @@ public sealed class LiveRecordReaderTests(ITestOutputHelper output)
         Assert.True(right.Correct);
         Assert.Equal(challenge.Target.Id, right.TargetId);
         Assert.Equal(10000, right.Shares.Sum(s => s.ShareBp));
-        var sources = client.ReadSnapshot(v => v.WitnessLabels(), ct);
-        Assert.All(right.Shares, s => Assert.True(sources.ContainsKey(s.WitnessId)));
+        await using var conn = new NpgsqlConnection(connection);
+        await conn.OpenAsync(ct);
+        var registered = await NpgsqlSubstrateReads.WitnessInventoryAsync(conn, ct);
+        var roots = registered.Select(s => s.LineageHex ?? s.WitnessHex).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Assert.All(right.Shares, s =>
+        {
+            Assert.Contains(s.WitnessId, roots);
+            Assert.NotEqual(s.WitnessId, s.Label);
+        });
+        Assert.Equal(right.Shares.Count, right.Shares.Select(s => s.WitnessId).Distinct().Count());
     }
 
     [SkippableFact]
