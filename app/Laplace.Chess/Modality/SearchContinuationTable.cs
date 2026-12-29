@@ -6,7 +6,7 @@ namespace Laplace.Modality.Chess;
 /// Cache of witnessed continuations for one search. Keys are
 /// <see cref="ChessEngineIdentity"/> values, the same position identity the
 /// game already uses. The table does not mint a second identity.
-/// Seed it before <see cref="Search.Think"/> and do not mutate it during a search.
+/// Seed it before reading continuations and do not mutate it during a read.
 /// Search uses <see cref="Entry.PreferredMove"/> to order interior nodes.
 /// <see cref="Entry.WitnessedEvaluationCp"/> is stored for the leaf blend and is
 /// not added again at every ply.

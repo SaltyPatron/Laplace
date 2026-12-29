@@ -1,3 +1,5 @@
+using Laplace.Engine.Core;
+
 namespace Laplace.Modality.Chess;
 
 public readonly record struct EpdPosition(string Fen, IReadOnlyList<string> Best, IReadOnlyList<string> Avoid, string Id);
@@ -38,23 +40,31 @@ public static class ChessTactics
 
     public static TacticResult Solve(EpdPosition pos, int depth)
     {
+        using var runtime = new LaplaceEngineRuntime();
+        return Solve(runtime, pos, depth, default);
+    }
+
+    private static TacticResult Solve(ILaplaceEngineRuntime runtime, EpdPosition pos, int depth, CancellationToken ct)
+    {
         var board = Board.FromFen(pos.Fen);
         var legal = MoveGen.Legal(board);
-        var r = new Search(EvalTerm.All).Think(board, new Search.Limits(MaxDepth: depth));
-        string engine = r.BestMove?.ToUci() ?? "(none)";
+        var r = NativeAnalysis.Analyze(runtime, new ChessState(board), depth, true, ct);
+        string engine = r.BestUci;
 
         var bestUci = pos.Best.Select(s => San.Resolve(board, legal, s)?.ToUci()).Where(u => u is not null).ToHashSet();
         var avoidUci = pos.Avoid.Select(s => San.Resolve(board, legal, s)?.ToUci()).Where(u => u is not null).ToHashSet();
         bool solved = bestUci.Count > 0 ? bestUci.Contains(engine)
                     : avoidUci.Count > 0 && !avoidUci.Contains(engine);
-        return new TacticResult(pos.Id, solved, engine, string.Join("/", pos.Best.Concat(pos.Avoid)), r.Score);
+        return new TacticResult(pos.Id, solved, engine, string.Join("/", pos.Best.Concat(pos.Avoid)), r.ScoreCp);
     }
 
-    public static (int Solved, int Total, IReadOnlyList<TacticResult> Results) Run(IEnumerable<string> epdLines, int depth)
+    public static (int Solved, int Total, IReadOnlyList<TacticResult> Results) Run(IEnumerable<string> epdLines, int depth,
+        CancellationToken ct = default, ILaplaceEngineRuntime? runtime = null)
     {
+        using var owned = runtime is null ? new LaplaceEngineRuntime() : null;
         var results = new List<TacticResult>();
         foreach (var line in epdLines)
-            if (Parse(line) is { } pos) results.Add(Solve(pos, depth));
+            if (Parse(line) is { } pos) results.Add(Solve(runtime ?? owned!, pos, depth, ct));
         return (results.Count(r => r.Solved), results.Count, results);
     }
 }

@@ -20,21 +20,24 @@ public static class ChessGameReview
     private const int CplCap = 2000;
     private const int MateRange = 20_000;
 
-    public static IReadOnlyList<ReviewedGame> ReviewFile(string path, int depth = 4, int maxGames = 0)
+    public static IReadOnlyList<ReviewedGame> ReviewFile(string path, int depth = 4, int maxGames = 0,
+        CancellationToken ct = default, ILaplaceEngineRuntime? runtime = null)
     {
+        using var owned = runtime is null ? new LaplaceEngineRuntime() : null;
         var outv = new List<ReviewedGame>();
         foreach (var file in Files(path))
         {
             foreach (var gameText in PgnGames.StreamGames(file))
             {
-                if (ReviewGameText(gameText, depth) is { } g) outv.Add(g);
+                if (ReviewGameText(gameText, depth, ct, runtime ?? owned!) is { } g) outv.Add(g);
                 if (maxGames > 0 && outv.Count >= maxGames) return outv;
             }
         }
         return outv;
     }
 
-    public static ReviewedGame? ReviewGameText(string gameText, int depth = 4)
+    public static ReviewedGame? ReviewGameText(string gameText, int depth = 4,
+        CancellationToken ct = default, ILaplaceEngineRuntime? runtime = null)
     {
         var bytes = Encoding.UTF8.GetBytes(gameText);
         List<string> sans; GameOutcome? result;
@@ -44,8 +47,8 @@ public static class ChessGameReview
         if (result is null) return null;
 
         var m = new ChessModality();
-        var best = new Search(EvalTerm.All);
-        var verify = new Search(EvalTerm.All);
+        using var owned = runtime is null ? new LaplaceEngineRuntime() : null;
+        runtime ??= owned!;
         var worst = new List<ReviewedMove>();
         double wSum = 0, bSum = 0; int wN = 0, bN = 0, wBlunders = 0, bBlunders = 0, plies = 0;
         int minWhiteEval = 0, maxWhiteEval = 0;
@@ -61,16 +64,17 @@ public static class ChessGameReview
             if (played is null) break;
             bool white = state.Board.WhiteToMove;
 
-            var br = best.Think(state, new Search.Limits(MaxDepth: depth));
-            int whiteEval = white ? br.Score : -br.Score;
+            var br = NativeAnalysis.Analyze(runtime, state, depth, true, ct);
+            int whiteEval = white ? br.ScoreCp : -br.ScoreCp;
             if (Math.Abs(whiteEval) < MateRange) { minWhiteEval = Math.Min(minWhiteEval, whiteEval); maxWhiteEval = Math.Max(maxWhiteEval, whiteEval); }
-            int cpl = 0; string bestUci = br.BestMove?.ToUci() ?? "";
-            if (br.BestMove is { } bm && bm.ToUci() != played.Value.ToUci())
+            int cpl = 0; string bestUci = br.BestUci;
+            if (bestUci != played.Value.ToUci())
             {
                 var afterPlayed = m.Apply(state, played.Value);
-                var pr = verify.Think(afterPlayed, new Search.Limits(MaxDepth: Math.Max(1, depth - 1)));
-                int playedValue = -pr.Score;
-                cpl = Clamp(br.Score, playedValue);
+                int playedValue = m.Terminal(afterPlayed) is { } terminal
+                    ? terminal.IsDraw || terminal.IsUnknown ? 0 : terminal.Winner == (white ? 0 : 1) ? MateRange : -MateRange
+                    : -NativeAnalysis.Analyze(runtime, afterPlayed, Math.Max(1, depth - 1), true, ct).ScoreCp;
+                cpl = Clamp(br.ScoreCp, playedValue);
             }
 
             string tag = cpl >= BlunderCp ? "blunder" : cpl >= MistakeCp ? "mistake"

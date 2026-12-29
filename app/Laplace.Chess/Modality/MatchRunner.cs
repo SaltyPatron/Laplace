@@ -152,25 +152,13 @@ public static class MatchRunner
         return legal[rng.Next(legal.Count)];
     }
 
-    public static MoveChooser Searcher(int depth, EvalTerm terms = EvalTerm.All, IRootBias? bias = null)
-    {
-        var search = new Search(terms, bias);
-        return (s, rng) => search.Think(
-            s, new Search.Limits(MaxDepth: depth)).BestMove!.Value;
-    }
+    public static MoveChooser Searcher(int depth, ILaplaceEngineRuntime runtime, bool substrate,
+        CancellationToken ct = default) =>
+        (state, _) => NativeAnalysis.Choose(runtime, state, depth, substrate, ct);
 
-    public static Func<MoveChooser> SearcherFactory(
-        int depth, EvalTerm terms = EvalTerm.All, IRootBias? bias = null, int ttBits = 16,
-        int[][]? mgPst = null, int[][]? egPst = null, CancellationToken ct = default,
-        ISearchPositionEvaluator? positionEvaluator = null,
-        Func<Board, SearchTablebaseVerdict?>? tablebase = null)
-        => () =>
-        {
-            var search = new Search(
-                terms, bias, ttBits, mgPst, egPst, positionEvaluator, tablebase);
-            return (s, rng) => search.Think(
-                s, new Search.Limits(MaxDepth: depth), ct).BestMove!.Value;
-        };
+    public static Func<MoveChooser> SearcherFactory(int depth, ILaplaceEngineRuntime runtime,
+        bool substrate, CancellationToken ct = default, NativeMatchCounters? counters = null) =>
+        () => (state, _) => NativeAnalysis.Choose(runtime, state, depth, substrate, ct, counters);
 
     private sealed record BufferedLiveGame(
         Hash128 GameId,

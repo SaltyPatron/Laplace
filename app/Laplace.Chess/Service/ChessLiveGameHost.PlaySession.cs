@@ -204,6 +204,7 @@ public sealed partial class ChessLiveGameHost
         // A recording started after a reply finishes before its writer and pool close.
         try { await _completions.All(); } catch { /* each failure is already a retryable receipt */ }
         _writeGate.Dispose();
+        if (_nativeSearch.IsValueCreated) _nativeSearch.Value.Dispose();
         await _ds.DisposeAsync();
     }
 

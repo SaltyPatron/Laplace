@@ -10,58 +10,30 @@ namespace Laplace.Chess.Service.Tests;
 [Trait("Tier", "fast")]
 public sealed class ChessSearchProviderReceiptTests
 {
-    private sealed class RootBias : IRootBias
+    [Fact]
+    public void ReadOnlyAnalysisReportsOnlyConsumedProviders()
     {
-        public int[] Bonus(Board root, IReadOnlyList<ChessMove> moves)
-        {
-            var result = new int[moves.Count];
-            if (result.Length > 0) result[0] = 25;
-            return result;
-        }
+        using var runtime = new LaplaceEngineRuntime();
+        var state = new ChessModality().Initial();
+        var local = NativeAnalysis.Analyze(runtime, state, 1, false);
+        Assert.Equal(0UL, local.DbProbes);
+        Assert.Contains(local.BestUci, MoveGen.Legal(state.Board).Select(m => m.ToUci()));
+        Assert.False(local.FromSyzygy);
     }
 
     [Fact]
-    public void ReceiptCountsProvidersOnlyWhenSearchConsumesThem()
+    public void ConfigurationUsesReplayedHistory()
     {
-        var configured = new ChessSearchConfiguration(substrate: true, rootBias: new RootBias());
-        var search = configured.BuildSearch(ttBits: 10);
-
-        var result = search.Think(
-            Board.FromFen(ChessModality.StartFen),
-            new Search.Limits(MaxDepth: 1, MaxNodes: 100_000, MaxTimeMs: 5_000));
-        var solved = search.Think(
-            Board.FromFen("4k3/8/8/8/8/8/8/3QK3 w - - 0 1"),
-            new Search.Limits(MaxDepth: 1, MaxNodes: 100_000, MaxTimeMs: 5_000));
-        var receipt = configured.Receipt();
-
-        Assert.NotNull(result.BestMove);
-        Assert.NotNull(solved.BestMove);
-        Assert.True(receipt.RootSteerReads > 0);
-        Assert.True(receipt.RootMovesInfluenced > 0);
-        Assert.Contains("syzygy=", receipt.Summary);
-        Assert.DoesNotContain("position=", receipt.Summary);
-    }
-
-    [Fact]
-    public void Configuration_CarriesTheContinuationTableIntoSearch()
-    {
-        var start = Board.FromFen(ChessModality.StartFen);
-        var limits = new Search.Limits(MaxDepth: 3);
-        var configured = new ChessSearchConfiguration(substrate: false, rootBias: null);
-        var search = configured.BuildSearch(ttBits: 12);
-        var cold = search.Think(start, limits);
-
-        var table = new SearchContinuationTable();
-        var replyBoard = start.Clone();
-        MoveApply.Make(replyBoard, cold.BestMove!.Value);
-        table.SeedActiveGame(replyBoard, [MoveGen.Legal(replyBoard)[0]]);
-        configured.Continuations = table;
-        configured.ApplyTo(search);
-        var warm = search.Think(start, limits);
-
-        Assert.Equal(cold.BestMove, warm.BestMove);
-        Assert.Equal(cold.Score, warm.Score);
-        Assert.True(warm.Nodes < cold.Nodes);
+        using var runtime = new LaplaceEngineRuntime();
+        var m = new ChessModality();
+        var state = m.Initial();
+        state = m.Apply(state, MoveGen.Legal(state.Board).Single(x => x.ToUci() == "e2e4"));
+        var configuration = new ChessSearchConfiguration(false, null);
+        var move = configuration.BuildSearch(runtime, 2)(state, new Random(0));
+        var expected = runtime.ChessPlay(new EngineChessRequest(ChessModality.StartFen,
+            UciMoves: ["e2e4"], MaxDepth: 2, MaxWallUs: ulong.MaxValue, ReadSubstrate: false));
+        Assert.Equal(0, expected.StatusCode);
+        Assert.Equal(expected.BestUci, move.ToUci());
     }
 
     [Fact]

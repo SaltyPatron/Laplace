@@ -26,23 +26,18 @@ public static partial class ChessLabRunners
 
         var liveHost = await lab.GetLiveHostAsync(ct);
 
-        var ds = liveHost.DataSource;
-        var nativeRuntime = mode == "off"
-            || string.Equals(LaplaceInstall.TryGetProcessOrMachineSetting("LAPLACE_CHESS_NATIVE"), "0", StringComparison.Ordinal)
-            ? null
-            : lab.ResolveNativeRuntime(ds);
-
+        var nativeRuntime = lab.ResolveNativeRuntime(liveHost.DataSource);
+        bool read = mode switch
+        {
+            "off" => false,
+            "edge" or "fold" or "transition" => true,
+            _ => throw new ArgumentException($"Unsupported substrate mode {mode}.")
+        };
         lab.Publish(slot, new ChessLabLogEvent("info",
-            $"substrate-test [{mode}] {games} games depth {depth} ({(nativeRuntime is not null ? "native-c" : "managed")}) — recording to substrate"));
-
-        var exactBias = new SubstrateRootBias(ds);
-        Func<Board, SearchTablebaseVerdict?> tablebase = ChessTablebaseRuntime.ProbeSearch;
-        Func<MoveChooser> guided = mode == "off"
-            ? () => SearchChooser(depth, null, null, tablebase, ct)
-            : nativeRuntime is not null
-                ? () => NativeOrSearchChooser(nativeRuntime, depth, exactBias, tablebase, lab.Log, ct)
-                : () => SearchChooser(depth, exactBias, null, tablebase, ct);
-        Func<MoveChooser> pure = () => SearchChooser(depth, null, null, tablebase, ct);
+            $"substrate-test [{mode}] {games} games depth {depth} (native) — recording to substrate"));
+        var counters = new NativeMatchCounters();
+        var guided = MatchRunner.SearcherFactory(depth, nativeRuntime, read, ct, counters);
+        var pure = MatchRunner.SearcherFactory(depth, nativeRuntime, false, ct);
         var book = openings ? OpeningSeed.Fens(OpeningSeed.DefaultDir) : null;
         ConcurrentBag<MatchPgnGame>? pgnSink = persistPgn ? new() : null;
 
@@ -71,13 +66,10 @@ public static partial class ChessLabRunners
         lab.Publish(slot, new ChessLabMetricEvent("games_recorded", recorded));
         lab.Publish(slot, new ChessLabMetricEvent("elo_diff", r.EloDiff));
         lab.Publish(slot, new ChessLabMetricEvent("search_depth", depth));
-        lab.Publish(slot, new ChessLabMetricEvent("transition_trunk_reads", exactBias.RootReads));
-        lab.Publish(slot, new ChessLabMetricEvent("transition_backend_reads", exactBias.BackendReads));
-        lab.Publish(slot, new ChessLabMetricEvent("transition_frontier_builds", exactBias.FrontierBuilds));
-        lab.Publish(slot, new ChessLabMetricEvent("transition_evidence_cache_hits", exactBias.EvidenceCacheHits));
-        lab.Publish(slot, new ChessLabMetricEvent("exact_transition_roots", exactBias.RootsWithExactEvidence));
-        lab.Publish(slot, new ChessLabMetricEvent("exact_transition_signals", exactBias.ExactTransitionSignals));
-        lab.Publish(slot, new ChessLabMetricEvent("syzygy_max_men", ChessTablebaseRuntime.Largest));
+        lab.Publish(slot, new ChessLabMetricEvent("search_roots", counters.Roots));
+        lab.Publish(slot, new ChessLabMetricEvent("search_db_probes", counters.Probes));
+        lab.Publish(slot, new ChessLabMetricEvent("search_nodes", counters.Nodes));
+        lab.Publish(slot, new ChessLabMetricEvent("syzygy_hits", counters.TablebaseHits));
         lab.Publish(slot, new ChessLabTableEvent("substrate-test", ["W", "D", "L", "Elo"],
             [[r.AWins.ToString(), r.Draws.ToString(), r.BWins.ToString(), elo]]));
         lab.UpdateSummary(slot, new ChessLabJobSummary(games, games,
@@ -85,51 +77,6 @@ public static partial class ChessLabRunners
                 ? $"Elo {elo} · {recorded} recorded ({r.Incomplete} incomplete)"
                 : $"Elo {elo} · {recorded} recorded"));
         Finish(lab, slot, ChessLabJobState.Completed);
-    }
-
-    private static MoveChooser NativeOrSearchChooser(
-        ILaplaceEngineRuntime nativeRuntime, int depth, IRootBias? bias,
-        Func<Board, SearchTablebaseVerdict?> tablebase, ILogger log, CancellationToken ct)
-    {
-        MoveChooser? fallback = null;
-        return (state, rng) =>
-        {
-            ct.ThrowIfCancellationRequested();
-            try
-            {
-                string? variant = state.Board.Rules.IsStandard ? null : state.Board.Rules.Law;
-                var response = nativeRuntime.ChessPlay(new EngineChessRequest(
-                    Fen: state.Board.ToFen(),
-                    Variant: variant,
-                    MaxDepth: depth,
-                    QuiesceDepth: 4,
-                    MaxNodes: 200_000,
-                    MaxWallUs: 250_000));
-                if (response.StatusCode == 0
-                    && ChessEngineService.ResolveNativeMove(state.Board, response.BestUci) is { } mv)
-                {
-                    return mv;
-                }
-            }
-            catch (Exception ex) when (ex is DllNotFoundException or InvalidOperationException or ArgumentException)
-            {
-                log.LogDebug(ex, "Native lp_engine_chess_play unavailable in substrate-test; falling back to managed Search.");
-            }
-
-            fallback ??= SearchChooser(depth, bias, null, tablebase, ct);
-            return fallback(state, rng);
-        };
-    }
-
-    private static MoveChooser SearchChooser(
-        int depth, IRootBias? bias, ISearchPositionEvaluator? positionEvaluator,
-        Func<Board, SearchTablebaseVerdict?> tablebase, CancellationToken ct)
-    {
-        var search = new Search(
-            EvalTerm.All, bias, ttBits: 16,
-            positionEvaluator: positionEvaluator, tablebase: tablebase);
-        return (state, rng) => search.Think(
-            state, new Search.Limits(MaxDepth: depth), ct).BestMove!.Value;
     }
 
     public static async Task RunLadderAsync(ChessLabService lab, ChessLabService.JobSlot slot, CancellationToken ct)
@@ -140,11 +87,8 @@ public static partial class ChessLabRunners
         int budget = ResolveConcurrency(slot.Job.Config);
         bool record = ParseBool(slot.Job.Config, "record", false);
         bool persistPgn = ChessLabStorage.PersistPgn(slot.Job.Config);
-        var terms = new[]
-        {
-            EvalTerm.Material, EvalTerm.Pst, EvalTerm.BishopPair,
-            EvalTerm.RookFiles, EvalTerm.PawnStructure, EvalTerm.Tempo,
-        };
+        var runtime = lab.ResolveNativeRuntime((await lab.GetLiveHostAsync(ct)).DataSource);
+        string[] terms = ["trajectory"];
         int perTerm = Math.Max(1, budget / terms.Length);
         int totalGames = games * terms.Length;
 
@@ -170,8 +114,8 @@ public static partial class ChessLabRunners
             var term = terms[ti];
             lab.Publish(slot, new ChessLabLogEvent("info", $"term {ti + 1}/{terms.Length}: {term}"));
 
-            var full = MatchRunner.SearcherFactory(depth, EvalTerm.All, ct: token);
-            var minus = MatchRunner.SearcherFactory(depth, EvalTerm.All & ~term, ct: token);
+            var full = MatchRunner.SearcherFactory(depth, runtime, true, token);
+            var minus = MatchRunner.SearcherFactory(depth, runtime, false, token);
             var progress = new Progress<(int Done, int AWins, int Draws, int BWins)>(p =>
             {
                 int overall;
@@ -205,7 +149,7 @@ public static partial class ChessLabRunners
 
         lab.Publish(slot, new ChessLabMetricEvent("games_generated", totalGames));
         lab.Publish(slot, new ChessLabMetricEvent("games_recorded", record ? totalGames : 0));
-        lab.Publish(slot, new ChessLabTableEvent("overlay ladder", ["term", "W-D-L", "Elo"],
+        lab.Publish(slot, new ChessLabTableEvent("native substrate ladder", ["evidence", "W-D-L", "Elo"],
             rows.Select(r => r!).ToList()));
         lab.UpdateSummary(slot, new ChessLabJobSummary(totalGames, totalGames,
             record ? $"complete · {totalGames} recorded" : $"complete · {totalGames} generated · read-only"));
@@ -213,10 +157,11 @@ public static partial class ChessLabRunners
     }
 
     public static Task RunTacticsAsync(ChessLabService lab, ChessLabService.JobSlot slot, CancellationToken ct)
-        => Task.Run(() =>
+        => Task.Run(async () =>
         {
             int depth = ParseInt(slot.Job.Config, "depth", 6, 1, 20);
-            var (solved, total, results) = ChessTactics.Run(ChessTactics.Builtin, depth);
+            var (solved, total, results) = ChessTactics.Run(ChessTactics.Builtin, depth, ct,
+                lab.ResolveNativeRuntime((await lab.GetLiveHostAsync(ct)).DataSource));
             lab.Publish(slot, new ChessLabMetricEvent("solve_rate", total > 0 ? 100.0 * solved / total : 0, "%"));
             lab.Publish(slot, new ChessLabTableEvent("tactics", ["id", "ok", "engine", "expected"],
                 results.Select(r => (IReadOnlyList<string>)[r.Id, r.Solved ? "ok" : "miss", r.Engine, r.Expected]).ToList()));
@@ -224,7 +169,7 @@ public static partial class ChessLabRunners
         }, ct);
 
     public static Task RunReviewAsync(ChessLabService lab, ChessLabService.JobSlot slot, CancellationToken ct)
-        => Task.Run(() =>
+        => Task.Run(async () =>
         {
             string path = Config(slot.Job.Config, "path", "");
             if (!IsReviewablePath(path))
@@ -236,7 +181,8 @@ public static partial class ChessLabRunners
             }
             int depth = ParseInt(slot.Job.Config, "depth", 4, 1, 20);
             int max = ParseInt(slot.Job.Config, "maxGames", 10, 1, 1000);
-            var games = ChessGameReview.ReviewFile(path, depth, max);
+            var games = ChessGameReview.ReviewFile(path, depth, max, ct,
+                lab.ResolveNativeRuntime((await lab.GetLiveHostAsync(ct)).DataSource));
             var rows = games.Select(g => (IReadOnlyList<string>)[
                 Short(g.White), Short(g.Black),
                 g.Result is { IsUnknown: true } ? "*" : g.Result?.IsDraw == true ? "1/2" : g.Result?.Winner == 0 ? "1-0" : "0-1",

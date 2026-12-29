@@ -182,35 +182,14 @@ public sealed partial class ChessEngineService : IChessEngineService, IDisposabl
         var terminal = _modality!.Terminal(state);
         var status = terminal is { } t ? Describe(t) : "ongoing";
         var inCheck = MoveGen.InCheck(state.Board, state.Board.WhiteToMove);
-        var legal = _modality.LegalActions(state);
-        if (legal.Count == 0)
-            return new ChessLegalResponse([], inCheck, status);
-
-        var parentId = ChessEngineIdentity.TryPositionId(state.Board, out var pid) ? pid : Hash128.Zero;
-        var childPositions = new Hash128[legal.Count];
-        var claims = new Hash128[legal.Count];
-        for (int i = 0; i < legal.Count; i++)
-        {
-            var next = _modality.Apply(state, legal[i]);
-            childPositions[i] = ChessEngineIdentity.TryPositionId(next.Board, out var cid) ? cid : Hash128.Zero;
-            claims[i] = ChessNativeRatings.Claim(state, legal[i], next);
-        }
-        var standings = await NpgsqlChessTransitionStandings.ReadAsync(
-            _ds!, parentId, childPositions, claims, state.Board.WhiteToMove, ct);
-
-        var moves = new List<ChessMoveScore>(legal.Count);
-        for (int i = 0; i < legal.Count; i++)
-        {
-            if (claims[i] != Hash128.Zero && standings.TryGetValue(claims[i], out var row))
-            {
-                double effMu = ChessShrink.Apply(row.Confidence * 1e9, row.Matches) / 1e9;
-                moves.Add(new ChessMoveScore(legal[i].ToUci(), effMu, Rated: true));
-            }
-            else
-            {
-                moves.Add(new ChessMoveScore(legal[i].ToUci(), GlickoPriors.UnratedEffMu / 1e9, Rated: false));
-            }
-        }
+        var reader = ResolveNativeRuntime() as IChessPositionReader
+            ?? throw new InvalidOperationException("Native chess position reader unavailable.");
+        var page = reader.ChessPositionAudit(new PositionQuery(state.Board.ToFen(),
+            state.Board.Rules.IsStandard ? null : state.Board.Rules.Law, null, 2), null, ct);
+        if (page.Moves.Length != page.Legal) throw new InvalidDataException("Incomplete legal move page.");
+        var moves = page.Moves.Select(row => row.Confidence is double confidence
+            ? new ChessMoveScore(row.Uci, ChessShrink.Apply(confidence * 1e9, row.Games) / 1e9, Rated: true)
+            : new ChessMoveScore(row.Uci, GlickoPriors.UnratedEffMu / 1e9, Rated: false)).ToList();
         moves.Sort(static (a, b) =>
         {
             int c = b.Rated.CompareTo(a.Rated);
@@ -239,40 +218,14 @@ public sealed partial class ChessEngineService : IChessEngineService, IDisposabl
     {
         await EngineAsync(ct);
         var state = ParseValidatedState(fen, ChessVariants.Resolve(variant), nameof(fen));
-        var legal = _modality!.LegalActions(state);
-        var parentId = ChessEngineIdentity.TryPositionId(state.Board, out var pid) ? pid : Hash128.Zero;
-        var childPositions = new Hash128[legal.Count];
-        var claims = new Hash128[legal.Count];
-        for (int i = 0; i < legal.Count; i++)
-        {
-            var next = _modality.Apply(state, legal[i]);
-            childPositions[i] = ChessEngineIdentity.TryPositionId(next.Board, out var cid) ? cid : Hash128.Zero;
-            claims[i] = ChessNativeRatings.Claim(state, legal[i], next);
-        }
-        var standings = await NpgsqlChessTransitionStandings.ReadAsync(
-            _ds!, parentId, childPositions, claims, state.Board.WhiteToMove, ct);
-
-        var rows = new List<ChessExploreMove>(legal.Count);
-        for (int i = 0; i < legal.Count; i++)
-        {
-            if (!standings.TryGetValue(claims[i], out var standing)) continue;
-            rows.Add(new ChessExploreMove(
-                legal[i].ToUci(), San.ToSan(state.Board, legal[i]),
-                standing.Confidence - GlickoPriors.NeutralMu / 1e9, standing.Deviation, standing.Matches));
-        }
-        var ranked = rows
-            .OrderByDescending(static r => r.Witnesses)
-            .ThenByDescending(static r => r.EffMu)
-            .Take(Math.Max(1, limit))
-            .ToList();
+        var reader = ResolveNativeRuntime() as IChessPositionReader
+            ?? throw new InvalidOperationException("Native chess position reader unavailable.");
+        var page = reader.ChessExplore(new PositionQuery(state.Board.ToFen(),
+            state.Board.Rules.IsStandard ? null : state.Board.Rules.Law, null, 2), Math.Max(1, limit), null, ct);
+        var ranked = page.Moves.Select(row => new ChessExploreMove(row.Uci, row.San,
+            (row.Confidence ?? throw new InvalidDataException("Missing move confidence.")) - GlickoPriors.NeutralMu / 1e9,
+            row.Deviation ?? throw new InvalidDataException("Missing move deviation."), row.Games)).ToArray();
         return new ChessExploreResponse(fen, ranked);
-    }
-
-    public async Task<ChessBestMove> BestMoveAsync(string fen, double temperature = 0d, CancellationToken ct = default)
-    {
-        _ = temperature;
-        return await BestMoveSearchAsync(fen, depth: 4, substrate: true, moves: null, ct)
-            .ConfigureAwait(false);
     }
 
     public Task<ChessPositionEval> EvalPositionAsync(
@@ -304,9 +257,15 @@ public sealed partial class ChessEngineService : IChessEngineService, IDisposabl
         CancellationToken ct = default)
         => BestMoveSearchAsync(fen, depth, substrate, moves, variant: null, ct);
 
-    public async Task<ChessBestMove> BestMoveSearchAsync(
+    public Task<ChessBestMove> BestMoveAsync(string fen, double temperature = 0d, CancellationToken ct = default) =>
+        ChooseMoveAsync(fen, 4, true, null, null, temperature, ct);
+
+    public Task<ChessBestMove> BestMoveSearchAsync(
         string fen, int depth, bool substrate, IReadOnlyList<string>? moves, string? variant,
-        CancellationToken ct = default)
+        CancellationToken ct = default) => ChooseMoveAsync(fen, depth, substrate, moves, variant, 0, ct);
+
+    private async Task<ChessBestMove> ChooseMoveAsync(string fen, int depth, bool substrate,
+        IReadOnlyList<string>? moves, string? variant, double temperature, CancellationToken ct)
     {
         await EngineAsync(ct);
         var rules = ChessVariants.Resolve(variant);
@@ -315,7 +274,7 @@ public sealed partial class ChessEngineService : IChessEngineService, IDisposabl
             return new ChessBestMove(null, state.Board.ToFen(), 0, false, true, Describe(term), Source: "terminal");
 
         var origin = moves is { Count: > 0 } ? ParseValidatedState(fen, rules).Board : state.Board;
-        var native = NativeSearch(origin.ToFen(), moves, rules, depth, substrate, ct);
+        var native = NativeSearch(origin.ToFen(), moves, rules, depth, substrate, ct, temperature);
         var nativeMove = RequireMove(state.Board, native);
         var nextNative = _modality.Apply(state, nativeMove);
         var nativeStatus = _modality.Terminal(nextNative) is { } tNative ? Describe(tNative) : "ongoing";
@@ -337,14 +296,15 @@ public sealed partial class ChessEngineService : IChessEngineService, IDisposabl
         result.PrincipalVariation.Count > 0 ? result.PrincipalVariation.ToArray() : [result.BestUci];
 
     private EngineChessResponse NativeSearch(string start, IReadOnlyList<string>? moves, ChessVariantRules rules,
-        int depth, bool substrate, CancellationToken ct)
+        int depth, bool substrate, CancellationToken ct, double temperature = 0)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(depth, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(depth, 64);
         ct.ThrowIfCancellationRequested();
         var runtime = ResolveNativeRuntime() ?? throw new InvalidOperationException("The native chess engine is unavailable.");
         var result = runtime.ChessPlay(new EngineChessRequest(start, Variant: rules.IsStandard ? null : rules.Law,
-            MaxDepth: depth, MaxWallUs: ulong.MaxValue, UciMoves: moves, CancellationToken: ct, ReadSubstrate: substrate));
+            MaxDepth: depth, MaxWallUs: ulong.MaxValue, UciMoves: moves, Temperature: temperature,
+            CancellationToken: ct, ReadSubstrate: substrate));
         if (result.StatusCode != 0)
             throw new InvalidOperationException($"Native chess search failed ({result.StatusCode}) {result.Error}");
         return result;

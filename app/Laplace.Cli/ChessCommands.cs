@@ -75,7 +75,7 @@ internal static class ChessCommands
         + "      guided-vs-pure: the standings of the moves recorded games played against a classical control.\n"
         + "      --mode transition = each root move's [position, move, position] standing (DEFAULT); off = sanity (pure vs pure)\n"
         + "      --openings = seed games from the opening book\n"
-        + "  ladder [--games N] [--depth D] [--openings] [--no-record]   (overlay-ablation: each EvalTerm's individual Elo)\n"
+        + "  ladder [--games N] [--depth D] [--openings] [--no-record]   (native search with and without substrate evidence)\n"
         + "  review <pgn-file|dir> [--depth D] [--max-games N]   (centipawn-loss + 'crazy win' triage over a PGN's games)\n"
         + "  bench [--depth D]   (reproducible engine benchmark: fixed-depth Search over a standard\n"
         + "      position set; reports nodes, nodes/sec, and bytes allocated — the profile-before-\n"
@@ -106,18 +106,20 @@ internal static class ChessCommands
         long totalNodes = 0, totalMs = 0;
         long allocStart = GC.GetTotalAllocatedBytes(precise: true);
         // Warm the JIT so the reported numbers are steady-state, not first-call compilation.
-        _ = new Search().Think(Board.FromFen(ChessModality.StartFen), new Search.Limits(MaxDepth: 4));
+        using var runtime = new LaplaceEngineRuntime();
+        _ = NativeAnalysis.Analyze(runtime, new ChessModality().Initial(), 4, true);
         long allocAfterWarm = GC.GetTotalAllocatedBytes(precise: true);
         for (int i = 0; i < BenchPositions.Length; i++)
         {
             var b = Board.FromFen(BenchPositions[i]);
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var r = new Search().Think(b, new Search.Limits(MaxDepth: depth));
+            var result = NativeAnalysis.Analyze(runtime, new ChessState(b), depth, true);
+            long nodes = checked((long)result.NodesSearched);
             sw.Stop();
-            totalNodes += r.Nodes;
+            totalNodes += nodes;
             totalMs += sw.ElapsedMilliseconds;
-            long nps = sw.ElapsedMilliseconds > 0 ? r.Nodes * 1000 / sw.ElapsedMilliseconds : 0;
-            Console.WriteLine($"  [{i + 1,2}] nodes={r.Nodes,12:N0}  {sw.ElapsedMilliseconds,6} ms  {nps,10:N0} nps");
+            long nps = sw.ElapsedMilliseconds > 0 ? nodes * 1000 / sw.ElapsedMilliseconds : 0;
+            Console.WriteLine($"  [{i + 1,2}] nodes={nodes,12:N0}  {sw.ElapsedMilliseconds,6} ms  {nps,10:N0} nps");
         }
         long allocBytes = GC.GetTotalAllocatedBytes(precise: true) - allocAfterWarm;
         long totalNps = totalMs > 0 ? totalNodes * 1000 / totalMs : 0;
@@ -139,26 +141,16 @@ internal static class ChessCommands
         bool record = !HasFlag(args, "--no-record");
 
         await using var ds = LaplaceDataSource.Create(SubstrateAccess.Ingest);
-        var exactBias = new SubstrateRootBias(ds);
-        MoveChooser GuidedSearch()
+        using var runtime = new LaplaceEngineRuntime(LaplaceEngineRuntime.FormatLibpqConnInfo(ds.ConnectionString));
+        bool read = mode switch
         {
-            var search = new Search(
-                EvalTerm.All, exactBias, ttBits: 16,
-                tablebase: ChessTablebaseRuntime.ProbeSearch);
-            return (state, rng) => search.Think(
-                state, new Search.Limits(MaxDepth: depth)).BestMove!.Value;
-        }
-        Func<MoveChooser> guided = mode switch
-        {
-            "transition" or "fold" or "edge" => GuidedSearch,
-            "off" => MatchRunner.SearcherFactory(
-                depth, EvalTerm.All, ttBits: 16,
-                tablebase: ChessTablebaseRuntime.ProbeSearch),
+            "transition" or "fold" or "edge" => true,
+            "off" => false,
             _ => throw new ArgumentException($"unknown --mode '{mode}' (expected transition|off)"),
         };
-        var pure = MatchRunner.SearcherFactory(
-            depth, EvalTerm.All, bias: null,
-            tablebase: ChessTablebaseRuntime.ProbeSearch);
+        var counters = new NativeMatchCounters();
+        var guided = MatchRunner.SearcherFactory(depth, runtime, read, counters: counters);
+        var pure = MatchRunner.SearcherFactory(depth, runtime, false);
 
         var book = seedOpenings
             ? OpeningSeed.Fens(ArgStr(args, "--openings-dir", "") is { Length: > 0 } openingsDir ? openingsDir : null,
@@ -196,7 +188,7 @@ internal static class ChessCommands
             Console.WriteLine($"  recorded {recorder.Host.GamesCompleted} games to substrate (chess/cli/substrate-test)");
         string elo = (r.EloDiff >= 0 ? "+" : "") + r.EloDiff.ToString("F0");
         Console.WriteLine($"  guided W-D-L: {r.AWins}-{r.Draws}-{r.BWins}   score {r.Score:F3}   Elo {elo} +/- {r.Margin95:F0}");
-        Console.WriteLine($"  search depth={depth}, transition frontiers={exactBias.RootReads:N0}, transition backend reads={exactBias.BackendReads:N0}, exact-evidence roots={exactBias.RootsWithExactEvidence:N0}, exact signals={exactBias.ExactTransitionSignals:N0}, syzygy={ChessTablebaseRuntime.Largest}-men");
+        Console.WriteLine($"  depth={depth}, roots={counters.Roots:N0}, nodes={counters.Nodes:N0}, db probes={counters.Probes:N0}, syzygy hits={counters.TablebaseHits:N0}");
         Console.WriteLine(r.EloDiff > 5
             ? "  => the substrate measurably raises the classical floor at this mode/scale."
             : "  => no clear lift at this mode/scale — try --openings, more games, deeper, or a larger --cp-per-point.");
@@ -264,12 +256,9 @@ internal static class ChessCommands
                 plies: ArgInt(args, "--openings-plies", 10))
             : null;
 
-        var terms = new[]
-        {
-            EvalTerm.Material, EvalTerm.Pst, EvalTerm.BishopPair,
-            EvalTerm.RookFiles, EvalTerm.PawnStructure, EvalTerm.Tempo,
-        };
-        Console.WriteLine($"overlay-ablation ladder: full eval vs eval-minus-term, depth {depth}, {games} games each, "
+        using var runtime = new LaplaceEngineRuntime();
+        string[] terms = ["trajectory"];
+        Console.WriteLine($"native substrate ladder: evidence enabled vs disabled, depth {depth}, {games} games each, "
             + $"openings {(seedOpenings ? $"suite({book!.Count})" : "random")}, record={record}");
         await using var recorder = record
             ? await ChessLabRecorder.OpenAsync("chess/cli/ladder")
@@ -277,8 +266,8 @@ internal static class ChessCommands
         Console.WriteLine($"  {"term",-14} {"W-D-L",-12} {"Elo",7}  {"+/-",5}");
         foreach (var t in terms)
         {
-            var full = MatchRunner.SearcherFactory(depth, EvalTerm.All);
-            var minus = MatchRunner.SearcherFactory(depth, EvalTerm.All & ~t);
+            var full = MatchRunner.SearcherFactory(depth, runtime, true);
+            var minus = MatchRunner.SearcherFactory(depth, runtime, false);
             var r = MatchRunner.Play(full, minus, games, maxPlies, seed: 7, concurrency: concurrency, openingFens: book,
                 liveHost: recorder?.Host,
                 liveLearnContext: $"chess/cli/ladder/{t}",
@@ -290,7 +279,7 @@ internal static class ChessCommands
         }
         if (recorder is not null)
             Console.WriteLine($"  recorded {recorder.Host.GamesCompleted} games to substrate (chess/cli/ladder)");
-        Console.WriteLine("  (positive Elo = removing that overlay WEAKENS the engine, i.e. the overlay helps)");
+        Console.WriteLine("  Positive Elo favors substrate evidence.");
         return 0;
     }
 

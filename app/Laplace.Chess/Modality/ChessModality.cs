@@ -81,7 +81,7 @@ public sealed class ChessModality : ITurnModality<ChessState, ChessMove>
             ? ImmutableList.Create(key)
             : state.RepetitionHistory.Add(key);
 
-        return new ChessState(nb, history);
+        return new ChessState(nb, history, state.StartFen, state.Played.Add(action.ToUci()));
     }
 
     public int SideToMove(ChessState state) => state.Board.WhiteToMove ? 0 : 1;

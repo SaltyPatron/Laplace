@@ -1,9 +1,17 @@
 using global::Npgsql;
 using System.Diagnostics;
 using System.Globalization;
+using Laplace.Engine.Core;
 using Laplace.Modality.Chess;
 
 namespace Laplace.Chess.Service;
+
+public interface IRootBias
+{
+    int[] Bonus(Board root, IReadOnlyList<ChessMove> moves);
+}
+
+public readonly record struct SearchTablebaseVerdict(int Wdl, int Dtz);
 
 /// <summary>
 /// What one completed chess search actually consumed. Availability is deliberately not a
@@ -113,17 +121,8 @@ public sealed class ChessSearchConfiguration
     public IRootBias? RootBias { get; }
     public Func<Board, SearchTablebaseVerdict?>? Tablebase { get; }
 
-    /// <summary>Seeded before Think. Replacing it does not clear the transposition table unless its evaluations change.</summary>
-    public SearchContinuationTable? Continuations { get; set; }
-
-    public Search BuildSearch(int ttBits = 20)
-        => new(
-            EvalTerm.All, RootBias, ttBits,
-            tablebase: Tablebase,
-            continuations: Continuations);
-
-    public void ApplyTo(Search search)
-        => search.Reconfigure(RootBias, null, null, null, Tablebase, Continuations);
+    public MoveChooser BuildSearch(ILaplaceEngineRuntime runtime, int depth, CancellationToken ct = default) =>
+        MatchRunner.Searcher(depth, runtime, _substrate, ct);
 
     public ChessSearchProviderReceipt Receipt()
         => !_substrate

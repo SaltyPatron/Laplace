@@ -5,14 +5,16 @@ namespace Laplace.Modality.Chess;
 /// target square least-valuable-first and swap material off until one side stands pat,
 /// negamaxing the speculative gains backward. Pins are ignored (standard SEE); x-rays
 /// fall out naturally because each captured/moved piece is removed from the scratch
-/// array before the next attacker scan re-walks the rays. Piece values come from
-/// <see cref="Search.PieceValue"/> — the engine's one value table (one implementation
-/// per fact).
+/// array before the next attacker scan re-walks the rays. Exchange annotations
+/// are consumed only by motif display.
 /// </summary>
 public static class See
 {
     internal static int ValueOf(Piece p)
-        => p == Piece.Empty ? 0 : Search.PieceValue[Math.Abs((sbyte)p)];
+    {
+        ReadOnlySpan<int> exchange = [0, 100, 320, 330, 500, 900, 20000];
+        return exchange[Math.Abs((sbyte)p)];
+    }
 
     /// <summary>
     /// SEE of playing <paramref name="m"/> on <paramref name="b"/>, in centipawns from

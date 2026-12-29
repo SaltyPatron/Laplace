@@ -18,7 +18,6 @@ public sealed partial class ChessLabService : IChessLabService, IDisposable
     private readonly object _startGate = new();
     private readonly object _nativeLock = new();
     private LaplaceEngineRuntime? _ownedRuntime;
-    private bool _nativeRuntimeAttempted;
     private readonly string _labDir;
 
     // Host capacity applies in addition to the API's authenticated workspace boundary.
@@ -54,28 +53,12 @@ public sealed partial class ChessLabService : IChessLabService, IDisposable
 
     internal ILogger Log => _log;
 
-    internal ILaplaceEngineRuntime? ResolveNativeRuntime(NpgsqlDataSource? ds)
+    internal ILaplaceEngineRuntime ResolveNativeRuntime(NpgsqlDataSource ds)
     {
-        if (_nativeRuntime is not null && _nativeRuntime() is { } supplied) return supplied;
-        if (_ownedRuntime is not null) return _ownedRuntime;
+        if (_nativeRuntime is not null)
+            return _nativeRuntime() ?? throw new InvalidOperationException("Native chess runtime unavailable.");
         lock (_nativeLock)
-        {
-            if (_ownedRuntime is not null) return _ownedRuntime;
-            if (_nativeRuntimeAttempted || ds is null) return null;
-            _nativeRuntimeAttempted = true;
-            try
-            {
-                var conn = ds.ConnectionString;
-                if (string.IsNullOrWhiteSpace(conn)) return null;
-                _ownedRuntime = new LaplaceEngineRuntime(ChessGameRecorder.ToLibpqConnInfo(conn));
-                return _ownedRuntime;
-            }
-            catch (Exception ex) when (ex is DllNotFoundException or InvalidOperationException or TypeInitializationException)
-            {
-                _log.LogDebug(ex, "LaplaceEngineRuntime initialization skipped in ChessLabService; using managed Search.");
-                return null;
-            }
-        }
+            return _ownedRuntime ??= new LaplaceEngineRuntime(ChessGameRecorder.ToLibpqConnInfo(ds.ConnectionString));
     }
 
     public void Dispose() => _ownedRuntime?.Dispose();

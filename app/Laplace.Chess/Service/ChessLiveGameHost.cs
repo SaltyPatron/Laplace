@@ -54,6 +54,7 @@ public sealed partial class ChessLiveGameHost : IChessLiveGameHost
     {
         _ds = ds;
         _recorder = recorder;
+        _nativeSearch = new(() => new LaplaceEngineRuntime(ChessGameRecorder.ToLibpqConnInfo(ds.ConnectionString)));
     }
 
     public static Task<ChessLiveGameHost> CreateAsync(
@@ -232,25 +233,9 @@ public sealed partial class ChessLiveGameHost : IChessLiveGameHost
         await CompleteGameAsync(eventId, outcome, adjudicated, ct);
     }
 
-    private SubstrateRootBias? _rootBias;
-
-    public Search BuildSearch(bool substrate, int ttBits = 20, int maxDepth = 8,
-        SearchContinuationTable? continuations = null)
-    {
-        IRootBias? bias = substrate ? (_rootBias ??= new SubstrateRootBias(_ds)) : null;
-        return new Search(
-            EvalTerm.All, bias, ttBits,
-            tablebase: ChessTablebaseRuntime.ProbeSearch,
-            continuations: continuations ?? new SearchContinuationTable(OpeningContinuationBook.Shared));
-    }
-
-    public void RefreshSearch(Search search, bool substrate, SearchContinuationTable? continuations = null)
-    {
-        IRootBias? bias = substrate ? (_rootBias ??= new SubstrateRootBias(_ds)) : null;
-        search.Reconfigure(
-            bias, null, null, null, ChessTablebaseRuntime.ProbeSearch,
-            continuations ?? new SearchContinuationTable(OpeningContinuationBook.Shared));
-    }
+    private readonly Lazy<LaplaceEngineRuntime> _nativeSearch;
+    public MoveChooser BuildSearch(bool substrate, int maxDepth = 8, CancellationToken ct = default) =>
+        MatchRunner.Searcher(maxDepth, _nativeSearch.Value, substrate, ct);
 
     public NpgsqlDataSource DataSource => _ds;
 
