@@ -31,7 +31,13 @@ public enum EntitySection
     ResolveRefs = 20,
     DisplayLabels = 21,
     WitnessInventory = 22,
+    Leaderboard = 23,
+    WalkBranches = 24,
 }
+
+public sealed record RankedStanding(string IdHex, string Label, short Tier, double Confidence, double Rating,
+    double Deviation, long Matches, string PartsJson);
+public sealed record WalkBranch(int Depth, string Path, decimal EffMu, decimal PathMu, long Witnesses);
 
 public static unsafe partial class LaplaceEngineAbi
 {
@@ -120,6 +126,17 @@ public static unsafe partial class LaplaceEngineAbi
         public EntityPath[] Paths(Hash128[] ids) => ReadPaths(Active(), ids, _snapshot, _ct);
         public NamedLeader[] Leaders(int[] bands, int perBand, string? language) =>
             BandLeaders(Active(), bands, perBand, language, _snapshot, _ct);
+        public RankedStanding[] Leaderboard(int offset, int limit, bool byMatches, short? tier, string? language) =>
+            Read(EntitySection.Leaderboard, [], static row =>
+            {
+                string id = row.Hex(2);
+                return new RankedStanding(id, row.Text(6) ?? id, row.GetInt16(7), row.GetDouble(4),
+                    row.GetDouble(8), row.GetDouble(9), row.GetInt64(10), row.Text(3) ?? "[]");
+            }, limit: limit, fanout: offset, nodes: byMatches ? 1 : 0, minimum: tier, language: language);
+        public WalkBranch[] WalkBranches(string? prompt, string? entity, string? relation, int depth, int breadth, int limit) =>
+            Read(EntitySection.WalkBranches, [], static row => new WalkBranch(row.GetInt32(0), row.GetString(1),
+                row.GetDecimal(2), row.GetDecimal(3), row.GetInt64(4)), limit: limit, fanout: breadth,
+                nodes: depth, terms: [prompt, entity, relation]);
         public EntityProjection? Entity(EntityQuery query) => ExploreEntity(Active(), query, _snapshot, _ct);
         public EngineWitnessShare[] Attribution(Hash128[] claims) => WitnessAttributionBp(Active(), claims, _snapshot, _ct);
         public Dictionary<string, string> WitnessLabels()
@@ -142,7 +159,8 @@ public static unsafe partial class LaplaceEngineAbi
             string? language = null, short? minimum = null, short? maximum = null, long witnesses = 0)
         {
             nint h = Active();
-            if (keys.Count == 0 && section != EntitySection.WitnessInventory) return [];
+            if (keys.Count == 0 && section is not (EntitySection.WitnessInventory or EntitySection.Leaderboard
+                or EntitySection.WalkBranches)) return [];
             var strings = new nint[terms?.Count ?? 0];
             try
             {

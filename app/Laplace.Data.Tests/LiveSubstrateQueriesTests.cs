@@ -227,7 +227,16 @@ public sealed class LiveSubstrateQueriesTests
         Assert.Contains(hotTrace, r => r.Event == "route" && r.OrderedContextCount > 0);
         Assert.Contains(hotTrace, r => r.Event == "emit" && r.OrderedContextCount > 0);
 
-        _ = await NpgsqlSubstrateReads.WalkBranchesAsync(ds, "photosynthesis", null, null, depth: 2, breadth: 8, CancellationToken.None);
+        using var walks = new LaplaceEngineRuntime(LaplaceEngineRuntime.FormatLibpqConnInfo(ds.ConnectionString));
+        walks.ReadSnapshot(view =>
+        {
+            var branches = view.WalkBranches("photosynthesis", null, null, depth: 2, breadth: 8, limit: 100);
+            Assert.All(branches, b => Assert.InRange(b.Depth, 1, 2));
+            var fromId = view.WalkBranches(null, Hash128.FromBytes(dogId).ToHex(), null, 2, 3, 3);
+            Assert.InRange(fromId.Length, 1, 3);
+            Assert.All(fromId, b => Assert.StartsWith("dog -> ", b.Path));
+            return branches.Length;
+        }, CancellationToken.None);
         _ = await NpgsqlSubstrateReads.WalkBranchesBeamAsync(ds, dogId, relationType: null, bands: [2], depth: 2, breadth: 8, limit: 10, CancellationToken.None);
     }
 
@@ -298,11 +307,19 @@ public sealed class LiveSubstrateQueriesTests
         Skip.If(ds is null, "Live laplace PostgreSQL database not reachable.");
 
         await using var conn = await ds!.OpenConnectionAsync();
-        foreach (var sort in new[] { "standing", "rating", "matches" })
+        using var engine = new LaplaceEngineRuntime(LaplaceEngineRuntime.FormatLibpqConnInfo(ds.ConnectionString));
+        foreach (bool byMatches in new[] { false, true })
         {
-            var page = await NpgsqlBrowseReads.LeaderboardAsync(
-                conn, offset: 0, limit: 25, sort: sort, tier: null, CancellationToken.None);
-            Assert.NotEmpty(page.Rows);
+            var page = engine.ReadSnapshot(view =>
+            {
+                var full = view.Leaderboard(0, 25, byMatches, null, null);
+                Assert.Equal(25, full.Length);
+                Assert.Equal(full[12..], view.Leaderboard(12, 13, byMatches, null, null));
+                return full;
+            }, CancellationToken.None);
+            var ordered = byMatches ? page.OrderByDescending(r => r.Matches).ThenByDescending(r => r.Confidence)
+                : page.OrderByDescending(r => r.Confidence).ThenByDescending(r => r.Matches);
+            Assert.Equal(ordered.ThenBy(r => r.IdHex, StringComparer.Ordinal), page);
         }
 
         await using var explainCmd = new NpgsqlCommand(

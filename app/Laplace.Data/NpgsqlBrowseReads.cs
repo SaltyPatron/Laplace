@@ -1,33 +1,14 @@
 using Laplace.Engine.Core;
-using System.Diagnostics;
 using Npgsql;
 using NpgsqlTypes;
 
 namespace Laplace.Data;
 
 /// <summary>
-/// Indexed highway divisions and consensus leaderboard queries.
+/// Indexed highway division queries.
 /// </summary>
 public static class NpgsqlBrowseReads
 {
-    public readonly record struct LeaderboardEntryRow(
-        string IdHex,
-        string Label,
-        short Tier,
-        double Confidence,
-        double Rating,
-        double Deviation,
-        long Matches,
-        string PartsJson);
-
-    public readonly record struct LeaderboardPage(
-        IReadOnlyList<LeaderboardEntryRow> Rows,
-        int Offset,
-        int Limit,
-        string Sort,
-        short? Tier,
-        long ElapsedUs);
-
     public readonly record struct HighwayDivisionRow(
         string Division,
         string Description,
@@ -38,42 +19,6 @@ public static class NpgsqlBrowseReads
         bool Present,
         long ClaimCount);
 
-    public static Task<LeaderboardPage> LeaderboardAsync(
-        NpgsqlConnection conn, int offset, int limit, string sort, short? tier,
-        CancellationToken ct, NpgsqlRead.ErrorTranslator? onError = null) =>
-        LeaderboardAsync(conn, offset, limit, sort, tier, preferredLang: null, ct, onError);
-
-    public static async Task<LeaderboardPage> LeaderboardAsync(
-        NpgsqlConnection conn, int offset, int limit, string sort, short? tier,
-        string? preferredLang, CancellationToken ct, NpgsqlRead.ErrorTranslator? onError = null)
-    {
-        if (tier is < 0)
-            throw new ArgumentOutOfRangeException(nameof(tier), tier, "Physicality tier must be >= 0 or null.");
-        offset = Math.Max(0, offset);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
-        string normalizedSort = sort?.Trim().ToLowerInvariant() switch
-        {
-            "witnesses" or "matches" => "witnesses",
-            _ => "confidence"
-        };
-        bool sortByMatches = normalizedSort == "witnesses";
-
-        var clock = Stopwatch.StartNew();
-        const string sql = SqlCatalog.BrowseReads.Leaderboard;
-
-        var rows = await NpgsqlRead.ReadRowsAsync(conn, sql, MapLeaderboardRow, p =>
-        {
-            p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = offset });
-            p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = limit });
-            p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = string.IsNullOrWhiteSpace(preferredLang) ? DBNull.Value : preferredLang.Trim() });
-            p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Smallint, Value = tier.HasValue ? tier.Value : DBNull.Value });
-            p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Boolean, Value = sortByMatches });
-        }, ct: ct, label: "leaderboard_standing", onError: onError).ConfigureAwait(false);
-
-        clock.Stop();
-        return new LeaderboardPage(rows, offset, limit, normalizedSort, tier,
-            Math.Max(0, clock.ElapsedTicks * 1_000_000L / Stopwatch.Frequency));
-    }
 
     public static Task<IReadOnlyList<HighwayDivisionRow>> HighwayDivisionsAsync(
         NpgsqlDataSource dataSource, string? division, int limit, int offset,
@@ -99,14 +44,4 @@ public static class NpgsqlBrowseReads
             }, ct: ct, label: "highway_divisions", onError: onError);
     }
 
-    private static LeaderboardEntryRow MapLeaderboardRow(NpgsqlDataReader r) =>
-        new(
-            IdHex: r.GetString(0),
-            Label: r.GetString(1),
-            Tier: r.GetInt16(2),
-            Confidence: r.GetDouble(3),
-            Rating: r.GetDouble(4),
-            Deviation: r.GetDouble(5),
-            Matches: r.GetInt64(6),
-            PartsJson: r.GetString(7));
 }

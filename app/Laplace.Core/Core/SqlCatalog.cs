@@ -277,18 +277,6 @@ public static class SqlCatalog
 
     public static class BrowseReads
     {
-        public const string Leaderboard =
-            """
-            SELECT encode(id, 'hex'),
-                   coalesce(label, encode(id, 'hex')),
-                   tier,
-                   confidence,
-                   rating,
-                   deviation,
-                   matches,
-                   coalesce(parts_json, '[]')
-            FROM public.laplace_leaderboard(NULL::int4[], $2::int4, $1::int4, 1::bigint, 160, $3::text, $4::smallint, $5::boolean)
-            """;
 
         public const string HighwayDivisions =
             """
@@ -495,15 +483,6 @@ public static class SqlCatalog
             FROM public.laplace_walk_trace($1::text, NULL::text, NULL::text, $2, $3, $4) w
             """;
 
-        public const string WalkBranches =
-            """
-            SELECT w.hops,
-                   w.chain_text,
-                   w.confidence::numeric,
-                   w.cost::numeric,
-                   w.witnesses
-            FROM public.laplace_walk_trace($1::text, $2::text, $3::text, $4, $5, $6) w
-            """;
 
         public const string QueryShapes =
             """

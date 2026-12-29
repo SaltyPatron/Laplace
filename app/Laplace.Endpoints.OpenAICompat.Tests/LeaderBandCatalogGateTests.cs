@@ -32,6 +32,10 @@ public sealed class LeaderBandCatalogGateTests
         Assert.DoesNotContain("ClaimLeadersNamedAsync", mcp);
         Assert.DoesNotContain("leaders.native_named", catalog);
         Assert.DoesNotContain("LATERAL public.laplace_leaderboard", catalog);
+        Assert.DoesNotContain("public.laplace_leaderboard(", catalog);
+        Assert.DoesNotContain("const string WalkBranches =", catalog);
+        Assert.Contains("view.Leaderboard(", Read("app/Laplace.Endpoints.OpenAICompat/SubstrateClient.Browse.cs"));
+        Assert.Contains("view.WalkBranches(", Read("app/Laplace.Mcp/SubstrateTools.Graph.cs"));
     }
 
     private static string ExtractMethod(string text, string signaturePrefix)

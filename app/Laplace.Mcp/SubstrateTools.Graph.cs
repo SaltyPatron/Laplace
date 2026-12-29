@@ -121,9 +121,9 @@ public sealed partial class SubstrateTools
         int depth = PositiveInt(args, "depth", 3);
         int breadth = PositiveInt(args, "breadth", 8);
 
-        var rows = NpgsqlSubstrateReads.WalkBranchesAsync(_dbReadOnly, prompt, entityHex, relation, depth, breadth, ct,
-            limit: PositiveInt(args, "limit", 100))
-            .GetAwaiter().GetResult();
+        int limit = PositiveInt(args, "limit", 100);
+        var rows = _engine.Value.ReadSnapshot(view =>
+            view.WalkBranches(prompt, entityHex, relation, depth, breadth, limit), ct);
         return JsonRows(rows.Select(r => new JsonObject
         {
             ["depth"] = r.Depth,

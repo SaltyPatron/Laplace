@@ -89,6 +89,8 @@ internal static partial class ExploreEndpoints
             if (offset < 0 || limit < 1)
                 return EndpointJson.BadRequest("invalid_request_error", "Offset must be nonnegative and limit must be positive.");
             var normalizedSort = string.IsNullOrWhiteSpace(sort) ? "standing" : sort.Trim().ToLowerInvariant();
+            if (tier < 0 || normalizedSort is not ("standing" or "rating" or "confidence" or "witnesses" or "matches"))
+                return EndpointJson.BadRequest("invalid_request_error", "Specify a nonnegative tier and a supported leaderboard order.");
             var preferredLang = OperatorLanguage.Resolve(request, lang)?.Code;
             var page = await substrate.ExploreLeaderboardAsync(
                 offset ?? 0,

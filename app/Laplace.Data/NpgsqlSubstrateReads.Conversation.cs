@@ -172,27 +172,6 @@ public static partial class NpgsqlSubstrateReads
             }, ct: ct, label: "explain_trace_steps", onError: onError);
     }
 
-    public readonly record struct WalkBranchRow(
-        int Depth, string Path, decimal EffMu, decimal PathMu, long Witnesses);
-
-    public static Task<IReadOnlyList<WalkBranchRow>> WalkBranchesAsync(
-        NpgsqlDataSource dataSource, string? prompt, string? entityHex, string? relationType,
-        int depth, int breadth, CancellationToken ct,
-        NpgsqlRead.ErrorTranslator? onError = null, int limit = 100)
-    {
-        const string sql = SqlCatalog.Conversation.WalkBranches;
-        return NpgsqlRead.ReadRowsAsync(dataSource, sql,
-            static r => new WalkBranchRow(r.GetInt32(0), r.GetString(1), r.GetDecimal(2), r.GetDecimal(3), r.GetInt64(4)),
-            p =>
-            {
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)prompt ?? DBNull.Value });
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)entityHex ?? DBNull.Value });
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)relationType ?? DBNull.Value });
-                p.AddWithValue(depth);
-                p.AddWithValue(breadth);
-                p.AddWithValue(limit);
-            }, ct: ct, label: "walk_branches", onError: onError);
-    }
 
     public readonly record struct QueryShapeRow(
         string Shape, string Summary, bool NeedsTopic2, bool NeedsType, bool AcceptsLang);

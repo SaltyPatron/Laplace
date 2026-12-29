@@ -1,8 +1,6 @@
 using System.Diagnostics;
 using Laplace.Api.Contracts;
-using Laplace.Data;
 using Laplace.Engine.Core;
-using Npgsql;
 
 namespace Laplace.Endpoints.OpenAICompat;
 
@@ -101,32 +99,22 @@ internal sealed partial class SubstrateClient
         string? preferredLang,
         CancellationToken ct)
     {
-        try
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        if (tier < 0) throw new ArgumentOutOfRangeException(nameof(tier));
+        var normalized = sort.Trim().ToLowerInvariant() switch
         {
-            await using var conn = await _dataSource.OpenConnectionAsync(ct);
-            var page = await NpgsqlBrowseReads.LeaderboardAsync(
-                conn, offset, limit, sort, tier, preferredLang, ct, TranslateReadError);
-            var hits = page.Rows.Select(static r => new ExploreLeaderboardHit(
-                r.IdHex,
-                r.Label,
-                r.Tier,
-                r.Confidence,
-                r.Rating,
-                r.Deviation,
-                r.Matches,
-                r.PartsJson)).ToList();
-            return new ExploreLeaderboardResponse(
-                Object: "laplace.explore.leaderboard",
-                Offset: page.Offset,
-                Limit: page.Limit,
-                Sort: page.Sort,
-                Tier: page.Tier,
-                ElapsedUs: page.ElapsedUs,
-                Hits: hits);
-        }
-        catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
-        {
-            throw new SubstrateUnavailableException("Leaderboard query failed.", ex);
-        }
+            "matches" or "witnesses" => "witnesses",
+            "confidence" or "standing" or "rating" => "confidence",
+            _ => throw new ArgumentException("Unknown leaderboard order.", nameof(sort))
+        };
+        var language = string.IsNullOrWhiteSpace(preferredLang) ? null : preferredLang.Trim();
+        var clock = Stopwatch.StartNew();
+        var page = await Task.Run(() => ReadSnapshot(view =>
+            view.Leaderboard(offset, limit, normalized == "witnesses", tier, language), ct), ct).ConfigureAwait(false);
+        var hits = page.Select(static r => new ExploreLeaderboardHit(
+            r.IdHex, r.Label, r.Tier, r.Confidence, r.Rating, r.Deviation, r.Matches, r.PartsJson)).ToArray();
+        return new ExploreLeaderboardResponse("laplace.explore.leaderboard", offset, limit, normalized,
+            tier, clock.Elapsed.Ticks / TimeSpan.TicksPerMicrosecond, hits);
     }
 }
