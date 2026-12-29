@@ -44,6 +44,19 @@ public class NativeInteropTests
     }
 
     [Fact]
+    public void RankingLayouts()
+    {
+        Assert.Equal(56, Marshal.SizeOf<LaplaceEngineAbi.NativeDivision>());
+        Assert.Equal(32, Marshal.OffsetOf<LaplaceEngineAbi.NativeDivision>("entity").ToInt32());
+        Assert.Equal(72, Marshal.SizeOf<LaplaceEngineAbi.NativeSalience>());
+        Assert.Equal(64, Marshal.OffsetOf<LaplaceEngineAbi.NativeSalience>("ordinal").ToInt32());
+        Assert.Equal(32, Marshal.SizeOf<LaplaceEngineAbi.NativeRankQuery>());
+        Assert.Equal(24, Marshal.OffsetOf<LaplaceEngineAbi.NativeRankQuery>("count").ToInt32());
+        Assert.Equal(32, Marshal.SizeOf<LaplaceEngineAbi.NativeRank>());
+        Assert.Equal(8, Marshal.OffsetOf<LaplaceEngineAbi.NativeRank>("coverage").ToInt32());
+    }
+
+    [Fact]
     public void InventoryLayouts()
     {
         Assert.Equal(16, Marshal.SizeOf<LaplaceEngineAbi.NativeHealth>());
