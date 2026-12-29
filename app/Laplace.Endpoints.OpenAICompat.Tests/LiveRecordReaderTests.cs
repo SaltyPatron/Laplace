@@ -1,0 +1,71 @@
+using System.Data;
+using System.Diagnostics;
+using Laplace.Data;
+using Laplace.Engine.Core;
+using Npgsql;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace Laplace.Endpoints.OpenAICompat.Tests;
+
+[Trait("Tier", "live"), Trait("Category", "RequiresNetwork")]
+public sealed class LiveRecordReaderTests(ITestOutputHelper output)
+{
+    [SkippableFact]
+    public async Task PlacementsMatchOrderedPartsAndPagedNavigation()
+    {
+        var connection = Environment.GetEnvironmentVariable("LAPLACE_TEST_CONNINFO");
+        Skip.If(string.IsNullOrWhiteSpace(connection), "Requires the populated substrate.");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(55));
+        var ct = timeout.Token;
+        await using var db = new NpgsqlConnection(connection);
+        await db.OpenAsync(ct);
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
+        string[] input = ["bookkeeping", "a dog", "dog", "bookkeeping", "犬"];
+        var keys = input.Select(Hash128.Text).ToArray();
+        var expected = new List<(int Ordinal, short Tier, string[] Parts, int Packed)>();
+        await using (var cmd = new NpgsqlCommand("""
+            SELECT ordinal, tier, laplace_parts(path)::text[], ST_NPoints(path)
+            FROM laplace_physicalities(ARRAY(SELECT laplace_text_id(s) FROM unnest($1::text[]) s))
+            ORDER BY ordinal, tier
+            """, db, tx))
+        {
+            cmd.Parameters.AddWithValue(input);
+            await using var rows = await cmd.ExecuteReaderAsync(ct);
+            while (await rows.ReadAsync(ct))
+                expected.Add((checked((int)rows.GetInt64(0)) - 1, rows.GetInt16(1),
+                    rows.GetFieldValue<string[]>(2), rows.GetInt32(3)));
+        }
+        Assert.Equal([0, 1, 2, 3], expected.Select(x => x.Ordinal));
+        Assert.True(expected[0].Packed < expected[0].Parts.Length);
+        string snapshot = await NpgsqlSubstrateReads.ExportSnapshotAsync(db, ct);
+        using var engine = new LaplaceEngineRuntime(LaplaceEngineRuntime.FormatLibpqConnInfo(connection));
+        var paths = engine.ReadPaths(keys, snapshot, ct).OrderBy(x => x.Ordinal).ThenBy(x => x.Tier).ToArray();
+        Assert.Equal(expected.Count, paths.Length);
+        for (int i = 0; i < paths.Length; i++)
+        {
+            Assert.Equal(expected[i].Ordinal, paths[i].Ordinal);
+            Assert.Equal(keys[paths[i].Ordinal], paths[i].Entity);
+            Assert.Equal(expected[i].Tier, paths[i].Tier);
+            Assert.Equal(expected[i].Parts, paths[i].OrderedParts());
+            Assert.Equal(expected[i].Packed, paths[i].Vertices.Length);
+        }
+        Assert.Equal(input, engine.Realize(keys, snapshot, ct).Select(x => x.Text));
+        await using var client = new SubstrateClient(connection);
+        var page = await client.ExploreBranchAsync(keys[0].ToHex(), 1, 3, ct);
+        Assert.NotNull(page);
+        Assert.Equal(expected[0].Packed, page.Total);
+        Assert.Equal([2, 3, 4], page.Vertices.Select(v => v.Ordinal));
+        Assert.Equal(paths[0].Vertices.Skip(1).Take(3).Select(v => (v.ChildId.ToHex(), v.Run)),
+            page.Vertices.Select(v => (v.ChildIdHex, v.RunLength)));
+        Assert.Null(await client.ExploreBranchAsync(keys[0].ToHex(), expected[0].Packed, 3, ct));
+        var timer = Stopwatch.StartNew();
+        var first = engine.Health(ct);
+        output.WriteLine("Initial readiness {0} ms", timer.Elapsed.TotalMilliseconds);
+        timer.Restart();
+        var warm = engine.Health(ct);
+        output.WriteLine("Repeated readiness {0} ms", timer.Elapsed.TotalMilliseconds);
+        Assert.True(warm.RegistryReady && warm.MaskPresent && warm.Registrations > 0);
+        Assert.Equal(first.Registrations, warm.Registrations);
+    }
+}

@@ -6,7 +6,7 @@ namespace Laplace.Engine.Core;
 public sealed record WriterEdition(Guid Project, Hash128 Lineage, Hash128 Witness, Hash128 Root,
     EvidenceLabel Title, double Trust);
 
-public interface IEditionReader
+public interface IEditionReader : IRecordReader
 {
     WriterEdition[] WriterEditionRead(string lineage, Guid? project, Hash128? witness,
         string? snapshot, CancellationToken ct);

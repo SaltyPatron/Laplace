@@ -11,7 +11,7 @@ internal sealed class EngineRuntimeService : IDisposable
 {
     private readonly Lazy<(ILaplaceEngineRuntime? Runtime, string? Unavailable)> _holder;
 
-    public EngineRuntimeService(ILaplaceEngineRuntime? injected = null)
+    public EngineRuntimeService(ILaplaceEngineRuntime? injected = null, string? connection = null)
     {
         if (injected is not null)
         {
@@ -23,7 +23,7 @@ internal sealed class EngineRuntimeService : IDisposable
         {
             try
             {
-                return (new LaplaceEngineRuntime(), null);
+                return (new LaplaceEngineRuntime(connection), null);
             }
             catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or InvalidOperationException)
             {

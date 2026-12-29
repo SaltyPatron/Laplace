@@ -12,13 +12,16 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
 {
     private readonly NpgsqlDataSource _dataSource;
     private readonly NpgsqlDataSource _dataSourceReadOnly;
-    private readonly EngineRuntimeService? _engineRuntime;
+    private readonly EngineRuntimeService _engineRuntime;
+    private readonly bool _ownsRuntime;
 
     public SubstrateClient() : this(null, null) { }
 
     internal SubstrateClient(string? baseConnectionString, EngineRuntimeService? engineRuntime = null)
     {
-        _engineRuntime = engineRuntime;
+        _ownsRuntime = engineRuntime == null;
+        _engineRuntime = engineRuntime ?? new EngineRuntimeService(connection: baseConnectionString == null
+            ? null : LaplaceEngineRuntime.FormatLibpqConnInfo(baseConnectionString));
         _dataSource = baseConnectionString is null
             ? LaplaceDataSource.Create(SubstrateAccess.Serving, dsb =>
             {
@@ -697,6 +700,7 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
 
     public async ValueTask DisposeAsync()
     {
+        if (_ownsRuntime) _engineRuntime.Dispose();
         await _dataSourceReadOnly.DisposeAsync();
         await _dataSource.DisposeAsync();
     }

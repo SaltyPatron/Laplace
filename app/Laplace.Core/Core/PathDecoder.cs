@@ -7,7 +7,7 @@ public readonly record struct DecodedPathVertex(Hash128 ChildId, int Run, long S
 
 /// <summary>
 /// Client-side EWKB path decoding backed by <c>Laplace-Native</c> (<c>lp_path_of</c> / <c>lp_path_decode</c>),
-/// avoiding per-vertex <c>ST_DumpPoints</c> / <c>laplace_vertex_ids</c> round-trips inside PostgreSQL.
+/// preserving packed runs and occurrence metadata without per-vertex database calls.
 /// </summary>
 public static class PathDecoder
 {

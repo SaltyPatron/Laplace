@@ -135,17 +135,18 @@ internal sealed class EditionGraph
 
     // Compare every ordered child list, including repeated handles. A matching
     // edition digest by itself would not establish readable stored structure.
-    public async Task<bool> VerifyPathsAsync(NpgsqlConnection db, CancellationToken ct)
+    public async Task<bool> VerifyPathsAsync(IRecordReader reader, CancellationToken ct)
     {
         var shapes = Enumerable.Range(0, parts.Count).Where(i => parts[i].Depth > 0)
             .DistinctBy(i => Ids[i]).ToDictionary(i => Ids[i], i => parts[i].Children.Select(j => Ids[j]).ToArray());
-        await using var cmd = new NpgsqlCommand(
-            "SELECT entity::text,laplace_parts(path)::text[] FROM physicality WHERE entity=ANY(@ids::blake3[])", db);
-        cmd.Parameters.AddWithValue("ids", shapes.Keys.ToArray());
-        await using var r = await cmd.ExecuteReaderAsync(ct);
-        while (await r.ReadAsync(ct))
-            if (shapes.TryGetValue(r.GetString(0), out var expected) && expected.SequenceEqual(r.GetFieldValue<string[]>(1)))
-                shapes.Remove(r.GetString(0));
+        var keys = shapes.Keys.Select(Hash128.ParseHex).ToArray();
+        var rows = await Task.Run(() => reader.ReadPaths(keys, null, ct), ct);
+        foreach (var row in rows)
+        {
+            var id = row.Entity.ToHex();
+            if (shapes.TryGetValue(id, out var expected) && expected.SequenceEqual(row.OrderedParts()))
+                shapes.Remove(id);
+        }
         return shapes.Count == 0;
     }
 }

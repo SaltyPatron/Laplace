@@ -46,6 +46,8 @@ internal static class WriterWorkspace
                 Asset("LAPLACE_MANIFEST", "manifest"), isoNames,
                 LaplaceEngineRuntime.ResolveLibpqConnInfo())
             {
+                Editions = () => sp.GetRequiredService<EngineRuntimeService>().Runtime as IEditionReader
+                    ?? throw new IOException("The native edition reader is unavailable."),
                 Subjects = () => sp.GetRequiredService<EngineRuntimeService>().Runtime as IClaimSubjectReader
                     ?? throw new IOException("The native subject reader is unavailable.")
             };

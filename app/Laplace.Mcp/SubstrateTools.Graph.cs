@@ -141,21 +141,23 @@ public sealed partial class SubstrateTools
 
     private (string, bool) Health(CancellationToken ct)
     {
-        var inventory = _engine.Value.Inventory(ct);
-        var estate = JsonNode.Parse(inventory.EstateJson)?.AsObject()
-            ?? throw new InvalidDataException("Substrate inventory is empty.");
-        var counts = new JsonObject();
-        foreach (var metric in estate.OrderBy(p => p.Key, StringComparer.Ordinal))
-            if (metric.Value is JsonValue value && value.TryGetValue<long>(out var count))
-                counts[metric.Key] = count;
+        var health = _engine.Value.Health(ct);
+        var pool = health.Pool;
+        var ready = health.RegistryReady && health.MaskPresent && health.Registrations > 0;
         var root = new JsonObject
         {
-            ["fingerprint"] = inventory.Fingerprint,
-            ["has_entities"] = inventory.HasEntities ? "true" : "false",
-            ["has_standings"] = inventory.HasStandings ? "true" : "false",
-            ["counts"] = counts,
+            ["ready"] = ready,
+            ["registry_ready"] = health.RegistryReady,
+            ["has_matching_mask"] = health.MaskPresent,
+            ["registrations"] = health.Registrations,
+            ["pool"] = new JsonObject
+            {
+                ["capacity"] = pool.Capacity,
+                ["active"] = pool.Active,
+                ["waiting"] = pool.Waiting,
+            },
         };
-        return (root.ToJsonString(), false);
+        return (root.ToJsonString(), !ready);
     }
 
     private (string, bool) McpRuntime()

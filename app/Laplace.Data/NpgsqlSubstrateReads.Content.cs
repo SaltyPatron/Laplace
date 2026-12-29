@@ -25,33 +25,6 @@ public static partial class NpgsqlSubstrateReads
 
     public readonly record struct PathVertex(short Tier, int Ordinal, string ChildId, int Run, long StoredFlags);
 
-    public readonly record struct BranchVertex(short Tier, int Ordinal, string ChildId, int Run,
-        string Flags, long Total);
-
-    // Navigation never reads text. Preserve placements and runs,
-    // including multiple paths for an entity. Flags cross JSON as decimal strings.
-    public static Task<IReadOnlyList<BranchVertex>> BranchAsync(
-        NpgsqlConnection conn, byte[] id, int offset, int limit, CancellationToken ct) =>
-        NpgsqlRead.ReadRowsAsync(conn, """
-            SELECT tier, ordinal, encode(child,'hex'), run, flags, total
-            FROM (
-                SELECT p.tier, v.ordinality::integer AS ordinal,
-                       public.blake3_send((public.laplace_vertex_ids(v.geom))[1]) AS child,
-                       public.laplace_path_length(v.geom)::integer AS run,
-                       public.ST_M(v.geom)::bigint::text AS flags, count(*) OVER () AS total
-                FROM public.laplace_physicalities(ARRAY[public.blake3_from_bytea($1)]) p
-                CROSS JOIN LATERAL public.ST_DumpPoints(p.path) WITH ORDINALITY AS v
-                ORDER BY p.tier, v.ordinality OFFSET $2 LIMIT $3
-            ) page ORDER BY tier, ordinal
-            """,
-            static r => new BranchVertex(r.GetInt16(0), r.GetInt32(1), r.GetString(2), r.GetInt32(3),
-                r.GetString(4), r.GetInt64(5)),
-            p => {
-                p.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bytea, Value = id });
-                p.AddWithValue(offset);
-                p.AddWithValue(limit);
-            }, ct: ct, label: "branch");
-
     // Ask for one extra parent to indicate continuation without estimating a total.
     public static Task<IReadOnlyList<string>> BranchParentsAsync(
         NpgsqlConnection conn, byte[] id, int offset, int limit, CancellationToken ct) =>
@@ -123,7 +96,7 @@ public static partial class NpgsqlSubstrateReads
             ct: ct, label: "branch_file_names");
 
     // Fetch each physicality's packed EWKB once and decode vertices locally via Laplace-Native
-    // (avoiding per-vertex ST_DumpPoints / laplace_vertex_ids / ST_M calls inside PostgreSQL).
+    // Each path preserves its own ordinal space and occurrence metadata.
     public static async Task<IReadOnlyList<PathVertex>> PathVerticesAsync(
         NpgsqlConnection conn, byte[] id, CancellationToken ct)
     {

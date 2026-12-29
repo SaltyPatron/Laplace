@@ -752,6 +752,12 @@ public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimS
     public EntityProjection? ExploreEntity(EntityQuery query, string? snapshot, CancellationToken ct) =>
         WithHandle(h => LaplaceEngineAbi.ExploreEntity(h, query, snapshot, ct));
 
+    public EntityPath[] ReadPaths(Hash128[] ids, string? snapshot, CancellationToken ct) =>
+        WithHandle(h => LaplaceEngineAbi.ReadPaths(h, ids, snapshot, ct));
+
+    public EvidenceLabel[] Realize(Hash128[] ids, string? snapshot, CancellationToken ct) =>
+        WithHandle(h => LaplaceEngineAbi.Realize(h, ids, snapshot, ct));
+
     public WriterEdition[] WriterEditionRead(string lineage, Guid? project, Hash128? witness,
         string? snapshot, CancellationToken ct) =>
         WithHandle(h => LaplaceEngineAbi.WriterEditionRead(h, lineage, project, witness, snapshot, ct));

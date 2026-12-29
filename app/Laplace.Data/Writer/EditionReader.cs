@@ -9,8 +9,9 @@ public sealed record StoredConversation(string Cut, string Id, StoredLine[] Line
 
 // Walk the authored exchange format from a registered source. No draft, expected
 // answers or client-supplied constituent handles are needed for this read.
-internal sealed partial class EditionReader(NpgsqlConnection db)
+internal sealed partial class EditionReader(NpgsqlConnection db, IRecordReader reader)
 {
+    private string? snapshot;
     private readonly Dictionary<string, string[]> paths = [];
     private readonly Dictionary<string, string> labels = [];
     private string[] Parts(string id) => paths.TryGetValue(id, out var p) ? p : throw new InvalidDataException();
@@ -21,16 +22,21 @@ internal sealed partial class EditionReader(NpgsqlConnection db)
         string[] missing = ids.Distinct().Where(i => text ? !labels.ContainsKey(i) : !paths.ContainsKey(i)).ToArray();
         if (missing.Length == 0) return;
         if (missing.Length > 50000) throw new InvalidDataException();
-        await using var cmd = new NpgsqlCommand(text
-            ? "SELECT entity::text,content FROM laplace_text_batch(@ids::blake3[])"
-            : "SELECT entity::text,laplace_parts(path)::text[] FROM physicality WHERE entity=ANY(@ids::blake3[])", db);
-        cmd.Parameters.AddWithValue("ids", missing);
-        await using var r = await cmd.ExecuteReaderAsync(ct);
-        while (await r.ReadAsync(ct))
+        var keys = missing.Select(Hash128.ParseHex).ToArray();
+        snapshot ??= await NpgsqlSubstrateReads.ExportSnapshotAsync(db, ct);
+        if (text)
         {
-            if (r.IsDBNull(1)) continue;
-            if (text) labels[r.GetString(0)] = r.GetString(1);
-            else paths[r.GetString(0)] = r.GetFieldValue<string[]>(1);
+            foreach (var value in await Task.Run(() => reader.Realize(keys, snapshot, ct), ct))
+                labels[value.Id.ToHex()] = value.Text;
+            return;
+        }
+        foreach (var row in await Task.Run(() => reader.ReadPaths(keys, snapshot, ct), ct))
+        {
+            var key = row.Entity.ToHex();
+            var parts = row.OrderedParts();
+            if (paths.TryGetValue(key, out var seen) && !seen.SequenceEqual(parts))
+                throw new InvalidDataException("Conflicting edition compositions.");
+            paths[key] = parts;
         }
     }
 

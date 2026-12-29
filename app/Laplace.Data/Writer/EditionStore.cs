@@ -12,57 +12,36 @@ public sealed class EditionStore(WriterRuntime runtime)
     public bool Available => runtime.Scope is not null && File.Exists(runtime.Engine)
         && Directory.Exists(runtime.Recipes) && !string.IsNullOrWhiteSpace(runtime.ConnInfo);
 
-    // The registry's "name" is a display label. It may be abbreviated to a
-    // handle. Resolve the stored record, check its lineage, then parse its scope.
-    private async Task<List<(Guid Project, EditionReceipt Receipt)>> RegistrationsAsync(NpgsqlConnection db, CancellationToken ct)
+    private IEditionReader Reader => runtime.Editions?.Invoke() ?? throw new IOException("The native edition reader is unavailable.");
+
+    // The Engine verifies the registered lineage, root testimony and header
+    // in one snapshot. Scope always comes from the authenticated host.
+    private Task<WriterEdition[]> EditionsAsync(Guid? project, Hash128? witness, CancellationToken ct)
     {
-        var prefix = Lineage + "/";
-        await using var cmd = new NpgsqlCommand("""
-            SELECT witness::text, laplace_text(record_id), lineage::text, trust
-            FROM laplace_witnesses_named() WHERE lineage=@lineage::blake3 ORDER BY witness
-            """, db);
-        cmd.Parameters.AddWithValue("lineage", Hash128.Text(Lineage).ToHex());
-        var entries = new List<(Guid, EditionReceipt)>();
-        await using var r = await cmd.ExecuteReaderAsync(ct);
-        while (await r.ReadAsync(ct))
-        {
-            if (r.IsDBNull(1) || !r.GetString(1).StartsWith(prefix, StringComparison.Ordinal)) continue;
-            var fields = r.GetString(1)[prefix.Length..].Split('/');
-            if (fields is [var project, { Length: 32 } root] && root.All(Uri.IsHexDigit)
-                && Guid.TryParseExact(project, "N", out var id))
-                entries.Add((id, new(r.GetString(0), root, r.GetString(2), r.GetDouble(3))));
-        }
-        return entries;
+        var lineage = Lineage;
+        var reader = Reader;
+        return Task.Run(() => reader.WriterEditionRead(lineage, project, witness, null, ct), ct);
     }
 
-    private async Task<EditionReceipt[]> FindAsync(NpgsqlConnection db, Guid project, CancellationToken ct) =>
-        (await RegistrationsAsync(db, ct)).Where(x => x.Project == project).Select(x => x.Receipt).ToArray();
-
-    public async Task<List<LibraryEntry>> LibraryAsync(CancellationToken ct)
+    private async Task<EditionReceipt[]> FindAsync(Guid project, CancellationToken ct, string? witness = null)
     {
-        await using var db = await runtime.Open(ct);
-        var entries = await RegistrationsAsync(db, ct);
-        if (entries.Count == 0) return [];
-        await using var cmd = new NpgsqlCommand("""
-            SELECT e.entity::text,laplace_text((laplace_parts(h.path))[1])
-            FROM physicality e JOIN physicality h ON h.entity=(laplace_parts(e.path))[1]
-            WHERE e.entity=ANY(@ids::blake3[])
-            """, db);
-        cmd.Parameters.AddWithValue("ids", entries.Select(x => x.Receipt.Root).Distinct().ToArray());
-        var titles = new Dictionary<string, string>();
-        await using var r = await cmd.ExecuteReaderAsync(ct);
-        while (await r.ReadAsync(ct))
-            if (!r.IsDBNull(1)) titles[r.GetString(0)] = r.GetString(1);
-        return entries.Select(x => new LibraryEntry(x.Project, x.Receipt.Witness, x.Receipt.Root,
-            titles.GetValueOrDefault(x.Receipt.Root) ?? "Unreadable edition")).OrderBy(x => x.Title, StringComparer.Ordinal).ToList();
+        if (witness != null && !Hash128.TryParseHex(witness, out _))
+            throw new ArgumentException("Invalid project witness.");
+        var editions = await EditionsAsync(project, witness == null ? null : Hash128.ParseHex(witness), ct);
+        return editions.Select(e => new EditionReceipt(e.Witness.ToHex(), e.Root.ToHex(), e.Lineage.ToHex(), e.Trust)).ToArray();
     }
+
+    public async Task<List<LibraryEntry>> LibraryAsync(CancellationToken ct) =>
+        (await EditionsAsync(null, null, ct))
+            .Select(e => new LibraryEntry(e.Project, e.Witness.ToHex(), e.Root.ToHex(), e.Title.Text))
+            .OrderBy(e => e.Title, StringComparer.Ordinal).ToList();
 
     public async Task<object?> RestoreAsync(Guid project, string witness, CancellationToken ct)
     {
         await using var db = await runtime.Open(ct);
-        var own = (await FindAsync(db, project, ct)).SingleOrDefault(e => e.Witness == witness)
+        var own = (await FindAsync(project, ct, witness)).SingleOrDefault(e => e.Witness == witness)
             ?? throw new ArgumentException("Unknown project witness.");
-        return await new EditionReader(db).SourceAsync(own, ct);
+        return await new EditionReader(db, Reader).SourceAsync(own, ct);
     }
 
     public sealed record RecordedReading(string Cut, string Scene, int Beat, string Account,
@@ -102,7 +81,7 @@ public sealed class EditionStore(WriterRuntime runtime)
         if (!Available) throw new InvalidOperationException("No local Laplace installation selected.");
         await using var db = await runtime.Open(ct);
         await using var tx = await db.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
-        var own = (await FindAsync(db, project, ct)).SingleOrDefault(e => e.Witness == witness)
+        var own = (await FindAsync(project, ct, witness)).SingleOrDefault(e => e.Witness == witness)
             ?? throw new ArgumentException("Unknown project witness.");
         await using var cmd = new NpgsqlCommand(sql, db);
         cmd.Parameters.AddWithValue("root", own.Root);
@@ -117,9 +96,9 @@ public sealed class EditionStore(WriterRuntime runtime)
     {
         if (!Available) throw new InvalidOperationException("No local Laplace installation selected.");
         await using var db = await runtime.Open(ct);
-        var own = (await FindAsync(db, project, ct)).SingleOrDefault(e => e.Witness == witness)
+        var own = (await FindAsync(project, ct, witness)).SingleOrDefault(e => e.Witness == witness)
             ?? throw new ArgumentException("Unknown project witness.");
-        return await new EditionReader(db).ReadAsync(own, ct);
+        return await new EditionReader(db, Reader).ReadAsync(own, ct);
     }
 
     internal static async Task<SourceRecord[]> ReadAsync(NpgsqlConnection db, string[] ids, string witness, CancellationToken ct)
@@ -194,20 +173,20 @@ public sealed class EditionStore(WriterRuntime runtime)
         try
         {
             string? warning = null;
-            var editions = await FindAsync(db, input.Project, ct);
+            var editions = await FindAsync(input.Project, ct);
             if (action == "record" && !editions.Any(x => x.Root == graph.Root))
             {
                 // A CLI failure can follow publication. Always reconcile against
                 // the registered scope and actual paths before reporting the result.
                 warning = await AdmitAsync(graph, input.Project);
-                editions = await FindAsync(db, input.Project, CancellationToken.None);
+                editions = await FindAsync(input.Project, CancellationToken.None);
             }
             if (action == "forget")
             {
                 var target = editions.SingleOrDefault(x => x.Witness == remove) ??
                     throw new ArgumentException("Select a witness belonging to this project in this workspace.");
                 warning = await NativeAsync("forget", "--trunk", target.Witness);
-                editions = await FindAsync(db, input.Project, CancellationToken.None);
+                editions = await FindAsync(input.Project, CancellationToken.None);
                 if (editions.Any(x => x.Witness == target.Witness) ||
                     (await ReadAsync(db, [target.Root], target.Witness, CancellationToken.None)).Length != 0)
                     throw new InvalidOperationException((warning + " The edition still has testimony from that witness.").Trim());
@@ -220,7 +199,7 @@ public sealed class EditionStore(WriterRuntime runtime)
             }
             var records = await ReadAsync(db, graph.Claims, current.Witness, ct);
             var verified = graph.Claims.All(id => records.Any(r => r.Claim == id && r.Occurrences > 0 && r.Score == 1))
-                && await graph.VerifyPathsAsync(db, ct);
+                && await graph.VerifyPathsAsync(Reader, ct);
             return new(graph.Ids, editions, records, verified, warning);
         }
         finally { gate.Release(); }

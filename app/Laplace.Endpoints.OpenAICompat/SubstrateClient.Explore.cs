@@ -4,6 +4,7 @@ using Npgsql;
 using Laplace.Api.Contracts;
 using Laplace.Chess.Service;
 using Laplace.Data;
+using Laplace.Engine.Core;
 
 namespace Laplace.Endpoints.OpenAICompat;
 
@@ -353,13 +354,30 @@ internal sealed partial class SubstrateClient
         if (id is null) return null;
         try
         {
-            await using var conn = await _dataSource.OpenConnectionAsync(ct);
-            var page = await NpgsqlSubstrateReads.BranchAsync(conn, id, offset, limit, ct);
-            if (offset > 0 && page.Count == 0) return null;
-            return new ExploreBranch(idHex.ToLowerInvariant(), offset, page.Count == 0 ? 0 : page[0].Total,
-                page.Select(v => new ExploreBranchVertex(v.Tier, v.Ordinal, v.ChildId, v.Run, v.Flags)).ToArray());
+            ArgumentOutOfRangeException.ThrowIfNegative(offset);
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+            if (_engineRuntime.Runtime is not IRecordReader reader)
+                throw new SubstrateUnavailableException(_engineRuntime.Unavailable ?? "Engine path reader unavailable.");
+            var paths = await Task.Run(() => reader.ReadPaths([Hash128.FromBytes(id)], null, ct), ct);
+            long total = paths.Sum(p => (long)p.Vertices.Length);
+            if (offset > 0 && offset >= total) return null;
+            var page = new List<ExploreBranchVertex>((int)Math.Min(total - offset, limit));
+            int skip = offset;
+            foreach (var path in paths.OrderBy(p => p.Tier))
+            {
+                if (skip >= path.Vertices.Length) { skip -= path.Vertices.Length; continue; }
+                for (int i = skip; i < path.Vertices.Length && page.Count < limit; i++)
+                {
+                    var v = path.Vertices[i];
+                    page.Add(new ExploreBranchVertex(path.Tier, i + 1, v.ChildId.ToHex(), v.Run,
+                        v.StoredFlags.ToString(CultureInfo.InvariantCulture)));
+                }
+                if (page.Count == limit) break;
+                skip = 0;
+            }
+            return new ExploreBranch(idHex.ToLowerInvariant(), offset, total, page.ToArray());
         }
-        catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
+        catch (Exception ex) when (ex is IOException or TimeoutException)
         {
             throw new SubstrateUnavailableException("Stored branch query failed.", ex);
         }

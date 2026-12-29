@@ -7,5 +7,6 @@ public sealed record WriterRuntime(Func<CancellationToken, ValueTask<NpgsqlConne
     string? Engine, string? Recipes, string? Manifest, string? IsoNames, string? ConnInfo)
 {
     public string? Scope { get; set; }
+    public Func<IEditionReader>? Editions { get; init; }
     public Func<IClaimSubjectReader>? Subjects { get; init; }
 }
