@@ -231,6 +231,11 @@ internal sealed partial class ArenaService
             [anchor.Cx, anchor.Cy, anchor.Cz, anchor.Cm], decomposition);
     }
 
+    // Resolve only the revision-scoped candidate catalog. No challenge,
+    // prompt, user choice or response is generated during startup.
+    internal Task<int> LoadCatalogAsync(CancellationToken ct) =>
+        Task.FromResult(_substrate.ReadSnapshot(view => LoadCandidatePool(view).Count, ct));
+
     private static IReadOnlyList<CandidateEntity> LoadCandidatePool(Snapshot view)
     {
         var map = new Dictionary<string, CandidateEntity>(StringComparer.OrdinalIgnoreCase);
