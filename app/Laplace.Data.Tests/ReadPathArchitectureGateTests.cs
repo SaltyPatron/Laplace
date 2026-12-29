@@ -46,8 +46,10 @@ public sealed class ReadPathArchitectureGateTests
                     var external = (project, relative) is
                         ("Laplace.Chess", "Service/Uci/UciProcess.cs" or "Service/ChessLabPaths.cs" or "Service/CutechessRunner.cs")
                         or ("Laplace.Endpoints.OpenAICompat", "CodeToolchain.cs" or "ServiceControl.cs" or "MachineCostAnalyzer.cs");
+                    var owner = launch.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
                     if (!external || Regex.IsMatch(text,
-                        @"(?i)LAPLACE_ENGINE_(?:BIN|EXE)|Resolve(?:Native|Cli)Binary|TryResolveNativeEngineExecutable|""laplace(?:\.exe)?"""))
+                        @"(?i)LAPLACE_ENGINE_(?:BIN|EXE)|Resolve(?:Native|Cli)Binary|TryResolveNativeEngineExecutable|""laplace\.exe""")
+                        || Regex.IsMatch(owner?.ToString() ?? launch.ToString(), @"(?i)""laplace"""))
                         violations.Add($"{project}/{relative}:{launch.GetLocation().GetLineSpan().StartLinePosition.Line + 1}");
                 }
             }

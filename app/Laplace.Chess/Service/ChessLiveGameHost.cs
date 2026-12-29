@@ -54,7 +54,6 @@ public sealed partial class ChessLiveGameHost : IChessLiveGameHost
     {
         _ds = ds;
         _recorder = recorder;
-        _nativeSearch = recorder.Runtime;
     }
 
     public static Task<ChessLiveGameHost> CreateAsync(
@@ -233,9 +232,8 @@ public sealed partial class ChessLiveGameHost : IChessLiveGameHost
         await CompleteGameAsync(eventId, outcome, adjudicated, ct);
     }
 
-    private readonly Lazy<LaplaceEngineRuntime> _nativeSearch;
     public MoveChooser BuildSearch(bool substrate, int maxDepth = 8, CancellationToken ct = default) =>
-        MatchRunner.Searcher(maxDepth, _nativeSearch.Value, substrate, ct);
+        MatchRunner.Searcher(maxDepth, _recorder.Runtime.Value, substrate, ct);
 
     public NpgsqlDataSource DataSource => _ds;
 

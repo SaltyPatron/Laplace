@@ -103,7 +103,11 @@ public sealed class ConversationProvenanceGateTests
         var graph = Read("app/Laplace.Mcp/SubstrateTools.Graph.cs");
         var chat = StripComments(ExtractMethod(graph, "private (string, bool) ChatTurn"));
         Assert.Contains("TurnAsync(", chat);
-        Assert.Contains("RunNativeWitness(", graph);
+        Assert.Contains("PublishWitness(workDir, notePath, ct)", StripComments(ExtractMethod(graph, "private (string, bool) WitnessFact")));
+        Assert.Contains("PublishWitness(workDir, stmtPath, ct)", StripComments(ExtractMethod(graph, "private (string, bool) Feedback")));
+        var publisher = StripComments(ExtractMethod(graph, "private PublishedFile PublishWitness"));
+        Assert.Contains("_engine.Value.PublishAsync(new(root, path, McpTenant, FeedbackTrustClass, McpTenant)", publisher);
+        Assert.DoesNotContain("Process.Start(", graph);
         Assert.Contains("McpTenant", text);
         Assert.DoesNotContain("ConsensusAccumulatingWriter", text);
         Assert.DoesNotContain("FeedbackContent", text);
