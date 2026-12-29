@@ -31,6 +31,68 @@ public sealed class LiveRecordReaderTests(ITestOutputHelper output)
     }
 
     [SkippableFact]
+    public async Task EntitySnapshotPreservesGraphAndPreviewAndReleasesOnFailure()
+    {
+        var connection = Environment.GetEnvironmentVariable("LAPLACE_TEST_CONNINFO");
+        Skip.If(string.IsNullOrWhiteSpace(connection), "Requires the populated substrate.");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(55));
+        var ct = timeout.Token;
+        using var runtime = new EngineRuntimeService(connection: LaplaceEngineRuntime.FormatLibpqConnInfo(connection));
+        await using var client = new SubstrateClient(connection, runtime);
+        var id = Hash128.Text("dog");
+        var hex = id.ToHex();
+        var expired = client.ReadSnapshot(v => v, ct);
+        Assert.Throws<InvalidOperationException>(() => expired.Senses(id));
+        var probeError = new InvalidDataException("consumer rejected page");
+        Assert.Same(probeError, Assert.Throws<InvalidDataException>(() =>
+            client.ReadSnapshot<int>(_ => throw probeError, ct)));
+        var preview = await client.ExploreEntityPreviewAsync(hex, ct);
+        var graph = await client.ExploreConsensusGraphAsync(hex, 1, 8, 16, ct);
+        var detail = await client.ExploreEntityAsync(hex, 8, 8, ct);
+        Assert.NotNull(preview);
+        Assert.NotNull(detail);
+        Assert.NotNull(graph);
+        Assert.True(preview.Exists);
+        Assert.Equal(detail.PathMask, preview.PathMask);
+        Assert.Equal(detail.EvidenceCount, preview.EvidenceCount);
+        Assert.Equal(detail.Label, preview.Label);
+        Assert.NotEmpty(preview.PreviewFacts);
+        Assert.NotEmpty(graph.Edges);
+        Assert.Equal(hex, graph.IdHex);
+        var absent = await client.ExploreEntityPreviewAsync(Hash128.Text("no-such-reading-98024d5941").ToHex(), ct);
+        Assert.NotNull(absent);
+        Assert.False(absent.Exists);
+        Assert.Empty(absent.PreviewFacts);
+    }
+
+    [SkippableFact]
+    public async Task ArenaChallengeRetainsWitnessedTargetAndAttribution()
+    {
+        var connection = Environment.GetEnvironmentVariable("LAPLACE_TEST_CONNINFO");
+        Skip.If(string.IsNullOrWhiteSpace(connection), "Requires the populated substrate.");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(55));
+        var ct = timeout.Token;
+        using var runtime = new EngineRuntimeService(connection: LaplaceEngineRuntime.FormatLibpqConnInfo(connection));
+        await using var client = new SubstrateClient(connection, runtime);
+        var arena = new ArenaService(client, new ExploreDecomposeService(), new EngineConversationTurns(runtime));
+        var challenge = await arena.GetChallengeAsync("highway_race", "desktop-qualification", ct);
+        Assert.NotNull(challenge.Target);
+        Assert.NotNull(challenge.Start);
+        Assert.NotEmpty(challenge.Start.Neighbors);
+        Assert.NotEqual(challenge.Start.Id, challenge.Target.Id);
+        var wrong = await arena.VerifyChallengeAsync(challenge.Mode, challenge.Seed, challenge.Start.Id, ct);
+        Assert.False(wrong.Correct);
+        Assert.Null(wrong.TargetId);
+        Assert.Empty(wrong.Shares);
+        var right = await arena.VerifyChallengeAsync(challenge.Mode, challenge.Seed, challenge.Target.Id, ct);
+        Assert.True(right.Correct);
+        Assert.Equal(challenge.Target.Id, right.TargetId);
+        Assert.Equal(10000, right.Shares.Sum(s => s.ShareBp));
+        var sources = client.ReadSnapshot(v => v.WitnessLabels(), ct);
+        Assert.All(right.Shares, s => Assert.True(sources.ContainsKey(s.WitnessId)));
+    }
+
+    [SkippableFact]
     public async Task WriterReadsTheWitnessedSenseInComponentOrder()
     {
         var connection = Environment.GetEnvironmentVariable("LAPLACE_TEST_CONNINFO");
