@@ -7,11 +7,13 @@ import { apiGet, apiPost } from '../../api/client';
  * back: position ids come from the Engine and are never computed here.
  */
 export interface OpeningLine {
-  line: string;
-  name: string;
-  eco: string;
-  plies: number;
-  standing?: { rating: number; deviation: number };
+  line: string | null;
+  name: string | null;
+  eco: string | null;
+  plies: number | null;
+  /** True when matched by a partial-board opening system (e.g. The Cow, Hippopotamus, Hedgehog). */
+  system?: boolean;
+  standing?: { rating: number; deviation: number } | null;
 }
 
 /** GET /modular/api/chess/position: openings ordered by plies ascending, the most specific last. */

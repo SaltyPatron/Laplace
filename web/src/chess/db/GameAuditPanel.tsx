@@ -119,7 +119,7 @@ export function GameAuditPanel({
             <StatCard
               label="Opening, Salience & Novelty (Plane 2)"
               value={summary.novelty_ply > 0 ? `Novelty ply ${summary.novelty_ply}` : 'In corpus'}
-              sub={`${summary.opening_name ? `${summary.opening_eco ?? ''} ${summary.opening_name} (${summary.book_plies ?? 0}p) · ` : ''}Mean ${summary.mean_salience_bits.toFixed(2)}b (peak ${summary.peak_salience_bits.toFixed(2)}b)`}
+              sub={`${summary.opening_name ? `${summary.opening_eco ?? ''} ${summary.opening_name} (${summary.opening_is_system ? 'system @ ' : ''}${summary.book_plies ?? 0}p) · ` : ''}Mean ${summary.mean_salience_bits.toFixed(2)}b (peak ${summary.peak_salience_bits.toFixed(2)}b)`}
             />
             <StatCard
               label="Substrate Consensus (Plane 4)"

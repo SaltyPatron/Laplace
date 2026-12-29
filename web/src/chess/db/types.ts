@@ -257,6 +257,7 @@ export interface ChessGameAuditResponse {
     eco: string | null;
     opening_name?: string | null;
     opening_eco?: string | null;
+    opening_is_system?: boolean;
     book_plies?: number;
     time_control: string | null;
     termination: string | null;
@@ -355,6 +356,7 @@ export interface ChessAuditedGameRow {
   event: string | null;
   eco: string | null;
   opening_name?: string | null;
+  opening_is_system?: boolean;
   book_plies?: number;
   termination: string | null;
   speed: string | null;
@@ -395,6 +397,7 @@ export interface ChessRepertoireRow {
   eco: string | null;
   name: string;
   as_white: boolean;
+  is_system?: boolean;
   games: number;
   wins: number;
   draws: number;

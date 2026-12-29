@@ -32,6 +32,20 @@
     border-radius: var(--radius-sm);
     background: color-mix(in srgb, var(--color-accent) 8%, var(--color-bg-panel));
   }
+  .systemBadge {
+    flex-shrink: 0;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    font-weight: var(--weight-semibold);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--color-text-secondary);
+    padding: 0.05rem var(--space-1);
+    border: 1px solid var(--color-border-default);
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--color-text-secondary) 8%, var(--color-bg-panel));
+  }
   .broader { margin: 0; padding-inline-start: var(--space-4); display: grid; gap: var(--space-1); font-size: var(--text-xs); }
   .games { font-size: var(--text-xs); margin: 0; }
 }

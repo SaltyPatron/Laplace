@@ -58,6 +58,7 @@ export function PlayerAuditPanel({ playerName, recorded, revision, tab, setTab }
   const [speedFilter, setSpeedFilter] = useState<string>('all');
   const [minPlies, setMinPlies] = useState<number>(0);
   const [repSide, setRepSide] = useState<'all' | 'white' | 'black'>('all');
+  const [repKind, setRepKind] = useState<'all' | 'book' | 'system'>('all');
 
   const audit = useReadResource({
     key: JSON.stringify(['chess-player-audit', playerName, recorded, revision, RANKED_ROWS]),
@@ -118,13 +119,16 @@ export function PlayerAuditPanel({ playerName, recorded, revision, tab, setTab }
     return src.filter((r) => {
       if (repSide === 'white' && !r.as_white) return false;
       if (repSide === 'black' && r.as_white) return false;
+      if (repKind === 'system' && !r.is_system) return false;
+      if (repKind === 'book' && r.is_system) return false;
       return true;
     });
-  }, [audit.data, repSide]);
+  }, [audit.data, repSide, repKind]);
 
   const openings = useMemo(() => captureRows(repRows,
-    'Opening families by side returned by career analysis.', { player: playerName, side: repSide }),
-    [playerName, repRows, repSide]);
+    'Opening families and partial-board systems by side returned by career analysis.',
+    { player: playerName, side: repSide, kind: repKind }),
+    [playerName, repRows, repSide, repKind]);
   const coverage = audit.data?.coverage;
   const profile = audit.data?.corpus_profile;
 
@@ -327,6 +331,7 @@ export function PlayerAuditPanel({ playerName, recorded, revision, tab, setTab }
                               </Link>
                               <div className={styles.auditSubRow}>
                                 {g.date ?? 'undated'} · {g.opening_name ?? g.eco ?? '—'}{' '}
+                                {g.opening_is_system ? <Badge>System</Badge> : null}{' '}
                                 {g.pareto ? <Badge>Pareto</Badge> : null}
                               </div>
                             </Td>
@@ -361,19 +366,31 @@ export function PlayerAuditPanel({ playerName, recorded, revision, tab, setTab }
 
             {tab === 'repertoire' ? (
               <Stack gap={2}>
-                <div className={styles.auditControls}>
-                  <Button variant={repSide === 'all' ? 'primary' : 'ghost'} onClick={() => setRepSide('all')}>All</Button>
-                  <Button variant={repSide === 'white' ? 'primary' : 'ghost'} onClick={() => setRepSide('white')}>As White</Button>
-                  <Button variant={repSide === 'black' ? 'primary' : 'ghost'} onClick={() => setRepSide('black')}>As Black</Button>
+                <div className={styles.auditToolbar}>
+                  <div className={styles.auditControls} role="group" aria-label="Filter repertoire by side">
+                    <Button variant={repSide === 'all' ? 'primary' : 'ghost'} onClick={() => setRepSide('all')}>All sides</Button>
+                    <Button variant={repSide === 'white' ? 'primary' : 'ghost'} onClick={() => setRepSide('white')}>As White</Button>
+                    <Button variant={repSide === 'black' ? 'primary' : 'ghost'} onClick={() => setRepSide('black')}>As Black</Button>
+                  </div>
+                  <div className={styles.auditControls} role="group" aria-label="Filter repertoire by opening kind">
+                    <Button variant={repKind === 'all' ? 'primary' : 'ghost'} onClick={() => setRepKind('all')}>All types</Button>
+                    <Button variant={repKind === 'book' ? 'primary' : 'ghost'} onClick={() => setRepKind('book')}>ECO lines</Button>
+                    <Button variant={repKind === 'system' ? 'primary' : 'ghost'} onClick={() => setRepKind('system')}>Systems</Button>
+                  </div>
                 </div>
                 {repRows.length === 0 ? (
-                  <Muted>No named opening book matches found across recorded games.</Muted>
+                  <Muted>No matching opening book lines or partial-board systems found across recorded games.</Muted>
                 ) : (
                   <ResultWorkspace compact selectable={false} label="Opening families"
-                    scopeKey={JSON.stringify([playerName, repSide])} snapshot={openings}
+                    scopeKey={JSON.stringify([playerName, repSide, repKind])} snapshot={openings}
                     columns={[
                       { key: 'as_white', label: 'Side', render: r => <Badge>{r.as_white ? 'White' : 'Black'}</Badge> },
-                      { key: 'name', label: 'Opening family', render: r => <strong>{r.eco ? `${r.eco} · ` : ''}{r.name}</strong> },
+                      { key: 'name', label: 'Opening / System', render: r => (
+                        <>
+                          <strong>{r.eco ? `${r.eco} · ` : ''}{r.name}</strong>
+                          {r.is_system ? <> <Badge>System</Badge></> : null}
+                        </>
+                      ) },
                       { key: 'games', label: 'Games' },
                       { key: 'wins', label: 'Wins' },
                       { key: 'draws', label: 'Draws' },

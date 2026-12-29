@@ -99,7 +99,15 @@ export function GamePage({ selectedId, embedded = false }: { selectedId?: string
                 <Stack gap={2}>
                   <p className={styles.note}>
                     <OpeningName opening={openings.data.deepest} />{' '}
-                    <Muted>the deepest named line this game follows ({openings.data.deepest.plies} {openings.data.deepest.plies === 1 ? 'ply' : 'plies'})</Muted>
+                    <Muted>
+                      {openings.data.deepest.system
+                        ? (openings.data.deepest.plies != null
+                          ? `partial-board opening system reached at ply ${openings.data.deepest.plies}`
+                          : 'partial-board opening system setup')
+                        : (openings.data.deepest.plies != null
+                          ? `the deepest named line this game follows (${openings.data.deepest.plies} ${openings.data.deepest.plies === 1 ? 'ply' : 'plies'})`
+                          : 'the deepest named opening this game follows')}
+                    </Muted>
                   </p>
                   <Muted>
                     {leaves == null
