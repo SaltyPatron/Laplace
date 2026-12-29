@@ -12,16 +12,6 @@ namespace Laplace.Engine.Core;
 /// </summary>
 public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimSubjectReader, INameReader, IFieldReader, IEnginePoolReader, ICodeReader, IExplorerReader, IEngineInventory, IEngineRanking, IEditionReader, IEntityReader, IEntitySnapshotReader, IChessPositionReader, IChessDocumentReader, IEnginePublisher
 {
-    private T WithHandle<T>(Func<nint, T> action)
-    {
-        _disposeLock.EnterReadLock();
-        try
-        {
-            ObjectDisposedException.ThrowIf(_disposed || _handle == nint.Zero, this);
-            return action(_handle);
-        }
-        finally { _disposeLock.ExitReadLock(); }
-    }
 
     public Task<PublishedFile> PublishAsync(FileAdmission file, CancellationToken ct) =>
         Task.Run(() => WithHandle(h => LaplaceEngineAbi.Publish(h, file, ct)), ct);
