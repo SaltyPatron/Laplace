@@ -21,15 +21,18 @@ export function HighwayLanding() {
   const [highwayError, setHighwayError] = useState<string | null>(null);
 
   useEffect(() => {
-    relationBands()
-      .then((b) => setBands(b.bands ?? []))
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
-    exploreHighway()
-      .then((h) => setDivisions(h.divisions ?? []))
-      .catch(() => setDivisions([]));
-    highwayPopulation()
-      .then(setHighway)
-      .catch((e) => setHighwayError(e instanceof Error ? e.message : String(e)));
+    const controller = new AbortController();
+    const { signal } = controller;
+    relationBands({ signal })
+      .then((b) => { if (!signal.aborted) setBands(b.bands ?? []); })
+      .catch((e) => { if (!signal.aborted) setError(e instanceof Error ? e.message : String(e)); });
+    exploreHighway(undefined, undefined, undefined, { signal })
+      .then((h) => { if (!signal.aborted) setDivisions(h.divisions ?? []); })
+      .catch(() => { if (!signal.aborted) setDivisions([]); });
+    highwayPopulation({ signal })
+      .then((p) => { if (!signal.aborted) setHighway(p); })
+      .catch((e) => { if (!signal.aborted) setHighwayError(e instanceof Error ? e.message : String(e)); });
+    return () => controller.abort();
   }, []);
 
   const bandFor = (band?: number) =>

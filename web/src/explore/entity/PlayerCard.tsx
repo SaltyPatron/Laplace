@@ -18,15 +18,15 @@ export function PlayerCard({ preview }: { preview: ExploreEntityPreviewResponse 
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    let stale = false;
+    const controller = new AbortController();
     setLoading(true);
     setRecord(null);
     setError(null);
-    entityRecord(preview.id_hex)
-      .then((r) => { if (!stale) setRecord(r); })
-      .catch((failure: unknown) => { if (!stale) setError(describeFailure(failure).message); })
-      .finally(() => { if (!stale) setLoading(false); });
-    return () => { stale = true; };
+    entityRecord(preview.id_hex, { signal: controller.signal })
+      .then((r) => { if (!controller.signal.aborted) setRecord(r); })
+      .catch((failure: unknown) => { if (!controller.signal.aborted) setError(describeFailure(failure).message); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
   }, [preview.id_hex, attempt]);
 
   if (error) return <div>

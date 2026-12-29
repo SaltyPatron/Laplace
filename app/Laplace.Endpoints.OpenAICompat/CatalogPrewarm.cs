@@ -31,10 +31,13 @@ internal sealed class CatalogPrewarmService : BackgroundService
             () => _substrate.ReadinessAsync(stoppingToken), stoppingToken);
         await WarmAsync("Arena candidate catalog",
             () => _arena.LoadCatalogAsync(stoppingToken), stoppingToken);
-        await WarmAsync("explore home leaders",
-            () => _substrate.LeadersAsync([1, 2, 4, 5], 5, stoppingToken), stoppingToken);
-        await WarmAsync("chess player roster",
-            () => _chess.ReadAsync("chess_players", new { search = "", limit = 1, offset = 0 }, stoppingToken), stoppingToken);
+        if (_substrate is SubstrateClient)
+        {
+            await WarmAsync("explore home leaders",
+                () => _substrate.LeadersAsync([1, 2, 4, 5], 5, stoppingToken), stoppingToken);
+            await WarmAsync("chess player roster",
+                () => _chess.ReadAsync("chess_players", new { search = "", limit = 1, offset = 0 }, stoppingToken), stoppingToken);
+        }
     }
 
     private async Task WarmAsync(string what, Func<Task> load, CancellationToken ct)

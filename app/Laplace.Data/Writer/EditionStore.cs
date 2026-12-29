@@ -36,9 +36,9 @@ public sealed class EditionStore(WriterRuntime runtime)
 
     public async Task<object?> RestoreAsync(Guid project, string witness, CancellationToken ct)
     {
-        await using var db = await runtime.Open(ct);
         var own = (await FindAsync(project, ct, witness)).SingleOrDefault(e => e.Witness == witness)
             ?? throw new ArgumentException("Unknown project witness.");
+        await using var db = await runtime.Open(ct);
         return await new EditionReader(db, runtime.Reader).SourceAsync(own, ct);
     }
 
@@ -67,10 +67,10 @@ public sealed class EditionStore(WriterRuntime runtime)
         Func<NpgsqlDataReader,T> map, CancellationToken ct)
     {
         if (!Available) throw new InvalidOperationException("No local Laplace installation selected.");
-        await using var db = await runtime.Open(ct);
-        await using var tx = await db.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var own = (await FindAsync(project, ct, witness)).SingleOrDefault(e => e.Witness == witness)
             ?? throw new ArgumentException("Unknown project witness.");
+        await using var db = await runtime.Open(ct);
+        await using var tx = await db.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         await using var cmd = NpgsqlCatalog.Create(sql, db);
         cmd.Parameters.AddWithValue("root", own.Root);
         cmd.Parameters.AddWithValue("witness", own.Witness);
@@ -83,9 +83,9 @@ public sealed class EditionStore(WriterRuntime runtime)
     public async Task<StoredConversation[]> ConversationsAsync(Guid project, string witness, CancellationToken ct)
     {
         if (!Available) throw new InvalidOperationException("No local Laplace installation selected.");
-        await using var db = await runtime.Open(ct);
         var own = (await FindAsync(project, ct, witness)).SingleOrDefault(e => e.Witness == witness)
             ?? throw new ArgumentException("Unknown project witness.");
+        await using var db = await runtime.Open(ct);
         return await new EditionReader(db, runtime.Reader).ReadAsync(own, ct);
     }
 

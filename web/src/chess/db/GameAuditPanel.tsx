@@ -1,5 +1,6 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Alert, Badge, ErrorText, LoadingText, Muted, Panel, Stack, Table, Td, Th, useReadResource } from '@ui';
+import { Alert, Badge, Button, ErrorText, LoadingText, Muted, Panel, Stack, Table, Td, Th, useReadResource } from '@ui';
 import { StatCard } from '../../explore/components/StatCard';
 import { chessGameAudit, playerPath } from './api';
 import type { ChessAuditPly, ChessSideMotifs } from './types';
@@ -45,10 +46,32 @@ export function GameAuditPanel({
   gameId: string;
   onSelectPly?: (ply: number) => void;
 }) {
+  const [requested, setRequested] = useState(false);
+
+  useEffect(() => {
+    setRequested(false);
+  }, [gameId]);
+
   const audit = useReadResource({
     key: JSON.stringify(['chess-game-audit', gameId]),
+    enabled: requested,
     read: (signal) => chessGameAudit(gameId, { signal }),
   });
+
+  if (!requested) {
+    return (
+      <Panel title="Four-Plane Game Audit">
+        <Stack gap={2}>
+          <Muted>
+            Compute 256-bit structural masks, GIN salience novelty, Syzygy tablebase probes, 4D B⁴ trajectory twins, and cross-corpus links for this game.
+          </Muted>
+          <div>
+            <Button type="button" onClick={() => setRequested(true)}>Run four-plane audit</Button>
+          </div>
+        </Stack>
+      </Panel>
+    );
+  }
 
   if (audit.error) {
     return (

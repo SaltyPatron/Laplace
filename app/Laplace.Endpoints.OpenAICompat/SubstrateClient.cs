@@ -14,6 +14,10 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
     private readonly NpgsqlDataSource _dataSourceReadOnly;
     private readonly EngineRuntimeService _engineRuntime;
     private readonly bool _ownsRuntime;
+    private readonly SemaphoreSlim _readinessGate = new(1, 1);
+    private ReadinessResponse? _readinessCached;
+    private DateTimeOffset _readinessCachedAt;
+    private static readonly TimeSpan ReadinessCacheTtl = TimeSpan.FromSeconds(15);
 
     public SubstrateClient() : this(null, null) { }
 
@@ -539,8 +543,17 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
 
     public async Task<ReadinessResponse> ReadinessAsync(CancellationToken ct)
     {
+        var now = DateTimeOffset.UtcNow;
+        if (_readinessCached is { Ready: true } cached && now - _readinessCachedAt < ReadinessCacheTtl)
+            return cached;
+
+        await _readinessGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            now = DateTimeOffset.UtcNow;
+            if (_readinessCached is { Ready: true } hit && now - _readinessCachedAt < ReadinessCacheTtl)
+                return hit;
+
             await using var conn = await _dataSource.OpenConnectionAsync(ct);
 
             var inventory = await NpgsqlSubstrateReads.ReadinessInventoryAsync(conn, ct);
@@ -592,9 +605,15 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
             var ready = inventory.HasEntities && inventory.HasConsensus && perfcacheReady
                 && inventory.MissingNativeApi.Length == 0 && inventory.MissingNativeIndexes.Length == 0;
             if (ready)
-                return new ReadinessResponse(true, true, entities, consensus, true,
+            {
+                var ok = new ReadinessResponse(true, true, entities, consensus, true,
                     HasEntities: inventory.HasEntities, HasConsensus: inventory.HasConsensus);
+                _readinessCached = ok;
+                _readinessCachedAt = DateTimeOffset.UtcNow;
+                return ok;
+            }
 
+            _readinessCached = null;
             detail ??= !inventory.HasEntities ? "substrate has no entities (unseeded)"
                 : !inventory.HasConsensus ? "substrate has no consensus relations (unseeded)"
                 : !postgresPerfcacheReady ? "T0 perfcache not loaded in PostgreSQL"
@@ -604,9 +623,14 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
         }
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
         {
+            _readinessCached = null;
             Laplace.Ops.LaplaceLogging.For<SubstrateClient>().LogWarning(ex,
                 "Readiness failed while reading substrate inventory.");
             return new ReadinessResponse(false, false, 0, 0, false, $"substrate unreachable: {ex.Message}");
+        }
+        finally
+        {
+            _readinessGate.Release();
         }
     }
 
@@ -709,6 +733,7 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
     public async ValueTask DisposeAsync()
     {
         if (_ownsRuntime) _engineRuntime.Dispose();
+        _readinessGate.Dispose();
         await _dataSourceReadOnly.DisposeAsync();
         await _dataSource.DisposeAsync();
     }

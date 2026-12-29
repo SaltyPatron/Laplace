@@ -24,6 +24,9 @@ internal static class CompetitionRetention
     public static Task<Retention> OfEventAsync(NpgsqlDataSource application, Guid id, CancellationToken ct) =>
         ReadAsync(NpgsqlCatalog.Command(application, "competition.hold", id, CompetitionEndpoints.HostService, Days), ct);
 
+    public static Task<Retention> OfEventAsync(NpgsqlConnection connection, Guid id, CancellationToken ct) =>
+        ReadAsync(NpgsqlCatalog.Command(connection, null, "competition.hold", id, CompetitionEndpoints.HostService, Days), ct);
+
     /// <summary>The refusal a frozen workspace gets for any change, or null when changes are allowed.</summary>
     public static IResult? Refusal(Retention retention) => !retention.Frozen ? null : Results.Json(
         new ErrorResponse(new ErrorBody("competition_error", "account_frozen",

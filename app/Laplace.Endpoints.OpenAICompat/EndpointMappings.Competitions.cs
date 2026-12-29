@@ -185,7 +185,7 @@ internal static class CompetitionEndpoints
                 if (await reader.ReadAsync(ct))
                     session = new { id = reader.GetGuid(0), title = reader.GetString(1), covered = reader.GetBoolean(2) };
 
-            var retention = await CompetitionRetention.OfEventAsync(application, id, ct);
+            var retention = await CompetitionRetention.OfEventAsync(connection, id, ct);
             var caller = await resolver.ResolveAsync(http, ct);
             var signedIn = !auth.Value.RequiresIdentity || caller.AuthKind is "browser" or "api_key" or "dev";
             return Results.Ok(new

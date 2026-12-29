@@ -11,9 +11,11 @@ internal static class BillingEndpoints
     {
         app.MapGet("/v1/billing/catalog", async (IBillingCatalog catalog, IStripePriceMap priceMap, CancellationToken ct) =>
         {
+            var prices = await priceMap.ListAsync(ct);
             var services = new List<CatalogServiceView>();
             foreach (var s in catalog.List())
             {
+                prices.TryGetValue(s.LookupKey, out var stripePriceId);
                 services.Add(new CatalogServiceView(
                     ServiceId: s.ServiceId,
                     ProductId: s.ProductId,
@@ -26,7 +28,7 @@ internal static class BillingEndpoints
                     Active: s.Active,
                     Metered: s.Metered,
                     RecurringInterval: s.RecurringInterval,
-                    StripePriceId: await priceMap.TryGetAsync(s.LookupKey, ct)));
+                    StripePriceId: stripePriceId));
             }
             return Results.Json(new BillingCatalogResponse("list", services));
         })

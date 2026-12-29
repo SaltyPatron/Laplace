@@ -303,6 +303,7 @@ internal sealed class StaticBillingCatalog : IBillingCatalog
 internal interface IStripePriceMap
 {
     Task<string?> TryGetAsync(string lookupKey, CancellationToken ct);
+    Task<IReadOnlyDictionary<string, string>> ListAsync(CancellationToken ct);
     Task SetAsync(string lookupKey, string stripePriceId, CancellationToken ct);
 }
 
@@ -312,6 +313,9 @@ internal sealed class InMemoryStripePriceMap : IStripePriceMap
 
     public Task<string?> TryGetAsync(string lookupKey, CancellationToken ct) =>
         Task.FromResult(_map.TryGetValue(lookupKey, out var id) ? id : null);
+
+    public Task<IReadOnlyDictionary<string, string>> ListAsync(CancellationToken ct) =>
+        Task.FromResult<IReadOnlyDictionary<string, string>>(new Dictionary<string, string>(_map, StringComparer.Ordinal));
 
     public Task SetAsync(string lookupKey, string stripePriceId, CancellationToken ct)
     {

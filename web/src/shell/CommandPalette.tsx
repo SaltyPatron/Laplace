@@ -57,7 +57,7 @@ export function CommandPalette({ showAdmin }: { showAdmin: boolean }) {
     setHits([]); setBusy(true); setFailed(false);
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      browseSubstrate({ query, limit: 8, capacity: 2048 }, { tenant, quoteId, signal: controller.signal })
+      browseSubstrate({ query, limit: 8, capacity: 2048, mode: 'direct' }, { tenant, quoteId, signal: controller.signal })
         .then((response) => { if (!controller.signal.aborted) setHits(response.hits); })
         .catch(() => { if (!controller.signal.aborted) { setHits([]); setFailed(true); } })
         .finally(() => { if (!controller.signal.aborted) setBusy(false); });

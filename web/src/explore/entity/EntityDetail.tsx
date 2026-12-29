@@ -93,17 +93,17 @@ function EntityInspection({ idHex, selectedLabel, selectedType }: EntityProps & 
   const availablePresentations = presentations.filter(item => !item.types.length || item.types.includes(declaredType ?? '') || item.id === presentation.id);
 
   useEffect(() => {
-    let stale = false;
     setLexicon(null); setLexiconError(null); setLexiconGated(false);
     if (presentation.id !== 'knowledge') return;
-    exploreLexicon(idHex, undefined, { tenant, quoteId: quote })
-      .then(value => { if (!stale) setLexicon(value); })
+    const controller = new AbortController();
+    exploreLexicon(idHex, undefined, { tenant, quoteId: quote, signal: controller.signal })
+      .then(value => { if (!controller.signal.aborted) setLexicon(value); })
       .catch(failure => {
-        if (stale) return;
+        if (controller.signal.aborted) return;
         if (failure instanceof PaymentRequiredError) setLexiconGated(true);
         else setLexiconError(failure instanceof Error ? failure.message : String(failure));
       });
-    return () => { stale = true; };
+    return () => controller.abort();
   }, [idHex, tenant, quote, lexiconAttempt, presentation.id]);
 
   useEffect(() => {

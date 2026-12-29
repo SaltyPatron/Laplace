@@ -816,6 +816,9 @@ CREATE INDEX IF NOT EXISTS ingest_runs_status_idx
 CREATE INDEX IF NOT EXISTS ingest_runs_parent_idx
     ON app.ingest_runs (parent_run_id, started_at ASC)
     WHERE parent_run_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ingest_runs_source_idx
+    ON app.ingest_runs (source_id, started_at DESC)
+    WHERE source_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS app.ingest_run_events (
     event_id     bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -831,6 +834,8 @@ CREATE TABLE IF NOT EXISTS app.ingest_run_events (
 );
 CREATE INDEX IF NOT EXISTS ingest_run_events_run_idx
     ON app.ingest_run_events (run_id, event_id ASC);
+CREATE INDEX IF NOT EXISTS ingest_run_events_run_level_idx
+    ON app.ingest_run_events (run_id, level, event_id ASC);
 
 CREATE TABLE IF NOT EXISTS app.ingest_run_files (
     run_id        uuid NOT NULL REFERENCES app.ingest_runs(run_id) ON DELETE CASCADE,

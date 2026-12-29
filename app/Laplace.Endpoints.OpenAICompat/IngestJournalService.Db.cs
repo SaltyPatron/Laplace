@@ -12,26 +12,58 @@ internal sealed partial class IngestJournalService
     private NpgsqlDataSource JournalDatabase =>
         _services.GetRequiredKeyedService<NpgsqlDataSource>(AppComposition.ApplicationDatabaseKey);
 
+    private readonly SemaphoreSlim _generationGate = new(1, 1);
+    private NpgsqlDataSource? _generationSource;
+    private string? _cachedGeneration;
+    private DateTimeOffset _cachedGenerationAt;
+    private static readonly TimeSpan GenerationCacheTtl = TimeSpan.FromSeconds(10);
+
     // Same identifiers as LP_SQL_INGEST_GENERATION. Re-read after each reset
     // even when the web process and the application database stay up.
-    private static async Task<(string? Generation, string[] Witnesses)> CurrentGenerationAsync(
+    private async Task<(string? Generation, string[] Witnesses)> CurrentGenerationAsync(
         ISubstrateClient? substrate, CancellationToken ct, bool includeWitnesses = false)
     {
         if (substrate is null) return (null, []);
         if (substrate is not SubstrateClient client)
             throw new IngestJournalUnavailableException(new InvalidOperationException("No substrate connection."));
-        await using var cmd = client.DataSource.CreateCommand(SqlCatalog.IngestJournal.CurrentGeneration);
-        cmd.Parameters.AddWithValue(includeWitnesses);
+        if (!includeWitnesses &&
+            ReferenceEquals(_generationSource, client.DataSource) &&
+            _cachedGeneration is { } cached &&
+            DateTimeOffset.UtcNow - _cachedGenerationAt < GenerationCacheTtl)
+            return (cached, []);
+
+        await _generationGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-            if (!await reader.ReadAsync(ct).ConfigureAwait(false))
-                throw new InvalidOperationException("Missing substrate identity.");
-            return (reader.GetString(0), reader.GetFieldValue<string[]>(1));
+            if (!includeWitnesses &&
+                ReferenceEquals(_generationSource, client.DataSource) &&
+                _cachedGeneration is { } hit &&
+                DateTimeOffset.UtcNow - _cachedGenerationAt < GenerationCacheTtl)
+                return (hit, []);
+
+            await using var cmd = client.DataSource.CreateCommand(SqlCatalog.IngestJournal.CurrentGeneration);
+            cmd.Parameters.AddWithValue(includeWitnesses);
+            try
+            {
+                await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+                    throw new InvalidOperationException("Missing substrate identity.");
+                var generation = reader.GetString(0);
+                var witnesses = reader.GetFieldValue<string[]>(1);
+                _generationSource = client.DataSource;
+                _cachedGeneration = generation;
+                _cachedGenerationAt = DateTimeOffset.UtcNow;
+                return (generation, witnesses);
+            }
+            catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or TimeoutException)
+            {
+                _cachedGeneration = null;
+                throw new IngestJournalUnavailableException(ex);
+            }
         }
-        catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or TimeoutException)
+        finally
         {
-            throw new IngestJournalUnavailableException(ex);
+            _generationGate.Release();
         }
     }
 

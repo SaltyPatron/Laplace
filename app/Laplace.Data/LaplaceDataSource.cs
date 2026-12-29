@@ -73,7 +73,6 @@ public static class LaplaceDataSource
         Create(SubstrateAccess.Serving, dsb =>
         {
             var config = dsb.ConnectionStringBuilder;
-            config.CommandTimeout = InstalledOpInvoker.DefaultCommandTimeoutSeconds;
             config.Options = string.IsNullOrWhiteSpace(config.Options)
                 ? "-c default_transaction_read_only=on"
                 : config.Options + " -c default_transaction_read_only=on";

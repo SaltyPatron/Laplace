@@ -96,7 +96,7 @@ function RunWorkspace({ tenant, refreshSignal, canManage }: { tenant: string; re
 
   const runsRead = useReadResource({
     key: JSON.stringify(['ingest-runs', tenant, limit, sourceId, linked, kind, includeUnmapped]),
-    refreshMs: live ? REFRESH_MS : 0,
+    refreshMs: live && limit !== 'all' ? REFRESH_MS : 0,
     read: async (signal) => {
       const result = await ingestRuns(limit, { tenant, signal }, sourceId, linked, { kind, includeUnmapped });
       return { ...captureRows(
