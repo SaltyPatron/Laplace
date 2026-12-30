@@ -105,7 +105,7 @@ jobs:
         run: |
           lscpu | grep -E '^(Vendor ID|Model name):'
           grep -q '^vendor_id[[:space:]]*: GenuineIntel' /proc/cpuinfo && grep -qw avx2 /proc/cpuinfo
-      - name: oneAPI compiler 2026.1, MKL 2026.1 and TBB 2023.1, as hart-server builds with
+      - name: oneAPI compiler 2026.3, MKL 2026.3 and TBB 2023.3, as hart-server builds with
         run: bash scripts/ci/install-oneapi.sh
       - name: Dependency sources, grammars and public corpora at the build host's revisions
         run: bash scripts/ci/hosted-dev-tests.sh deps
