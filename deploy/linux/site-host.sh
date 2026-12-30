@@ -338,6 +338,7 @@ sed -e "s|http://127.0.0.1:5190;|$MCP_UPSTREAM;|" \
     "$HERE/nginx-laplace.conf" > /etc/nginx/sites-available/laplace; chmod 0644 /etc/nginx/sites-available/laplace
 ln -sfn /etc/nginx/sites-available/laplace /etc/nginx/sites-enabled/laplace
 rm -f /etc/nginx/sites-enabled/laplace-managed
+bash "$HERE/install-delivery.sh"
 nginx -t -q
 if systemctl is-active -q nginx; then systemctl reload nginx; else systemctl start nginx; fi
 say "nginx site laplace" ":$SITE_PORT -> $API_UPSTREAM; /mcp -> $MCP_UPSTREAM"

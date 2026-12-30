@@ -1023,18 +1023,11 @@ phase_bundle() {
   [[ "${GITHUB_ACTIONS:-}" != true || ( "$(hostname -s)" == hart-cloud && -n "${LAPLACE_QUALIFIED_CACHES:-}" ) ]] ||
     fail "Only the qualified cloud builder can seal a production deployment"
   mkdir -p "$b"
-  # Compress once for both transports. A failed pipeline leaves the previous
-  # verified archive intact and its partial output in the managed scratch tree.
+  # One production delta, scoped to this run and the installed file inventory.
   archive="$b/laplace-site.tar.gz"
   digest=$(python3 "$ROOT/deploy/linux/deduplicate-release.py" "$SITE_WORK/stage/app" \
-    "$LAPLACE_INSTALL_PREFIX/share/laplace" "$b/laplace-production.gz" | gzip -1n | tee "$archive" | sha256sum)
+    "$LAPLACE_INSTALL_PREFIX/share/laplace" | gzip -1n | tee "$archive" | sha256sum)
   if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-    # Keep just the most recent verified staging bundle across scratch cleanup.
-    # The transfer job refuses a replacement with a different SHA-256.
-    mv -fT -- "$archive" "$SITE_WORK/laplace-site.tar.gz"
-    archive="$SITE_WORK/laplace-site.tar.gz"
-    [[ -s "$b/laplace-production.gz" ]] || fail "Missing production supplement"
-    printf 'supplement=%s\n' "$b/laplace-production.gz" >> "$GITHUB_OUTPUT"
     printf 'path=%s\nidentity=laplace-site-%s-%s\nsha256=%s\n' \
       "$archive" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "${digest%% *}" >> "$GITHUB_OUTPUT"
   fi
@@ -1103,21 +1096,17 @@ phase_receive() {
   say "receive the bundle"
   local b="$SITE_WORK/bundle"
   [[ -f "$b/laplace-site.tar.gz" ]] || fail "missing verified archive at $b/laplace-site.tar.gz"
-  # Both transfer paths must match the independent staging job output before
+  # Match the independent build job digest before
   # replacing the previous stage, extracting any member or running migrations.
   if [[ "${LAPLACE_DELIVERY_ENVIRONMENT:-}" == production || -n "${LAPLACE_BUNDLE_SHA256:-}" ]]; then
-    [[ "${LAPLACE_BUNDLE_SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || fail "missing staging bundle SHA-256"
-    (cd "$b" && printf '%s  laplace-site.tar.gz\n' "$LAPLACE_BUNDLE_SHA256" | sha256sum -c -) || fail "received bundle differs from staging"
+    [[ "${LAPLACE_BUNDLE_SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || fail "missing cloud bundle SHA-256"
+    (cd "$b" && printf '%s  laplace-site.tar.gz\n' "$LAPLACE_BUNDLE_SHA256" | sha256sum -c -) || fail "received bundle differs from the cloud digest"
   fi
   rm -rf "$SITE_WORK/stage"; mkdir -p "$SITE_WORK/stage/share"
   tar -xzf "$b/laplace-site.tar.gz" -C "$SITE_WORK/stage" --no-same-owner
   if [[ "${LAPLACE_DELIVERY_ENVIRONMENT:-}" == production || -f "$SITE_WORK/stage/laplace-reuse.json" ]]; then
-    local -a supplement=()
-    if [[ "${LAPLACE_DELIVERY_ENVIRONMENT:-}" == production ]]; then
-      supplement+=("$b/laplace-production.gz")
-    fi
     python3 "$ROOT/deploy/linux/deduplicate-release.py" restore "$SITE_WORK/stage" \
-      "$LAPLACE_APP_DIR" "$LAPLACE_INSTALL_PREFIX/share/laplace" "${supplement[@]}"
+      "$LAPLACE_APP_DIR" "$LAPLACE_INSTALL_PREFIX/share/laplace"
   fi
   if [[ "${LAPLACE_DELIVERY_ENVIRONMENT:-}" == staging ]]; then
     [[ "$(cache_digest "$SITE_WORK/stage/share/laplace")" == "$(cache_digest "$LAPLACE_INSTALL_PREFIX/share/laplace")" ]] ||

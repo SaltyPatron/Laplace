@@ -44,6 +44,12 @@ jobs:
       LAPLACE_TEST_SERIAL: ${{ inputs.serial_tests && '1' || '0' }}
       LAPLACE_QUALIFICATION_MODEL_HUB: ${{ inputs.model_hub }}
     steps:
+      - name: Pin the evidence writer independently of the selected historical source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - run: install -m 600 .github/scripts/retain.py "$RUNNER_TEMP/retain-evidence.py"
       - name: Check out the selected source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -66,9 +72,9 @@ jobs:
           bash deploy/linux/site.sh "$OPERATION" 2>&1 | tee "$RUNNER_TEMP/qualification/operation.log"
       - name: Retain qualification results including failures
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: qualification-${{ inputs.operation }}-${{ inputs.target_sha }}
-          path: ${{ runner.temp }}/qualification
-          if-no-files-found: error
-          retention-days: 14
+        env:
+          EVIDENCE_NAME: qualification-${{ inputs.operation }}-${{ inputs.target_sha }}
+          EVIDENCE_PATH: ${{ runner.temp }}/qualification
+          EVIDENCE_DAYS: "14"
+          EVIDENCE_MISSING: error
+        run: python3 "$RUNNER_TEMP/retain-evidence.py"

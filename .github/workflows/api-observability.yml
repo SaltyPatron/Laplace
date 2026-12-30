@@ -1,7 +1,7 @@
 name: Observe — API
 
 # Explicit evidence lane. The collector runs under the same host reservation as
-# product/database/seed work, uploads its receipt even on failure, then reports
+# product/database/seed work, retains its receipt locally even on failure, then reports
 # the collector's real exit status.
 on:
   workflow_dispatch:
@@ -79,7 +79,7 @@ jobs:
           set -e
           printf '%s\n' "$rc" > "$LAPLACE_API_DIAGNOSTICS_DIR/collector-exit-code.txt"
           if (( rc != 0 )); then
-            echo "::error::API evidence collector exited $rc; receipt will be uploaded before the job fails"
+            echo "::error::API evidence collector exited $rc; receipt will be saved locally before the job fails"
           fi
 
       - name: Publish evidence summary
@@ -91,17 +91,17 @@ jobs:
           else
             echo '## Laplace API diagnostics' >> "$GITHUB_STEP_SUMMARY"
             echo >> "$GITHUB_STEP_SUMMARY"
-            echo 'Collector did not produce a summary; inspect the artifact/tooling logs.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Collector did not produce a summary; inspect runner evidence and tooling logs.' >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Upload API evidence
+      - name: Retain locally — API evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: laplace-api-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ env.LAPLACE_API_DIAGNOSTICS_DIR }}/
-          if-no-files-found: error
-          retention-days: 30
+        env:
+          EVIDENCE_NAME: laplace-api-${{ github.run_id }}-${{ github.run_attempt }}
+          EVIDENCE_PATH: ${{ env.LAPLACE_API_DIAGNOSTICS_DIR }}/
+          EVIDENCE_DAYS: "30"
+          EVIDENCE_MISSING: error
+        run: python3 .github/scripts/retain.py
 
       - name: Enforce collector result
         if: always()

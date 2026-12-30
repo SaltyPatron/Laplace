@@ -154,6 +154,7 @@ jobs:
           workflow_sha="$(git rev-parse FETCH_HEAD)"
           [[ "$workflow_sha" == "$DISPATCH_SHA" ]]
           git show "$workflow_sha:scripts/benchmark-evidence-ci.sh" > "$driver"
+          git show "$workflow_sha:.github/scripts/retain.py" > "$RUNNER_TEMP/retain-evidence.py"
           chmod 700 "$driver"
           printf 'driver_sha256=%s\n' "$(sha256sum "$driver" | awk '{print $1}')" >> "$LAPLACE_BENCH_RECEIPT/request.env"
 
@@ -188,7 +189,7 @@ jobs:
             echo "- Commit: \`$sha\`"
             echo "- Runner: \`$RUNNER_NAME\`"
             echo "- Suite: \`$SUITE\`"
-            echo "- Artifact: \`laplace-benchmark-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT\`"
+            echo "- Local evidence: \`laplace-benchmark-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT\`"
             if [[ -f "$LAPLACE_BENCH_RECEIPT/suite-receipt.json" ]]; then
               echo
               python3 - "$LAPLACE_BENCH_RECEIPT/suite-receipt.json" <<'PY'
@@ -245,11 +246,11 @@ jobs:
             sha256sum "$out/$relative"
           done < "$out/manifest.txt" > "$out/artifact-sha256.txt"
 
-      - name: Upload complete benchmark evidence
+      - name: Retain locally — complete benchmark evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: laplace-benchmark-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/laplace-benchmark-${{ github.run_id }}-${{ github.run_attempt }}/
-          if-no-files-found: error
-          retention-days: 90
+        env:
+          EVIDENCE_NAME: laplace-benchmark-${{ github.run_id }}-${{ github.run_attempt }}
+          EVIDENCE_PATH: ${{ runner.temp }}/laplace-benchmark-${{ github.run_id }}-${{ github.run_attempt }}/
+          EVIDENCE_DAYS: "90"
+          EVIDENCE_MISSING: error
+        run: python3 "$RUNNER_TEMP/retain-evidence.py"

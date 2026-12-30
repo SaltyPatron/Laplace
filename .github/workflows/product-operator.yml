@@ -178,13 +178,12 @@ jobs:
             --state-file "$RUNNER_TEMP/platform-enrollment-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
       - name: Retain only the reduced enrollment receipt
         if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: platform-enrollment-staging-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/platform-enrollment-${{ github.run_id }}-${{ github.run_attempt }}.json
-          if-no-files-found: error
-          retention-days: 14
+        env:
+          EVIDENCE_NAME: platform-enrollment-staging-${{ github.run_id }}-${{ github.run_attempt }}
+          EVIDENCE_PATH: ${{ runner.temp }}/platform-enrollment-${{ github.run_id }}-${{ github.run_attempt }}.json
+          EVIDENCE_DAYS: "14"
+          EVIDENCE_MISSING: error
+        run: python3 .github/scripts/retain.py
 
   access-audit:
     name: Read installed platform access on ${{ matrix.target }}
@@ -246,13 +245,12 @@ jobs:
           exit "$result"
       - name: Retain only the reduced access report
         if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: platform-access-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/platform-access-${{ github.run_id }}-${{ github.run_attempt }}.json
-          if-no-files-found: error
-          retention-days: 14
+        env:
+          EVIDENCE_NAME: platform-access-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          EVIDENCE_PATH: ${{ runner.temp }}/platform-access-${{ github.run_id }}-${{ github.run_attempt }}.json
+          EVIDENCE_DAYS: "14"
+          EVIDENCE_MISSING: error
+        run: python3 .github/scripts/retain.py
 
   unsupported-deployment:
     name: Reject a database host as an application deployment target
@@ -276,7 +274,7 @@ jobs:
     name: Deploy to ${{ inputs.target }}
     if: inputs.operation == 'deploy' && inputs.target != 'cloud'
     permissions:
-      contents: write
+      contents: read
       actions: read
       id-token: write
     uses: ./.github/workflows/laplace.yml
@@ -289,7 +287,7 @@ jobs:
     name: Explicit isolated cloud qualification
     if: inputs.operation == 'qualify-cloud'
     permissions:
-      contents: write
+      contents: read
       actions: read
       id-token: write
     uses: ./.github/workflows/laplace.yml
@@ -331,16 +329,16 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts
-          bash deploy/linux/site.sh status | tee artifacts/site-status.json
+          bash deploy/linux/site.sh status > artifacts/site-status.json
           python3 -c 'import json; report=json.load(open("artifacts/site-status.json")); assert report.get("host") and report.get("app_dir"), "Missing installed status identity"'
       - name: Retain verification evidence
         if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: application-verification-${{ inputs.target }}-${{ github.run_id }}
-          path: artifacts/*.json
-          if-no-files-found: warn
+        env:
+          EVIDENCE_NAME: application-verification-${{ inputs.target }}-${{ github.run_id }}
+          EVIDENCE_PATH: artifacts/*.json
+          EVIDENCE_DAYS: "14"
+          EVIDENCE_MISSING: warn
+        run: python3 .github/scripts/retain.py
 
   operator:
     name: ${{ inputs.operation }} on ${{ inputs.target }}
@@ -374,12 +372,12 @@ jobs:
           bash deploy/linux/site.sh status | tee artifacts/site-after.json
       - name: Retain the selected target and operation result
         if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: product-maintenance-${{ inputs.target }}-${{ inputs.operation }}-${{ github.run_id }}
-          path: artifacts/
-          if-no-files-found: error
+        env:
+          EVIDENCE_NAME: product-maintenance-${{ inputs.target }}-${{ inputs.operation }}-${{ github.run_id }}
+          EVIDENCE_PATH: artifacts/
+          EVIDENCE_DAYS: "14"
+          EVIDENCE_MISSING: error
+        run: python3 .github/scripts/retain.py
 
   forward-chat-proof:
     if: inputs.operation == 'forward-chat-proof'
@@ -427,13 +425,12 @@ jobs:
           PY
       - name: Publish lifecycle proof receipt
         if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: forward-chat-lifecycle-${{ github.run_id }}
-          path: artifacts/forward-chat-lifecycle/
-          if-no-files-found: error
-          retention-days: 90
+        env:
+          EVIDENCE_NAME: forward-chat-lifecycle-${{ github.run_id }}
+          EVIDENCE_PATH: artifacts/forward-chat-lifecycle/
+          EVIDENCE_DAYS: "90"
+          EVIDENCE_MISSING: error
+        run: python3 .github/scripts/retain.py
 
   owner-enroll:
     name: Persist installation owners on ${{ matrix.target }}
@@ -494,13 +491,12 @@ jobs:
             --policy "$LAPLACE_PLATFORM_OWNER_POLICY_FILE" --state-file "$receipt" --verify
       - name: Retain only the reduced owner authority receipt
         if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: platform-owners-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/platform-owners-${{ github.run_id }}-${{ github.run_attempt }}.json
-          if-no-files-found: error
-          retention-days: 14
+        env:
+          EVIDENCE_NAME: platform-owners-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          EVIDENCE_PATH: ${{ runner.temp }}/platform-owners-${{ github.run_id }}-${{ github.run_attempt }}.json
+          EVIDENCE_DAYS: "14"
+          EVIDENCE_MISSING: error
+        run: python3 .github/scripts/retain.py
 
   storage-select:
     if: inputs.operation == 'clean' || inputs.operation == 'storage'
@@ -511,7 +507,6 @@ jobs:
       id-token: write
     outputs:
       run: ${{ steps.select.outputs.run }}
-      runner: ${{ steps.select.outputs.runner }}
     steps:
       - name: Authenticate only to inspect the cloud worker
         if: inputs.target == 'cloud'
@@ -529,10 +524,8 @@ jobs:
         run: |
           set -euo pipefail
           case "$TARGET" in
-            staging) label=staging ;;
-            production) label=production ;;
+            staging|production) ;;
             cloud)
-              label=cloud
               state=$(gcloud compute instances describe hart-cloud --zone us-east1-b --format='value(status)')
               if [[ "$state" != RUNNING ]]; then
                 echo 'run=false' >> "$GITHUB_OUTPUT"
@@ -553,11 +546,10 @@ jobs:
             *) exit 2 ;;
           esac
           echo 'run=true' >> "$GITHUB_OUTPUT"
-          printf 'runner=["self-hosted","laplace","Laplace","%s"]\n' "$label" >> "$GITHUB_OUTPUT"
   storage-maintain:
     needs: storage-select
     if: needs.storage-select.outputs.run == 'true'
-    runs-on: ${{ fromJSON(needs.storage-select.outputs.runner) }}
+    runs-on: [self-hosted, laplace, Laplace, '${{ inputs.target }}']
     timeout-minutes: 15
     permissions:
       contents: read
@@ -577,10 +569,9 @@ jobs:
           receipt: ${{ runner.temp }}/storage.json
       - name: Retain cleanup evidence
         if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: storage-${{ inputs.target }}-${{ github.run_id }}
-          path: ${{ runner.temp }}/storage.json
-          if-no-files-found: warn
-          retention-days: 14
+        env:
+          EVIDENCE_NAME: storage-${{ inputs.target }}-${{ github.run_id }}
+          EVIDENCE_PATH: ${{ runner.temp }}/storage.json
+          EVIDENCE_DAYS: "14"
+          EVIDENCE_MISSING: warn
+        run: python3 .github/scripts/retain.py

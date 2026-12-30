@@ -1,6 +1,6 @@
 name: Promote verified product
 
-# Staging and production pull and validate the same cloud artifact in sequence.
+# Only the production runner may fetch from the cloud builder.
 on:
   workflow_call:
     inputs:
@@ -21,7 +21,7 @@ on:
         required: true
 
 permissions:
-  contents: write
+  contents: read
   actions: read
   id-token: write
 
@@ -30,20 +30,20 @@ env:
 
 jobs:
   activate:
-    if: inputs.target == 'staging' || inputs.target == 'production'
+    if: inputs.target == 'production'
     environment: ${{ inputs.target }}
     name: Activate and verify the sealed package on ${{ inputs.target }}
-    runs-on: [self-hosted, laplace, Laplace, '${{ inputs.target }}']
+    runs-on: [self-hosted, laplace, Laplace, production]
     timeout-minutes: 120
     concurrency:
-      group: ${{ inputs.target == 'staging' && 'laplace-site-hart-server' || 'laplace-site-hart-prod' }}
+      group: laplace-site-hart-prod
       cancel-in-progress: false
       queue: max
     env:
       LAPLACE_OPERATIONS_REVISION: ${{ inputs.operations-revision }}
       LAPLACE_DELIVERY_ENVIRONMENT: ${{ inputs.target }}
       LAPLACE_BUNDLE_SHA256: ${{ inputs.bundle-sha256 }}
-      LAPLACE_WORKLOAD_POLICY_FILE: ${{ inputs.target == 'staging' && '/repos/installation/laplace/workloads.json' || '/etc/laplace/workloads.json' }}
+      LAPLACE_WORKLOAD_POLICY_FILE: /etc/laplace/workloads.json
       LAPLACE_CONNINFO: ""
       LAPLACE_NATIVE: ${{ github.workspace }}/.ci-dependencies/Laplace-Native
       LAPLACE_OPERATIONS: ${{ github.workspace }}/.ci-dependencies/Laplace-Operations
@@ -76,32 +76,11 @@ jobs:
           b="${LAPLACE_SITE_WORK:-${LAPLACE_WORK:-/repos/work}/mono-site}/bundle"; rm -rf "$b"; mkdir -p "$b"
           echo "path=$b" >> "$GITHUB_OUTPUT"
 
-      - name: Receive the verified bundle from the cloud runner
-        if: vars.LAPLACE_ARTIFACT_UPLOAD == 'true'
-        id: download_bundle
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: ${{ inputs.bundle-id }}
-          path: ${{ steps.bundle.outputs.path }}
-
-      - name: Pull missing production bytes for verification against the sealed release
-        if: inputs.target == 'production' && vars.LAPLACE_ARTIFACT_UPLOAD == 'true'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: ${{ inputs.bundle-id }}-production
-          path: ${{ steps.bundle.outputs.path }}
-
-      - name: Receive verified bundle from release fallback
-        if: vars.LAPLACE_ARTIFACT_UPLOAD != 'true'
+      - name: Fetch and verify the delta over the private same-zone route
         env:
-          GH_TOKEN: ${{ github.token }}
+          BUNDLE_ID: ${{ inputs.bundle-id }}
           BUNDLE_DIR: ${{ steps.bundle.outputs.path }}
-          TAG: promotion-${{ inputs.bundle-id }}
-        run: |
-          set -euo pipefail
-          files=(--pattern laplace-site.tar.gz)
-          if [[ "$LAPLACE_DELIVERY_ENVIRONMENT" == production ]]; then files+=(--pattern laplace-production.gz); fi
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" "${files[@]}" --dir "$BUNDLE_DIR"
+        run: bash deploy/linux/private-delivery.sh fetch
 
       - name: Reject superseded release inputs before activation
         env:
@@ -114,7 +93,7 @@ jobs:
       - name: Activate the locked UCI connector
         env:
           OPERATIONS: ${{ inputs.operations-revision }}
-          SITE: ${{ inputs.target == 'staging' && 'hart-server' || 'hart-prod' }}
+          SITE: hart-prod
         run: bash deploy/linux/activate-connector.sh "$SITE"
 
       - name: Read back
@@ -124,13 +103,6 @@ jobs:
         if: failure()
         run: deploy/linux/site.sh status
 
-      - name: Remove the transient release after successful production readback
-        if: success() && inputs.target == 'production' && vars.LAPLACE_ARTIFACT_UPLOAD != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: promotion-${{ inputs.bundle-id }}
-        run: gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
-
       - name: Clean received production package after readback
         if: always()
         uses: ./.github/actions/storage
@@ -138,10 +110,10 @@ jobs:
           checkout-token: ${{ secrets.LAPLACE_CHECKOUT }}
           receipt: ${{ runner.temp }}/storage.json
       - name: Retain activation cleanup receipt
-        if: always() && vars.LAPLACE_ARTIFACT_UPLOAD == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: storage-receive-${{ inputs.target }}-${{ github.run_id }}
-          path: ${{ runner.temp }}/storage.json
-          if-no-files-found: warn
-          retention-days: 14
+        if: always()
+        env:
+          EVIDENCE_NAME: storage-receive-${{ inputs.target }}-${{ github.run_id }}
+          EVIDENCE_PATH: ${{ runner.temp }}/storage.json
+          EVIDENCE_DAYS: "14"
+          EVIDENCE_MISSING: warn
+        run: python3 .github/scripts/retain.py

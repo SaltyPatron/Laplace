@@ -1,7 +1,7 @@
 name: Observe — UI
 
 # Explicit evidence lane. Browser preparation and capture run under the same host
-# reservation as other self-hosted operations. Evidence is uploaded even when the
+# reservation as other self-hosted operations. Evidence is retained locally even when the
 # collector fails, then the workflow reports that failure truthfully.
 on:
   workflow_dispatch:
@@ -96,7 +96,7 @@ jobs:
           set -e
           printf '%s\n' "$rc" > "$LAPLACE_UI_DIAGNOSTICS_DIR/collector-exit-code.txt"
           if (( rc != 0 )); then
-            echo "::error::UI evidence collector exited $rc; receipt will be uploaded before the job fails"
+            echo "::error::UI evidence collector exited $rc; receipt will be saved locally before the job fails"
           fi
 
       - name: Publish evidence summary
@@ -108,17 +108,17 @@ jobs:
           else
             echo '## Laplace UI diagnostics' >> "$GITHUB_STEP_SUMMARY"
             echo >> "$GITHUB_STEP_SUMMARY"
-            echo 'Collector did not produce a summary; inspect the artifact/tooling logs.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Collector did not produce a summary; inspect runner evidence and tooling logs.' >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Upload UI evidence
+      - name: Retain locally — UI evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: laplace-ui-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ env.LAPLACE_UI_DIAGNOSTICS_DIR }}/
-          if-no-files-found: error
-          retention-days: 30
+        env:
+          EVIDENCE_NAME: laplace-ui-${{ github.run_id }}-${{ github.run_attempt }}
+          EVIDENCE_PATH: ${{ env.LAPLACE_UI_DIAGNOSTICS_DIR }}/
+          EVIDENCE_DAYS: "30"
+          EVIDENCE_MISSING: error
+        run: python3 .github/scripts/retain.py
 
       - name: Enforce collector result
         if: always()

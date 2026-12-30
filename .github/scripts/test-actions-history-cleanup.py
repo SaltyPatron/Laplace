@@ -21,7 +21,7 @@ class CleanupWorkflowContractTests(unittest.TestCase):
         self.assertIn("laplace-actions-history-{0}", workflow)
         self.assertIn("github.run_id", workflow)
         self.assertIn("[actions-history-cleanup]", workflow)
-        self.assertIn("[actions-evidence-archive]", workflow)
+        self.assertNotIn("[actions-evidence-archive]", workflow)
         self.assertIn("cancel-in-progress:", workflow)
         self.assertIn("if: github.event_name == 'push' && contains(github.event.head_commit.message, '[actions-history-cleanup]')", workflow)
 

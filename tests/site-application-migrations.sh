@@ -98,7 +98,7 @@ LAPLACE_BUNDLE_SHA256=$(sha256sum "$work/bundle/laplace-site.tar.gz" | cut -d' '
 if LAPLACE_BUNDLE_SHA256=$(printf '%064d' 0) bash -c 'set -euo pipefail; fail() { echo "$*" >&2; exit 1; }; say() { :; }; source "$SITE_WORK/functions.sh"; phase_receive' > "$work/mismatch" 2>&1; then
   echo 'FAIL accepted a different archive'; exit 1
 fi
-grep -q 'received bundle differs from staging' "$work/mismatch"
+grep -q 'received bundle differs from the cloud digest' "$work/mismatch"
 [[ -d "$work/stage/app/migrations/db/schema" ]]
 # The archive is well formed, but neither executable supplies an actual firmware identity.
 if LAPLACE_INSTALL_PREFIX="$work/installed" bash -c 'set -euo pipefail; fail() { echo "$*" >&2; exit 1; }; say() { :; }; source "$SITE_WORK/functions.sh"; phase_receive' > "$work/receive-result" 2>&1; then

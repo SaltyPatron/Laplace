@@ -15,16 +15,13 @@ class SiteWorkflow < Minitest::Test
     assert_equal 'deliver', @jobs.fetch('cloud-host').fetch('needs')
     assert_equal %w[inventory deliver cloud-host], @jobs.fetch('production-build').fetch('needs')
     production = @jobs.fetch('production')
-    assert_equal %w[deliver production-build stage-candidate], production.fetch('needs')
-    staged = @jobs.fetch('stage-candidate')
-    assert_equal %w[deliver production-build cloud-host-release], staged.fetch('needs')
-    %w[deliver production-build cloud-host-release].each { |name| assert_includes staged.fetch('if'), "needs.#{name}.result == 'success'" }
-    assert_includes production.fetch('if'), "needs.stage-candidate.result == 'success'"
+    assert_equal %w[deliver production-build], production.fetch('needs')
+    %w[deliver production-build].each { |name| assert_includes production.fetch('if'), "needs.#{name}.result == 'success'" }
     assert_includes @jobs.fetch('cloud-host').fetch('if'), "inputs.qualify_cloud || github.event_name == 'push' || inputs.promote"
-    assert_equal './.github/workflows/promote-product.yml', staged.fetch('uses')
-    assert_equal staged.fetch('uses'), production.fetch('uses')
-    assert_equal staged.dig('with', 'bundle-sha256'), production.dig('with', 'bundle-sha256')
-    assert_equal 'staging', staged.dig('with', 'target')
+    assert_equal './.github/workflows/promote-product.yml', production.fetch('uses')
+    assert_equal '${{ needs.production-build.outputs.bundle-id }}', production.dig('with', 'bundle-id')
+    refute @jobs.key?('stage-candidate')
+    assert_equal 'production', @activate.fetch('runs-on').last
     assert_equal 'production', production.dig('with', 'target')
     [@jobs.fetch('deliver'), @jobs.fetch('production-build'), @activate].each do |job|
       refute job.fetch('steps').any? { |step| step['continue-on-error'] }
@@ -44,7 +41,7 @@ class SiteWorkflow < Minitest::Test
 
   def test_lease_release_waits_for_cloud_qualification_and_handles_failure
     release = @jobs.fetch('cloud-host-release')
-    assert_equal %w[deliver cloud-host production-build], release.fetch('needs')
+    assert_equal %w[deliver cloud-host production-build production retire-bundle], release.fetch('needs')
     controller = release.fetch('steps').find { |step| step.dig('with', 'path') == '.cloud-controller' }
     assert_equal '${{ needs.deliver.outputs.operations-revision }}', controller.dig('with', 'ref')
     assert_includes release.fetch('if'), 'always()'
@@ -62,11 +59,30 @@ class SiteWorkflow < Minitest::Test
     assert_equal '${{ inputs.operations-revision }}', @activate.dig('env', 'LAPLACE_OPERATIONS_REVISION')
   end
 
-  def test_bundle_keeps_receipts_and_missing_artifact_fails
-    upload = @jobs.fetch('production-build').fetch('steps').find { |step| step.fetch('name', '') == 'Retain the verified production package' }
-    assert_equal true, upload.fetch('with').fetch('include-hidden-files')
-    assert_equal 'error', upload.fetch('with').fetch('if-no-files-found')
-    assert_equal '${{ steps.bundle.outputs.identity }}', upload.dig('with', 'name')
+  def test_workflows_use_our_runners_and_private_storage
+    Dir[File.expand_path('../.github/{workflows,actions}/**/*.{yaml,yml}', __dir__)].each do |path|
+      text = File.read(path)
+      refute_match %r{(?:upload|download)-artifact|actions/cache@|gh\s+(?:release\s+(?:create|upload|download)|run\s+download)|uploads\.github\.com|LAPLACE_ARTIFACT_UPLOAD}i, text, path
+      YAML.load_file(path).fetch('jobs', {}).each_value do |job|
+        if job['uses']
+          assert job['uses'].start_with?('./.github/workflows/'), path
+        else
+          assert_includes Array(job.fetch('runs-on')), 'self-hosted', path
+        end
+      end
+    end
+  end
+
+  def test_private_production_delta_and_cleanup
+    publish = @jobs.dig('production-build', 'steps').find { |s| s['run'] == 'bash deploy/linux/private-delivery.sh publish' }
+    assert_equal '${{ steps.bundle.outputs.identity }}', publish.dig('env', 'BUNDLE_ID')
+    assert_equal '${{ steps.bundle.outputs.sha256 }}', publish.dig('env', 'LAPLACE_BUNDLE_SHA256')
+    assert_equal '${{ steps.bundle.outputs.path }}', publish.dig('env', 'ARCHIVE')
+    fetch = @activate.fetch('steps').find { |s| s['run'] == 'bash deploy/linux/private-delivery.sh fetch' }
+    assert_equal '${{ inputs.bundle-id }}', fetch.dig('env', 'BUNDLE_ID')
+    assert_equal %w[production-build production], @jobs.dig('retire-bundle', 'needs')
+    assert_includes @jobs.dig('retire-bundle','if'), 'always()'
+    assert_equal 'bash deploy/linux/private-delivery.sh retire', @jobs.dig('retire-bundle','steps').last['run']
     assert_equal '${{ steps.bundle.outputs.sha256 }}', @jobs.dig('production-build', 'outputs', 'bundle-sha256')
     assert_equal '${{ needs.production-build.outputs.bundle-sha256 }}', @jobs.dig('production', 'with', 'bundle-sha256')
     assert_equal '${{ inputs.bundle-sha256 }}', @activate.dig('env', 'LAPLACE_BUNDLE_SHA256')
@@ -118,7 +134,8 @@ class SiteWorkflow < Minitest::Test
     runs = @jobs.fetch('deliver').fetch('steps').filter_map { |step| step['run'] }
     phases = runs.flat_map(&:lines).map(&:strip).grep(%r{\Adeploy/linux/site.sh }).map { |run| run.delete_prefix('deploy/linux/site.sh ') }
     assert_equal ['externals build', 'install database extensions migrate', 'seal_caches', 'app publish restart', 'smoke'], phases.first(5)
-    assert_includes @jobs.fetch('deliver').fetch('steps').find { |s| s.fetch('run', '').include?('site.sh app publish restart') }.fetch('if'), '!inputs.promote'
+    refute @jobs.fetch('deliver').fetch('steps').find { |s| s.fetch('run', '').include?('site.sh app publish restart') }.key?('if')
+    assert_equal 'deploy/linux/site.sh smoke', @jobs.dig('deliver', 'steps').find { |s| s['name'] == 'Read back' }.fetch('run')
     refute runs.any? { |run| run.include?('site.sh checks') }
   end
 

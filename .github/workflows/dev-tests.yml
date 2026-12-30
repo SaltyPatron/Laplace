@@ -122,9 +122,9 @@ jobs:
           bash scripts/ci/hosted-dev-tests.sh browser
       - name: Keep managed test results
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: dev-tests-managed-results
-          path: ${{ env.LAPLACE_CI_WORK }}/managed-results
-          if-no-files-found: ignore
-          retention-days: 7
+        env:
+          EVIDENCE_NAME: dev-tests-managed-results
+          EVIDENCE_PATH: ${{ env.LAPLACE_CI_WORK }}/managed-results
+          EVIDENCE_DAYS: "7"
+          EVIDENCE_MISSING: ignore
+        run: python3 .github/scripts/retain.py

@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 """Seal a Linux release and materialize verified local bytes in a fresh stage."""
 import base64
-import gzip
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
-import shutil
 import stat
 import sys
 import tarfile
@@ -80,10 +78,9 @@ def read_inventory(prefix='LAPLACE_REUSE'):
     return {raw[i:i+width] for i in range(0, len(raw), width)}
 
 
-def bundle(app, share, output, installed=None, production=None, supplement=None):
+def bundle(app, share, output, installed=None):
     seen = {}
     reuse = {}
-    extra = {}
     payload = 0
     # TarFile already recognizes hard links within the source trees. For
     # independent copies, emit a link only when content and permissions match.
@@ -101,8 +98,6 @@ def bundle(app, share, output, installed=None, production=None, supplement=None)
                     # Extract a private, empty inode. Subsequent links point
                     # to it. Never link writable staging files to a live site.
                     reuse[info.name] = [digest.hex(), info.size, info.mode]
-                    if production is not None and identity(info.name, digest) not in production:
-                        extra[info.name] = path
                     info.size, info.mode = 0, 0o600
                 else:
                     payload += info.size
@@ -118,19 +113,8 @@ def bundle(app, share, output, installed=None, production=None, supplement=None)
         add(archive, Path(share), 'share/laplace')
         if installed is not None:
             if not reuse:
-                raise ValueError('No installed files matched. Refusing a full upload.')
-            # Preserve one authenticated release for both sites. After a partial
-            # rollout staging may already own large files production still lacks.
-            # Only production pulls that additional byte stream. Names, sizes,
-            # modes and digests are all bound by the shared archive.
-            if production is not None:
-                with gzip.open(supplement, 'wb', compresslevel=1) as stream:
-                    for path in extra.values():
-                        with path.open('rb') as f:
-                            shutil.copyfileobj(f, stream, 1024 * 1024)
-                print(f'Production supplement: {len(extra)} files, {Path(supplement).stat().st_size} compressed bytes',
-                      file=sys.stderr)
-            data = json.dumps(dict(files=reuse, supplement=list(extra)), separators=(',', ':')).encode()
+                raise ValueError('No installed files matched. Refusing a full transfer.')
+            data = json.dumps(dict(files=reuse), separators=(',', ':')).encode()
             meta = tarfile.TarInfo(MANIFEST)
             meta.size = len(data)
             archive.addfile(meta, io.BytesIO(data))
@@ -148,35 +132,12 @@ def regular(root, relative):
     return path
 
 
-def restore(stage, app, share, supplement=None):
-    # Called only after checking the archive against the staging job digest.
+def restore(stage, app, share):
+    # Called only after checking the archive against the cloud job digest.
     # Copy and verify the exact same byte stream, before migrate or publish.
     manifest = regular(stage, MANIFEST)
     selection = json.loads(manifest.read_bytes())
     entries = selection['files']
-    if supplement is not None:
-        with gzip.open(supplement, 'rb') as stream:
-            for name in selection['supplement']:
-                expected, size, mode = entries.pop(name)
-                dest = regular(stage, name)
-                if dest.stat().st_size:
-                    raise ValueError('Nonempty supplement target: ' + name)
-                digest = hashlib.sha256()
-                remaining = size
-                with dest.open('r+b') as target:
-                    while remaining:
-                        block = stream.read(min(remaining, 1024 * 1024))
-                        if not block:
-                            raise ValueError('Incomplete production supplement: ' + name)
-                        digest.update(block)
-                        target.write(block)
-                        remaining -= len(block)
-                if digest.hexdigest() != expected:
-                    raise ValueError('Production file differs from sealed digest: ' + name)
-                dest.chmod(mode)
-            if stream.read(1):
-                raise ValueError('Unexpected trailing production bytes')
-        print(f"Release transfer: verified {len(selection['supplement'])} production supplement files")
     for name, (expected, size, mode) in entries.items():
         if name.startswith('app/'):
             source = regular(app, name[len('app/'):])
@@ -193,7 +154,7 @@ def restore(stage, app, share, supplement=None):
                 raise ValueError('Installed file differs from staged digest: ' + name)
         dest.chmod(mode)
     manifest.unlink()
-    print(f'Release transfer: verified {len(entries)} local files against staging')
+    print(f'Release transfer: verified {len(entries)} local files against the sealed manifest')
 
 
 if __name__ == '__main__':
@@ -204,8 +165,7 @@ if __name__ == '__main__':
     else:
         app, share = sys.argv[1:3]
         if os.environ.get('LAPLACE_QUALIFIED_CACHES'):
-            bundle(app, share, sys.stdout.buffer, read_inventory('LAPLACE_STAGING'),
-                   read_inventory(), sys.argv[3])
+            bundle(app, share, sys.stdout.buffer, read_inventory())
         else:
             installed = read_inventory() if os.environ.get('LAPLACE_DELIVERY_ENVIRONMENT') == 'staging' else None
             bundle(app, share, sys.stdout.buffer, installed)
