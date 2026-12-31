@@ -241,15 +241,18 @@ say "$PREFIX" "$RUN_USER:$RUN_GROUP 2775; secrets 2770"
 # too. Only the release parent belongs to the deployment group. Leave
 # service credentials, installed generations and current selection intact.
 uci_releases=/opt/laplace-uci/releases
-if [[ -d "$uci_releases" || -e /etc/systemd/system/laplace-mono-uci-restart.path ]]; then
-  [[ -d "$uci_releases" && "$(realpath -e "$uci_releases")" == "$uci_releases" &&
-     -L "$uci_releases/current" && -f /etc/systemd/system/laplace-mono-uci-restart.path ]] ||
-    { echo 'Incomplete UCI installation. Provision the host with Laplace-UCI/setup.py.' >&2; exit 1; }
-  chgrp "$RUN_GROUP" "$uci_releases"
-  chmod 2775 "$uci_releases"
-  systemctl enable --now laplace-mono-uci-restart.path
-  say "$uci_releases" "UCI publication enabled for $RUN_GROUP"
-fi
+reconcile_uci_publisher() {
+  if [[ -d "$uci_releases" || -e /etc/systemd/system/laplace-mono-uci-restart.path ]]; then
+    [[ -d "$uci_releases" && "$(realpath -e "$uci_releases")" == "$uci_releases" &&
+       -L "$uci_releases/current" && -f /etc/systemd/system/laplace-mono-uci-restart.path ]] ||
+      { echo 'Incomplete UCI installation. Provision the host with Laplace-UCI/setup.py.' >&2; exit 1; }
+    chgrp "$RUN_GROUP" "$uci_releases"
+    chmod 2775 "$uci_releases"
+    systemctl enable --now laplace-mono-uci-restart.path
+    say "$uci_releases" "UCI publication enabled for $RUN_GROUP"
+  fi
+}
+reconcile_uci_publisher
 # the restart trigger's directory is Operations' (setup.sh shared: tmpfiles at boot); made here too if it is not yet
 [[ -d "$LOCKS" ]] || { install -d -g "$RUN_GROUP" -m 2775 "$LOCKS"; say "$LOCKS" "made (Operations setup.sh declares it at boot)"; }
 if ! [[ /proc/self/fd/8 -ef "$LOCKS/host-resource.lock" ]]; then
@@ -357,6 +360,10 @@ retire_legacy_credential_agents
 application_runtime
 browser_identity
 chess_runtime
+# chess_runtime may invoke Laplace-UCI/setup.py against a host-local installation.json
+# that predates deploy_group. Re-apply UCI publisher group permissions afterward so
+# check-publisher.sh never fails after setup.sh.
+reconcile_uci_publisher
 
 echo
 echo "done. The runner deploys with deploy/linux/site.sh on every merge to main (.github/workflows/laplace.yml)."
