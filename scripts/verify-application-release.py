@@ -42,7 +42,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def request(method: str, url: str, body: bytes | None = None,
-            headers: dict[str, str] | None = None, timeout: float = 65.0) -> tuple[int, str, bytes]:
+            headers: dict[str, str] | None = None, timeout: float = 135.0) -> tuple[int, str, bytes]:
     hdrs = {"User-Agent": "Laplace-Verify/1.0", **(headers or {})}
     req = urllib.request.Request(url, data=body, method=method, headers=hdrs)
     try:
@@ -136,7 +136,9 @@ def verify_spa(base: str) -> None:
 
 
 def verify_typed_operation(base: str) -> None:
-    body = json.dumps({"name": "ops.substrate_counts", "max_rows": 20, "timeout_seconds": 60}).encode()
+    # The measured testimony count scans every live partition (matching
+    # deploy/windows/iis-runtime.ps1). Leave interactive timeouts intact.
+    body = json.dumps({"name": "ops.substrate_counts", "max_rows": 20, "timeout_seconds": 120}).encode()
     api_key = verification_bearer()
     status, content_type, response = request("POST", base + "/v1/op", body, {
         "Content-Type": "application/json",
