@@ -89,7 +89,7 @@ return await LaplaceHost.RunAsync("api", args, async remainingArgs =>
     {
         OnPrepareResponse = static file => file.Context.Response.Headers.CacheControl = "no-cache"
     };
-    foreach (var subApp in new[] { "admin", "developers", "chess", "arena" })
+    foreach (var subApp in new[] { "admin", "developers", "chess", "arena", "writer" })
     {
         var subIndex = Path.Combine(LaplaceInstall.WebRoot, subApp, "index.html");
         if (File.Exists(subIndex))
