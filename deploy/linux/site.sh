@@ -119,10 +119,16 @@ host_lock() {
   esac
 }
 revision() {
-  local app="$1" rev web
+  local app="$1" rev web expected_web=""
   [[ -r "$app/.laplace-source-revision" && -r "$app/wwwroot/.laplace-web-source-revision" ]] || fail "missing application or web revision receipt in $app"
   rev=$(cat "$app/.laplace-source-revision"); web=$(cat "$app/wwwroot/.laplace-web-source-revision")
-  [[ "$rev" =~ ^[0-9a-f]{40}$ && "$rev" == "$web" ]] || fail "invalid or mismatched application/web revisions in $app"
+  if [[ -r "$app/.laplace-components.tsv" && "${LAPLACE_USE_LEGACY_WEB:-}" != 1 ]]; then
+    expected_web=$(awk -F'\t' '$1=="ui"{print $3}' "$app/.laplace-components.tsv")
+  elif [[ -n "${LAPLACE_UI_ROOT:-}" && -d "${LAPLACE_UI_ROOT}/.git" && "${LAPLACE_USE_LEGACY_WEB:-}" != 1 ]]; then
+    expected_web=$(git -c "safe.directory=$LAPLACE_UI_ROOT" -C "$LAPLACE_UI_ROOT" rev-parse HEAD 2>/dev/null || true)
+  fi
+  [[ -n "$expected_web" ]] || expected_web="$rev"
+  [[ "$rev" =~ ^[0-9a-f]{40}$ && "$web" =~ ^[0-9a-f]{40}$ && "$web" == "$expected_web" ]] || fail "invalid or mismatched application/web revisions in $app (app=$rev web=$web expected=$expected_web)"
   [[ -z "${GITHUB_SHA:-}" || "$rev" == "$GITHUB_SHA" ]] || fail "bundle revision $rev differs from workflow revision $GITHUB_SHA"
   printf '%s\n' "$rev"
 }
@@ -172,6 +178,11 @@ record_runtime() (
     cp "$ops/components.lock.tsv" .laplace-components.tsv
     printf '%s\n' "$LAPLACE_OPERATIONS_REVISION" > .laplace-operations-revision
     [[ "$(<uci-connector/revision.txt)" == "$(awk -F'\t' '$1=="uci"{print $3}' .laplace-components.tsv)" ]] || fail "UCI connector differs from selected lock"
+    local locked_ui
+    locked_ui=$(awk -F'\t' '$1=="ui"{print $3}' .laplace-components.tsv)
+    if [[ -n "$locked_ui" && "${LAPLACE_USE_LEGACY_WEB:-}" != 1 ]]; then
+      [[ "$(<wwwroot/.laplace-web-source-revision)" == "$locked_ui" ]] || fail "Laplace-UI bundle differs from selected lock"
+    fi
   elif [[ -n "${LAPLACE_DELIVERY_ENVIRONMENT:-}" ]]; then
     fail "delivery requires an Operations revision"
   fi

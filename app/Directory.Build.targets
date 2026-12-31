@@ -35,11 +35,10 @@
       <_NativeLatest Include="$(LaplacePackagesRoot)\laplace-native\*\bin\laplace.dll" />
       <_NativeLocal Include="$(LAPLACE_BUILD)\Laplace-Native\icx-release\laplace.dll"
                     Condition="Exists('$(LAPLACE_BUILD)\Laplace-Native\icx-release\laplace.dll')" />
-      <!-- A debug build compiling the local generated bindings needs the matching
-           runtime pair. The last IIS package may predate those entry points. -->
+      <!-- Any build compiling the local generated bindings needs the matching
+           runtime pair. The last IIS package or lock pin may predate those entry points. -->
       <_DebugLocalRuntime Include="@(_NativeLocal)"
-                          Condition="'$(Configuration)' == 'Debug'
-                            And '$(LAPLACE_NATIVE_PACKAGE)' == '' And '$(LAPLACE_ENGINE_PACKAGE)' == ''
+                          Condition="'$(LAPLACE_NATIVE_PACKAGE)' == '' And '$(LAPLACE_ENGINE_PACKAGE)' == ''
                             And !Exists('$(LAPLACE_ENGINE_BUILD)\laplace_engine_abi.dll')
                             And '$(LaplaceNativeGenerated)' != ''
                             And '$([MSBuild]::NormalizePath($(LaplaceNativeGenerated)))' == '$([MSBuild]::NormalizePath($(LAPLACE_BUILD), Laplace-Native, icx-release, csharp))'
@@ -196,6 +195,7 @@
       <_LaplacePerfcacheFile Include="$(_PerfcacheCandidate)/highway.bin" Condition="!Exists('$(_PerfcacheCandidate)/tier0.highway') And Exists('$(_PerfcacheCandidate)/highway.bin')" />
       <_LaplacePerfcacheFile Include="$(_PerfcacheCandidate)/tier0.chess" Condition="Exists('$(_PerfcacheCandidate)/tier0.chess')" />
       <_LaplacePerfcacheFile Include="$(_PerfcacheCandidate)/tier0.math" Condition="Exists('$(_PerfcacheCandidate)/tier0.math')" />
+      <_LaplacePerfcacheFile Include="$(_PerfcacheCandidate)/tier0.routes" Condition="Exists('$(_PerfcacheCandidate)/tier0.routes')" />
     </ItemGroup>
 
     <ItemGroup Condition="'@(_LaplacePerfcacheFile)' != ''">

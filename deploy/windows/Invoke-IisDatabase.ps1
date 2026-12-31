@@ -305,11 +305,13 @@ try {
         }
         $modRelease=& $modProp $modularInst 'release'
         $modChess=if($modRelease){ Join-Path $modRelease 'share\prepared\tier0.chess' }else{ $null }
+        $modRoutes=if($modRelease){ Join-Path $modRelease 'share\prepared\tier0.routes' }else{ $null }
         foreach($cacheSetting in @(
             @{Name='laplace.tier0';File=(& $pickCache (& $modProp $modularInst 'tier0') (Join-Path $deployShareDir 'tier0.bin'))},
             @{Name='laplace.flags';File=(& $pickCache (& $modProp $modularInst 'flags') (Join-Path $deployShareDir 'tier0.flags'))},
             @{Name='laplace.highway';File=(& $pickCache (& $modProp $modularInst 'highway') (Join-Path $deployShareDir 'highway.bin'))},
-            @{Name='laplace.chess';File=(& $pickCache $modChess (Join-Path $deployShareDir 'tier0.chess'))}
+            @{Name='laplace.chess';File=(& $pickCache $modChess (Join-Path $deployShareDir 'tier0.chess'))},
+            @{Name='laplace.routes';File=(& $pickCache $modRoutes (Join-Path $deployShareDir 'tier0.routes'))}
         )){
             if($cacheSetting.File){
                 $normalizedPath=$cacheSetting.File.Replace('\','/').Replace("'","''")

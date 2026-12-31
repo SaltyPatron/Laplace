@@ -88,6 +88,14 @@ runs:
         path: .ci-dependencies/Laplace-UCI
         token: ${{ inputs.token }}
         persist-credentials: false
+    - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      if: steps.components.outputs.ui != ''
+      with:
+        repository: SaltyPatron/Laplace-UI
+        ref: ${{ steps.components.outputs.ui }}
+        path: .ci-dependencies/Laplace-UI
+        token: ${{ inputs.token }}
+        persist-credentials: false
     - name: Verify checked out revisions before compilation
       shell: bash
       run: |
