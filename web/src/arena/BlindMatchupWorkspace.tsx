@@ -35,7 +35,7 @@ export function BlindMatchupWorkspace() {
     setVote(null);
     try {
       const res = await arenaBlindMatchup(
-        { prompt: prompt.trim(), firmware_a: firmwareA, firmware_b: firmwareB },
+        { prompt, firmware_a: firmwareA, firmware_b: firmwareB },
         { tenant, quoteId },
       );
       setMatchup(res);

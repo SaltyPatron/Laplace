@@ -351,7 +351,8 @@ public sealed partial class ChessEngineService : IChessEngineService, IDisposabl
             catch (Exception ex) when (ex is DllNotFoundException or InvalidOperationException or TypeInitializationException)
             {
                 _log.LogError(ex, "LaplaceEngineRuntime initialization failed; native chess runtime unavailable.");
-                return null;
+                throw new InvalidOperationException(
+                    $"LaplaceEngineRuntime initialization failed: {ex.Message}", ex);
             }
         }
     }

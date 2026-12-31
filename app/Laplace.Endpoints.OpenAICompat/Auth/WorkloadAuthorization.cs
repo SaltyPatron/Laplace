@@ -23,7 +23,7 @@ internal static class WorkloadAuthorization
             ("GET", "/chess/lichess/control") or
             ("POST", "/v1/explore/decompose" or "/v1/explore/storage-proof")
                 => scopes.Contains("runtime.read"),
-            ("GET", "/v1/explore/entities/{idHex}" or "/v1/explore/entities/{idHex}/preview"
+            ("GET", "/v1/entities/{idHex}" or "/v1/explore/entities/{idHex}" or "/v1/explore/entities/{idHex}/preview"
                 or "/v1/explore/entities/{idHex}/neighbors" or "/v1/explore/entities/{idHex}/members"
                 or "/v1/explore/entities/{idHex}/containers" or "/v1/explore/entities/{idHex}/record"
                 or "/v1/explore/entities/{idHex}/mesh" or "/v1/explore/entities/{idHex}/taxonomy"

@@ -709,9 +709,12 @@ phase_app() {
   [[ -f "$ROOT/web/openapi/openapi.json" ]] || fail "the endpoint build did not write web/openapi/openapi.json"
   python3 "$ROOT/scripts/web-artifact.py" build \
     --root "$ROOT" --manifest "$SITE_BUILD/web-build.json" 8>&-
-  [[ -f "$ROOT/web/dist/index.html" ]] || fail "the web build wrote no dist/index.html"
-  mkdir -p "$stage/app/wwwroot"; cp -a "$ROOT/web/dist/." "$stage/app/wwwroot/"
-  git -C "$ROOT" rev-parse HEAD | tee "$stage/app/.laplace-source-revision" > "$stage/app/wwwroot/.laplace-web-source-revision"
+  local web_dist
+  web_dist="$(python3 "$ROOT/scripts/web-artifact.py" dist-dir --root "$ROOT")"
+  [[ -f "$web_dist/index.html" ]] || fail "the web build wrote no dist/index.html"
+  mkdir -p "$stage/app/wwwroot"; cp -a "$web_dist/." "$stage/app/wwwroot/"
+  git -C "$ROOT" rev-parse HEAD > "$stage/app/.laplace-source-revision"
+  python3 "$ROOT/scripts/web-artifact.py" source-sha --root "$ROOT" > "$stage/app/wwwroot/.laplace-web-source-revision"
   # The install phase collected the complete non-platform native closure. Keep
   # it together in every API, CLI, MCP and chess payload sent to another host.
   copy_native_runtime "$LAPLACE_INSTALL_PREFIX/lib" "$stage/app" "$SITE_BUILD/.native-runtime.sha256" || fail "Selected native libraries changed before packaging"

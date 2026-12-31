@@ -93,7 +93,7 @@ internal static partial class ExploreEndpoints
                 return EndpointJson.BadRequest("invalid_request_error", "Query parameters 'x' and 'y' are required.");
             return await RunGatedExploreAsync(request, billing, "inspect", ct, async gateQuote =>
             {
-                var matchup = await substrate.MatchupAsync(x.Trim(), y.Trim(), ct);
+                var matchup = await substrate.MatchupAsync(x, y, ct);
                 if (matchup is null)
                     return EndpointJson.NotFound("topic_not_witnessed", "One of the topics resolves to nothing witnessed.");
                 if (gateQuote is not null) await billing.MarkConsumedAndRecordAsync(gateQuote, ct);
@@ -116,7 +116,7 @@ internal static partial class ExploreEndpoints
             {
                 if (rounds is not (null or 1 or 2))
                     return EndpointJson.BadRequest("invalid_request_error", "Lexicon rounds must be 1 or 2.");
-                var response = await substrate.LexiconAsync(x.Trim(), string.IsNullOrWhiteSpace(y) ? null : y.Trim(), preferredLang, rounds ?? 2, ct);
+                var response = await substrate.LexiconAsync(x, string.IsNullOrWhiteSpace(y) ? null : y, preferredLang, rounds ?? 2, ct);
                 if (response is null)
                     return EndpointJson.NotFound("topic_not_witnessed", "One of the topics resolves to nothing witnessed.");
                 if (gateQuote is not null) await billing.MarkConsumedAndRecordAsync(gateQuote, ct);
@@ -138,7 +138,7 @@ internal static partial class ExploreEndpoints
             var preferredLang = OperatorLanguage.Resolve(request, lang)?.Code;
             return await RunGatedExploreAsync(request, billing, "inspect", ct, async gateQuote =>
             {
-                var response = await substrate.ResponseFieldAsync(x.Trim(), y.Trim(), fanout, nearest ?? 0, preferredLang, ct);
+                var response = await substrate.ResponseFieldAsync(x, y, fanout, nearest ?? 0, preferredLang, ct);
                 if (response is null)
                     return EndpointJson.NotFound("topic_not_witnessed", "One of the topics resolves to nothing witnessed.");
                 if (gateQuote is not null) await billing.MarkConsumedAndRecordAsync(gateQuote, ct);
@@ -153,7 +153,7 @@ internal static partial class ExploreEndpoints
                 return EndpointJson.BadRequest("invalid_request_error", "Query parameters 'x' and 'y' are required.");
             return await RunGatedExploreAsync(request, billing, "inspect", ct, async gateQuote =>
             {
-                var verdict = await substrate.MatchupVerdictAsync(x.Trim(), y.Trim(), ct);
+                var verdict = await substrate.MatchupVerdictAsync(x, y, ct);
                 if (verdict is null)
                     return EndpointJson.NotFound("topic_not_witnessed", "One of the topics resolves to nothing witnessed.");
                 if (gateQuote is not null) await billing.MarkConsumedAndRecordAsync(gateQuote, ct);

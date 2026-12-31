@@ -117,6 +117,21 @@ public static class FideRatingList
             ct).ConfigureAwait(false);
     }
 
+    public static async Task<IReadOnlyList<FidePlayerCandidate>> TopByTitleAsync(
+        string cohort, string? title, int limit, CancellationToken ct)
+    {
+        cohort = string.IsNullOrWhiteSpace(cohort) ? "open" : cohort.Trim().ToLowerInvariant();
+        if (!ChessGameFetcher.FideCohorts.Contains(cohort))
+            throw new ArgumentException($"unknown FIDE cohort '{cohort}'", nameof(cohort));
+        string? normTitle = string.IsNullOrWhiteSpace(title) ? null : title.Trim().ToUpperInvariant();
+
+        await GetPlayersAsync(ct).ConfigureAwait(false);
+        var index = _index ?? throw new InvalidOperationException("FIDE estate index was not published.");
+        return await Task.Run(
+            () => TopPlayers(index, cohort, limit, DateTime.UtcNow.Year, ct, linked: null, title: normTitle),
+            ct).ConfigureAwait(false);
+    }
+
     public static async Task<FidePlayerCandidate> FindByIdAsync(
         string fideId, CancellationToken ct)
     {
@@ -210,7 +225,7 @@ public static class FideRatingList
 
     internal static IReadOnlyList<FidePlayerCandidate> TopPlayers(
         FideRatingIndex index, string cohort, int? limit, int currentYear, CancellationToken ct,
-        IReadOnlySet<string>? linked = null)
+        IReadOnlySet<string>? linked = null, string? title = null)
     {
         if (limit is <= 0 || (limit == null && linked == null)) throw new ArgumentOutOfRangeException(nameof(limit));
         int rank = 0;
@@ -231,6 +246,7 @@ public static class FideRatingList
             if (IsInactive(player.Flag)) continue;
             if (women && !player.Sex.Equals("F", StringComparison.OrdinalIgnoreCase)) continue;
             if (junior && player.BirthYear < juniorBirthFloor) continue;
+            if (title != null && !player.Title.Equals(title, StringComparison.OrdinalIgnoreCase)) continue;
 
             rank++;
             if (linked != null && !linked.Contains(player.FideId)) continue;

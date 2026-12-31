@@ -222,8 +222,6 @@ internal sealed partial class SubstrateClient
     {
         if (string.IsNullOrWhiteSpace(reference)) return null;
 
-        var requested = reference.Trim();
-
         // A FEN resolves as the id of its composed position.
         if (ChessPositionRef.TryComposeHex(reference) is { } fenHex)
             reference = fenHex;

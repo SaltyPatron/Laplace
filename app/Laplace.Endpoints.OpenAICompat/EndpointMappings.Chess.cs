@@ -689,6 +689,40 @@ internal static class ChessEndpoints
                 new { witness = witness.Trim(), limit = limit ?? 25, offset = offset ?? 0 }, ct));
         }).WithTags("chess");
 
+        app.MapGet("/chess/db/fide/leaders", async (string? cohort, string? title, int? limit, CancellationToken ct) =>
+        {
+            string normCohort = string.IsNullOrWhiteSpace(cohort) ? "open" : cohort.Trim().ToLowerInvariant();
+            if (!ChessGameFetcher.FideCohorts.Contains(normCohort))
+                return Results.BadRequest(new { error = $"Unknown FIDE cohort '{normCohort}'." });
+            int lim = Math.Clamp(limit ?? 50, 1, 200);
+            string? normTitle = string.IsNullOrWhiteSpace(title) ? null : title.Trim().ToUpperInvariant();
+            var candidates = await FideRatingList.TopByTitleAsync(normCohort, normTitle, lim, ct);
+            var links = await ChessFideLinkStore.ReadAllByFideIdAsync(ct: ct);
+            return Results.Json(new
+            {
+                cohort = normCohort,
+                title = normTitle,
+                items = candidates.Select(c =>
+                {
+                    links.TryGetValue(c.FideId, out var link);
+                    return new
+                    {
+                        rank = c.Rank,
+                        fide_id = c.FideId,
+                        name = c.Name,
+                        title = c.Title,
+                        federation = c.Federation,
+                        standard = c.Standard > 0 ? (int?)c.Standard : null,
+                        rapid = c.Rapid > 0 ? (int?)c.Rapid : null,
+                        blitz = c.Blitz > 0 ? (int?)c.Blitz : null,
+                        birth_year = c.BirthYear > 0 ? (int?)c.BirthYear : null,
+                        chesscom = link?.ChessCom,
+                        lichess = link?.Lichess,
+                    };
+                }).ToArray(),
+            });
+        }).WithTags("chess");
+
         app.MapGet("/chess/db/fide/search", async (string? q, int? limit, CancellationToken ct) =>
         {
             string query = (q ?? "").Trim();

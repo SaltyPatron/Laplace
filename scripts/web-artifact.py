@@ -43,6 +43,17 @@ def dist_digest(dist: Path, *, ignore: frozenset[str] = frozenset()) -> str:
     return value.hexdigest()
 
 
+def resolve_web_root(root: Path) -> tuple[Path, bool]:
+    """Select sibling Laplace-UI component repository when present unless legacy web is requested."""
+    if os.environ.get("LAPLACE_USE_LEGACY_WEB") == "1":
+        return root / "web", False
+    env_ui = os.environ.get("LAPLACE_UI_ROOT")
+    candidate = Path(env_ui).resolve() if env_ui else (root.parent / "Laplace-UI")
+    if (candidate / "package.json").is_file() and (candidate / "scripts" / "build-deploy.mjs").is_file():
+        return candidate, True
+    return root / "web", False
+
+
 def git_head(root: Path) -> str:
     return subprocess.run(
         ["git", "rev-parse", "HEAD"],
@@ -54,16 +65,17 @@ def git_head(root: Path) -> str:
 
 
 def document(root: Path) -> dict:
-    dist = root / "web" / "dist"
-    lock = root / "web" / "package-lock.json"
+    web, is_ui = resolve_web_root(root)
+    dist = web / "dist"
+    lock = web / "package-lock.json"
     openapi = root / "web" / "openapi" / "openapi.json"
     if not lock.is_file():
-        raise ValueError("web/package-lock.json is missing")
+        raise ValueError(f"{lock} is missing")
     if not openapi.is_file():
         raise ValueError("web/openapi/openapi.json is missing")
     return {
         "schema": SCHEMA,
-        "source_sha": git_head(root),
+        "source_sha": git_head(web if is_ui else root),
         "dist_sha256": dist_digest(dist),
         "package_lock_sha256": sha256_file(lock),
         "openapi_sha256": sha256_file(openapi),
@@ -86,7 +98,32 @@ def write_atomic(path: Path, payload: dict) -> None:
 
 
 def build_inputs(root: Path, tools: dict) -> str:
-    """Content inputs of the SPA, including its generated API/architecture edges."""
+    """Content inputs of the SPA (or modular Laplace-UI), including generated API edges."""
+    web, is_ui = resolve_web_root(root)
+    if is_ui:
+        names = subprocess.run(
+            ['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard',
+             '--', 'package.json', 'package-lock.json', 'tsconfig.json', 'tsconfig.base.json',
+             'scripts', 'packages', 'apps'],
+            cwd=web, check=True, capture_output=True,
+        ).stdout
+        paths = {web / os.fsdecode(name) for name in names.split(b'\0') if name}
+        openapi = root / 'web/openapi/openapi.json'
+        if openapi.is_file():
+            paths.add(openapi)
+        inputs = []
+        for path in sorted(paths):
+            rel = ('openapi/openapi.json' if path == openapi
+                   else os.path.relpath(path, web).replace('\\', '/'))
+            if '/dist/' in f'/{rel}' or '/node_modules/' in f'/{rel}' or rel.endswith('.tsbuildinfo'):
+                continue
+            inputs.append((rel, sha256_file(path) if path.is_file() else None))
+        environment = {key: value for key, value in os.environ.items()
+                       if key.startswith('VITE_') or key in ('NODE_ENV', 'LAPLACE_API_URL', 'LAPLACE_UI_ROOT')}
+        value = {'files': sorted(inputs), 'tools': tools, 'environment': environment,
+                 'builder': sha256_file(Path(__file__)), 'modular_ui': True}
+        return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
     names = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard',
                             '--', 'web'], cwd=root, check=True, capture_output=True).stdout
     paths = {root / os.fsdecode(name) for name in names.split(b'\0') if name}
@@ -180,7 +217,7 @@ def install_web(npm: str, web: Path) -> None:
 
 
 def build_web(root: Path, state: Path, *, force=False, skip_install=False) -> dict:
-    web = root / 'web'
+    web, is_ui = resolve_web_root(root)
     dist = web / 'dist'
     for path in chain((dist,), dist.rglob('*')):
         if path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction()):
@@ -228,12 +265,13 @@ def build_web(root: Path, state: Path, *, force=False, skip_install=False) -> di
     except (OSError, ValueError):
         reuse = False
     if reuse:
-        return {'action': 'reused', 'dependencies_restored': restored, 'dist_sha256': previous['dist_sha256']}
-    subprocess.run([npm, 'run', 'build'], cwd=web, check=True)
+        return {'action': 'reused', 'dependencies_restored': restored,
+                'dist_sha256': previous['dist_sha256'], 'dist_directory': str(dist)}
+    subprocess.run([npm, 'run', 'build:deploy' if is_ui else 'build'], cwd=web, check=True)
     if build_inputs(root, inputs) != key:
         raise ValueError('Web source inputs changed during the build; rerun to qualify the current inputs')
-    payload = {'schema': 1, 'inputs': key,
-               'dist_sha256': dist_digest(web / 'dist'), 'built_source_sha': git_head(root)}
+    payload = {'schema': 1, 'inputs': key, 'dist_directory': str(dist),
+               'dist_sha256': dist_digest(web / 'dist'), 'built_source_sha': git_head(web if is_ui else root)}
     write_atomic(state, payload)
     return {'action': 'built', 'dependencies_restored': restored, **payload}
 
@@ -283,7 +321,7 @@ def installed_verify(root: Path, manifest: Path, directory: Path) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=("build", "seal", "verify", "verify-installed", "digest"))
+    parser.add_argument("operation", choices=("build", "seal", "verify", "verify-installed", "digest", "dist-dir", "source-sha"))
     parser.add_argument("--root", default=".")
     parser.add_argument("--manifest")
     parser.add_argument("--directory")
@@ -295,6 +333,14 @@ def main() -> int:
     manifest = Path(args.manifest).resolve() if args.manifest else None
     directory = Path(args.directory).resolve() if args.directory else None
     try:
+        if args.operation == 'dist-dir':
+            web, _ = resolve_web_root(root)
+            print(web / 'dist')
+            return 0
+        if args.operation == 'source-sha':
+            web, is_ui = resolve_web_root(root)
+            print(git_head(web if is_ui else root))
+            return 0
         if args.operation == 'build':
             if manifest is None or directory is not None:
                 parser.error('build requires --manifest for its build receipt and no --directory')

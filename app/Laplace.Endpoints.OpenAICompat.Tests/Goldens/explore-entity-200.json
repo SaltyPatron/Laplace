@@ -73,5 +73,13 @@
     "currency": "usd",
     "tenant": "golden-explore-entity-tenant",
     "service_id": "inspect"
+  },
+  "coverage": {
+    "loaded": 1,
+    "total": 1,
+    "limit": 80,
+    "truncated": false,
+    "scope": "consensus_relations",
+    "elapsed_ms": 0
   }
 }

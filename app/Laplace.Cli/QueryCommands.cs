@@ -131,7 +131,7 @@ internal static class QueryCommands
     public static async Task<int> WalkAsync(string[] args)
     {
         using var runtime = new LaplaceEngineRuntime();
-        string prompt = string.Join(' ', args).Trim();
+        string prompt = string.Join(' ', args);
         if (!string.IsNullOrWhiteSpace(prompt))
             return await WalkOnceAsync(runtime, prompt);
 
@@ -174,7 +174,7 @@ internal static class QueryCommands
     /// </summary>
     public static async Task<int> ChatAsync(string[] args)
     {
-        string prompt = string.Join(' ', args).Trim();
+        string prompt = string.Join(' ', args);
         if (string.IsNullOrWhiteSpace(prompt))
             return Fail("usage: laplace chat <prompt>");
 

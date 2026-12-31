@@ -22,7 +22,9 @@ internal static partial class InferenceEndpoints
             if (!ModelCatalog.TryEmbeddingModel(payload.Model, out bool includeMeaning))
                 return EndpointJson.BadRequest("unknown_model",
                     $"Unknown model '{payload.Model}'. See GET /v1/models for the served catalog.");
-            var inputs = ReadEmbeddingInputs(payload.Input);
+            var inputs = ReadInputTexts(payload.Input, documents: false, out int? invalidIndex);
+            if (invalidIndex is int index)
+                return EndpointJson.BadRequest("invalid_request_error", $"Field 'input[{index}]' must be a non-blank string.");
             if (inputs.Count == 0)
                 return EndpointJson.BadRequest("invalid_request_error", "Field 'input' must be a non-empty string or array of strings.");
 
@@ -110,7 +112,9 @@ internal static partial class InferenceEndpoints
                     $"Unknown model '{model}'. Supported rerank models: {ModelCatalog.Rerank}, {ModelCatalog.EmbedForm}, {ModelCatalog.EmbedMeaning}.");
             if (string.IsNullOrWhiteSpace(payload.Query))
                 return EndpointJson.BadRequest("invalid_request_error", "Field 'query' must be a non-empty string.");
-            var docs = ReadRerankDocuments(payload.Documents);
+            var docs = ReadInputTexts(payload.Documents, documents: true, out int? invalidIndex);
+            if (invalidIndex is int index)
+                return EndpointJson.BadRequest("invalid_request_error", $"Field 'documents[{index}]' must be a non-blank string or an object with non-blank 'text'.");
             if (docs.Count == 0)
                 return EndpointJson.BadRequest("invalid_request_error", "Field 'documents' must be a non-empty array of strings or document objects.");
 
@@ -318,44 +322,27 @@ internal static partial class InferenceEndpoints
             scope.Tenant, scope.UserId.Value, scope.SessionKey, compactTitle, ct);
     }
 
-    private static List<string> ReadEmbeddingInputs(JsonElement? input)
+    private static List<string> ReadInputTexts(JsonElement? input, bool documents, out int? invalidIndex)
     {
-        var list = new List<string>();
-        if (input is not { } element)
-            return list;
-        switch (element.ValueKind)
-        {
-            case JsonValueKind.String:
-                if (element.GetString() is { } s && !string.IsNullOrWhiteSpace(s)) list.Add(s.Trim());
-                break;
-            case JsonValueKind.Array:
-                foreach (var item in element.EnumerateArray())
-                    if (item.ValueKind == JsonValueKind.String && item.GetString() is { } v && !string.IsNullOrWhiteSpace(v))
-                        list.Add(v.Trim());
-                break;
-        }
-        return list;
-    }
+        invalidIndex = null;
+        if (input is not { } element) return [];
+        if (!documents && element.ValueKind == JsonValueKind.String)
+            return element.GetString() is { } s && !string.IsNullOrWhiteSpace(s) ? [s] : [];
+        if (element.ValueKind != JsonValueKind.Array) return [];
 
-    private static List<string> ReadRerankDocuments(JsonElement? documents)
-    {
-        var list = new List<string>();
-        if (documents is not { } element || element.ValueKind != JsonValueKind.Array)
-            return list;
+        // Response indices refer to the original array. Reject a malformed batch
+        // before charging for it instead of shifting every subsequent index.
+        var list = new List<string>(element.GetArrayLength());
         foreach (var item in element.EnumerateArray())
         {
-            if (item.ValueKind == JsonValueKind.String && item.GetString() is { } s && !string.IsNullOrWhiteSpace(s))
+            var value = documents && item.ValueKind == JsonValueKind.Object && item.TryGetProperty("text", out var text)
+                ? text : item;
+            if (value.ValueKind != JsonValueKind.String || value.GetString() is not { } raw || string.IsNullOrWhiteSpace(raw))
             {
-                list.Add(s);
+                invalidIndex = list.Count;
+                return [];
             }
-            else if (item.ValueKind == JsonValueKind.Object
-                     && item.TryGetProperty("text", out var textProp)
-                     && textProp.ValueKind == JsonValueKind.String
-                     && textProp.GetString() is { } t
-                     && !string.IsNullOrWhiteSpace(t))
-            {
-                list.Add(t);
-            }
+            list.Add(raw);
         }
         return list;
     }

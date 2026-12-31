@@ -217,10 +217,14 @@ internal sealed class FakeSubstrateClient : ISubstrateClient
             ],
             Edges: [TopEdge()]));
 
+    public string? LastForwardPrompt { get; private set; }
+
     public Task<IReadOnlyList<ForwardTraceStep>> ForwardTraceAsync(
         string prompt, int steps, int maxStride, double spread, int topK,
-        int hops, int fanout, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<ForwardTraceStep>>(
+        int hops, int fanout, CancellationToken ct)
+    {
+        LastForwardPrompt = prompt;
+        return Task.FromResult<IReadOnlyList<ForwardTraceStep>>(
         [
             new ForwardTraceStep(
                 Step: 1,
@@ -277,6 +281,7 @@ internal sealed class FakeSubstrateClient : ISubstrateClient
                 Event: "emit",
                 RoutingRound: 0)
         ]);
+    }
 
     public Task<IReadOnlyList<ExplainTraceStep>> ExplainTraceAsync(
         string prompt, int depth, int beam, bool includeEvidence, CancellationToken ct) =>
@@ -304,8 +309,11 @@ internal sealed class FakeSubstrateClient : ISubstrateClient
                 Evidence: includeEvidence ? [Sample()] : Array.Empty<EvidenceSample>())
         ]);
 
+    public string? LastEvidenceTarget { get; private set; }
+
     public Task<EntityEvidence?> EvidenceAsync(string target, int limit, CancellationToken ct)
     {
+        LastEvidenceTarget = target;
         if (target is "unknown-word" or "00000000000000000000000000000000")
             return Task.FromResult<EntityEvidence?>(null);
 
@@ -362,8 +370,11 @@ internal sealed class FakeSubstrateClient : ISubstrateClient
             Stages: [new ExploreStageRow("relations", 2, "WordNet hub", [new ExploreStageSourceRow("wordnet", "L2", "synsets", null)])],
             FeaturedRefs: ["dog", "whale"]));
 
+    public string? LastResolveReference { get; private set; }
+
     public Task<ExploreResolveResponse?> ExploreResolveAsync(string reference, CancellationToken ct)
     {
+        LastResolveReference = reference;
         if (reference is "unknown-word") return Task.FromResult<ExploreResolveResponse?>(null);
         return Task.FromResult<ExploreResolveResponse?>(new ExploreResolveResponse(
             WhaleIdHex, "whale", "word", true,

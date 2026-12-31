@@ -85,10 +85,20 @@ return await LaplaceHost.RunAsync("api", args, async remainingArgs =>
         new Laplace.Api.Contracts.ErrorResponse(
             new Laplace.Api.Contracts.ErrorBody("not_found", "unknown_route", "No such API route.")),
         statusCode: StatusCodes.Status404NotFound));
-    app.MapFallbackToFile("index.html", new StaticFileOptions
+    var noCacheHtml = new StaticFileOptions
     {
         OnPrepareResponse = static file => file.Context.Response.Headers.CacheControl = "no-cache"
-    });
+    };
+    foreach (var subApp in new[] { "admin", "developers", "chess", "arena" })
+    {
+        var subIndex = Path.Combine(LaplaceInstall.WebRoot, subApp, "index.html");
+        if (File.Exists(subIndex))
+        {
+            app.MapFallbackToFile($"/{subApp}", $"{subApp}/index.html", noCacheHtml);
+            app.MapFallbackToFile($"/{subApp}/{{*path}}", $"{subApp}/index.html", noCacheHtml);
+        }
+    }
+    app.MapFallbackToFile("index.html", noCacheHtml);
 
     await app.RunAsync();
     return 0;

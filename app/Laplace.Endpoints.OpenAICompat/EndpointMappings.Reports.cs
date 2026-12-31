@@ -12,9 +12,9 @@ internal static class ReportEndpoints
             if (string.IsNullOrWhiteSpace(target))
                 return EndpointJson.BadRequest("invalid_request_error", "Route parameter 'target' is required.");
 
-            var evidence = await substrate.EvidenceAsync(target.Trim(), Math.Max(0, limit ?? 10), ct);
+            var evidence = await substrate.EvidenceAsync(target, Math.Max(0, limit ?? 10), ct);
             if (evidence is null)
-                return EndpointJson.NotFound("entity_not_found", $"No entity for target '{target.Trim()}'.");
+                return EndpointJson.NotFound("entity_not_found", $"No entity for target '{target}'.");
 
             return Results.Json(new EvidenceResponse(
                 EntityId: evidence.EntityIdHex,
@@ -174,7 +174,7 @@ internal static class ReportEndpoints
             {
                 // A separate PostgreSQL exploration, never the producing conversation turn.
                 var trace = await substrate.ForwardTraceAsync(
-                    payload.Prompt.Trim(),
+                    payload.Prompt,
                     steps: effSteps,
                     maxStride: payload.MaxStride,
                     spread: payload.Spread,
@@ -191,7 +191,7 @@ internal static class ReportEndpoints
                     Id: $"explain-{Guid.NewGuid():N}",
                     Object: "laplace.explainability.report",
                     Created: DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-                    Prompt: payload.Prompt.Trim(),
+                    Prompt: payload.Prompt,
                     Depth: payload.Depth,
                     Beam: payload.Beam,
                     Academic: payload.Academic,

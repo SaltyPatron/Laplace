@@ -270,10 +270,8 @@ internal sealed partial class ArenaService
             MinTrust: 0.0,
             AllowWrite: false);
 
-        string trimmedPrompt = prompt.Trim();
-
-        NativeTurnReceipt receiptA = await ExecuteReadOnlyTurnAsync(normA, trimmedPrompt, safeScope, ct).ConfigureAwait(false);
-        NativeTurnReceipt receiptB = await ExecuteReadOnlyTurnAsync(normB, trimmedPrompt, safeScope, ct).ConfigureAwait(false);
+        NativeTurnReceipt receiptA = await ExecuteReadOnlyTurnAsync(normA, prompt, safeScope, ct).ConfigureAwait(false);
+        NativeTurnReceipt receiptB = await ExecuteReadOnlyTurnAsync(normB, prompt, safeScope, ct).ConfigureAwait(false);
 
         var blindWitnessIds = (receiptA.AbiResult?.Shares ?? Array.Empty<EngineWitnessShare>())
             .Concat(receiptB.AbiResult?.Shares ?? Array.Empty<EngineWitnessShare>())
@@ -291,7 +289,7 @@ internal sealed partial class ArenaService
 
         return new ArenaBlindMatchupResponse(
             Object: "laplace.arena.blind_matchup",
-            Prompt: trimmedPrompt,
+            Prompt: prompt,
             Left: ToBlindSlot("left", leftReceipt),
             Right: ToBlindSlot("right", rightReceipt),
             RevealLeft: ToBlindReveal("left", leftFw, leftReceipt, blindLabels),

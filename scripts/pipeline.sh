@@ -304,7 +304,9 @@ phase_build_web() {
   # before reuse. A lockfile-only stamp cannot establish that identity.
   python3 "$ROOT/scripts/web-artifact.py" build \
     --root "$ROOT" --manifest "$LAPLACE_BUILD_DIRECTORY/web-build.json"
-  [[ -f "$ROOT/web/dist/index.html" ]] || {
+  local web_dist
+  web_dist="$(python3 "$ROOT/scripts/web-artifact.py" dist-dir --root "$ROOT")"
+  [[ -f "$web_dist/index.html" ]] || {
     echo "::error::web build completed without dist/index.html" >&2
     return 1
   }

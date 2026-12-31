@@ -267,12 +267,53 @@ public sealed record ExploreEntityResponse(
     [property: JsonPropertyName("graph"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExploreGraphResponse? Graph = null,
     [property: JsonPropertyName("scan"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExploreScanMetadata? Scan = null);
 
+public sealed record CoverageMeta(
+    [property: JsonPropertyName("loaded")] int Loaded,
+    [property: JsonPropertyName("total")] long? Total,
+    [property: JsonPropertyName("offset"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Offset = null,
+    [property: JsonPropertyName("limit"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Limit = null,
+    [property: JsonPropertyName("truncated")] bool Truncated = false,
+    [property: JsonPropertyName("truncation_reason"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TruncationReason = null,
+    [property: JsonPropertyName("scope"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Scope = null,
+    [property: JsonPropertyName("elapsed_ms"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? ElapsedMs = null);
+
+public sealed record EntitySheetMediaMeta(
+    [property: JsonPropertyName("media_kind")] string MediaKind,
+    [property: JsonPropertyName("mime_type")] string MimeType,
+    [property: JsonPropertyName("codec")] string Codec,
+    [property: JsonPropertyName("width")] uint Width,
+    [property: JsonPropertyName("height")] uint Height,
+    [property: JsonPropertyName("channels")] uint Channels,
+    [property: JsonPropertyName("sample_rate")] uint SampleRate,
+    [property: JsonPropertyName("frame_count")] ulong FrameCount);
+
+public sealed record EntitySheetBootstrapResponse(
+    [property: JsonPropertyName("id_hex")] string IdHex,
+    [property: JsonPropertyName("label")] string Label,
+    [property: JsonPropertyName("tier")] short? Tier,
+    [property: JsonPropertyName("type")] string? Type,
+    [property: JsonPropertyName("category"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Category,
+    [property: JsonPropertyName("exists")] bool Exists,
+    [property: JsonPropertyName("hilbert"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Hilbert,
+    [property: JsonPropertyName("entity_mask"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? EntityMask,
+    [property: JsonPropertyName("path_mask"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PathMask,
+    [property: JsonPropertyName("banks"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? Banks,
+    [property: JsonPropertyName("highways")] IReadOnlyList<string> Highways,
+    [property: JsonPropertyName("media"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] EntitySheetMediaMeta? Media,
+    [property: JsonPropertyName("standing")] EntityRecordResponse? Standing,
+    [property: JsonPropertyName("evidence_count")] long EvidenceCount,
+    [property: JsonPropertyName("statement"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExploreStatementView? Statement,
+    [property: JsonPropertyName("preview_facts")] IReadOnlyList<SalientFactRow> PreviewFacts,
+    [property: JsonPropertyName("detected_modalities")] IReadOnlyList<string> DetectedModalities,
+    [property: JsonPropertyName("elapsed_ms")] long ElapsedMs);
+
 public sealed record ExploreEntityDetailResponse(
     [property: JsonPropertyName("id")] string Id,
     [property: JsonPropertyName("object")] string Object,
     [property: JsonPropertyName("created")] long Created,
     [property: JsonPropertyName("entity")] ExploreEntityResponse Entity,
-    [property: JsonPropertyName("billing")] BillingReceipt? Billing);
+    [property: JsonPropertyName("billing")] BillingReceipt? Billing,
+    [property: JsonPropertyName("coverage"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CoverageMeta? Coverage = null);
 
 public sealed record ExploreNeighborRow(
     [property: JsonPropertyName("neighbor")] string Neighbor,
@@ -296,7 +337,8 @@ public sealed record ExploreNeighborsDetailResponse(
     [property: JsonPropertyName("object")] string Object,
     [property: JsonPropertyName("created")] long Created,
     [property: JsonPropertyName("neighbors")] ExploreNeighborsResponse Neighbors,
-    [property: JsonPropertyName("billing")] BillingReceipt? Billing);
+    [property: JsonPropertyName("billing")] BillingReceipt? Billing,
+    [property: JsonPropertyName("coverage"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CoverageMeta? Coverage = null);
 
 public sealed record ExploreMembersResponse(
     [property: JsonPropertyName("id_hex")] string IdHex,
@@ -309,7 +351,8 @@ public sealed record ExploreMembersDetailResponse(
     [property: JsonPropertyName("object")] string Object,
     [property: JsonPropertyName("created")] long Created,
     [property: JsonPropertyName("members")] ExploreMembersResponse Members,
-    [property: JsonPropertyName("billing")] BillingReceipt? Billing);
+    [property: JsonPropertyName("billing")] BillingReceipt? Billing,
+    [property: JsonPropertyName("coverage"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CoverageMeta? Coverage = null);
 
 public sealed record ExplorePeersResponse(
     [property: JsonPropertyName("id_hex")] string IdHex,
@@ -331,7 +374,8 @@ public sealed record ExplorePeersDetailResponse(
     [property: JsonPropertyName("object")] string Object,
     [property: JsonPropertyName("created")] long Created,
     [property: JsonPropertyName("peers")] ExplorePeersResponse Peers,
-    [property: JsonPropertyName("billing")] BillingReceipt? Billing);
+    [property: JsonPropertyName("billing")] BillingReceipt? Billing,
+    [property: JsonPropertyName("coverage"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CoverageMeta? Coverage = null);
 
 public sealed record ExploreGraphNode(
     [property: JsonPropertyName("id_hex")] string IdHex,
@@ -381,7 +425,8 @@ public sealed record ExploreGraphDetailResponse(
     [property: JsonPropertyName("object")] string Object,
     [property: JsonPropertyName("created")] long Created,
     [property: JsonPropertyName("graph")] ExploreGraphResponse Graph,
-    [property: JsonPropertyName("billing")] BillingReceipt? Billing);
+    [property: JsonPropertyName("billing")] BillingReceipt? Billing,
+    [property: JsonPropertyName("coverage"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CoverageMeta? Coverage = null);
 
 public sealed record ExploreContainerRow(
     [property: JsonPropertyName("entity_id_hex")] string EntityIdHex,
@@ -439,7 +484,8 @@ public sealed record ExploreContainersDetailResponse(
     [property: JsonPropertyName("object")] string Object,
     [property: JsonPropertyName("created")] long Created,
     [property: JsonPropertyName("containers")] ExploreContainersResponse Containers,
-    [property: JsonPropertyName("billing")] BillingReceipt? Billing);
+    [property: JsonPropertyName("billing")] BillingReceipt? Billing,
+    [property: JsonPropertyName("coverage"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CoverageMeta? Coverage = null);
 
 public sealed record DecomposeNodeRow(
     [property: JsonPropertyName("ordinal")] uint Ordinal,

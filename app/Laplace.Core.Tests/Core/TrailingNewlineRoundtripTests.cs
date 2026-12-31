@@ -13,12 +13,15 @@ public sealed class TrailingNewlineRoundtripTests
     [InlineData("foo.\r\n\r\n")]
     [InlineData("a\r\n\r\n")]
     [InlineData("line one\r\nline two\r\n\r\n")]
+    [InlineData(" 片 ")]
+    [InlineData("\t  片  e\u0301\r\n\u00a0")]
     public void Decompose_CoversAllBytes(string text)
     {
         byte[] utf8 = Encoding.UTF8.GetBytes(text);
         using var tree = TextDecomposer.Run(utf8);
         var root = tree.GetNode(tree.NaturalUnitIndex());
         Assert.Equal(Hash128.Text(text), root.Id);
+        Assert.NotEqual(Hash128.Text(text.Trim()), root.Id);
         Assert.Equal(0u, root.TextRangeOff);
         Assert.Equal((uint)utf8.Length, root.TextRangeLen);
     }

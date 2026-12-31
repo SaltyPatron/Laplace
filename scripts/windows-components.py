@@ -314,9 +314,10 @@ def run(root: Path, build: Path, native: Path, store: Path, components: list[str
         spec.loader.exec_module(web)
         if not plan:
             result = web.build_web(root, build / "web-build.json", force=force or force_web)
-            results.append({"component": "web", **result, "directory": str(root / "web/dist")})
+            results.append({"component": "web", **result, "directory": result.get("dist_directory", str(root / "web/dist"))})
         else:
-            results.append({"component": "web", "action": "inspect", "directory": str(root / "web/dist")})
+            web_dir, _ = web.resolve_web_root(root)
+            results.append({"component": "web", "action": "inspect", "directory": str(web_dir / "dist")})
     return {"schema": "laplace.windows-components/v1", "selected": selected,
             "plan": plan, "components": results, "store": str(store)}
 

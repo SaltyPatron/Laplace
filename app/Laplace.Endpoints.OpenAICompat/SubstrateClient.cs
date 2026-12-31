@@ -497,7 +497,7 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
 
             // A FEN resolves as the id of its composed position.
             target = ChessPositionRef.RewriteFenToHex(target) ?? target;
-            foreach (var r in await NpgsqlSubstrateReads.EvidenceForTargetAsync(conn, target.Trim(), limit, ct))
+            foreach (var r in await NpgsqlSubstrateReads.EvidenceForTargetAsync(conn, target, limit, ct))
             {
                 if (entityId is null && r.EntityId is not null)
                 {
@@ -650,7 +650,7 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
             // A FEN resolves as the id of its composed position.
             input = ChessPositionRef.RewriteFenToHex(input) ?? input;
             var rows = await NpgsqlSubstrateReads.EmbeddingLookupAsync(
-                conn, input.Trim(), Math.Max(0, meaningLimit), includeMeaning, ct);
+                conn, input, Math.Max(0, meaningLimit), includeMeaning, ct);
             foreach (var row in rows)
             {
                 if (row.Kind == 0)

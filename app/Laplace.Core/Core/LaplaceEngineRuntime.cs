@@ -10,8 +10,14 @@ namespace Laplace.Engine.Core;
 /// Readers hold the handle alive while the native scheduler leases concurrent lanes.
 /// Disposal waits for all in-flight calls.
 /// </summary>
-public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimSubjectReader, INameReader, IFieldReader, IEnginePoolReader, ICodeReader, IExplorerReader, IEngineInventory, IEngineRanking, IEditionReader, IEntityReader, IEntitySnapshotReader, IChessPositionReader, IChessDocumentReader, IEnginePublisher
+public sealed unsafe class LaplaceEngineRuntime : ILaplaceEngineRuntime, IClaimSubjectReader, INameReader, IFieldReader, IEnginePoolReader, ICodeReader, IExplorerReader, IEngineInventory, IEngineRanking, IEditionReader, IEntityReader, IEntitySnapshotReader, IChessPositionReader, IChessDocumentReader, IEnginePublisher, IMediaReader
 {
+
+    public SubstrateMediaInfo? ProbeMedia(Hash128 id, CancellationToken ct) =>
+        WithHandle(h => LaplaceEngineAbi.ProbeMedia(h, id, ct));
+
+    public SubstrateMediaBlob? RealizeMedia(Hash128 id, long frameIndex, CancellationToken ct) =>
+        WithHandle(h => LaplaceEngineAbi.RealizeMedia(h, id, frameIndex, ct));
 
     public Task<PublishedFile> PublishAsync(FileAdmission file, CancellationToken ct) =>
         Task.Run(() => WithHandle(h => LaplaceEngineAbi.Publish(h, file, ct)), ct);

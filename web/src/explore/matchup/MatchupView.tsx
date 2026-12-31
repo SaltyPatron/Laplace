@@ -99,15 +99,13 @@ export function MatchupView({ selectedId, embedded = false }: { selectedId?: str
     : xInput;
 
   const submit = () => {
-    const trimmedY = yInput.trim();
-    const trimmedX = xInput.trim();
-    if (!trimmedX || !trimmedY) return;
-    const resolvedY = (data && trimmedY === data.y.label && HEX_ID_RE.test(y)) ? data.y.id : trimmedY;
+    if (!xInput.trim() || !yInput.trim()) return;
+    const resolvedY = (data && yInput === data.y.label && HEX_ID_RE.test(y)) ? data.y.id : yInput;
     if (embedded) {
       setParams(changeWorld(params, { other: resolvedY }), { preventScrollReset: true });
       return;
     }
-    const resolvedX = (data && trimmedX === data.x.label && HEX_ID_RE.test(x)) ? data.x.id : trimmedX;
+    const resolvedX = (data && xInput === data.x.label && HEX_ID_RE.test(x)) ? data.x.id : xInput;
     nav(`/explore/matchup/${encodeURIComponent(resolvedX)}/${encodeURIComponent(resolvedY)}`);
   };
 

@@ -35,7 +35,17 @@
       <_NativeLatest Include="$(LaplacePackagesRoot)\laplace-native\*\bin\laplace.dll" />
       <_NativeLocal Include="$(LAPLACE_BUILD)\Laplace-Native\icx-release\laplace.dll"
                     Condition="Exists('$(LAPLACE_BUILD)\Laplace-Native\icx-release\laplace.dll')" />
+      <!-- A debug build compiling the local generated bindings needs the matching
+           runtime pair. The last IIS package may predate those entry points. -->
+      <_DebugLocalRuntime Include="@(_NativeLocal)"
+                          Condition="'$(Configuration)' == 'Debug'
+                            And '$(LAPLACE_NATIVE_PACKAGE)' == '' And '$(LAPLACE_ENGINE_PACKAGE)' == ''
+                            And !Exists('$(LAPLACE_ENGINE_BUILD)\laplace_engine_abi.dll')
+                            And '$(LaplaceNativeGenerated)' != ''
+                            And '$([MSBuild]::NormalizePath($(LaplaceNativeGenerated)))' == '$([MSBuild]::NormalizePath($(LAPLACE_BUILD), Laplace-Native, icx-release, csharp))'
+                            And Exists('$(LAPLACE_BUILD)\Laplace-Engine\icx-release\laplace_engine_abi.dll')" />
       <_NativeCandidate Include="@(_NativeExplicit)" />
+      <_NativeCandidate Include="@(_DebugLocalRuntime)" Condition="'@(_NativeCandidate)' == ''" />
       <_NativeCandidate Include="@(_NativePackagedReceipt)" Condition="'@(_NativeCandidate)' == ''" />
       <_NativeCandidate Include="@(_NativePinned)" Condition="'@(_NativeCandidate)' == ''" />
       <_NativeCandidate Include="@(_NativeLatest)" Condition="'@(_NativeCandidate)' == ''" />
@@ -54,6 +64,7 @@
                        Condition="Exists('$(LAPLACE_BUILD)\Laplace-Engine\icx-release\laplace_engine_abi.dll')" />
       <_EngineCandidate Include="@(_EngineExplicit)" />
       <_EngineCandidate Include="@(_EngineLocal)" Condition="'@(_EngineCandidate)' == ''" />
+      <_EngineCandidate Include="@(_EngineLocalIcx)" Condition="'@(_EngineCandidate)' == '' And '@(_DebugLocalRuntime)' != ''" />
       <_EngineCandidate Include="@(_EnginePackagedReceipt)" Condition="'@(_EngineCandidate)' == ''" />
       <_EngineCandidate Include="@(_EnginePinned)" Condition="'@(_EngineCandidate)' == ''" />
       <_EngineCandidate Include="@(_EngineLatest)" Condition="'@(_EngineCandidate)' == ''" />
@@ -72,6 +83,8 @@
       <_ResolvedEnginePackageDir Condition="'$(_ResolvedEngineBinDir)' != ''">$([System.IO.Path]::GetFullPath('$(_ResolvedEngineBinDir)\..'))</_ResolvedEnginePackageDir>
     </PropertyGroup>
 
+    <Message Condition="'$(OS)' == 'Windows_NT'" Importance="High"
+             Text="Laplace runtime: Native=$(_ResolvedNativeDll) Engine=$(_ResolvedEngineAbiDll)" />
     <ItemGroup Condition="'$(OS)' == 'Windows_NT'">
       <LaplaceWindowsRuntimeFile Include="$(_ResolvedNativeDll)" Condition="'$(_ResolvedNativeDll)' != '' And Exists('$(_ResolvedNativeDll)')" />
       <LaplaceWindowsRuntimeFile Include="$(_ResolvedNativeBinDir)\laplace.pdb" Condition="'$(_ResolvedNativeBinDir)' != '' And Exists('$(_ResolvedNativeBinDir)\laplace.pdb')" />

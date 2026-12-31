@@ -6,6 +6,46 @@ namespace Laplace.Endpoints.OpenAICompat;
 
 internal static partial class ExploreEndpoints
 {
+    private static readonly Lock MediaCacheLock = new();
+    private static readonly Dictionary<(Hash128 Id, long Frame), LinkedListNode<((Hash128 Id, long Frame) Key, SubstrateMediaBlob Blob)>> MediaBlobMap = new();
+    private static readonly LinkedList<((Hash128 Id, long Frame) Key, SubstrateMediaBlob Blob)> MediaBlobLru = new();
+    private static long MediaCacheBytes;
+    private const long MaxMediaCacheBytes = 64L * 1024 * 1024;
+
+    private static bool TryGetCachedMedia((Hash128 Id, long Frame) key, out SubstrateMediaBlob? blob)
+    {
+        lock (MediaCacheLock)
+        {
+            if (MediaBlobMap.TryGetValue(key, out var node))
+            {
+                MediaBlobLru.Remove(node);
+                MediaBlobLru.AddFirst(node);
+                blob = node.Value.Blob;
+                return true;
+            }
+        }
+        blob = null;
+        return false;
+    }
+
+    private static void CacheMedia((Hash128 Id, long Frame) key, SubstrateMediaBlob blob)
+    {
+        if (blob.Bytes.Length > MaxMediaCacheBytes / 2) return;
+        lock (MediaCacheLock)
+        {
+            if (MediaBlobMap.ContainsKey(key)) return;
+            var node = MediaBlobLru.AddFirst((key, blob));
+            MediaBlobMap[key] = node;
+            MediaCacheBytes += blob.Bytes.Length;
+            while (MediaCacheBytes > MaxMediaCacheBytes && MediaBlobLru.Last is { } oldest)
+            {
+                MediaBlobLru.RemoveLast();
+                MediaBlobMap.Remove(oldest.Value.Key);
+                MediaCacheBytes -= oldest.Value.Blob.Bytes.Length;
+            }
+        }
+    }
+
     private static IResult Unavailable(WebApplication app, string code, InvalidOperationException exception)
     {
         app.Logger.LogError(exception, "Explore operation unavailable: {FailureCode}", code);
@@ -111,9 +151,9 @@ internal static partial class ExploreEndpoints
             if (string.IsNullOrWhiteSpace(reference))
                 return EndpointJson.BadRequest("invalid_request_error", "Query parameter 'reference' is required.");
 
-            var resolved = await substrate.ExploreResolveAsync(reference.Trim(), ct);
+            var resolved = await substrate.ExploreResolveAsync(reference, ct);
             if (resolved is null)
-                return EndpointJson.NotFound("entity_not_found", $"No entity for reference '{reference.Trim()}'.");
+                return EndpointJson.NotFound("entity_not_found", $"No entity for reference '{reference}'.");
 
             return Results.Json(resolved);
         })
@@ -178,6 +218,70 @@ internal static partial class ExploreEndpoints
         .RequireRateLimiting("public-query")
         .WithTags("explore")
         .Produces<Dictionary<string, string?>>()
+        .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapGet("/v1/entities/{idHex}", async (
+            string idHex,
+            ISubstrateClient substrate,
+            EngineRuntimeService engine,
+            CancellationToken ct) =>
+        {
+            if (!Hash128.TryParseHex(idHex, out var id))
+                return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var previewTask = substrate.ExploreEntityPreviewAsync(idHex, ct);
+            var recordTask = substrate.EntityRecordAsync(idHex, ct);
+            await Task.WhenAll(previewTask, recordTask);
+            var preview = previewTask.Result;
+            if (preview is null)
+                return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");
+            var record = recordTask.Result;
+
+            EntitySheetMediaMeta? media = null;
+            if ((preview.Tier ?? 0) >= 2 && engine.Runtime is IMediaReader reader)
+            {
+                var info = await Task.Run(() => reader.ProbeMedia(id, ct), ct);
+                if (info is not null)
+                {
+                    media = new EntitySheetMediaMeta(
+                        info.MediaKind, info.MimeType, info.Codec,
+                        info.Width, info.Height, info.Channels,
+                        info.SampleRate, info.FrameCount);
+                }
+            }
+
+            var highways = new List<string>();
+            if (!string.IsNullOrWhiteSpace(preview.HighwayList))
+                highways.AddRange(preview.HighwayList.Split([' ', ',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+            if (!string.IsNullOrWhiteSpace(preview.HighwaySay))
+                highways.Add(preview.HighwaySay);
+
+            var modalities = DetectBootstrapModalities(preview, media, highways);
+            sw.Stop();
+
+            return Results.Json(new EntitySheetBootstrapResponse(
+                IdHex: preview.IdHex.ToLowerInvariant(),
+                Label: preview.Label,
+                Tier: preview.Tier,
+                Type: preview.Type,
+                Category: preview.Category,
+                Exists: preview.Exists,
+                Hilbert: preview.Hilbert,
+                EntityMask: preview.EntityMask,
+                PathMask: preview.PathMask,
+                Banks: preview.Banks,
+                Highways: highways,
+                Media: media,
+                Standing: record,
+                EvidenceCount: preview.EvidenceCount,
+                Statement: preview.Statement,
+                PreviewFacts: preview.PreviewFacts,
+                DetectedModalities: modalities,
+                ElapsedMs: sw.ElapsedMilliseconds));
+        })
+        .WithTags("explore")
+        .Produces<EntitySheetBootstrapResponse>()
         .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
         .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
 
@@ -250,6 +354,157 @@ internal static partial class ExploreEndpoints
         .Produces<ExploreNotFoundResponse>()
         .Produces<ErrorResponse>(StatusCodes.Status503ServiceUnavailable);
 
+        app.MapGet("/v1/explore/media", async (
+            int? limit,
+            ISubstrateClient substrate,
+            EngineRuntimeService engine,
+            CancellationToken ct) =>
+        {
+            if (engine.Runtime is not IMediaReader reader)
+                return Results.Json(new ErrorResponse(new ErrorBody("service_unavailable", "media_unavailable",
+                    engine.Unavailable ?? "Engine media reader is unavailable.")), statusCode: StatusCodes.Status503ServiceUnavailable);
+            int maxItems = Math.Clamp(limit ?? 24, 1, 64);
+            var catalog = await substrate.ExploreCatalogAsync(ct, fresh: false, includeRelations: false);
+            var mediaSources = catalog.Sources
+                .Where(s => string.Equals(s.Layer, "media", StringComparison.OrdinalIgnoreCase)
+                         || string.Equals(s.SourceSlug, "laplace-assets", StringComparison.OrdinalIgnoreCase))
+                .Where(s => !string.IsNullOrWhiteSpace(s.IdHex))
+                .ToArray();
+
+            var items = new List<object>();
+            var byAssetKey = new Dictionary<(string Source, string Label), (int Index, string Codec)>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var src in mediaSources)
+            {
+                if (items.Count >= maxItems) break;
+                var trunkBranch = await substrate.ExploreBranchAsync(src.IdHex!, 0, 16, ct);
+                if (trunkBranch is null) continue;
+                var candidateIds = new List<string>();
+                foreach (var v in trunkBranch.Vertices)
+                {
+                    if (string.IsNullOrWhiteSpace(v.ChildIdHex)) continue;
+                    var sub = await substrate.ExploreBranchAsync(v.ChildIdHex, 0, maxItems * 2, ct);
+                    if (sub is not null && sub.Vertices.Count > 0)
+                    {
+                        foreach (var child in sub.Vertices)
+                            if (!string.IsNullOrWhiteSpace(child.ChildIdHex))
+                                candidateIds.Add(child.ChildIdHex);
+                    }
+                    else
+                    {
+                        candidateIds.Add(v.ChildIdHex);
+                    }
+                }
+                foreach (var cid in candidateIds)
+                {
+                    if (!seen.Add(cid) || !Hash128.TryParseHex(cid, out var h)) continue;
+                    var info = await Task.Run(() => reader.ProbeMedia(h, ct), ct);
+                    if (info is null) continue;
+                    string label = cid[..12];
+                    var preview = await substrate.ExploreBranchAsync(cid, 0, 2, ct);
+                    if (preview?.Vertices.FirstOrDefault()?.ChildIdHex is { } metaId)
+                    {
+                        var labels = await substrate.ExploreLabelsAsync([metaId], 7, ct);
+                        if (labels is not null && labels.TryGetValue(metaId, out var rawLbl) && !string.IsNullOrWhiteSpace(rawLbl))
+                        {
+                            var match = System.Text.RegularExpressions.Regex.Match(rawLbl, @"filename\s*[·:]\s*([^\]]+)");
+                            label = match.Success ? match.Groups[1].Value.Trim() : rawLbl.Trim();
+                        }
+                    }
+                    var entry = new
+                    {
+                        id_hex = cid.ToLowerInvariant(),
+                        label,
+                        source = src.Key,
+                        media_kind = info.MediaKind,
+                        mime_type = info.MimeType,
+                        codec = info.Codec,
+                        width = info.Width,
+                        height = info.Height,
+                        channels = info.Channels,
+                        sample_rate = info.SampleRate,
+                        frame_count = info.FrameCount
+                    };
+                    var assetKey = (src.Key ?? string.Empty, label);
+                    if (byAssetKey.TryGetValue(assetKey, out var existing))
+                    {
+                        // Prefer lp-image-v2 (2D patch DAG) over superseded lp-image-v1 scanline encoding.
+                        if (string.Equals(info.Codec, "lp-image-v2", StringComparison.OrdinalIgnoreCase)
+                            && !string.Equals(existing.Codec, "lp-image-v2", StringComparison.OrdinalIgnoreCase))
+                        {
+                            items[existing.Index] = entry;
+                            byAssetKey[assetKey] = (existing.Index, info.Codec);
+                        }
+                        continue;
+                    }
+                    if (items.Count >= maxItems) continue;
+                    byAssetKey[assetKey] = (items.Count, info.Codec);
+                    items.Add(entry);
+                }
+            }
+            return Results.Json(new { items, total = items.Count });
+        })
+        .WithTags("explore");
+
+        app.MapGet("/v1/explore/entities/{idHex}/media/meta", async (
+            string idHex,
+            EngineRuntimeService engine,
+            CancellationToken ct) =>
+        {
+            if (!Hash128.TryParseHex(idHex, out var id))
+                return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");
+            if (engine.Runtime is not IMediaReader reader)
+                return Results.Json(new ErrorResponse(new ErrorBody("service_unavailable", "media_unavailable",
+                    engine.Unavailable ?? "Engine media reader is unavailable.")), statusCode: StatusCodes.Status503ServiceUnavailable);
+            var info = await Task.Run(() => reader.ProbeMedia(id, ct), ct);
+            if (info is null)
+                return Results.NotFound(new ErrorResponse(new ErrorBody("not_found", "not_media", "Entity is not a realizable media codec root.")));
+            return Results.Json(new
+            {
+                id_hex = id.ToHex(),
+                media_kind = info.MediaKind,
+                mime_type = info.MimeType,
+                codec = info.Codec,
+                width = info.Width,
+                height = info.Height,
+                channels = info.Channels,
+                sample_rate = info.SampleRate,
+                frame_count = info.FrameCount
+            });
+        })
+        .WithTags("explore");
+
+        app.MapGet("/v1/explore/entities/{idHex}/media", async (
+            HttpContext http,
+            string idHex,
+            long? frame,
+            bool? thumb,
+            EngineRuntimeService engine,
+            CancellationToken ct) =>
+        {
+            if (!Hash128.TryParseHex(idHex, out var id))
+                return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");
+            if (engine.Runtime is not IMediaReader reader)
+                return Results.Json(new ErrorResponse(new ErrorBody("service_unavailable", "media_unavailable",
+                    engine.Unavailable ?? "Engine media reader is unavailable.")), statusCode: StatusCodes.Status503ServiceUnavailable);
+            long effectiveFrame = thumb == true ? -2L : (frame ?? 0L);
+            string etag = thumb == true ? $"\"{id.ToHex()}-thumb\"" : $"\"{id.ToHex()}-f{effectiveFrame}\"";
+            if (string.Equals(http.Request.Headers.IfNoneMatch.ToString(), etag, StringComparison.Ordinal))
+                return Results.StatusCode(StatusCodes.Status304NotModified);
+            var cacheKey = (id, effectiveFrame);
+            if (!TryGetCachedMedia(cacheKey, out var blob) || blob is null)
+            {
+                blob = await Task.Run(() => reader.RealizeMedia(id, effectiveFrame, ct), ct);
+                if (blob is null)
+                    return Results.NotFound(new ErrorResponse(new ErrorBody("not_found", "not_media", "Entity is not a realizable media codec root.")));
+                CacheMedia(cacheKey, blob);
+            }
+            http.Response.Headers.ETag = etag;
+            http.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+            return Results.File(blob.Bytes, blob.Info.MimeType);
+        })
+        .WithTags("explore");
+
         app.MapGet("/v1/explore/entities/{idHex}", async (
             HttpRequest request,
             string idHex,
@@ -294,18 +549,30 @@ internal static partial class ExploreEndpoints
 
             return await RunGatedExploreAsync(request, billing, "inspect", ct, async gateQuote =>
             {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
                 var entity = await substrate.ExploreEntityAsync(idHex, options, ct);
                 if (entity is null)
                     return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");
+                sw.Stop();
 
                 if (gateQuote is not null) await billing.MarkConsumedAndRecordAsync(gateQuote, ct);
 
+                bool truncated = entity.Scan?.ConsensusOutTruncated == true || entity.Scan?.ConsensusInTruncated == true || entity.Scan?.EvidenceTruncated == true;
+                int loaded = entity.ConsensusOut.Count + entity.ConsensusIn.Count;
                 return Results.Json(new ExploreEntityDetailResponse(
                     Id: $"entity-{Guid.NewGuid():N}",
                     Object: "laplace.explore.entity",
                     Created: DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                     Entity: entity,
-                    Billing: gateQuote is null ? null : QuoteGate.MakeReceipt(gateQuote)));
+                    Billing: gateQuote is null ? null : QuoteGate.MakeReceipt(gateQuote),
+                    Coverage: new CoverageMeta(
+                        Loaded: loaded,
+                        Total: truncated ? null : loaded,
+                        Limit: fullScan ? null : options.ConsensusLimit,
+                        Truncated: truncated,
+                        TruncationReason: truncated ? "limit" : null,
+                        Scope: "consensus_relations",
+                        ElapsedMs: sw.ElapsedMilliseconds)));
             });
         })
         .WithTags("explore")
@@ -519,18 +786,29 @@ internal static partial class ExploreEndpoints
                 return EndpointJson.BadRequest("invalid_request_error", "Use -1 for all links or a nonnegative limit below 2147483647.");
             return await RunGatedExploreAsync(request, billing, "visualization.deep_export", ct, async gateQuote =>
             {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
                 var members = await substrate.ExploreMembersAsync(idHex, limit ?? 100, ct);
                 if (members is null)
                     return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");
+                sw.Stop();
 
                 if (gateQuote is not null) await billing.MarkConsumedAndRecordAsync(gateQuote, ct);
 
+                bool truncated = members.Truncated == true;
                 return Results.Json(new ExploreMembersDetailResponse(
                     Id: $"members-{Guid.NewGuid():N}",
                     Object: "laplace.explore.members",
                     Created: DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                     Members: members,
-                    Billing: gateQuote is null ? null : QuoteGate.MakeReceipt(gateQuote)));
+                    Billing: gateQuote is null ? null : QuoteGate.MakeReceipt(gateQuote),
+                    Coverage: new CoverageMeta(
+                        Loaded: members.Members.Count,
+                        Total: truncated ? null : members.Members.Count,
+                        Limit: members.Limit ?? limit,
+                        Truncated: truncated,
+                        TruncationReason: truncated ? "limit" : null,
+                        Scope: "members",
+                        ElapsedMs: sw.ElapsedMilliseconds)));
             });
         })
         .WithTags("explore")
@@ -550,18 +828,29 @@ internal static partial class ExploreEndpoints
                 return EndpointJson.BadRequest("invalid_request_error", "Use -1 for all links or a nonnegative limit below 2147483647.");
             return await RunGatedExploreAsync(request, billing, "visualization.deep_export", ct, async gateQuote =>
             {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
                 var peers = await substrate.ExplorePeersAsync(idHex, limit ?? 48, ct);
                 if (peers is null)
                     return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");
+                sw.Stop();
 
                 if (gateQuote is not null) await billing.MarkConsumedAndRecordAsync(gateQuote, ct);
 
+                bool truncated = peers.Truncated == true;
                 return Results.Json(new ExplorePeersDetailResponse(
                     Id: $"peers-{Guid.NewGuid():N}",
                     Object: "laplace.explore.peers",
                     Created: DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                     Peers: peers,
-                    Billing: gateQuote is null ? null : QuoteGate.MakeReceipt(gateQuote)));
+                    Billing: gateQuote is null ? null : QuoteGate.MakeReceipt(gateQuote),
+                    Coverage: new CoverageMeta(
+                        Loaded: peers.Peers.Count,
+                        Total: truncated ? null : peers.Peers.Count,
+                        Limit: peers.Limit ?? limit,
+                        Truncated: truncated,
+                        TruncationReason: truncated ? "limit" : null,
+                        Scope: peers.PeerScope ?? "peers",
+                        ElapsedMs: sw.ElapsedMilliseconds)));
             });
         })
         .WithTags("explore")
@@ -583,19 +872,35 @@ internal static partial class ExploreEndpoints
                 return EndpointJson.BadRequest("invalid_request_error", "Container walk bounds must be nonnegative.");
             return await RunGatedExploreAsync(request, billing, "visualization.deep_export", ct, async gateQuote =>
             {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                int reqLimit = limit ?? 200;
+                int reqOffset = offset ?? 0;
                 var containers = await substrate.ExploreContainersAsync(
-                    idHex, max_hops ?? 2, limit ?? 200, offset ?? 0, ct);
+                    idHex, max_hops ?? 2, reqLimit, reqOffset, ct);
                 if (containers is null)
                     return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");
+                sw.Stop();
 
                 if (gateQuote is not null) await billing.MarkConsumedAndRecordAsync(gateQuote, ct);
 
+                bool truncated = containers.TotalCount is long tc
+                    ? (reqOffset + containers.Containers.Count) < tc
+                    : containers.Containers.Count >= reqLimit;
                 return Results.Json(new ExploreContainersDetailResponse(
                     Id: $"containers-{Guid.NewGuid():N}",
                     Object: "laplace.explore.containers",
                     Created: DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                     Containers: containers,
-                    Billing: gateQuote is null ? null : QuoteGate.MakeReceipt(gateQuote)));
+                    Billing: gateQuote is null ? null : QuoteGate.MakeReceipt(gateQuote),
+                    Coverage: new CoverageMeta(
+                        Loaded: containers.Containers.Count,
+                        Total: containers.TotalCount,
+                        Offset: reqOffset,
+                        Limit: reqLimit,
+                        Truncated: truncated,
+                        TruncationReason: truncated ? "limit" : null,
+                        Scope: "containers",
+                        ElapsedMs: sw.ElapsedMilliseconds)));
             });
         })
         .WithTags("explore")
@@ -613,7 +918,7 @@ internal static partial class ExploreEndpoints
             if (string.IsNullOrWhiteSpace(x) || string.IsNullOrWhiteSpace(y))
                 return EndpointJson.BadRequest("invalid_request_error", "Query parameters 'x' and 'y' are required.");
 
-            var comparison = await substrate.ExploreShapeAsync(x.Trim(), y.Trim(), ct);
+            var comparison = await substrate.ExploreShapeAsync(x, y, ct);
             if (comparison is null)
                 return EndpointJson.BadRequest("invalid_request_error", "Could not resolve shape targets.");
 
@@ -668,11 +973,13 @@ internal static partial class ExploreEndpoints
                         "invalid_request_error",
                         "The derived graph node capacity exceeds the supported integer coordinate range; provide max_nodes explicitly.");
 
+                var sw = System.Diagnostics.Stopwatch.StartNew();
                 var graph = await substrate.ExploreConsensusGraphAsync(
                     idHex, normalizedHops, normalizedFanout,
                     max_nodes ?? derivedNodes!.Value, graphOptions, ct);
                 if (graph is null)
                     return EndpointJson.BadRequest("invalid_request_error", "Invalid entity id hex.");
+                sw.Stop();
 
                 if (gateQuote is not null) await billing.MarkConsumedAndRecordAsync(gateQuote, ct);
 
@@ -681,7 +988,15 @@ internal static partial class ExploreEndpoints
                     Object: "laplace.explore.consensus_graph",
                     Created: DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                     Graph: graph,
-                    Billing: gateQuote is null ? null : QuoteGate.MakeReceipt(gateQuote)));
+                    Billing: gateQuote is null ? null : QuoteGate.MakeReceipt(gateQuote),
+                    Coverage: new CoverageMeta(
+                        Loaded: graph.Nodes.Count,
+                        Total: graph.Truncated ? null : graph.Nodes.Count,
+                        Limit: graph.MaxNodes > 0 ? graph.MaxNodes : (max_nodes ?? derivedNodes!.Value),
+                        Truncated: graph.Truncated,
+                        TruncationReason: graph.Truncated ? "hop_budget" : null,
+                        Scope: $"{graph.Hops}-hop graph",
+                        ElapsedMs: sw.ElapsedMilliseconds)));
             });
         })
         .WithTags("explore")
@@ -839,5 +1154,52 @@ internal static partial class ExploreEndpoints
         if (normalized is not null || minTier.HasValue || maxTier.HasValue || witnesses > 0)
             options = new ExploreGraphWalkOptions(normalized, minTier, maxTier, witnesses);
         return true;
+    }
+
+    private static IReadOnlyList<string> DetectBootstrapModalities(
+        ExploreEntityPreviewResponse preview,
+        EntitySheetMediaMeta? media,
+        IReadOnlyList<string> highways)
+    {
+        var list = new List<string>(4);
+        void Add(string m) { if (!list.Contains(m, StringComparer.Ordinal)) list.Add(m); }
+
+        if (media is not null)
+        {
+            if (media.MediaKind is "image" or "audio" or "video") Add(media.MediaKind);
+            else if (media.MediaKind == "pdf") Add("document");
+        }
+
+        var banks = preview.Banks;
+        bool HasBank(string k) => banks is not null && banks.TryGetValue(k, out var v) && !string.IsNullOrWhiteSpace(v);
+
+        if (preview.Statement is { Parts.Count: > 0 } || (banks?.TryGetValue("kind", out var kindVal) == true && kindVal == "claim"))
+            Add("claim");
+        if (HasBank("chess_phase") || HasBank("chess_state") || HasBank("chess_game") || HasBank("chess_variant")
+            || string.Equals(preview.Type, "Chess_Game", StringComparison.OrdinalIgnoreCase))
+            Add("chess-game");
+        if (string.Equals(preview.Type, "chess_player", StringComparison.OrdinalIgnoreCase)
+            || highways.Any(h => h.StartsWith("fide:", StringComparison.OrdinalIgnoreCase)))
+            Add("chess-player");
+        if (HasBank("math_class") || HasBank("math_kind") || HasBank("math_domain") || HasBank("math_proof") || HasBank("math_form"))
+            Add("math");
+        if (string.Equals(preview.Category, "code", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(preview.Type, "code", StringComparison.OrdinalIgnoreCase))
+            Add("code");
+        if (highways.Any(h => h.Length > 1 && h[0] == 'Q' && char.IsDigit(h[1])))
+            Add("world");
+        if (HasBank("upos") || HasBank("lexfile") || HasBank("wnframe")
+            || highways.Any(h => h.Length > 1 && h[0] == 'i' && char.IsDigit(h[1])))
+            Add("lexical");
+        if (banks?.TryGetValue("kind", out var docKind) == true && docKind == "file" && media is null)
+            Add("document");
+        if (preview.Tier == 0)
+            Add("unicode");
+        if (string.Equals(preview.Type, "witness", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(preview.Category, "witness", StringComparison.OrdinalIgnoreCase))
+            Add("witness");
+
+        if (list.Count == 0) Add("lexical");
+        return list;
     }
 }

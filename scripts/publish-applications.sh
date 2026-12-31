@@ -171,8 +171,11 @@ application_web_main() (
     exit 1
   fi
 
-  rsync -a --delete --no-perms --no-owner --no-group --executability     "$ROOT/web/dist/" "$swap/"
-  install -m 0644 "$ROOT/build/.laplace-source-revision" "$swap/.laplace-web-source-revision"
+  local web_dist
+  web_dist="$(python3 "$ROOT/scripts/web-artifact.py" dist-dir --root "$ROOT")"
+  rsync -a --delete --no-perms --no-owner --no-group --executability     "$web_dist/" "$swap/"
+  python3 "$ROOT/scripts/web-artifact.py" source-sha --root "$ROOT" > "$swap/.laplace-web-source-revision"
+  chmod 0644 "$swap/.laplace-web-source-revision"
   python3 "$ROOT/scripts/web-artifact.py" verify-installed     --root "$ROOT" --manifest "$manifest" --directory "$swap"
   stat -c '%i' "$swap" > "$state/stage-inode"
 
