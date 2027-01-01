@@ -31,4 +31,8 @@ internal sealed record EmbeddingResult(
 internal sealed record EntityEvidence(
     string EntityIdHex,
     string EntityLabel,
-    IReadOnlyList<Laplace.Api.Contracts.LabeledEvidenceItem> Items);
+    IReadOnlyList<Laplace.Api.Contracts.LabeledEvidenceItem> Items,
+    int Offset = 0,
+    int Limit = 0,
+    bool Truncated = false,
+    int? NextOffset = null);

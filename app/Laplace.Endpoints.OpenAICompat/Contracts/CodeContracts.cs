@@ -29,6 +29,25 @@ public sealed record CodeAttemptReceipt(
     [property: JsonPropertyName("stdout")] string Stdout,
     [property: JsonPropertyName("stderr")] string Stderr);
 
+public sealed record CodeSymbolContextItem(
+    [property: JsonPropertyName("file_id_hex")] string FileIdHex,
+    [property: JsonPropertyName("unit_id_hex")] string UnitIdHex,
+    [property: JsonPropertyName("file_path")] string FilePath,
+    [property: JsonPropertyName("kind")] string Kind,
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("matched_key_count")] int MatchedKeyCount);
+
+public sealed record CodeSymbolContextReceipt(
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("code_path"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CodePath,
+    [property: JsonPropertyName("loaded")] int Loaded,
+    [property: JsonPropertyName("truncated")] bool Truncated,
+    [property: JsonPropertyName("next_offset"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? NextOffset,
+    [property: JsonPropertyName("page_size")] int PageSize,
+    [property: JsonPropertyName("max_symbols")] int MaxSymbols,
+    [property: JsonPropertyName("symbols")] IReadOnlyList<CodeSymbolContextItem> Symbols,
+    [property: JsonPropertyName("error"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error = null);
+
 public sealed record CodeCompletionResponse(
     [property: JsonPropertyName("id")] string Id,
     [property: JsonPropertyName("object")] string Object,
@@ -43,4 +62,5 @@ public sealed record CodeCompletionResponse(
     [property: JsonPropertyName("billing")] BillingReceipt? Billing,
     [property: JsonPropertyName("ooda"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OodaProofReceipt? Ooda = null,
     [property: JsonPropertyName("work"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorkReceipt? Work = null,
-    [property: JsonPropertyName("witness_shares"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WitnessShareReceipt>? WitnessShares = null);
+    [property: JsonPropertyName("witness_shares"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WitnessShareReceipt>? WitnessShares = null,
+    [property: JsonPropertyName("symbol_context"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CodeSymbolContextReceipt? SymbolContext = null);

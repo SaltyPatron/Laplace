@@ -104,6 +104,9 @@ internal interface ISubstrateClient
 
     Task<EntityEvidence?> EvidenceAsync(string target, int limit, CancellationToken ct);
 
+    Task<EntityEvidence?> EvidenceAsync(string target, int limit, int offset, CancellationToken ct) =>
+        EvidenceAsync(target, limit, ct);
+
 
     Task<ReadinessResponse> ReadinessAsync(CancellationToken ct);
 

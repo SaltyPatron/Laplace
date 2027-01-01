@@ -483,10 +483,15 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
 
 
 
-    public async Task<EntityEvidence?> EvidenceAsync(string target, int limit, CancellationToken ct)
+    public Task<EntityEvidence?> EvidenceAsync(string target, int limit, CancellationToken ct) =>
+        EvidenceAsync(target, limit, 0, ct);
+
+    public async Task<EntityEvidence?> EvidenceAsync(string target, int limit, int offset, CancellationToken ct)
     {
         // Provenance receipts: one row per deduped (type, object) claim with its source
-        // labels and witness count, not one row per source/context attestation.
+        // labels and witness count, paged deterministically with limit+1 lookahead (#2170).
+        int effectiveLimit = Math.Max(0, limit);
+        int effectiveOffset = Math.Max(0, offset);
         try
         {
             await using var conn = await _dataSource.OpenConnectionAsync(ct);
@@ -497,7 +502,8 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
 
             // A FEN resolves as the id of its composed position.
             target = ChessPositionRef.RewriteFenToHex(target) ?? target;
-            foreach (var r in await NpgsqlSubstrateReads.EvidenceForTargetAsync(conn, target, limit, ct))
+            foreach (var r in await NpgsqlSubstrateReads.EvidenceForTargetAsync(
+                         conn, target, effectiveLimit, ct, offset: effectiveOffset))
             {
                 if (entityId is null && r.EntityId is not null)
                 {
@@ -524,7 +530,18 @@ internal sealed partial class SubstrateClient : ISubstrateClient, IAsyncDisposab
             if (entityId is null)
                 return null;
 
-            return new EntityEvidence(Convert.ToHexStringLower(entityId), entityLabel!, items);
+            bool truncated = items.Count > effectiveLimit;
+            if (truncated)
+                items.RemoveRange(effectiveLimit, items.Count - effectiveLimit);
+
+            return new EntityEvidence(
+                Convert.ToHexStringLower(entityId),
+                entityLabel!,
+                items,
+                Offset: effectiveOffset,
+                Limit: effectiveLimit,
+                Truncated: truncated,
+                NextOffset: truncated ? effectiveOffset + items.Count : null);
         }
         catch (PostgresException pg)
         {

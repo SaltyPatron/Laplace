@@ -124,7 +124,7 @@ public static partial class NpgsqlSubstrateReads
 
     public static Task<IReadOnlyList<TargetEvidenceRow>> EvidenceForTargetAsync(
         NpgsqlConnection conn, string target, int limit, CancellationToken ct,
-        NpgsqlRead.ErrorTranslator? onError = null)
+        NpgsqlRead.ErrorTranslator? onError = null, int offset = 0)
     {
         const string sql = SqlCatalog.Evidence.EvidenceForTarget;
 
@@ -143,7 +143,8 @@ public static partial class NpgsqlSubstrateReads
             p =>
             {
                 BindCanonicalReference(p, target);
-                p.AddWithValue(limit);
+                p.AddWithValue(Math.Max(0, limit));
+                p.AddWithValue(Math.Max(0, offset));
             }, ct: ct, label: "evidence_for_target", onError: onError);
     }
 }

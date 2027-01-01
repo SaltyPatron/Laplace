@@ -9,7 +9,12 @@ namespace Laplace.Api.Contracts;
 public sealed record EvidenceResponse(
     [property: JsonPropertyName("entity_id")] string EntityId,
     [property: JsonPropertyName("entity_label")] string EntityLabel,
-    [property: JsonPropertyName("evidence")] IReadOnlyList<LabeledEvidenceItem> Evidence);
+    [property: JsonPropertyName("evidence")] IReadOnlyList<LabeledEvidenceItem> Evidence,
+    [property: JsonPropertyName("offset")] int Offset = 0,
+    [property: JsonPropertyName("limit")] int Limit = 0,
+    [property: JsonPropertyName("loaded")] int Loaded = 0,
+    [property: JsonPropertyName("truncated")] bool Truncated = false,
+    [property: JsonPropertyName("next_offset"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? NextOffset = null);
 
 
 /// <summary>

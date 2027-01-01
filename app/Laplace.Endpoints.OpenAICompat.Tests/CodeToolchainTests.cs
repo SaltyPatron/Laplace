@@ -101,4 +101,86 @@ public sealed class CodeToolchainTests
         Assert.True(ModelCatalog.IsCode("laplace-code-001"));
         Assert.Contains(ModelCatalog.All, model => model.Id == ModelCatalog.Code);
     }
+
+    [Fact]
+    public async Task SymbolContextPagesPastEightHitsAndIsInvariantToTransportPageSize()
+    {
+        var allHits = Enumerable.Range(0, 12).Select(i => new CodeSymbolHit(
+            FileIdHex: $"{i:x32}",
+            FilePath: $"src/mod_{i}.c",
+            Kind: "tier-3",
+            Name: $"sym_{i}",
+            UnitIdHex: $"{100 + i:x32}",
+            MatchedKeyCount: 2,
+            Snippet: $"int fn_{i}(void) {{ return {i}; }}",
+            Language: "c")).ToArray();
+
+        var substrate = new FakeSubstrateClient
+        {
+            SearchCodeSymbolsOverride = (_, _, limit, offset, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return Task.FromResult<IReadOnlyList<CodeSymbolHit>>(allHits.Skip(offset).Take(limit).ToArray());
+            }
+        };
+        var player = new CodePlayerService(new EngineRuntimeService(), substrate);
+
+        var (promptSmallPage, receiptSmallPage) = await player.EnrichWithCodeSymbolsAsync(
+            "find fn_11", "src/", CancellationToken.None, pageSize: 3, maxSymbols: 32);
+        var (promptLargePage, receiptLargePage) = await player.EnrichWithCodeSymbolsAsync(
+            "find fn_11", "src/", CancellationToken.None, pageSize: 16, maxSymbols: 32);
+
+        Assert.Equal("complete", receiptSmallPage.Status);
+        Assert.False(receiptSmallPage.Truncated);
+        Assert.Null(receiptSmallPage.NextOffset);
+        Assert.Equal(12, receiptSmallPage.Loaded);
+        Assert.Equal(promptSmallPage, promptLargePage);
+        Assert.Equal(receiptSmallPage.Symbols, receiptLargePage.Symbols);
+        Assert.Contains($"unit={111:x32}", promptSmallPage, StringComparison.Ordinal);
+        Assert.Contains("int fn_11(void)", promptSmallPage, StringComparison.Ordinal);
+
+        // Explicit budget cap discloses truncation and continuation offset instead of silently dropping hits.
+        var (_, truncatedReceipt) = await player.EnrichWithCodeSymbolsAsync(
+            "find fn_11", "src/", CancellationToken.None, pageSize: 4, maxSymbols: 10);
+        Assert.Equal("truncated", truncatedReceipt.Status);
+        Assert.True(truncatedReceipt.Truncated);
+        Assert.Equal(10, truncatedReceipt.Loaded);
+        Assert.Equal(10, truncatedReceipt.NextOffset);
+    }
+
+    [Fact]
+    public async Task SymbolContextDistinguishesNoPathZeroHitsReaderErrorAndPreservesCancellation()
+    {
+        var emptySubstrate = new FakeSubstrateClient();
+        var emptyPlayer = new CodePlayerService(new EngineRuntimeService(), emptySubstrate);
+
+        var (noPathPrompt, noPathReceipt) = await emptyPlayer.EnrichWithCodeSymbolsAsync(
+            "hello", null, CancellationToken.None);
+        Assert.Equal("hello", noPathPrompt);
+        Assert.Equal("skipped_no_path", noPathReceipt.Status);
+
+        var (zeroPrompt, zeroReceipt) = await emptyPlayer.EnrichWithCodeSymbolsAsync(
+            "hello", "src/", CancellationToken.None);
+        Assert.Equal("hello", zeroPrompt);
+        Assert.Equal("no_matches", zeroReceipt.Status);
+        Assert.False(zeroReceipt.Truncated);
+
+        var failingSubstrate = new FakeSubstrateClient
+        {
+            SearchCodeSymbolsOverride = (_, _, _, _, _) =>
+                throw new InvalidOperationException("engine code index offline")
+        };
+        var failingPlayer = new CodePlayerService(new EngineRuntimeService(), failingSubstrate);
+        var (errPrompt, errReceipt) = await failingPlayer.EnrichWithCodeSymbolsAsync(
+            "hello", "src/", CancellationToken.None);
+        Assert.Equal("hello", errPrompt);
+        Assert.Equal("reader_error", errReceipt.Status);
+        Assert.True(errReceipt.Truncated);
+        Assert.Contains("engine code index offline", errReceipt.Error, StringComparison.Ordinal);
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            emptyPlayer.EnrichWithCodeSymbolsAsync("hello", "src/", cts.Token));
+    }
 }

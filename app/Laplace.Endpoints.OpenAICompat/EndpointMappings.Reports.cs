@@ -7,19 +7,28 @@ internal static class ReportEndpoints
     public static void MapReportEndpoints(this WebApplication app)
     {
 
-        app.MapGet("/v1/evidence/{target}", async (string target, int? limit, ISubstrateClient substrate, CancellationToken ct) =>
+        app.MapGet("/v1/evidence/{target}", async (string target, int? limit, int? offset, ISubstrateClient substrate, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(target))
                 return EndpointJson.BadRequest("invalid_request_error", "Route parameter 'target' is required.");
+            if (limit is < 0 || offset is < 0)
+                return EndpointJson.BadRequest("invalid_request_error", "Parameters 'limit' and 'offset' must be non-negative.");
 
-            var evidence = await substrate.EvidenceAsync(target, Math.Max(0, limit ?? 10), ct);
+            int effectiveLimit = limit ?? 40;
+            int effectiveOffset = offset ?? 0;
+            var evidence = await substrate.EvidenceAsync(target, effectiveLimit, effectiveOffset, ct);
             if (evidence is null)
                 return EndpointJson.NotFound("entity_not_found", $"No entity for target '{target}'.");
 
             return Results.Json(new EvidenceResponse(
                 EntityId: evidence.EntityIdHex,
                 EntityLabel: evidence.EntityLabel,
-                Evidence: evidence.Items));
+                Evidence: evidence.Items,
+                Offset: evidence.Offset,
+                Limit: evidence.Limit > 0 ? evidence.Limit : effectiveLimit,
+                Loaded: evidence.Items.Count,
+                Truncated: evidence.Truncated,
+                NextOffset: evidence.NextOffset));
         })
         .WithTags("openai")
         .Produces<EvidenceResponse>()

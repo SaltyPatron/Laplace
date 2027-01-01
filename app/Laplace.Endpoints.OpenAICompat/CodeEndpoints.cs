@@ -107,7 +107,8 @@ internal static class CodeEndpoints
                     : (await ForwardProofHelper.HydrateWitnessLabelsAsync(
                         ForwardProofHelper.FromAbi(abi, $"code-{modality}", tenant.TenantId, envRes.PresetName, envRes.EstimatedUs),
                         request.HttpContext.RequestServices.GetService<ISubstrateClient>(),
-                        ct))?.WitnessShares);
+                        ct))?.WitnessShares,
+                SymbolContext: result.SymbolContext);
 
             if (result.Verified)
                 return Results.Json(response);

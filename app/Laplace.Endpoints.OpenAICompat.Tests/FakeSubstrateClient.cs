@@ -310,29 +310,45 @@ internal sealed class FakeSubstrateClient : ISubstrateClient
         ]);
 
     public string? LastEvidenceTarget { get; private set; }
+    public Func<string, int, int, CancellationToken, Task<EntityEvidence?>>? EvidenceOverride { get; set; }
 
-    public Task<EntityEvidence?> EvidenceAsync(string target, int limit, CancellationToken ct)
+    public Task<EntityEvidence?> EvidenceAsync(string target, int limit, CancellationToken ct) =>
+        EvidenceAsync(target, limit, 0, ct);
+
+    public Task<EntityEvidence?> EvidenceAsync(string target, int limit, int offset, CancellationToken ct)
     {
         LastEvidenceTarget = target;
+        if (EvidenceOverride is not null)
+            return EvidenceOverride(target, limit, offset, ct);
         if (target is "unknown-word" or "00000000000000000000000000000000")
             return Task.FromResult<EntityEvidence?>(null);
 
+        LabeledEvidenceItem[] all =
+        [
+            new LabeledEvidenceItem(
+                TypeId: IsAIdHex,
+                TypeLabel: "is a",
+                ObjectId: CetaceanIdHex,
+                ObjectLabel: "cetacean",
+                SourceId: "",
+                SourceLabel: "WordNetDecomposer",
+                ContextId: null,
+                Outcome: 2,
+                ObservationCount: 42,
+                EffMu: 1534.7m)
+        ];
+        int effectiveLimit = Math.Max(0, limit);
+        int effectiveOffset = Math.Max(0, offset);
+        var slice = all.Skip(effectiveOffset).Take(effectiveLimit).ToArray();
+        bool truncated = all.Length > effectiveOffset + effectiveLimit;
         return Task.FromResult<EntityEvidence?>(new EntityEvidence(
             WhaleIdHex,
             "whale",
-            [
-                new LabeledEvidenceItem(
-                    TypeId: IsAIdHex,
-                    TypeLabel: "is a",
-                    ObjectId: CetaceanIdHex,
-                    ObjectLabel: "cetacean",
-                    SourceId: "",
-                    SourceLabel: "WordNetDecomposer",
-                    ContextId: null,
-                    Outcome: 2,
-                    ObservationCount: 42,
-                    EffMu: 1534.7m)
-            ]));
+            slice,
+            Offset: effectiveOffset,
+            Limit: effectiveLimit,
+            Truncated: truncated,
+            NextOffset: truncated ? effectiveOffset + slice.Length : null));
     }
 
     public Task<EmbeddingResult> EmbeddingAsync(string input, bool includeMeaning, int meaningLimit, CancellationToken ct)
@@ -648,6 +664,14 @@ internal sealed class FakeSubstrateClient : ISubstrateClient
         Object: "cetacean",
         EffectiveMu: 0.91m,
         Witnesses: 42);
+
+    public Func<string, string?, int, int, CancellationToken, Task<IReadOnlyList<CodeSymbolHit>>>? SearchCodeSymbolsOverride { get; set; }
+
+    public Task<IReadOnlyList<CodeSymbolHit>> SearchCodeSymbolsAsync(
+        string query, string? path, int limit, int offset, CancellationToken ct) =>
+        SearchCodeSymbolsOverride is not null
+            ? SearchCodeSymbolsOverride(query, path, limit, offset, ct)
+            : Task.FromResult<IReadOnlyList<CodeSymbolHit>>([]);
 
     private static EvidenceSample Sample() => new(
         TypeIdHex: IsAIdHex,

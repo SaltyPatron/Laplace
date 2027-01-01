@@ -1,4 +1,5 @@
 using System.Text;
+using Laplace.Api.Contracts;
 using Laplace.Engine.Core;
 using Laplace.Native;
 
@@ -16,6 +17,9 @@ internal sealed class CodePlayerService
     private const int DefaultAttempts = 4;
     private const int MaxAttempts = 8;
     private const int MaxCandidateBytes = 2 * 1024 * 1024;
+    internal const int DefaultSymbolPageSize = 16;
+    internal const int DefaultMaxSymbolHits = 64;
+    private const int MaxSnippetChars = 160;
 
     private readonly EngineRuntimeService _runtime;
     private readonly ISubstrateClient? _substrate;
@@ -50,7 +54,8 @@ internal sealed class CodePlayerService
         string? FailureKind,
         IReadOnlyList<AttemptReceipt> Attempts,
         EngineTurnResponse? AbiResult = null,
-        string? EnvelopePreset = null);
+        string? EnvelopePreset = null,
+        CodeSymbolContextReceipt? SymbolContext = null);
 
     public static bool TryNormalizeModality(string value, out string modality)
     {
@@ -101,8 +106,8 @@ internal sealed class CodePlayerService
         string effUser = string.IsNullOrWhiteSpace(user) ? CodePlayer : user;
         string effSession = string.IsNullOrWhiteSpace(session) ? $"code-{Guid.NewGuid():N}" : session;
 
-        // Consult admitted code symbols when available to enrich context without failing if DB offline.
-        string enrichedPrompt = await EnrichWithCodeSymbolsAsync(prompt, codePath, ct).ConfigureAwait(false);
+        // Consult admitted code symbols with explicit pagination, budget disclosure, and error separation (#2182).
+        var (enrichedPrompt, symbolContext) = await EnrichWithCodeSymbolsAsync(prompt, codePath, ct).ConfigureAwait(false);
 
         // If caller provided code/path/verify_cmd directly, run native C OODA repair loop directly inside lp_engine_turn.
         if (!string.IsNullOrWhiteSpace(verifyCmd) || !string.IsNullOrWhiteSpace(codePath) || !string.IsNullOrWhiteSpace(codeText))
@@ -177,7 +182,7 @@ internal sealed class CodePlayerService
                     ? null
                     : abi.OodaUnverified ? "toolchain_unavailable" : "code_verification_failed";
 
-                return new Result(modality, codeOut, respId, verified, failKind, [receipt], abi, envelopePreset);
+                return new Result(modality, codeOut, respId, verified, failKind, [receipt], abi, envelopePreset, symbolContext);
             }
             finally
             {
@@ -222,13 +227,13 @@ internal sealed class CodePlayerService
             if (string.IsNullOrWhiteSpace(candidate))
                 return new Result(modality, lastCode, lastId, false,
                     receipts.Count == 0 ? "code_forward_unresolved" : "code_generation_exhausted",
-                    receipts, abi, envelopePreset);
+                    receipts, abi, envelopePreset, symbolContext);
 
             lastCode = candidate;
             lastId = abi.ResponseId == Hash128.Zero ? null : Convert.ToHexStringLower(abi.ResponseId.ToBytes());
             byte[] utf8 = Encoding.UTF8.GetBytes(candidate);
             if (utf8.Length > MaxCandidateBytes)
-                return new Result(modality, candidate, lastId, false, "candidate_too_large", receipts, abi, envelopePreset);
+                return new Result(modality, candidate, lastId, false, "candidate_too_large", receipts, abi, envelopePreset, symbolContext);
 
             using var syntaxAst = LaplaceEngineAbi.ParseAst(utf8, modality);
             var syntax = GrammarSourceSupport.RequireNativeSourceAst(syntaxAst);
@@ -238,31 +243,145 @@ internal sealed class CodePlayerService
                 tool.ToolAvailable, tool.TimedOut, tool.ExitCode, tool.Stdout, tool.Stderr));
 
             if (!tool.ToolAvailable)
-                return new Result(modality, candidate, lastId, false, "toolchain_unavailable", receipts, abi, envelopePreset);
+                return new Result(modality, candidate, lastId, false, "toolchain_unavailable", receipts, abi, envelopePreset, symbolContext);
             if (tool.Verified)
-                return new Result(modality, candidate, lastId, true, null, receipts, abi, envelopePreset);
+                return new Result(modality, candidate, lastId, true, null, receipts, abi, envelopePreset, symbolContext);
         }
 
-        return new Result(modality, lastCode, lastId, false, "code_verification_failed", receipts, lastAbi, envelopePreset);
+        return new Result(modality, lastCode, lastId, false, "code_verification_failed", receipts, lastAbi, envelopePreset, symbolContext);
     }
 
-    private async Task<string> EnrichWithCodeSymbolsAsync(string prompt, string? codePath, CancellationToken ct)
+    internal async Task<(string EnrichedPrompt, CodeSymbolContextReceipt Receipt)> EnrichWithCodeSymbolsAsync(
+        string prompt,
+        string? codePath,
+        CancellationToken ct,
+        int pageSize = DefaultSymbolPageSize,
+        int maxSymbols = DefaultMaxSymbolHits)
     {
-        if (_substrate is null || string.IsNullOrWhiteSpace(codePath))
-            return prompt;
+        ct.ThrowIfCancellationRequested();
+        int effectivePageSize = Math.Clamp(pageSize, 1, 128);
+        int effectiveMaxSymbols = Math.Clamp(maxSymbols, 1, 512);
+        string? trimmedPath = string.IsNullOrWhiteSpace(codePath) ? null : codePath.Trim();
+
+        if (_substrate is null)
+        {
+            return (prompt, new CodeSymbolContextReceipt(
+                Status: "reader_unavailable",
+                CodePath: trimmedPath,
+                Loaded: 0,
+                Truncated: false,
+                NextOffset: null,
+                PageSize: effectivePageSize,
+                MaxSymbols: effectiveMaxSymbols,
+                Symbols: []));
+        }
+        if (trimmedPath is null)
+        {
+            return (prompt, new CodeSymbolContextReceipt(
+                Status: "skipped_no_path",
+                CodePath: null,
+                Loaded: 0,
+                Truncated: false,
+                NextOffset: null,
+                PageSize: effectivePageSize,
+                MaxSymbols: effectiveMaxSymbols,
+                Symbols: []));
+        }
+
+        var collected = new List<CodeSymbolHit>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool truncated = false;
+        int offset = 0;
+
         try
         {
-            var symbols = await _substrate.SearchCodeSymbolsAsync(prompt, codePath, limit: 8, offset: 0, ct).ConfigureAwait(false);
-            if (symbols.Count == 0) return prompt;
-            var sb = new StringBuilder(prompt);
-            sb.AppendLine();
-            foreach (var sym in symbols.Take(8))
-                sb.Append($"// symbol: {sym.Kind} {sym.Name} ({sym.FilePath})\n");
-            return sb.ToString();
+            while (collected.Count < effectiveMaxSymbols)
+            {
+                ct.ThrowIfCancellationRequested();
+                int remaining = effectiveMaxSymbols - collected.Count;
+                int batchTake = Math.Min(effectivePageSize, remaining);
+                // Request one extra row to distinguish an exact budget fit from true continuation.
+                var page = await _substrate.SearchCodeSymbolsAsync(
+                    prompt, trimmedPath, limit: batchTake + 1, offset: offset, ct).ConfigureAwait(false);
+                if (page.Count == 0)
+                    break;
+
+                bool pageHasMore = page.Count > batchTake;
+                int toConsume = Math.Min(page.Count, batchTake);
+                for (int i = 0; i < toConsume; i++)
+                {
+                    var sym = page[i];
+                    string dedupKey = $"{sym.FileIdHex}:{sym.UnitIdHex}";
+                    if (seen.Add(dedupKey))
+                        collected.Add(sym);
+                }
+
+                offset += toConsume;
+                if (!pageHasMore)
+                    break;
+                if (collected.Count >= effectiveMaxSymbols)
+                {
+                    truncated = true;
+                    break;
+                }
+            }
         }
-        catch (Exception)
+        catch (OperationCanceledException)
         {
-            return prompt;
+            throw;
         }
+        catch (Exception ex)
+        {
+            return (prompt, new CodeSymbolContextReceipt(
+                Status: "reader_error",
+                CodePath: trimmedPath,
+                Loaded: collected.Count,
+                Truncated: true,
+                NextOffset: collected.Count > 0 ? offset : null,
+                PageSize: effectivePageSize,
+                MaxSymbols: effectiveMaxSymbols,
+                Symbols: collected.Select(ToReceiptItem).ToArray(),
+                Error: ex.Message));
+        }
+
+        if (collected.Count == 0)
+        {
+            return (prompt, new CodeSymbolContextReceipt(
+                Status: "no_matches",
+                CodePath: trimmedPath,
+                Loaded: 0,
+                Truncated: false,
+                NextOffset: null,
+                PageSize: effectivePageSize,
+                MaxSymbols: effectiveMaxSymbols,
+                Symbols: []));
+        }
+
+        var sb = new StringBuilder(prompt);
+        sb.AppendLine();
+        foreach (var sym in collected)
+        {
+            sb.Append($"// symbol: {sym.Kind} {sym.Name} ({sym.FilePath}) [file={sym.FileIdHex} unit={sym.UnitIdHex}]");
+            if (!string.IsNullOrWhiteSpace(sym.Snippet))
+            {
+                string oneLine = sym.Snippet.Replace("\r", " ").Replace("\n", " ").Trim();
+                if (oneLine.Length > MaxSnippetChars) oneLine = oneLine[..MaxSnippetChars];
+                sb.Append($" :: {oneLine}");
+            }
+            sb.Append('\n');
+        }
+
+        return (sb.ToString(), new CodeSymbolContextReceipt(
+            Status: truncated ? "truncated" : "complete",
+            CodePath: trimmedPath,
+            Loaded: collected.Count,
+            Truncated: truncated,
+            NextOffset: truncated ? offset : null,
+            PageSize: effectivePageSize,
+            MaxSymbols: effectiveMaxSymbols,
+            Symbols: collected.Select(ToReceiptItem).ToArray()));
     }
+
+    private static CodeSymbolContextItem ToReceiptItem(CodeSymbolHit sym) =>
+        new(sym.FileIdHex, sym.UnitIdHex, sym.FilePath, sym.Kind, sym.Name, sym.MatchedKeyCount);
 }

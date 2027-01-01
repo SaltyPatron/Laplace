@@ -715,10 +715,16 @@ public static class SqlCatalog
                    c.confidence::numeric,
                    encode(c.claim_id, 'hex')
             FROM public.laplace_entity_facets(ARRAY[coalesce(public.laplace_resolve_ref($2), $1)], 160) f
-            LEFT JOIN LATERAL public.laplace_entity_claims(ARRAY[f.id], 1::smallint, greatest(1, $3), false, true, 160) c ON true
+            LEFT JOIN LATERAL (
+                SELECT relation_id, relation_label, object_id, object_label,
+                       sources_csv, witnesses, confidence, claim_id
+                FROM public.laplace_entity_claims(ARRAY[f.id], 1::smallint, greatest(1, $3 + $4 + 1), false, true, 160)
+                ORDER BY coalesce(confidence, -1e9) DESC NULLS LAST, claim_id
+                OFFSET greatest(0, $4)
+                LIMIT greatest(1, $3 + 1)
+            ) c ON true
             WHERE f.present
             ORDER BY coalesce(c.confidence, -1e9) DESC NULLS LAST, c.claim_id
-            LIMIT greatest(1, $3)
             """;
     }
 
