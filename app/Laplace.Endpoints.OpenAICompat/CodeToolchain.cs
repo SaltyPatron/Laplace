@@ -24,14 +24,20 @@ internal static partial class CodeToolchain
         ulong ErrorNodeCount,
         ulong MissingNodeCount,
         string Stdout,
-        string Stderr)
+        string Stderr,
+        string CheckKind = "syntax",
+        string TransportStatus = "completed",
+        long ElapsedMs = 0)
     {
         public string CanonicalJson => JsonSerializer.Serialize(new
         {
             schema = "laplace.code-toolchain/v2",
             modality = Modality,
+            check_kind = CheckKind,
             tool = Tool,
             tool_available = ToolAvailable,
+            transport_status = TransportStatus,
+            elapsed_ms = ElapsedMs,
             syntax_complete = SyntaxComplete,
             verified = Verified,
             timed_out = TimedOut,
@@ -43,6 +49,12 @@ internal static partial class CodeToolchain
             stderr = Stderr,
         });
     }
+
+    internal static string ClassifyBuiltinCheckKind(string modality) => modality switch
+    {
+        "rust" or "go" or "java" or "c-sharp" or "cuda" or "llvm" or "nasm" or "asm" => "build",
+        _ => "syntax",
+    };
 
     private sealed record Invocation(
         string Tool,
@@ -63,16 +75,21 @@ internal static partial class CodeToolchain
 
         if (string.Equals(modality, "json", StringComparison.Ordinal))
         {
+            var jsonSw = Stopwatch.StartNew();
             try
             {
                 using var _ = JsonDocument.Parse(source);
+                jsonSw.Stop();
                 return CompleteReceipt(modality, "System.Text.Json", true, syntax,
-                    timedOut: false, exitCode: 0, stdout: "", stderr: "");
+                    timedOut: false, exitCode: 0, stdout: "", stderr: "",
+                    transportStatus: "completed", elapsedMs: jsonSw.ElapsedMilliseconds);
             }
             catch (JsonException ex)
             {
+                jsonSw.Stop();
                 return CompleteReceipt(modality, "System.Text.Json", true, syntax,
-                    timedOut: false, exitCode: 1, stdout: "", stderr: Trim(ex.Message));
+                    timedOut: false, exitCode: 1, stdout: "", stderr: Trim(ex.Message),
+                    transportStatus: "completed", elapsedMs: jsonSw.ElapsedMilliseconds);
             }
         }
 
@@ -80,7 +97,8 @@ internal static partial class CodeToolchain
         if (invocation is null)
             return CompleteReceipt(modality, "", false, syntax,
                 timedOut: false, exitCode: 127, stdout: "",
-                stderr: $"No compile/syntax verifier is governed for modality '{modality}'.");
+                stderr: $"No compile/syntax verifier is governed for modality '{modality}'.",
+                transportStatus: "tool_unavailable", elapsedMs: 0);
 
         var work = Path.Combine(Path.GetTempPath(), "laplace-code", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(work);
@@ -98,13 +116,15 @@ internal static partial class CodeToolchain
                     if (!prepared.ToolAvailable || prepared.TimedOut || prepared.ExitCode != 0)
                         return CompleteReceipt(modality, invocation.Tool, prepared.ToolAvailable,
                             syntax, prepared.TimedOut, prepared.ExitCode,
-                            prepared.Stdout, prepared.Stderr);
+                            prepared.Stdout, prepared.Stderr,
+                            prepared.TransportStatus, prepared.ElapsedMs);
                 }
             }
 
             var result = await RunAsync(invocation.Tool, invocation.Arguments, work, ct);
             return CompleteReceipt(modality, invocation.Tool, result.ToolAvailable,
-                syntax, result.TimedOut, result.ExitCode, result.Stdout, result.Stderr);
+                syntax, result.TimedOut, result.ExitCode, result.Stdout, result.Stderr,
+                result.TransportStatus, result.ElapsedMs);
         }
         finally
         {
@@ -120,7 +140,9 @@ internal static partial class CodeToolchain
         bool timedOut,
         int exitCode,
         string stdout,
-        string stderr)
+        string stderr,
+        string transportStatus = "completed",
+        long elapsedMs = 0)
     {
         bool verified = toolAvailable && syntax.SyntaxComplete && !timedOut && exitCode == 0;
         if (!syntax.SyntaxComplete)
@@ -135,7 +157,8 @@ internal static partial class CodeToolchain
         return new Receipt(
             modality, tool, toolAvailable, syntax.SyntaxComplete, verified, timedOut, exitCode,
             syntax.AstNodeCount, syntax.ErrorNodeCount, syntax.MissingNodeCount,
-            Trim(stdout), Trim(stderr));
+            Trim(stdout), Trim(stderr),
+            ClassifyBuiltinCheckKind(modality), transportStatus, elapsedMs);
     }
 
     /// <summary>The file name a candidate of this modality is checked under, and recorded under: the name its
@@ -224,13 +247,21 @@ internal static partial class CodeToolchain
     [GeneratedRegex(@"\bpublic\s+(?:class|interface|record|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b", RegexOptions.CultureInvariant)]
     private static partial Regex PublicJavaType();
 
-    internal sealed record ProcessReceipt(bool ToolAvailable, bool TimedOut, int ExitCode, string Stdout, string Stderr);
+    internal sealed record ProcessReceipt(
+        bool ToolAvailable,
+        bool TimedOut,
+        int ExitCode,
+        string Stdout,
+        string Stderr,
+        string TransportStatus = "completed",
+        long ElapsedMs = 0);
 
     internal static async Task<ProcessReceipt> RunAsync(
         string tool, IReadOnlyList<string> arguments, string workingDirectory, CancellationToken ct,
         TimeSpan? compileTimeout = null)
     {
         ct.ThrowIfCancellationRequested();
+        var sw = Stopwatch.StartNew();
         var start = new ProcessStartInfo(tool)
         {
             WorkingDirectory = workingDirectory,
@@ -248,7 +279,9 @@ internal static partial class CodeToolchain
         try { process = Laplace.Ops.CapturedProcess.Start(start, DiagnosticLimit); }
         catch (Win32Exception ex) when (ex.NativeErrorCode is 2 or 3)
         {
-            return new ProcessReceipt(false, false, 127, "", $"Tool '{tool}' is not installed or not on PATH.");
+            sw.Stop();
+            return new ProcessReceipt(false, false, 127, "", $"Tool '{tool}' is not installed or not on PATH.",
+                "tool_unavailable", sw.ElapsedMilliseconds);
         }
         catch (Exception ex)
         {
@@ -269,10 +302,12 @@ internal static partial class CodeToolchain
                 timedOut = true;
                 result = await process.Completion;
             }
+            sw.Stop();
             if (result.OutputIncomplete)
                 throw new IOException($"Tool '{tool}' exited but its output pipes did not close within the drain deadline.");
             return new ProcessReceipt(true, timedOut, timedOut ? 124 : result.ExitCode,
-                Trim(result.Stdout), Trim(result.Stderr));
+                Trim(result.Stdout), Trim(result.Stderr),
+                timedOut ? "timed_out" : "completed", sw.ElapsedMilliseconds);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

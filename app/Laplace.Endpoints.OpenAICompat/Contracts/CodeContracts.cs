@@ -18,6 +18,16 @@ public sealed record CodeCompletionRequest(
     [property: JsonPropertyName("witnesses")] IReadOnlyList<string>? Witnesses = null,
     [property: JsonPropertyName("envelope")] string? Envelope = null);
 
+public sealed record CodeCheckStageReceipt(
+    [property: JsonPropertyName("kind")] string Kind,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("tool"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Tool = null,
+    [property: JsonPropertyName("transport_status"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TransportStatus = null,
+    [property: JsonPropertyName("exit_code"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ExitCode = null,
+    [property: JsonPropertyName("elapsed_ms"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? ElapsedMs = null,
+    [property: JsonPropertyName("candidate_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CandidateId = null,
+    [property: JsonPropertyName("reason"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null);
+
 public sealed record CodeAttemptReceipt(
     [property: JsonPropertyName("attempt")] int Attempt,
     [property: JsonPropertyName("candidate_id")] string CandidateId,
@@ -27,7 +37,12 @@ public sealed record CodeAttemptReceipt(
     [property: JsonPropertyName("timed_out")] bool TimedOut,
     [property: JsonPropertyName("exit_code")] int ExitCode,
     [property: JsonPropertyName("stdout")] string Stdout,
-    [property: JsonPropertyName("stderr")] string Stderr);
+    [property: JsonPropertyName("stderr")] string Stderr,
+    [property: JsonPropertyName("check_kind"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CheckKind = null,
+    [property: JsonPropertyName("transport_status"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TransportStatus = null,
+    [property: JsonPropertyName("elapsed_ms"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? ElapsedMs = null,
+    [property: JsonPropertyName("syntax_passed"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? SyntaxPassed = null,
+    [property: JsonPropertyName("behavior_status"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? BehaviorStatus = null);
 
 public sealed record CodeSymbolContextItem(
     [property: JsonPropertyName("file_id_hex")] string FileIdHex,
@@ -63,4 +78,6 @@ public sealed record CodeCompletionResponse(
     [property: JsonPropertyName("ooda"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OodaProofReceipt? Ooda = null,
     [property: JsonPropertyName("work"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorkReceipt? Work = null,
     [property: JsonPropertyName("witness_shares"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WitnessShareReceipt>? WitnessShares = null,
-    [property: JsonPropertyName("symbol_context"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CodeSymbolContextReceipt? SymbolContext = null);
+    [property: JsonPropertyName("symbol_context"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CodeSymbolContextReceipt? SymbolContext = null,
+    [property: JsonPropertyName("disposition"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Disposition = null,
+    [property: JsonPropertyName("checks"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CodeCheckStageReceipt>? Checks = null);

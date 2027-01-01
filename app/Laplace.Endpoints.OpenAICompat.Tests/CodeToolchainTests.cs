@@ -183,4 +183,138 @@ public sealed class CodeToolchainTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             emptyPlayer.EnrichWithCodeSymbolsAsync("hello", "src/", cts.Token));
     }
+
+    private sealed class StubCodeEngine(Func<EngineTurnRequest, EngineTurnResponse> handler) : ILaplaceEngineRuntime
+    {
+        public EngineTurnResponse Turn(EngineTurnRequest request) => handler(request);
+        public Task<EngineTurnResponse> TurnAsync(EngineTurnRequest request, CancellationToken ct = default) => Task.FromResult(handler(request));
+        public EngineChessResponse ChessPlay(EngineChessRequest request) => throw new NotImplementedException();
+        public EngineMoldResponse MoldCheckpoint(EngineMoldRequest request) => throw new NotImplementedException();
+        public void Dispose() { }
+    }
+
+    private static EngineTurnResponse MakeTurnResponse(
+        int statusCode,
+        bool oodaVerified,
+        bool oodaUnverified,
+        int oodaRoundsRun,
+        string text,
+        string? patchedCode,
+        string disposition,
+        string error = "",
+        int exhaustedReason = 0) =>
+        new(
+            StatusCode: statusCode,
+            OodaVerified: oodaVerified,
+            OodaUnverified: oodaUnverified,
+            OodaRoundsRun: oodaRoundsRun,
+            FirmwareId: Hash128.Zero,
+            ProgramId: Hash128.Zero,
+            DecisionId: Hash128.Zero,
+            PromptId: Hash128.Zero,
+            ResponseId: Hash128.FromBytes(Convert.FromHexString("0123456789abcdef0123456789abcdef")),
+            TurnId: Hash128.Zero,
+            CulpritId: Hash128.Zero,
+            CulpritContrast: 0,
+            TopSalience: 0,
+            MeanConfidence: 0,
+            Work: new Laplace.Native.lp_work_counters { exhausted_reason = exhaustedReason },
+            Text: text,
+            PatchedCode: patchedCode,
+            Disposition: disposition,
+            Error: error,
+            Shares: []);
+
+    [Fact]
+    public async Task SyntaxOnlyPassKeepsBehaviorUntestedAndNeverInfersRuntimeCorrectness()
+    {
+        const string wrongLogicButValidSyntax = "int smaller(int a, int b) { return a > b ? a : b; }\n";
+        using var engine = new StubCodeEngine(_ => MakeTurnResponse(
+            statusCode: 0, oodaVerified: true, oodaUnverified: false, oodaRoundsRun: 1,
+            text: wrongLogicButValidSyntax, patchedCode: wrongLogicButValidSyntax,
+            disposition: "verified: toolchain passed (WIN)"));
+        var player = new CodePlayerService(engine, new FakeSubstrateClient());
+
+        var res = await player.GenerateAsync(
+            "return the smaller argument", "c", maxAttempts: 2, CancellationToken.None,
+            codeText: wrongLogicButValidSyntax);
+
+        Assert.True(res.Verified);
+        Assert.NotNull(res.Checks);
+        var syntax = Assert.Single(res.Checks, c => c.Kind == "syntax");
+        var behavior = Assert.Single(res.Checks, c => c.Kind == "behavior");
+        Assert.Equal("passed", syntax.Status);
+        Assert.Equal("untested", behavior.Status);
+        Assert.Contains("does not establish runtime behavior", behavior.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("untested", res.Attempts[0].BehaviorStatus);
+    }
+
+    [Fact]
+    public async Task FailingBehaviorVerifyCmdShowsSyntaxPassedAndBehaviorFailed()
+    {
+        const string wrongLogic = "int smaller(int a, int b) { return a > b ? a : b; }\n";
+        using var engine = new StubCodeEngine(_ => MakeTurnResponse(
+            statusCode: 1, oodaVerified: false, oodaUnverified: false, oodaRoundsRun: 1,
+            text: "", patchedCode: wrongLogic,
+            disposition: "WHY_NOT: verifier exited 1 after 1 rounds (culprit 0..10)",
+            error: "assertion failed: smaller(2, 5) == 5"));
+        var player = new CodePlayerService(engine, new FakeSubstrateClient());
+
+        var res = await player.GenerateAsync(
+            "return the smaller argument", "c", maxAttempts: 1, CancellationToken.None,
+            codeText: wrongLogic, verifyCmd: "ctest --output-on-failure");
+
+        Assert.False(res.Verified);
+        Assert.NotNull(res.Checks);
+        var syntax = Assert.Single(res.Checks, c => c.Kind == "syntax");
+        var behavior = Assert.Single(res.Checks, c => c.Kind == "behavior");
+        Assert.Equal("passed", syntax.Status);
+        Assert.Equal("failed", behavior.Status);
+        Assert.Equal("completed", behavior.TransportStatus);
+        Assert.Equal(1, behavior.ExitCode);
+        Assert.Equal("failed", res.Attempts[0].BehaviorStatus);
+        Assert.True(res.Attempts[0].SyntaxPassed);
+    }
+
+    [Fact]
+    public async Task MultiRoundNativeRepairPreservesEveryRoundAndDetectsTimeoutsAndAbstentions()
+    {
+        const string repaired = "int smaller(int a, int b) { return a < b ? a : b; }\n";
+        using var repairEngine = new StubCodeEngine(_ => MakeTurnResponse(
+            statusCode: 0, oodaVerified: true, oodaUnverified: false, oodaRoundsRun: 2,
+            text: repaired, patchedCode: repaired,
+            disposition: "verified: toolchain passed (WIN)"));
+        var repairPlayer = new CodePlayerService(repairEngine, new FakeSubstrateClient());
+        var repairedRes = await repairPlayer.GenerateAsync(
+            "fix typo", "c", maxAttempts: 3, CancellationToken.None,
+            codeText: "int smaller(int a, int b) { return a < b ? a : b }\n",
+            verifyCmd: "ctest");
+        Assert.True(repairedRes.Verified);
+        Assert.Equal(2, repairedRes.Attempts.Count);
+        Assert.False(repairedRes.Attempts[0].Verified);
+        Assert.True(repairedRes.Attempts[1].Verified);
+
+        using var timeoutEngine = new StubCodeEngine(_ => MakeTurnResponse(
+            statusCode: 1, oodaVerified: false, oodaUnverified: true, oodaRoundsRun: 1,
+            text: "", patchedCode: repaired,
+            disposition: "WHY_NOT: verifier exited 124 after 1 rounds (culprit 0..0)"));
+        var timeoutRes = await new CodePlayerService(timeoutEngine, new FakeSubstrateClient()).GenerateAsync(
+            "timeout check", "c", maxAttempts: 1, CancellationToken.None,
+            codeText: repaired, verifyCmd: "sleep 99");
+        Assert.False(timeoutRes.Verified);
+        Assert.Equal("verifier_timed_out", timeoutRes.FailureKind);
+        Assert.True(timeoutRes.Attempts[0].TimedOut);
+        Assert.Equal("timed_out", timeoutRes.Attempts[0].TransportStatus);
+
+        using var abstainEngine = new StubCodeEngine(_ => MakeTurnResponse(
+            statusCode: 0, oodaVerified: false, oodaUnverified: false, oodaRoundsRun: 0,
+            text: "", patchedCode: null,
+            disposition: "abstained: no grounded code candidate"));
+        var abstainRes = await new CodePlayerService(abstainEngine, new FakeSubstrateClient()).GenerateAsync(
+            "unknown spec", "c", maxAttempts: 1, CancellationToken.None);
+        Assert.False(abstainRes.Verified);
+        Assert.Equal("abstained: no grounded code candidate", abstainRes.Disposition);
+        Assert.NotNull(abstainRes.Checks);
+        Assert.All(abstainRes.Checks, c => Assert.Equal("untested", c.Status));
+    }
 }

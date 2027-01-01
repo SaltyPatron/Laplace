@@ -93,7 +93,8 @@ internal static class CodeEndpoints
                 FailureKind: result.FailureKind,
                 Attempts: result.Attempts.Select(a => new CodeAttemptReceipt(
                     a.Attempt, a.CandidateId, a.Verified, a.Tool, a.ToolAvailable,
-                    a.TimedOut, a.ExitCode, a.Stdout, a.Stderr)).ToArray(),
+                    a.TimedOut, a.ExitCode, a.Stdout, a.Stderr,
+                    a.CheckKind, a.TransportStatus, a.ElapsedMs, a.SyntaxPassed, a.BehaviorStatus)).ToArray(),
                 Billing: gate.Quote is null ? null : QuoteGate.MakeReceipt(gate.Quote, settledRoyalties),
                 Ooda: abi is null ? null : new OodaProofReceipt(
                     Verified: abi.OodaVerified,
@@ -108,7 +109,9 @@ internal static class CodeEndpoints
                         ForwardProofHelper.FromAbi(abi, $"code-{modality}", tenant.TenantId, envRes.PresetName, envRes.EstimatedUs),
                         request.HttpContext.RequestServices.GetService<ISubstrateClient>(),
                         ct))?.WitnessShares,
-                SymbolContext: result.SymbolContext);
+                SymbolContext: result.SymbolContext,
+                Disposition: result.Disposition,
+                Checks: result.Checks);
 
             if (result.Verified)
                 return Results.Json(response);

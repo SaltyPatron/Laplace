@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Text;
+using System.Text.RegularExpressions;
 using Laplace.Api.Contracts;
 using Laplace.Engine.Core;
 using Laplace.Native;
@@ -44,7 +46,12 @@ internal sealed class CodePlayerService
         bool TimedOut,
         int ExitCode,
         string Stdout,
-        string Stderr);
+        string Stderr,
+        string CheckKind = "syntax",
+        string TransportStatus = "completed",
+        long ElapsedMs = 0,
+        bool? SyntaxPassed = null,
+        string BehaviorStatus = "untested");
 
     internal sealed record Result(
         string Modality,
@@ -55,7 +62,117 @@ internal sealed class CodePlayerService
         IReadOnlyList<AttemptReceipt> Attempts,
         EngineTurnResponse? AbiResult = null,
         string? EnvelopePreset = null,
-        CodeSymbolContextReceipt? SymbolContext = null);
+        CodeSymbolContextReceipt? SymbolContext = null,
+        string? Disposition = null,
+        IReadOnlyList<CodeCheckStageReceipt>? Checks = null);
+
+    private static readonly Regex VerifierExitPattern =
+        new(@"verifier exited (-?\d+)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    private static int? TryExtractVerifierExitCode(string? disposition)
+    {
+        if (string.IsNullOrWhiteSpace(disposition)) return null;
+        var m = VerifierExitPattern.Match(disposition);
+        return m.Success && int.TryParse(m.Groups[1].Value, out int code) ? code : null;
+    }
+
+    private static bool? CheckTreeSitterSyntax(string source, string modality)
+    {
+        if (string.IsNullOrWhiteSpace(source)) return null;
+        try
+        {
+            byte[] utf8 = Encoding.UTF8.GetBytes(source);
+            using var ast = LaplaceEngineAbi.ParseAst(utf8, modality);
+            return GrammarSourceSupport.RequireNativeSourceAst(ast).SyntaxComplete;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static IReadOnlyList<CodeCheckStageReceipt> BuildStageChecks(
+        string checkKind,
+        string tool,
+        bool toolAvailable,
+        bool timedOut,
+        string transportStatus,
+        int exitCode,
+        long elapsedMs,
+        string? candidateId,
+        bool? syntaxPassed,
+        bool primaryVerified,
+        string? reason = null)
+    {
+        var stages = new List<CodeCheckStageReceipt>(3);
+        string primaryStatus = !toolAvailable
+            ? "unavailable"
+            : timedOut
+                ? "timed_out"
+                : primaryVerified
+                    ? "passed"
+                    : "failed";
+
+        if (string.Equals(checkKind, "behavior", StringComparison.Ordinal))
+        {
+            stages.Add(new CodeCheckStageReceipt(
+                Kind: "syntax",
+                Status: syntaxPassed is null ? "untested" : syntaxPassed.Value ? "passed" : "failed",
+                Tool: syntaxPassed is null ? null : "tree-sitter",
+                TransportStatus: syntaxPassed is null ? "not_run" : "completed",
+                CandidateId: candidateId,
+                Reason: syntaxPassed is null ? "No candidate source available for syntax check." : null));
+            stages.Add(new CodeCheckStageReceipt(
+                Kind: "behavior",
+                Status: primaryStatus,
+                Tool: tool,
+                TransportStatus: transportStatus,
+                ExitCode: exitCode,
+                ElapsedMs: elapsedMs,
+                CandidateId: candidateId,
+                Reason: reason));
+            return stages;
+        }
+
+        if (string.Equals(checkKind, "build", StringComparison.Ordinal))
+        {
+            stages.Add(new CodeCheckStageReceipt(
+                Kind: "syntax",
+                Status: syntaxPassed is null ? "untested" : syntaxPassed.Value ? "passed" : "failed",
+                Tool: syntaxPassed is null ? null : "tree-sitter",
+                TransportStatus: syntaxPassed is null ? "not_run" : "completed",
+                CandidateId: candidateId));
+            stages.Add(new CodeCheckStageReceipt(
+                Kind: "build",
+                Status: primaryStatus,
+                Tool: tool,
+                TransportStatus: transportStatus,
+                ExitCode: exitCode,
+                ElapsedMs: elapsedMs,
+                CandidateId: candidateId,
+                Reason: reason));
+        }
+        else
+        {
+            stages.Add(new CodeCheckStageReceipt(
+                Kind: "syntax",
+                Status: primaryStatus,
+                Tool: tool,
+                TransportStatus: transportStatus,
+                ExitCode: exitCode,
+                ElapsedMs: elapsedMs,
+                CandidateId: candidateId,
+                Reason: reason));
+        }
+
+        stages.Add(new CodeCheckStageReceipt(
+            Kind: "behavior",
+            Status: "untested",
+            TransportStatus: "not_run",
+            CandidateId: candidateId,
+            Reason: "No behavior test command (verify_cmd) was executed; syntax/build verification does not establish runtime behavior."));
+        return stages;
+    }
 
     public static bool TryNormalizeModality(string value, out string modality)
     {
@@ -134,12 +251,14 @@ internal sealed class CodePlayerService
 
             try
             {
-                if (string.IsNullOrWhiteSpace(effectiveVerify)
+                bool explicitVerify = !string.IsNullOrWhiteSpace(effectiveVerify);
+                if (!explicitVerify
                     && !string.IsNullOrWhiteSpace(effectivePath)
                     && CodeToolchain.TryBuildOodaVerifyCommand(effectivePath, modality, out var autoCmd))
                 {
                     effectiveVerify = autoCmd;
                 }
+                string checkKind = explicitVerify ? "behavior" : CodeToolchain.ClassifyBuiltinCheckKind(modality);
 
                 var oodaReq = new EngineTurnRequest(
                     FirmwarePath: null,
@@ -163,26 +282,81 @@ internal sealed class CodePlayerService
                     OodaRounds: attempts,
                     WriteFile: writeFile);
 
+                var oodaSw = Stopwatch.StartNew();
                 var abi = await Task.Run(() => engine.Turn(oodaReq), ct).ConfigureAwait(false);
+                oodaSw.Stop();
+
                 string codeOut = !string.IsNullOrWhiteSpace(abi.PatchedCode) ? abi.PatchedCode : (abi.Text ?? string.Empty);
                 string? respId = abi.ResponseId == Hash128.Zero ? null : abi.ResponseId.ToHex();
                 bool verified = abi.OodaVerified && abi.StatusCode == 0;
-                var receipt = new AttemptReceipt(
-                    Attempt: Math.Max(1, abi.OodaRoundsRun),
+                int? parsedExit = TryExtractVerifierExitCode(abi.Disposition);
+                bool timedOut = parsedExit == 124 || abi.Work.exhausted_reason == 1;
+                bool toolAvailable = !abi.OodaUnverified || timedOut;
+                int exitCode = verified ? 0 : (parsedExit ?? (timedOut ? 124 : abi.StatusCode));
+                string transportStatus = timedOut
+                    ? "timed_out"
+                    : !toolAvailable
+                        ? "tool_unavailable"
+                        : abi.StatusCode != 0 && parsedExit is null
+                            ? "engine_error"
+                            : "completed";
+                string toolLabel = string.IsNullOrWhiteSpace(effectiveVerify) ? "laplace-ooda" : effectiveVerify;
+                bool? syntaxPassed = string.IsNullOrWhiteSpace(abi.PatchedCode)
+                    ? null
+                    : CheckTreeSitterSyntax(abi.PatchedCode, modality);
+                string behaviorStatus = string.Equals(checkKind, "behavior", StringComparison.Ordinal)
+                    ? (!toolAvailable ? "unavailable" : timedOut ? "timed_out" : verified ? "passed" : "failed")
+                    : "untested";
+
+                int roundsRun = Math.Max(1, abi.OodaRoundsRun);
+                var oodaAttempts = new List<AttemptReceipt>(roundsRun);
+                for (int r = 1; r < roundsRun; r++)
+                {
+                    oodaAttempts.Add(new AttemptReceipt(
+                        Attempt: r,
+                        CandidateId: "",
+                        Verified: false,
+                        Tool: toolLabel,
+                        ToolAvailable: true,
+                        TimedOut: false,
+                        ExitCode: 1,
+                        Stdout: string.Empty,
+                        Stderr: $"Prior OODA repair round {r} failed before round {roundsRun}.",
+                        CheckKind: checkKind,
+                        TransportStatus: "completed",
+                        ElapsedMs: 0,
+                        SyntaxPassed: null,
+                        BehaviorStatus: string.Equals(checkKind, "behavior", StringComparison.Ordinal) ? "failed" : "untested"));
+                }
+                oodaAttempts.Add(new AttemptReceipt(
+                    Attempt: roundsRun,
                     CandidateId: respId ?? "",
                     Verified: verified,
-                    Tool: string.IsNullOrWhiteSpace(effectiveVerify) ? "laplace-ooda" : effectiveVerify,
-                    ToolAvailable: !abi.OodaUnverified,
-                    TimedOut: false,
-                    ExitCode: abi.StatusCode,
+                    Tool: toolLabel,
+                    ToolAvailable: toolAvailable,
+                    TimedOut: timedOut,
+                    ExitCode: exitCode,
                     Stdout: verified ? (abi.Text ?? string.Empty) : string.Empty,
-                    Stderr: verified ? string.Empty : (string.IsNullOrWhiteSpace(abi.Error) ? (abi.Text ?? string.Empty) : abi.Error));
+                    Stderr: verified ? string.Empty : (string.IsNullOrWhiteSpace(abi.Error) ? (abi.Text ?? string.Empty) : abi.Error),
+                    CheckKind: checkKind,
+                    TransportStatus: transportStatus,
+                    ElapsedMs: oodaSw.ElapsedMilliseconds,
+                    SyntaxPassed: syntaxPassed,
+                    BehaviorStatus: behaviorStatus));
+
+                var checks = BuildStageChecks(
+                    checkKind, toolLabel, toolAvailable, timedOut, transportStatus, exitCode,
+                    oodaSw.ElapsedMilliseconds, respId, syntaxPassed, verified,
+                    reason: verified ? null : (string.IsNullOrWhiteSpace(abi.Disposition) ? abi.Error : abi.Disposition));
 
                 string? failKind = verified
                     ? null
-                    : abi.OodaUnverified ? "toolchain_unavailable" : "code_verification_failed";
+                    : timedOut
+                        ? "verifier_timed_out"
+                        : abi.OodaUnverified ? "toolchain_unavailable" : "code_verification_failed";
 
-                return new Result(modality, codeOut, respId, verified, failKind, [receipt], abi, envelopePreset, symbolContext);
+                return new Result(modality, codeOut, respId, verified, failKind, oodaAttempts, abi, envelopePreset,
+                    symbolContext, Disposition: string.IsNullOrWhiteSpace(abi.Disposition) ? null : abi.Disposition, Checks: checks);
             }
             finally
             {
@@ -202,6 +376,7 @@ internal sealed class CodePlayerService
         string lastCode = "";
         string? lastId = null;
         EngineTurnResponse? lastAbi = null;
+        IReadOnlyList<CodeCheckStageReceipt>? lastChecks = null;
 
         for (int attempt = 1; attempt <= attempts; attempt++)
         {
@@ -225,30 +400,56 @@ internal sealed class CodePlayerService
             lastAbi = abi;
             string candidate = abi.Text ?? string.Empty;
             if (string.IsNullOrWhiteSpace(candidate))
+            {
+                string? disp = string.IsNullOrWhiteSpace(abi.Disposition) ? null : abi.Disposition;
+                var noCandidateChecks = lastChecks ?? [
+                    new CodeCheckStageReceipt(
+                        Kind: CodeToolchain.ClassifyBuiltinCheckKind(modality),
+                        Status: "untested",
+                        TransportStatus: "not_run",
+                        Reason: disp ?? "No candidate code was emitted by the forward pass."),
+                    new CodeCheckStageReceipt(
+                        Kind: "behavior",
+                        Status: "untested",
+                        TransportStatus: "not_run",
+                        Reason: "No candidate code and no behavior test command (verify_cmd) were executed.")
+                ];
                 return new Result(modality, lastCode, lastId, false,
                     receipts.Count == 0 ? "code_forward_unresolved" : "code_generation_exhausted",
-                    receipts, abi, envelopePreset, symbolContext);
+                    receipts, abi, envelopePreset, symbolContext, Disposition: disp, Checks: noCandidateChecks);
+            }
 
             lastCode = candidate;
             lastId = abi.ResponseId == Hash128.Zero ? null : Convert.ToHexStringLower(abi.ResponseId.ToBytes());
             byte[] utf8 = Encoding.UTF8.GetBytes(candidate);
             if (utf8.Length > MaxCandidateBytes)
-                return new Result(modality, candidate, lastId, false, "candidate_too_large", receipts, abi, envelopePreset, symbolContext);
+                return new Result(modality, candidate, lastId, false, "candidate_too_large", receipts, abi,
+                    envelopePreset, symbolContext, Disposition: abi.Disposition, Checks: lastChecks);
 
             using var syntaxAst = LaplaceEngineAbi.ParseAst(utf8, modality);
             var syntax = GrammarSourceSupport.RequireNativeSourceAst(syntaxAst);
             var tool = await CodeToolchain.VerifyAsync(candidate, modality, syntax, ct).ConfigureAwait(false);
 
-            receipts.Add(new AttemptReceipt(attempt, lastId ?? "", tool.Verified, tool.Tool,
-                tool.ToolAvailable, tool.TimedOut, tool.ExitCode, tool.Stdout, tool.Stderr));
+            receipts.Add(new AttemptReceipt(
+                attempt, lastId ?? "", tool.Verified, tool.Tool,
+                tool.ToolAvailable, tool.TimedOut, tool.ExitCode, tool.Stdout, tool.Stderr,
+                tool.CheckKind, tool.TransportStatus, tool.ElapsedMs, tool.SyntaxComplete, "untested"));
+
+            lastChecks = BuildStageChecks(
+                tool.CheckKind, tool.Tool, tool.ToolAvailable, tool.TimedOut, tool.TransportStatus,
+                tool.ExitCode, tool.ElapsedMs, lastId, tool.SyntaxComplete, tool.Verified,
+                reason: tool.Verified ? null : tool.Stderr);
 
             if (!tool.ToolAvailable)
-                return new Result(modality, candidate, lastId, false, "toolchain_unavailable", receipts, abi, envelopePreset, symbolContext);
+                return new Result(modality, candidate, lastId, false, "toolchain_unavailable", receipts, abi,
+                    envelopePreset, symbolContext, Disposition: abi.Disposition, Checks: lastChecks);
             if (tool.Verified)
-                return new Result(modality, candidate, lastId, true, null, receipts, abi, envelopePreset, symbolContext);
+                return new Result(modality, candidate, lastId, true, null, receipts, abi,
+                    envelopePreset, symbolContext, Disposition: abi.Disposition, Checks: lastChecks);
         }
 
-        return new Result(modality, lastCode, lastId, false, "code_verification_failed", receipts, lastAbi, envelopePreset, symbolContext);
+        return new Result(modality, lastCode, lastId, false, "code_verification_failed", receipts, lastAbi,
+            envelopePreset, symbolContext, Disposition: lastAbi?.Disposition, Checks: lastChecks);
     }
 
     internal async Task<(string EnrichedPrompt, CodeSymbolContextReceipt Receipt)> EnrichWithCodeSymbolsAsync(
